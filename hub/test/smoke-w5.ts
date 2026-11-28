@@ -12,9 +12,11 @@
 //   proposal — card → approved from the client → live → the two-week look-back card (clock passed in) → rollback.
 //   secrets — PUT from the client, then the fictional value is looked for in the db files, every other file of the
 //             home, the logs, change_log, admin notices, the relay's log and both clients' store and write layer.
-// Rows that need dream, the lens runner or PDF/photo parsing (W5d) are marked 「等 W5d」; Android-only parts
-// 「待测（真机）」. Each row is its own step: a failure is recorded and the walk goes on; exits non-zero if any failed.
-// Loopback only; fictional data; nothing installed.
+//   W5d  — a lens reading through the real node daemon on the hub's local socket (node/test/fakes/lens-node.ts stands
+//          in for Claude Code; the chart scripts are the installed plugin's, else a stand-in), a dream night and its
+//          diff with the fake upstream calling the night's tools, a checkup PDF and photo read by the ledger model.
+// Android-only parts are marked 「待测（真机）」. Each row is its own step: a failure is recorded and the walk goes on;
+// exits non-zero if any failed. Loopback only; fictional data; nothing installed.
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
@@ -41,6 +43,9 @@ import { addLearned, learnedSection } from "../src/improve/learned.ts";
 import { file as fileProposals, review as lookBack, REVIEW_AFTER } from "../src/improve/proposals.ts";
 import { tunedRaw } from "../src/memory/tuning.ts";
 import { localStamp } from "../src/time.ts";
+import { appendJournal } from "../src/memory/pages.ts";
+import { nodeSocketPath } from "../src/node-link.ts";
+import { chartFiles, pluginDir } from "../src/lens/chart.ts";
 import type { Row } from "../src/db/db.ts";
 
 // ── the hub's log, in memory (secrets are looked for in it; the tail is printed when a row fails) ──
@@ -58,7 +63,7 @@ const until = async (cond: () => boolean | Promise<boolean>, ms: number, what: s
 };
 setTimeout(() => die("the smoke took over 10 minutes"), 10 * 60_000).unref();
 
-type State = "过" | "等 W5d" | "待测（真机）" | "✗";
+type State = "过" | "待测（真机）" | "✗";
 const results: { n: string; state: State; note: string }[] = [];
 async function row(n: string, title: string, fn: () => Promise<string | { state: State; note: string } | void>) {
   try {
@@ -89,7 +94,8 @@ const dayStr = (off: number) => localStamp(Date.now() + off * DAY).slice(0, 10);
 // ── the fake upstream, keyed on this turn's ask (the last user message that isn't a tool answer) and the tool answers
 // after it — the DM lane carries earlier turns, the week review's among them:
 //   the week review: memory_read self/practice.md (offered to timer runs, so R1's guard has to stop it), then self_page;
-//   READ_ASK: self_page read; everything else a short text ──
+//   READ_ASK: self_page read; everything else a short text. Checked first (their text may quote the others' asks):
+//   dream's night (a fixed script of tool calls) and a checkup parse (a document / image block) ──
 const msgs = (b: any): any[] => b.messages ?? [];
 const isAnswer = (m: any) => Array.isArray(m?.content) && m.content.some((c: any) => c?.type === "tool_result");
 const resultsIn = (ms: any[]): string[] => ms.flatMap((m) => (Array.isArray(m.content) ? m.content : []))
@@ -102,7 +108,30 @@ const turnOf = (b: any): { ask: string; results: string[] } => {
 };
 const toolResults = (b: any): string[] => turnOf(b).results;
 const READ_SELF = { tool: { name: "self_page", input: { action: "read", path: "self/practice.md" } } } as const;
+const OWN_MARK = "w5-own-line", PEER_MARK = "w5-peer-line", PEER_PAGE = "people/smoke-peer.md";
+const textOf = (m: any): string => (typeof m?.content === "string" ? m.content : (m?.content ?? []).map((c: any) => c?.text ?? "").join("\n"));
+const isDream = (b: any) => JSON.stringify(b.system ?? "").includes("的「夜间整理」");
+const dreamStep = (b: any): Step => {
+  const input = msgs(b).map(textOf).join("\n");
+  const cite = (mark: string) => new RegExp(`(journal/[0-9-]+\\.md:\\d+): [^\\n]*${mark}`).exec(input)?.[1] ?? "journal/missing.md:1";
+  const calls = [
+    { name: "memory_read", input: { path: "self/practice.md" } },
+    { name: "memory_patch", input: { path: PEER_PAGE, op: "create", text: "# 同事乙（虚构）\n\n同事乙。\n- 同事乙说下周的评审由同事乙主持", cites: [cite(PEER_MARK)], reason: "新同事" } },
+    { name: "self_candidate", input: { kind: "rhythm", text: "最近几次都熬到一点才睡，第二天困", evidence: [cite(OWN_MARK)], reason: "我自己说的" } },
+    { name: "dream_note", input: { text: "（虚构）留意一下作息" } },
+  ];
+  const next = calls[toolResults(b).length];
+  return next ? { tool: next } : { text: "好了。" };
+};
+const CHECKUP = { date: "2026-10-20", summary: "虚构：血压 118/76，空腹血糖略高", metrics: { bp_sys: 118, glucose: 6.2 } };
+/** the file block of a checkup parse, if this request is one: document | image */
+const checkupBlock = (b: any): string | undefined => {
+  const c = msgs(b).at(-1)?.content;
+  return Array.isArray(c) ? c.map((x: any) => x?.type).find((t: string) => t === "document" || t === "image") : undefined;
+};
 const llm = await fakeLlm((b): Step => {
+  if (isDream(b)) return dreamStep(b);
+  if (checkupBlock(b)) return { text: JSON.stringify(CHECKUP) };
   const { ask, results } = turnOf(b);
   if (ask.includes("【早报")) return { text: "早。今天的事都在下面（虚构）。" };
   if (ask.includes("周复盘")) {
@@ -148,8 +177,11 @@ const cfg: Record<string, string> = {
     "dream:      { every: day, at: \"03:00\", do: dream, max_delete: 0.2, max_add: 6, archive_days: 90 }",
     "review_week: { every: week, weekday: 0, at: \"21:00\", do: review_week }",
     "improve_review: { every: day, at: \"09:10\", do: improve_review }",
-    "lens_day:   { every: day, at: \"07:50\", do: lens_day }", "",
+    "lens_day:   { every: day, at: \"07:50\", do: lens_day }",
+    "dream_diff: { every: day, at: \"08:45\", do: dream_diff }",
+    "smoke_fail: { every: day, at: \"04:15\", do: backup }", "",
   ].join("\n"),
+  "backup.yaml": `recipient: age1${"q".repeat(58)}\n`,
   "sources.yaml": "feishu:\n  dm: false\nexclude: {}\nsources:\n  - { id: smoke-cmd, kind: command, run: smoke-none, every: 1d, env: [SMOKE_W5_MISSING] }\n",
 };
 for (const [f, t] of Object.entries(cfg)) writeFileSync(join(h.config, f), t);
@@ -160,7 +192,14 @@ process.env.SBOT_LARK_CLI = lark;
 // self/: a practice page and a long notes page (fictional)
 mkdirSync(join(h.agentHome, "self"), { recursive: true });
 
-const hub = await boot(h, { proxyPort: 0 });
+const realCharts = existsSync(join(pluginDir(), "skills", "liuyao-guanxiang"));
+const standInCharts: typeof chartFiles = async (job) => {
+  const files: Record<string, string> = {}, charts: Record<string, string> = {};
+  if (job.lens === "liuyao") files["cast.txt"] = "本卦：地天泰（虚构）\n动爻：九二\n";
+  else files["charts/chart.txt"] = charts["chart.txt"] = "虚构命盘\n";
+  return { files, charts };
+};
+const hub = await boot(h, { proxyPort: 0, ...(realCharts ? {} : { lensCharts: standInCharts }) });
 const db = hub.db;
 const notices: string[] = [];
 setAdminSink((t) => { notices.push(t); });
@@ -176,7 +215,19 @@ const client = spawn(process.execPath, [join(import.meta.dirname, "../../clients
 const clientErr: string[] = [];
 client.stderr!.on("data", (d: Buffer) => { clientErr.push(d.toString()); if (clientErr.length > 40) clientErr.shift(); });
 let ending = false;
-cleanup = () => { ending = true; try { client.kill(); relay.kill("SIGTERM"); } catch { /* going anyway */ } };
+// the hub's own node, where lens readings run: the real daemon on the local socket; up for #28 … #47
+let lensNode: ChildProcess | undefined;
+const lensOut: string[] = [];
+const startLensNode = () => {
+  const root = join(h.root, "lens-node");
+  mkdirSync(root, { recursive: true });
+  lensNode = spawn(process.execPath, [join(import.meta.dirname, "../../node/test/fakes/lens-node.ts")], {
+    env: { PATH: process.env.PATH ?? "", HOME: h.root, SBOT_LOG: "off", SBOT_NODE_SOCK: nodeSocketPath(h.node), SBOT_NODE_STATE: join(root, "state"), SBOT_NODE_CONFIG: join(root, "config"), SBOT_NODE_CWD: root, SBOT_NODE_KEYSTORE: "file" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  for (const out of [lensNode.stdout!, lensNode.stderr!]) out.on("data", (d: Buffer) => { lensOut.push(...d.toString().split("\n").filter(Boolean)); lensOut.splice(0, lensOut.length - 40); });
+};
+cleanup = () => { ending = true; try { client.kill(); relay.kill("SIGTERM"); lensNode?.kill("SIGTERM"); } catch { /* going anyway */ } };
 client.on("exit", (code) => { if (!ending) die(`the client process exited (${code}): ${clientErr.join("").slice(-2000)}`); });
 let isReady = false;
 const waiters = new Map<number, (v: any) => void>();
@@ -216,6 +267,15 @@ let dmN = 0;
 const dm = (text: string) => f!.onMessage({ kind: "message", eventId: "", messageId: `om_smkw5dm${String(++dmN).padStart(5, "0")}`, chatId: DM, chatType: "p2p",
   operatorId: OWNER, senderType: "user", messageType: "text", content: JSON.stringify({ text }), createTime: Date.now() } as any, "event");
 const runsDone = (lane: string) => count("SELECT COUNT(*) n FROM runs WHERE lane = ? AND status = 'done'", lane);
+const idle = () => until(() => count("SELECT COUNT(*) n FROM runs WHERE status = 'running'") === 0, 30_000, "no run left running");
+/** wait for a reading to come out of the node */
+const readingOut = async (id: number): Promise<Row> => {
+  const r = () => one("SELECT * FROM readings WHERE id = ?", id)!;
+  await until(() => r().status === "done" || r().status === "failed", 90_000, `reading #${id}`)
+    .catch((e) => { throw new Error(`${e.message} (${r().status}: ${r().error ?? ""}) ${lensOut.slice(-4).join(" | ")}`); });
+  check(r().status === "done", `reading #${id} failed: ${r().error}`);
+  return r();
+};
 
 // ── pairing: the phone (sbot pair) and the desktop (an invite from the phone) ──
 dm("早，今天先看看身体和复盘（虚构）");
@@ -306,7 +366,15 @@ await row("#5 #32", "定时任务：列表、现在跑", async () => {
   check(r.queued === true, "queued");
   await until(() => count("SELECT COUNT(*) n FROM inbox WHERE source = 'job' AND source_msg_id LIKE 'morning:%'") > before, 15_000, "the morning job fired");
   check((await w5("runJob", "nope")).status === 404, "unknown job 404");
-  return `${names.length} 个任务；现在跑 morning → 进了私聊会话`;
+  // a job that fails: the client sees why on the jobs page, the admin outlet is told without the error text
+  const told = notices.length;
+  okW(await w5("runJob", "smoke_fail"), "run the failing job");
+  let bad: any;
+  await until(async () => { bad = (await get("/api/v1/jobs", "JobsRes")).jobs.find((x: any) => x.name === "smoke_fail"); return bad?.last?.outcome === "failed"; }, 15_000, "the failure on the jobs page");
+  check(bad.failing === true && typeof bad.last.err === "string" && bad.last.err.length > 0, `jobs page ${JSON.stringify(bad)}`);
+  const alert = notices.slice(told).filter((n) => n.includes("smoke_fail"));
+  check(alert.length === 1 && !alert[0]!.includes(bad.last.err), `admin notices ${JSON.stringify(alert)}`);
+  return `${names.length} 个任务；现在跑 morning → 进了私聊会话；跑一个会失败的 → 定时页 failed 带原因、管理通知一条（只说名字）`;
 });
 
 await row("#6", "没发出去的 → 它自己 › 状态", async () => {
@@ -527,17 +595,27 @@ await row("#27", "习气与节律：看、认可、不要、改、删、自己�
 });
 
 await row("#28", "解读：列表、一条、可回看的断语；问一卦", async () => {
-  const rid = Number(db.run("INSERT INTO readings(ts, lens, method, profile_version, question, horizon, period, status, reading, requested_by) VALUES (?,?,?,?,?,?,?,?,?,?)",
+  const seeded = Number(db.run("INSERT INTO readings(ts, lens, method, profile_version, question, horizon, period, status, reading, requested_by) VALUES (?,?,?,?,?,?,?,?,?,?)",
     now, "liuyao", "day", "v1", "虚构：今天怎么样", "day", today, "done", "虚构：上午宜整理，下午宜少说。", "job").lastInsertRowid);
   const l = await get("/api/v1/readings", "ReadingsRes", {}, { entity: "reading", key: "readings" });
-  check(l.readings.some((x: any) => Number(x.id) === rid), "list");
-  await get(`/api/v1/readings/${rid}`, "ReadingRes");
-  okW(await w5("reviseReading", String(rid), { text: "上午确实顺（虚构）", feeling: "resonant" }), "revisit");
-  await stored("reading", rid, (x) => x.revisits.length === 1, "desk");
-  const lenses = await get("/api/v1/lenses", "LensesRes");
+  check(l.readings.some((x: any) => Number(x.id) === seeded), "list");
+  await get(`/api/v1/readings/${seeded}`, "ReadingRes");
+  const off = await get("/api/v1/lenses", "LensesRes");
+  check(/节点不在线/.test(off.lenses.find((x: any) => x.id === "liuyao")?.unavailable ?? ""), "the lens list says why it can't run yet");
   const ask = okW(await w5("askReading", { lens: "liuyao", question: "虚构：这次搬家顺不顺", method: "cast" }), "ask");
   check(ask.reading.status === "queued", "queued");
-  return { state: "等 W5d", note: `列表、一条、回看过；镜头 ${lenses.lenses.length} 个；问一卦排上了（queued），出结果要镜头运行器（W5d）` };
+  const id = Number(ask.reading.id);
+  startLensNode();
+  await readingOut(id);
+  await stored("reading", id, (x) => x.status === "done" && x.claims.length === 1, "desk");
+  const got = (await get(`/api/v1/readings/${id}`, "ReadingRes")).reading;
+  check(got.reading.includes("地天泰") && got.frozen_hash, "the reading, frozen");
+  // I asked, so the result comes back as a turn of its own
+  await until(() => !!one("SELECT run_id FROM inbox WHERE source = 'lens' AND source_msg_id = ?", `${id}:done`)?.run_id, 20_000, "the result told where I asked");
+  await idle();
+  okW(await w5("reviseReading", String(id), { claim_idx: 0, text: "面谈约上了（虚构）", feeling: "resonant" }), "revisit");
+  await stored("reading", id, (x) => x.revisits.length === 1, "desk");
+  return `列表、一条；节点不在时说明原因、问一卦排着 → 节点连上后经断网 session 出结果（${realCharts ? "插件的起卦脚本" : "替身起卦"}、Claude Code 替身），桌面经流跟上，第 1 条断语回看`;
 });
 
 await row("#29", "复盘：列表、一篇（全文、上期对照）", async () => {
@@ -561,8 +639,22 @@ await row("#30", "出生信息：表单、改、回滚；盘面", async () => {
   const sha = f1.history?.[f1.history.length - 1]?.sha;
   let back = "没有可回滚的版本";
   if (sha) { const b = await w5("rollbackProfile", sha); back = `回滚 ${b.status}`; check(b.ok || b.status === 404 || b.status === 409, `rollback ${b.status}`); }
+  const f2 = await get("/api/v1/self/profile", "ProfileRes");
+  okW(await w5("saveProfile", { birth: { calendar: "solar", date: "1991-03-14", time: "07:20", gender: "female", place: "杭州" } }, f2.hash), "save the birth again");
+  const ask = okW(await w5("askReading", { lens: "ziwei", question: "虚构：看看工作上的节奏", method: "natal" }), "ask natal");
+  const natal = await readingOut(Number(ask.reading.id));
+  await idle();
   const charts = await get("/api/v1/self/charts", "ChartsRes");
-  return `存（虚构生日）、旧 hash 409、${back}；盘面 ${charts.charts.length} 张（排盘随镜头运行器，W5d）`;
+  const chart = charts.charts.find((c: any) => c.lens === "ziwei" && c.profile_version === natal.profile_version);
+  check(chart, `charts ${JSON.stringify(charts).slice(0, 300)}`);
+  // what the chart page links to: each file under the chart's directory
+  const files = (await get("/api/v1/self/pages", "SelfPagesRes")).pages.map((p: any) => p.path as string).filter((p: string) => p.startsWith(`${chart.path}/`));
+  check(files.includes(`${chart.path}/README.md`) && files.length >= 2, `chart files ${files}`);
+  for (const path of files) check((await get("/api/v1/self/page", "SelfPageRes", { path })).text.trim().length > 0, `empty ${path}`);
+  // the birth data stays out of the task rows and lanes
+  const tasks = db.all<{ id: string; goal: string }>("SELECT t.id, t.goal FROM tasks t JOIN kv ON kv.k = 'task.profile:' || t.id WHERE kv.v = 'lens'");
+  check(tasks.length >= 2 && tasks.every((t) => !JSON.stringify([t.goal, db.all("SELECT * FROM run_items WHERE lane = ?", `task:${t.id}`)]).includes("1991-03-14")), "no birth date in lens tasks");
+  return `存（虚构生日）、旧 hash 409、${back}；问本命盘 → 冻结事实盘（${realCharts ? "插件的排盘脚本" : "替身排盘"}），客户端逐个打开 ${files.length} 个文件；任务行和 lane 里没有生日`;
 });
 
 await row("#31", "它自己 › 状态", async () => {
@@ -573,9 +665,31 @@ await row("#31", "它自己 › 状态", async () => {
 });
 
 await row("#33", "dream 上次做了什么", async () => {
+  const d0 = await get("/api/v1/dream", "DreamRes");
+  check(d0.limits.max_delete === 0.2 && d0.limits.max_add === 6 && d0.limits.archive_days === 90, "limits from jobs.yaml");
+  check(!db.kvGet("dream.last"), "no night yet");
+  await appendJournal(`虚构：我最近总是熬到一点才睡，第二天很困 ${OWN_MARK}`, { src: "owner@feishu:dm" });
+  await appendJournal(`虚构：下周的评审我来主持 ${PEER_MARK}`, { src: `feishu:group:${GROUP}@ou_smkw5peer00001` });
+  await idle();
+  const at = llm.seen.length;
+  okW(await w5("runJob", "dream"), "run dream");
+  await until(() => !!db.kvGet("dream.last"), 60_000, "the night recorded");
+  const got = toolResults(llm.seen.slice(at).filter((s) => isDream(s.body)).at(-1)?.body ?? {});
+  check(got.length === 4, `tool answers ${got.length}`);
+  check(!got[0]!.includes(PRACTICE_TAIL) && !got[0]!.includes("静坐"), "R1: dream can't read self/");
+  check(got[1]!.includes("好了") && existsSync(join(h.agentHome, PEER_PAGE)), `the person page: ${got[1]!.slice(0, 200)}`);
+  check(count("SELECT COUNT(*) n FROM self_items WHERE status = 'candidate' AND text LIKE '%熬到一点%'") === 1, `the candidate: ${got[2]!.slice(0, 200)}`);
   const d = await get("/api/v1/dream", "DreamRes");
-  check(d.limits.max_delete === 0.2, "limits from jobs.yaml");
-  return { state: "等 W5d", note: `GET /dream 过（三个数 ${d.limits.max_delete}/${d.limits.max_add}/${d.limits.archive_days}，last=${d.last ? "有" : "无"}）；dream 本身在 W5d` };
+  check(d.last && d.last.commits.length === 1 && d.last.notes.length === 1 && d.last.added > 0 && d.last.sent === false, `the night ${JSON.stringify(d.last)}`);
+  await until(async () => (await get("/api/v1/jobs", "JobsRes")).jobs.find((x: any) => x.name === "dream")?.last?.outcome === "done", 15_000, "the jobs page says done");
+  check((await get("/api/v1/memory/page", "MemoryPageRes", { path: PEER_PAGE })).text.includes("同事乙说"), "the page on the client");
+  const told = notices.length;
+  okW(await w5("runJob", "dream_diff"), "run dream_diff");
+  await until(() => notices.slice(told).some((n) => n.includes("记忆整理")), 15_000, "the morning diff");
+  const diff = notices.slice(told).find((n) => n.includes("记忆整理"))!;
+  check(!diff.includes(PRACTICE_TAIL) && !diff.includes("熬到一点") && diff.includes("1 处习气"), `the diff: ${diff.slice(0, 400)}`);
+  await until(async () => (await get("/api/v1/dream", "DreamRes")).last.sent === true, 15_000, "marked sent");
+  return `三个数；现在跑 dream：读 self/ 被拒、建一页人物（「X 说」）、一条节律候选、一条留言 → 客户端看到 ${d.last.commits.length} 提交 +${d.last.added} 行、定时页 done；dream_diff 进管理通知（只有条数，没有 self/ 和候选内容）后 sent`;
 });
 
 await row("#34", "体检（周指标）", async () => {
@@ -682,8 +796,22 @@ await row("#46", "信息源：列表、上次结果、现在跑", async () => {
 
 await row("#47", "早报 → 「今天」", async () => {
   await until(async () => (await get("/api/v1/morning", "MorningRes")).brief !== null, 20_000, "the brief");
-  const m = await get("/api/v1/morning", "MorningRes");
-  return { state: "等 W5d", note: `「今天」有早报（run ${String(m.brief.run_id).slice(0, 10)}）、留意 ${m.outlooks.length}、待整理 ${m.tidy_pending}、建议 ${m.suggestions_new}；今日一卦要镜头运行器（W5d），readings ${m.readings.length}` };
+  const first = (await get("/api/v1/morning", "MorningRes")).brief.run_id;
+  // the day's cast the way the morning has it: lens_day, then the brief carries the reading
+  okW(await w5("runJob", "lens_day"), "run lens_day");
+  const cast = () => one("SELECT id FROM readings WHERE requested_by = 'job' AND horizon = 'day' AND period = ? AND status = 'done' AND frozen_hash IS NOT NULL", today);
+  await until(() => !!cast(), 90_000, `today's cast ${lensOut.slice(-4).join(" | ")}`);
+  await idle();
+  const at = llm.seen.length;
+  okW(await w5("runJob", "morning"), "run morning");
+  await until(() => llm.seen.slice(at).some((s) => { const { ask } = turnOf(s.body); return ask.includes("【早报") && ask.includes("今日一卦") && ask.includes("地天泰"); }), 30_000, "the brief's prompt carries today's cast");
+  let m: any;
+  await until(async () => { m = await get("/api/v1/morning", "MorningRes"); return m.brief.run_id !== first && one("SELECT status FROM runs WHERE id = ?", m.brief.run_id)?.status === "done"; }, 30_000, "the new brief in 今天");
+  check(m.readings.some((x: any) => Number(x.id) === Number(cast()!.id) && x.status === "done"), "today's reading in 今天");
+  const run = await get(`/api/v1/runs/${m.brief.run_id}`, "RunRes");
+  check(JSON.stringify(run.items).includes("今天的事都在下面"), "the brief's text");
+  lensNode?.kill("SIGTERM");
+  return `现在跑 lens_day → 今日一卦进解读账本；现在跑 morning → 提示里带这一卦，「今天」换到新早报（全文可打开）、readings ${m.readings.length}、留意 ${m.outlooks.length}、待整理 ${m.tidy_pending}、建议 ${m.suggestions_new}`;
 });
 
 await row("#48 #49", "建议：去做、不要了；驳回过的：看、撤销", async () => {
@@ -753,17 +881,26 @@ await row("#54 / P6", "身体：一句话、体检报告、Health Connect（关�
   const n = okW(await w5("bodyNote", { kind: "symptom", summary: "虚构：这周肩颈一直发紧" }, today), "note");
   check(n.body.confirmed === true && n.body.source === "owner_chat", "booked at once");
   await stored("body", n.body.id, (x) => x.summary.includes("肩颈"), "desk");
-  // 2. a checkup PDF in three chunks (≈1.2 MB through the relay), unconfirmed until I confirm
+  // 2. a checkup PDF in three chunks (≈1.2 MB through the relay): parsed, unconfirmed until I confirm
+  const parsed = () => llm.seen.map((s) => checkupBlock(s.body)).filter(Boolean);
   const pdf = Buffer.concat([Buffer.from("%PDF-1.4\n% 虚构体检报告\n"), randomBytes(1_200_000)]);
   const up = await ctl("upload", { dev: "phone", name: "checkup.pdf", mime: "application/pdf", b64: pdf.toString("base64") }, 60_000);
   check(up.r.ok && up.r.body.confirmed === false && up.chunks === 3, `upload ${JSON.stringify(up).slice(0, 300)}`);
+  check(up.r.body.summary === CHECKUP.summary && parsed().at(-1) === "document", `the PDF read as a document: ${up.r.body.summary}`);
   const priv = join(h.root, "private", "body");
   check(readdirSync(priv).some((x) => !x.startsWith(".")) && (statSync(priv).mode & 0o777) === 0o700, "the original in the owner-only area 0700");
   const saved = readdirSync(priv).filter((x) => x.endsWith(".pdf")).map((x) => readFileSync(join(priv, x)));
   check(saved.some((b) => b.equals(pdf)), "the bytes arrived whole");
   check(!existsSync(join(h.agentHome, "self", "body")), "nothing in self/body/ before I confirm");
-  const c = okW(await w5("confirmBody", String(up.r.body.id), { summary: "虚构：血压、血糖都在正常范围", metrics: { bp_sys: 118, glucose: 5.1 } }), "confirm");
-  check(c.body.confirmed === true && readdirSync(join(h.agentHome, "self", "body")).length === 1, "booked into self/body/");
+  const c = okW(await w5("confirmBody", String(up.r.body.id), {}), "confirm");
+  check(c.body.confirmed === true && c.body.summary === CHECKUP.summary && readdirSync(join(h.agentHome, "self", "body")).length === 1, "booked into self/body/ as parsed");
+  // a photo, the way the camera hands it over (base64), fixed before I confirm
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(4000)]);
+  const shot = await ctl("upload", { dev: "phone", name: "checkup.png", mime: "image/png", b64: png.toString("base64") }, 60_000);
+  check(shot.r.ok && shot.r.body.confirmed === false && shot.r.body.summary === CHECKUP.summary && parsed().at(-1) === "image", `photo ${JSON.stringify(shot).slice(0, 300)}`);
+  const c2 = okW(await w5("confirmBody", String(shot.r.body.id), { summary: "虚构：血糖复查后正常", metrics: { glucose: 5.1 } }), "confirm the photo");
+  const booked = readdirSync(join(h.agentHome, "self", "body")).map((x) => readFileSync(join(h.agentHome, "self", "body", x), "utf8"));
+  check(c2.body.confirmed === true && booked.length === 2 && booked.some((t) => t.includes("血糖复查后正常")), "booked with my fix");
   // a throwaway entry deleted from the client
   const n2 = okW(await w5("bodyNote", { kind: "note", summary: "虚构：记错了的一条" }, today), "note 2");
   okW(await w5("deleteBody", String(n2.body.id)), "delete");
@@ -779,7 +916,7 @@ await row("#54 / P6", "身体：一句话、体检报告、Health Connect（关�
   check(reads.readDays === again.calls.readDays && reads.permission === again.calls.permission, `read after off ${JSON.stringify(reads)}`);
   check((await w5("bodySyncDays", { days: [{ date: today, metrics: { steps: 1 } }] })).status === 409, "hub refuses after off");
   bodyNoteRows = count("SELECT COUNT(*) n FROM body_entries");
-  return { state: "待测（真机）", note: `一句话、PDF 三片上传 → 未确认 → 确认入账、删一条；HC 关时 0 次权限 0 次读、主拒、0 行，开后 ${daily} 天、重同步不加行、关后不再读。安卓的选文件、拍照、Health Connect 原生模块待测（真机）；PDF/照片解析等 W5d（现在确认时自己写要点）` };
+  return { state: "待测（真机）", note: `一句话、PDF 三片上传 → 按 document 解析 → 确认入账；照片按 image 解析 → 改过再确认；删一条；HC 关时 0 次权限 0 次读、主拒、0 行，开后 ${daily} 天、重同步不加行、关后不再读。只差安卓的选文件、拍照、Health Connect 原生模块（真机）` };
 });
 
 // ═══ acceptance items 2–6 ═══
@@ -911,6 +1048,6 @@ await row("A4'", "否决后到收尾，模型看到的每个请求里都没有�
 cleanup();
 await hub.close().catch(() => {});
 const bad = results.filter((r) => r.state === "✗");
-console.log(`\n${results.length} 步：过 ${results.filter((r) => r.state === "过").length}、等 W5d ${results.filter((r) => r.state === "等 W5d").length}、待测（真机）${results.filter((r) => r.state === "待测（真机）").length}、✗ ${bad.length}`);
+console.log(`\n${results.length} 步：过 ${results.filter((r) => r.state === "过").length}、待测（真机）${results.filter((r) => r.state === "待测（真机）").length}、✗ ${bad.length}`);
 console.log(`home ${h.root}, port ${PORT}`);
 process.exit(bad.length ? 1 : 0);

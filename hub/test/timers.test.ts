@@ -110,3 +110,62 @@ test("Sentinel: one alert per finding, security apart from ops, again after reco
   assert.equal(sent.length, 3, "fails again → alerts again");
   assert.ok(JSON.parse(kvGet("sentinel.findings")!).length >= 4);
 });
+
+const BROKEN = "tidy:\n  every: day\n  at: \"03:00\"\n  do: tidy\nbrief:\n  every: day\n  at: \"08:00\"\n  do: morning\n";
+const lastOf = (name: string) => JSON.parse(kvGet(`job.${name}.last`) ?? "null");
+
+test("run now: a failed job is recorded for the jobs page and told once to the admin outlet", async () => {
+  await ambientHome("timers-runnow", { "jobs.yaml": BROKEN });
+  kvSet("channels.feishu.owner_dm_chat", "oc_dmfake000001");
+  const notes: string[] = [];
+  setAdminSink((t) => { notes.push(t); });
+  const key = `sk-test-${"x".repeat(24)}`;
+  let broken = true;
+  const s = new Scheduler({
+    handlers: { tidy: async () => { if (broken) throw new Error(`虚构的错 ${key}\n第二行`); } },
+    texts: { morning: () => { throw new Error("虚构：no such column"); } },
+  });
+  assert.match(await s.runNow("tidy"), /没跑成/);
+  await s.runNow("brief");
+  await settle();
+  for (const name of ["tidy", "brief"]) assert.equal(lastOf(name).outcome, "failed", name);
+  assert.equal(lastOf("tidy").err, "虚构的错 [已打码]", "one line, no keys");
+  assert.match(lastOf("brief").err, /no such column/);
+  assert.equal(notes.length, 2);
+  assert.match(notes[0]!, /定时任务没跑成.*tidy/);
+  assert.ok(!notes.join().includes("虚构"), "the notice carries no error text");
+
+  let now = Date.now();
+  const sent: string[] = [];
+  const sentinel = new Sentinel({ now: () => now, alert: (_c, text) => { sent.push(text); } });
+  await sentinel.tick();
+  assert.equal(sent.length, 0, "the notice was the alert");
+  now += 25 * 3600_000;
+  await sentinel.tick();
+  assert.equal(sent.length, 1, "still failing a day later");
+
+  broken = false;
+  assert.match(await s.runNow("tidy"), /跑完了/);
+  assert.equal(lastOf("tidy").outcome, "done");
+  assert.equal(lastOf("tidy").err, undefined);
+});
+
+test("a job whose text throws on schedule is recorded as failed, with and without a check; the tick survives", async () => {
+  for (const check of [false, true]) {
+    await ambientHome("timers-broken", { "jobs.yaml": BROKEN + (check ? "  check: ./has-news\n" : "") });
+    const missed: string[] = [];
+    const s = new Scheduler({
+      check: async () => ({ code: 0, stdout: "1 new", stderr: "" }),
+      texts: { morning: () => { throw new Error("虚构：no such column"); } },
+      hooks: { notRun: (name) => { missed.push(name); } },
+    });
+    s.syncJobs();
+    run("UPDATE timers SET due_at=? WHERE job='brief'", Date.now() - 1000);
+    s.tick();
+    await settle();
+    assert.equal(lastOf("brief").outcome, "failed", `check: ${check}`);
+    assert.match(lastOf("brief").err, /no such column/);
+    assert.deepEqual(missed, ["brief"]);
+    assert.ok(one("SELECT due_at FROM timers WHERE job='brief'")!.due_at > Date.now(), "moved on to the next time");
+  }
+});

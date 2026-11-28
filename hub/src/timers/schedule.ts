@@ -17,11 +17,18 @@ import { localStamp, parseLocal } from "../time.ts";
 import type { TurnContext } from "../turn.ts";
 import { OWNER_DM_KEY, OWNER_DM_LANE } from "../channels/feishu/state.ts";
 import { classifyUpstream, failureText, nextAttempt, retryDeadline } from "../retry.ts";
+import { redact } from "../tools/redact.ts";
 
 const TICK_MS = 30_000;
 const GRACE_MS = 15 * 60_000;
 export const OWNER_LANE = OWNER_DM_LANE;
 const CHECK_STDERR = 2048;
+const BROKE = "出错了，这一轮没跑成";
+
+/** what the jobs page and Sentinel show of an error: one line, no keys */
+const errLine = (e: unknown) => redact(String((e as Error)?.message ?? e)).split("\n")[0]!.slice(0, 200);
+
+const whyNot = (outcome: string) => (outcome === "nothing to say" ? "没有要说的" : outcome === "failed" ? BROKE : "还不知道私聊会话");
 
 /** next firing strictly after `after`, in my timezone */
 export function nextDue(j: JobSpec, after = Date.now()): number | undefined {
@@ -157,9 +164,9 @@ export class Scheduler {
     const j: JobSpec = JSON.parse(t.cron);
     const name = t.job as string;
     const next = nextDue(j, Math.max(now, t.due_at));
-    const advance = (outcome: string) => {
+    const advance = (outcome: string, more: Record<string, unknown> = {}) => {
       run("UPDATE timers SET due_at=?, fired_at=? WHERE id=?", next ?? now + 86400_000, now, t.id);
-      this.#last(name, { at: now, due: t.due_at, outcome });
+      this.#last(name, { at: now, due: t.due_at, outcome, ...more });
       log("timer", `job ${outcome}`, { job: name, next: next ? localStamp(next) : null });
     };
     if (now - t.due_at > GRACE_MS) { advance("missed"); this.#notRun(name, j, t.due_at, "主当时不在线，错过了"); return false; }
@@ -171,10 +178,22 @@ export class Scheduler {
     }
     if (j.check) { advance("checking"); void this.#checkThenFire(name, j, t.due_at, next); return false; }
     if (!isEvent) { advance("started"); this.#startHandler(name, j, h!, t.due_at, now, 0, retryDeadline(t.due_at, next, j.retry_hours)); return false; }
-    const out = this.#putEvent(name, j, `${name}:${t.due_at}`, now, j.quota ?? (j.do === "event"));
-    advance(out);
-    if (out !== "fired") this.#notRun(name, j, t.due_at, out === "nothing to say" ? "没有要说的" : "还不知道私聊会话");
-    return out === "fired";
+    const { outcome, ...more } = this.#tryEvent(name, j, `${name}:${t.due_at}`, now, j.quota ?? (j.do === "event"));
+    advance(outcome, more);
+    if (outcome !== "fired") this.#notRun(name, j, t.due_at, whyNot(outcome));
+    return outcome === "fired";
+  }
+
+  #failed(name: string, e: unknown): string {
+    const err = errLine(e);
+    log("timer", "job failed", { job: name, err });
+    return err;
+  }
+
+  /** #putEvent with a throw (building the text, say) as the outcome `failed`: out of the tick it would take the hub down, and the jobs page has to show it */
+  #tryEvent(name: string, j: JobSpec, key: string, now: number, quota: boolean, extra: Record<string, unknown> = {}): { outcome: string; err?: string } {
+    try { return { outcome: this.#putEvent(name, j, key, now, quota, extra) }; }
+    catch (e) { return { outcome: "failed", err: this.#failed(name, e) }; }
   }
 
   /** an event job's inbox row; returns the outcome */
@@ -210,10 +229,10 @@ export class Scheduler {
       this.#startHandler(name, j, h, due, Date.now(), 0, retryDeadline(due, next, j.retry_hours));
       return;
     }
-    const out = this.#putEvent(name, j, `${name}:${due}`, Date.now(), j.quota ?? (j.do === "event"), extra);
-    this.#last(name, { at: Date.now(), due, outcome: out });
-    if (out === "fired") this.#o.onFire?.();
-    else this.#notRun(name, j, due, out === "nothing to say" ? "没有要说的" : "还不知道私聊会话");
+    const r = this.#tryEvent(name, j, `${name}:${due}`, Date.now(), j.quota ?? (j.do === "event"), extra);
+    this.#last(name, { at: Date.now(), due, ...r });
+    if (r.outcome === "fired") this.#o.onFire?.();
+    else this.#notRun(name, j, due, whyNot(r.outcome));
   }
 
   #startHandler(name: string, j: JobSpec, h: JobHandler, due: number, at: number, tries: number, deadline: number) {
@@ -222,13 +241,12 @@ export class Scheduler {
     void h(name, j)
       .then(() => { run("DELETE FROM kv WHERE k=?", `job.${name}.retry`); last({ outcome: "done", ended: Date.now() }); })
       .catch((e) => {
-        const err = String(e?.message ?? e), f = classifyUpstream(err);
-        log("timer", "job failed", { job: name, err: err.slice(0, 400) });
+        const f = classifyUpstream(String(e?.message ?? e)), err = this.#failed(name, e);
         run("DELETE FROM kv WHERE k=?", `job.${name}.retry`);
-        if (!f) return last({ outcome: "failed", err: err.slice(0, 200) });
+        if (!f) return last({ outcome: "failed", err });
         const n = tries + 1, again = nextAttempt(f, n, deadline);
         if (again) { kvSet(`job.${name}.retry`, JSON.stringify({ at: again, due, n, deadline })); return last({ outcome: `retrying (${n})` }); }
-        last({ outcome: "gave_up", err: err.slice(0, 200) });   // not "failed": this notice is the one alert, Sentinel needn't repeat it
+        last({ outcome: "gave_up", err });   // not "failed": this notice is the one alert, Sentinel needn't repeat it
         void notify.admin(`**定时任务没跑成**：${name}（${localStamp(due).slice(5, 16)}）试了 ${n} 次，到 ${localStamp(deadline).slice(5, 16)} 还不行，这一轮放弃，不再补。\n${failureText(f, err, (ms) => localStamp(ms).slice(5, 16))}`);
       })
       .finally(() => this.#busy.delete(name));
@@ -243,18 +261,37 @@ export class Scheduler {
     }
   }
 
-  /** run a job now (my command), regardless of its schedule */
+  /**
+   * Run a job now (my command), regardless of its schedule. Recorded like a scheduled firing: the caller was already
+   * answered "queued", so a failure shows on the jobs page and in the admin outlet or nowhere.
+   */
   async runNow(name: string): Promise<string> {
     const j = jobsConf()[name];
     if (!j) return `没有这个定时任务：${name}`;
     const h = this.#o.handlers?.[j.do];
+    if (h && this.#busy.has(name)) return `${name} 正在跑`;
+    const at = Date.now();
+    const last = (o: Record<string, unknown>) => this.#last(name, { at, ...o });
+    let r: { outcome: string; err?: string };
     if (h) {
-      if (this.#busy.has(name)) return `${name} 正在跑`;
       this.#busy.add(name);
-      try { await h(name, j); return `${name} 跑完了`; } finally { this.#busy.delete(name); }
+      last({ outcome: "started" });
+      try { await h(name, j); r = { outcome: "done" }; }
+      catch (e) { r = { outcome: "failed", err: this.#failed(name, e) }; }
+      finally { this.#busy.delete(name); }
+    } else if (j.do === "event" || j.do === "morning" || this.#o.texts?.[j.do]) {
+      r = this.#tryEvent(name, j, `${name}:manual:${at}`, at, false);
+    } else r = { outcome: "failed", err: this.#failed(name, `no handler for do: ${j.do}`) };
+
+    if (r.outcome === "failed") {
+      // `told`: Sentinel counts this notice as its alert. No error text here, it can quote what only I may see (§读5.1)
+      last({ ...r, ended: Date.now(), told: at });
+      void notify.admin(`**定时任务没跑成**：${name}（手动跑的）。原因看「它自己 › 定时」。`);
+      return `${name} 没跑成：${r.err}`;
     }
-    const out = this.#putEvent(name, j, `${name}:manual:${Date.now()}`, Date.now(), false);
-    if (out !== "fired") return "没有可发的内容，或者还不知道私聊会话";
+    last({ ...r, ended: Date.now() });
+    if (r.outcome === "done") return `${name} 跑完了`;
+    if (r.outcome !== "fired") return "没有可发的内容，或者还不知道私聊会话";
     this.#o.onFire?.();
     return `${name} 已投进会话`;
   }

@@ -18,7 +18,11 @@ import { localMidnight, localStamp } from "../time.ts";
 const EVERY_MS = 5 * 60_000;
 const H = 3600_000;
 
-export interface Finding { key: string; text: string; again?: number; cat?: "alert_ops" | "alert_security" }
+export interface Finding {
+  key: string; text: string; again?: number; cat?: "alert_ops" | "alert_security";
+  /** whoever found it already told me then: that counts as the alert, and `again` runs from it */
+  told?: number;
+}
 export type AlertSink = (cat: "alert_ops" | "alert_security", text: string) => void | Promise<void>;
 
 export interface SentinelOpts {
@@ -61,7 +65,7 @@ export async function checks(o: SentinelOpts = {}): Promise<Finding[]> {
   for (const r of all("SELECT k, v FROM kv WHERE k LIKE 'job.%.last'")) {
     let v: any;
     try { v = JSON.parse(r.v); } catch { continue; }
-    if (v?.outcome === "failed") out.push({ key: `${r.k}.${v.at}`, again: 24 * H, text: `定时任务 ${String(r.k).slice(4, -5)} 上次（${localStamp(v.at).slice(5, 16)}）失败了：${v.err ?? ""}` });
+    if (v?.outcome === "failed") out.push({ key: `${r.k}.${v.at}`, again: 24 * H, told: v.told, text: `定时任务 ${String(r.k).slice(4, -5)} 上次（${localStamp(v.at).slice(5, 16)}）失败了：${v.err ?? ""}` });
   }
   return out;
 }
@@ -82,6 +86,7 @@ export class Sentinel {
       const keys = new Set(found.map((f) => f.key));
       const state: Record<string, number> = JSON.parse(kvGet("sentinel.state") ?? "{}");
       for (const k of Object.keys(state)) if (!keys.has(k)) delete state[k];        // recovered → may alert again later
+      for (const f of found) if (f.told) state[f.key] ??= f.told;
       const fresh = found.filter((f) => !state[f.key] || now - state[f.key]! > (f.again ?? 6 * H));
       for (const cat of ["alert_security", "alert_ops"] as const) {
         const these = fresh.filter((f) => (f.cat ?? "alert_ops") === cat);

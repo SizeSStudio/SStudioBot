@@ -121,7 +121,7 @@ function seed(db: Awaited<ReturnType<typeof setup>>["db"]) {
   db.kvSet("sentinel.last", String(NOW - 60_000));
   db.kvSet("sentinel.findings", JSON.stringify([{ key: "disk", text: `磁盘快满了 ${FAKE_KEY}`, since: NOW - 2 * H }]));
   db.kvSet("source.rss-a.last", JSON.stringify({ at: NOW - 10 * 60_000, ok: false, n: 0, err: "timeout", ms: 30000 }));
-  db.kvSet("job.brief.last", JSON.stringify({ at: NOW - 4 * H, due: NOW - 4 * H, outcome: "failed", err: "x" }));
+  db.kvSet("job.brief.last", JSON.stringify({ at: NOW - 4 * H, due: NOW - 4 * H, outcome: "failed", err: `x ${FAKE_KEY}` }));
   db.kvSet("job.dream.last", JSON.stringify({ at: NOW - 9 * H, due: NOW - 9 * H, outcome: "skipped_by_check" }));
   db.run("INSERT INTO timers(kind, due_at, job, status, created_by) VALUES ('schedule', ?, 'brief', 'pending', 'jobs.yaml')", NOW + 20 * H);
   db.run("INSERT INTO timers(kind, due_at, job, status, created_by) VALUES ('schedule', ?, 'weekly', 'pending', 'jobs.yaml')", NOW + 2 * DAY);
@@ -236,6 +236,8 @@ test("jobs: disabled listed, next from the timer, failing; run now; dream number
   assert.deepEqual(Object.keys(by).sort(), ["brief", "dream", "weekly"]);
   assert.equal(by.brief!.next, NOW + 20 * H);
   assert.equal(by.brief!.failing, true);
+  assert.match(by.brief!.last!.err!, /^x /, "why it failed reaches the page");
+  assert.ok(!by.brief!.last!.err!.includes(FAKE_KEY), "redacted");
   assert.equal(by.brief!.when, "每天 08:00");
   assert.equal(by.weekly!.enabled, false);
   assert.equal(by.weekly!.next, null);

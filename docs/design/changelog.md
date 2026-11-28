@@ -2,6 +2,9 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### W3 验收（2026-11-29）
+设计正文不用改，两处实现没照设计做，修了，细节在 `tech/03-hub.md`、`tech/02-protocol.md`：Sentinel 告警一直走 `notify.admin`，没进 push（§触1.1 的表：安全告警 FCM 和管理出口同发、运维告警攒到早上，都没做到），改成每条告警进 `push_queue`；§触6.4「流追到这个 `seq` 再去掉」——写的 `seq` 落在客户端收不到的行上时（`setEase` 的 `config_changes`），主要到下一次 20 秒心跳才告诉它、客户端收到心跳也不通知写层，省心按钮最多一直「处理中」到下一条随便什么事件；主当场补 `beat`，客户端的 store 在 `beat` 前进时通知。※ 的等我过目：告警在场也照发出口（在场时不发 FCM），发了就算完，不进「N 条」。没改、记进 `tech/log.md`「等你过目」的：我打的字在 run 进行中会立刻插进去（§底1.2），§触6.5「排队中的输入能撤回」实际几乎够不着；到点的 follow-up 和事件任务不经 push。
+
 ### W4b 节点（2026-11-28）
 §办3.3 补一句：agent 给的「总是允许」类选项不转给我 ※（点了会让 agent 记下更宽的规则）。§办3.4 写清 ACP 的插话由主排到下一轮、界面照实说。其余设计正文不用改；施工定下的细节在 `tech/05-node.md`，※ 的等我过目：sbot MCP 四家一个 stdio 小程序（Claude 原写 in-process，`tech/02-protocol.md` 跟着改），session 句柄放 agent 的环境变量（不是密钥）；沙箱账号 `sbot-w` 连不上 0600 的 ctl socket；服务器上的节点是 `sbot-h` 的服务（6G），Claude 经 `worker-exec --host`，`deploy/worker` 不改（它的 `RuntimeMaxSec=5h` 照旧）；升级的标记是 `upgrade.json`，自检是 `selftest`，回退靠新版本的 `startup()` 跑得起来；未跟踪的文件在定稿 diff 里只列名字；`install.ps1` 没写，Windows 的 DPAPI 和切换没测。`deploy/node/` 写好没装。
 

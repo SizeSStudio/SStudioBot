@@ -70,6 +70,12 @@
   - 桌面 HTML 预览按 `body` / `body.html` 认；`html.open` 校验 sha256、大小 ≤ 20 MiB，缓存目录不许是链接、属当前用户 0700，文件 0600，24 小时清。
   - 安卓的小偏好放 SharedPreferences（键 `[a-z_]{1,32}`、值 ≤ 200 字），不放钥匙。
 
+- W3 验收的 ※（这个 PR）：
+  - 告警（`alert_security`、`alert_ops`）的推就是消息本身：我在场也照发管理出口（§触1.1「管理通知出口照发，客户端同时计数」，在场时不发 FCM），发出去就 `done`，不算进「N 条」，也不带「（等你的共 N 条）」。
+  - 我在客户端打的字，run 进行中会立刻插进这一轮（pi `steer`，§底1.2），所以 §触6.5「排队中的输入能看到、能撤回」几乎够不着：只有 run 起来、开始流之前那一下是 `received`。插进去的那句撤回回 409「已经在处理了；要停就停这一轮」；停止时没被看到的插话 `dropped`。飞书那边撤回一条在处理的消息等于停（`dispatch.ts`），客户端不这样。要「插进去的也能撤回，等于停这一轮」就说一声，没改。
+  - 没修、要你定：到点的 follow-up（`Scheduler` 一次性定时）和 `quota: true` 的事件任务直接起 run、在私聊回，不进 `push_queue`。于是我定的 follow-up 没有 FCM（按 D1 该和飞书同发）、它自己的 follow-up 不占 `proactive_daily_cap`、落在夜里不挪到夜间结束，inbox 里的 `quota` 没人读。改的话要定 FCM 和 run 自己的那条回复怎么不说两遍。
+  - `/job <名字>`（`runNow`）新主没接，seed 的 `jobs.yaml` 注释里还提着；冒烟里早报是把 `timers` 的 `due_at` 拨到现在触发的。
+
 ## 等你准备
 
 | 什么 | 卡住哪几项 | 没有时怎么走 |
@@ -124,6 +130,7 @@
 | W3a 主的写 | `/api/v1` 写路由、`client_ops` 幂等、审批经 `decide`、草稿和重写、thread 操作 | 子线程，我逐行审（审批、闸门、鉴权） | 已合 #60 |
 | W3b 推送 | 推送通道、FCM（`fcm.enabled` 关）、在场和已读、省心 | 子线程，我审 | 已合 #62 |
 | W3c 客户端 | 写层（离线排队、同一 `client_op_id` 重发、乐观覆盖、409/410 取主的）、审批卡、在场、安卓推送、桌面 `html.open` | 子线程（Opus → Neon），我逐行审 | 已合 #58（clients 95/95，根 230/230）。e2e 等 W3a |
+| W3 验收 | 09 W3 验收清单，中继在服务器回环上；飞书 `shadow`；FCM 只在测试 home 里开，真发送器（JWT、错误码）对假的上游；客户端是 app 自己的 Connection、Store、Writes、Presence、PushRegistrar（`clients/app/test/smoke-client.ts`，子进程）经真中继 | 子线程（Opus） | PR 开了，等审（`smoke-w3` 55/55，服务器 7829，home `hub-smoke-w3-1129041401`，约 30 s；根 308/308，clients 110/110 和 typecheck 在服务器 Node 24 上过）。过：飞书和手机同时点同一张卡 6 轮（3 手机、3 飞书），每轮一个决定、最多一发，手机（409 取主的）、桌面、飞书卡一致；决定的回包丢了重发，存着的 200、一发。断网重试不重复：消息回包丢了同一 op 重发（2 次），一条 input、一个 run、一条回复；断网改名先显示、排着、联网一次。流式 17 段 / 2 s；run 进行中我再打的一句「排队」后插进这一轮（03 插话），同一个 run 接着答；停止停在 20/91 字，之后不再长，插进去没被看到的那句 `dropped`、模型没见过；插进去的那句撤回 409 取主的。正看着的 thread 和卡：直接算看过，飞书、FCM 都不响；在场看别处只计数；两端都到后台：FCM 给手机、飞书不响（D15）。令牌失效（假上游回 `UNREGISTERED`）：清令牌、记 `device_audit`、手机 store 变 `push: false`，这条和下一条改推飞书；Firebase 给了新令牌（`onToken`）后又走 FCM、飞书不响。紧急类 FCM 和飞书同发：审批、等你回、安全告警；`personal` 手机只显示「有一条私人的」、飞书只「客户端有新消息」。夜间：卡和通知只记（`night`），我的 follow-up（`night_allow`）照发两路；夜过了白天也不推，早报的事实块带上，那几行 `done`（via morning），从没单独推过。三条开着时第三条说「等你的共 3 条」（飞书和 FCM 正文一致），桌面看过一条、飞书批掉一条后，下一条说 2 条。省心：手机一键开、桌面 store 跟着、一行 `config_changes`；整理卡 `void` 不推，等你回照推两路，早报顶上「省心中 · 第 1 天」「有 1 条待整理」。`proactive_daily_cap` 设成今天已用 + 2：两条通知发、第三条进早报，审批不受限，outbox 里的 41 行不算。令牌不在任何日志行、`change_log`、`client_ops`、`outbox` 里。修了：Sentinel 告警一直走 `notify.admin` 没进 push（安全告警没有 FCM、运维告警夜里照发）→ 每条告警进 `push_queue`；流游标停在客户端收不到的行上时（`setEase` 的 `config_changes`）主要等 20 秒心跳、客户端收到心跳也不通知写层，省心按钮一直「处理中」到下一条随便什么事件 → 主当场补 `beat`、store 在 `beat` 前进时通知（各带测试）。`test-home.sh` 加 `SBOT_SRC`（用自己的一份代码，不碰共用的 `~/sbot-dev/app`）。待测（手机）：真 FCM 到手机、通知点开；飞书真点卡（点击清单） |
 
 ### W4 任务和节点
 

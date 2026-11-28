@@ -160,8 +160,9 @@ export class Store {
   }
 
   beat(seq: number): void {
-    if (seq > this.seq) this.seq = seq;
-    // a write's own rows may be filtered out of this stream; the beat still says the stream is past them
+    // a write's own rows may be filtered out of this stream; the beat still says the stream is past them. Subscribers
+    // hear of it ("seq"): a write with no patches (setEase) settles in conn/writes.ts on that, nothing else changes
+    if (seq > this.seq) { this.seq = seq; this.#mark("seq"); }
     this.#settle();
     this.#flush();
   }

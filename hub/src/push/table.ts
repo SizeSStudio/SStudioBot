@@ -19,6 +19,11 @@ export interface CatRule {
   replay: boolean;
   /** at night: moved to the night's end instead of the morning batch (它自己定的 follow-up) */
   nightToEnd?: true;
+  /**
+   * the push is the message itself (告警: no card or row behind it). §触1.1 「管理通知出口照发，客户端同时计数」: it goes to
+   * the outlet even while I'm present (then without FCM), and the outlet's client copy stays, as notify.admin did
+   */
+  message?: true;
 }
 
 const R = (urgent: boolean, quota: boolean, waitQuiet: boolean, ease: boolean, outlet: "main" | "admin", channel: PushChannel, replay = true, extra: Partial<CatRule> = {}): CatRule =>
@@ -29,10 +34,10 @@ export const TABLE: Readonly<Record<string, CatRule>> = {
   approval: R(true, false, false, true, "main", "approval"),
   owner_followup: R(true, false, false, true, "main", "wait"),
   due_ask: R(true, false, false, true, "main", "wait"),
-  alert_security: R(true, false, false, true, "admin", "fyi"),
+  alert_security: R(true, false, false, true, "admin", "fyi", true, { message: true }),
   task: R(true, false, false, true, "main", "task"),               // a task I started got stuck: it asks me
   agent_followup: R(false, true, true, false, "main", "wait", true, { nightToEnd: true }),
-  alert_ops: R(false, false, true, true, "admin", "fyi"),
+  alert_ops: R(false, false, true, true, "admin", "fyi", true, { message: true }),
   notice: R(false, true, true, false, "main", "fyi"),
   task_end: R(false, false, true, true, "main", "task"),
   morning: R(false, false, true, true, "main", "fyi"),

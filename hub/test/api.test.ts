@@ -304,6 +304,31 @@ test("one entity changed many times between reads is one ev at its last seq; fil
   assert.equal(b?.t === "beat" && b.seq, Number(db.one<{ s: number }>("SELECT MAX(seq) AS s FROM change_log")!.s), "beat carries the cursor past the filtered one");
 });
 
+test("a stream that ends on rows it doesn't get is told at once (a beat), not at the next 20 s beat", async () => {
+  const h = tempHome("api-tail");
+  const db = openDb(h.db);
+  const api = createApi({ db, blobs: h.blobs, hubSha: () => "testsha", pump: { beatMs: 60_000 } });
+  const conn = new FakeConn();
+  await api.dispatch(req("POST", "/api/v1/stream", { body: { after: 0 } }), { ...CLIENT, conn });
+  api.pump.tick();
+  conn.take();
+  // as setEase: the ease row streams, the config_changes row after it doesn't; the write's res.seq is the latter
+  db.emit("ease", "ease");
+  db.emit("config", 1);
+  const head = Number(db.one<{ s: number }>("SELECT MAX(seq) AS s FROM change_log")!.s);
+  api.pump.tick();
+  const fr = conn.take();
+  assert.ok(fr.some((f) => f.t === "ev" && f.entity === "ease"));
+  assert.ok(fr.some((f) => f.t === "beat" && f.seq === head), "the beat carries the seq past the config row");
+  api.pump.tick();
+  assert.equal(conn.take().length, 0, "nothing new: no beat until the 60 s");
+  db.emit("ease", "ease");
+  api.pump.tick();
+  assert.deepEqual(conn.take().map((f) => f.t), ["ev"], "ends on a row it gets: the ev is enough");
+  api.closeConn(conn);
+  db.close();
+});
+
 test("after too old or newer than the hub → reset; nothing else is sent", async () => {
   const { db, api } = setup("api-reset");
   for (let i = 0; i < 5; i++) say(db, "console:main", `句 ${i}`);

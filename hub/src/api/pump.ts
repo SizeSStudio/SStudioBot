@@ -33,6 +33,8 @@ interface Stream {
   /** live items this stream missed deltas of; each gets a snapshot when the stream is caught up */
   needSnap: Set<string>;
   lastBeat: number;
+  /** the highest seq this connection has been told (an ev's or a beat's) */
+  told: number;
 }
 
 interface LiveItem { run: string; key: string; kind: "assistant" | "tool"; text: string; chunks: number; tool?: string }
@@ -80,7 +82,7 @@ export class Pump {
       this.#safeSend(conn, { t: "reset" });
       return { seq: head, reset: true };
     }
-    this.#streams.set(conn, { conn, caller, cursor: after, catching: true, needSnap: new Set(), lastBeat: this.#o.now() });
+    this.#streams.set(conn, { conn, caller, cursor: after, catching: true, needSnap: new Set(), lastBeat: this.#o.now(), told: after });
     this.kick();
     return { seq: head };
   }
@@ -212,9 +214,15 @@ export class Pump {
       const it = this.#live.get(key);
       if (it && this.#wants(s, it)) this.#send(s, { t: "snapshot", run: it.run, item: it.key, text: it.text, chunk_seq: it.chunks, ...(it.tool ? { tool: it.tool } : {}) });
     }
-    if (now - s.lastBeat >= this.#o.beatMs) { this.#send(s, { t: "beat", seq: s.cursor }); s.lastBeat = now; }
+    // past rows this stream doesn't get (config, learned, another role's): say so now, not at the next beat. A write's
+    // `res.seq` may be such a row (setEase ends on its config_changes row), and the client's optimistic layer waits for
+    // the stream to reach it (§触6.4)
+    if (now - s.lastBeat >= this.#o.beatMs || s.cursor > s.told) { this.#send(s, { t: "beat", seq: s.cursor }); s.lastBeat = now; }
   }
 
-  #send(s: Stream, f: Frame) { s.conn.send(f); }
+  #send(s: Stream, f: Frame) {
+    if (f.t === "ev" || f.t === "beat") s.told = Math.max(s.told, f.seq);
+    s.conn.send(f);
+  }
   #safeSend(conn: Conn, f: Frame) { try { conn.send(f); } catch { /* the link closes it */ } }
 }

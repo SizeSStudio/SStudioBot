@@ -226,7 +226,9 @@ export class Api {
     const st = q.status ?? "pending";
     const { db, blobs } = this;
     return db.tx(() => {
+      // decided: 「处理过的」 (02 protocol, 07 P5 #7) — every card that isn't pending any more, of the last two days
       const rows = st === "all" ? db.all<Row>("SELECT * FROM approvals ORDER BY id DESC LIMIT ?", LIST_MAX)
+        : st === "decided" ? db.all<Row>("SELECT * FROM approvals WHERE status <> 'pending' AND COALESCE(decided_at, ts) >= ? ORDER BY id DESC LIMIT ?", Date.now() - 2 * 86_400_000, LIST_MAX)
         : db.all<Row>("SELECT * FROM approvals WHERE status = ? ORDER BY id DESC LIMIT ?", st, LIST_MAX);
       const body: ApprovalsRes = { seq: headSeq(db), approvals: rows.map((r) => approvalView(db, blobs, r)) };
       return { status: 200, body };

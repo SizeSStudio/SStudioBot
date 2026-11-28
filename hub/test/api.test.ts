@@ -106,6 +106,14 @@ test("bootstrap is one snapshot with its seq; lanes get threads; personal stays 
   const ap = ApprovalsRes.parse((await api.dispatch(req("GET", "/api/v1/approvals"), CLIENT)).body);
   assert.equal(ap.approvals.length, 1);
   assert.equal(ApprovalsRes.parse((await api.dispatch(req("GET", "/api/v1/approvals", { query: { status: "approved" } }), CLIENT)).body).approvals.length, 0);
+  // 「处理过的」: decided = not pending, last two days (found by smoke-w5: the client asked for it, the hub matched it literally)
+  const decided = async () => ApprovalsRes.parse((await api.dispatch(req("GET", "/api/v1/approvals", { query: { status: "decided" } }), CLIENT)).body).approvals.length;
+  assert.equal(await decided(), 0);
+  db.run("UPDATE approvals SET status = 'rejected', decided_at = ? WHERE id = ?", Date.now(), ap.approvals[0]!.id);
+  assert.equal(await decided(), 1);
+  db.run("UPDATE approvals SET decided_at = ? WHERE id = ?", Date.now() - 3 * 86_400_000, ap.approvals[0]!.id);
+  assert.equal(await decided(), 0);
+  db.run("UPDATE approvals SET status = 'pending', decided_at = NULL WHERE id = ?", ap.approvals[0]!.id);
   assert.equal(DevicesRes.parse((await api.dispatch(req("GET", "/api/v1/devices"), CLIENT)).body).devices.length, 1);
   assert.equal((await api.dispatch(req("GET", "/api/v1/threads", { query: { status: "weird" } }), CLIENT)).status, 400);
   // the CLI puts the query in the path

@@ -29,7 +29,7 @@ export const ThreadItemsRes = z.object({
 });
 export type ThreadItemsRes = z.infer<typeof ThreadItemsRes>;
 
-/** GET /api/v1/approvals?status= (one status, or all; default pending). Newest first, at most 200. */
+/** GET /api/v1/approvals?status= (one status, all, or decided = not pending, last two days; default pending). Newest first, at most 200. */
 export const ApprovalsQuery = z.object({ status: z.string().optional() });
 export const ApprovalsRes = z.object({ seq, approvals: z.array(Approval) });
 export type ApprovalsRes = z.infer<typeof ApprovalsRes>;

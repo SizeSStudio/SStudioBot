@@ -12,7 +12,14 @@
 import type { Delta, Ev, Snap } from "../../../../protocol/frames.ts";
 import type { BootstrapRes } from "../../../../protocol/api/stream.ts";
 import type { ThreadItemsRes } from "../../../../protocol/api/read.ts";
-import { ENTITY_DATA, type EntityData, type EntityName } from "../../../../protocol/api/entities.ts";
+import type { z } from "zod";
+import { ENTITY_DATA, W5_ENTITY_DATA } from "../../../../protocol/api/entities.ts";
+
+// W5 entities (读参觉改、它自己) are kept here too: pages put rows they GET into the store (store.current), and once the
+// W5 hub views merge W5_ENTITY_DATA into ENTITY_DATA the stream keeps the same rows fresh. Same names, no overlap.
+const STORE_DATA = { ...ENTITY_DATA, ...W5_ENTITY_DATA } as const;
+export type EntityName = keyof typeof STORE_DATA;
+export type EntityData = { [K in EntityName]: z.infer<(typeof STORE_DATA)[K]> };
 
 /** `pending`: the client_op_id of a write whose patch this view still shows */
 export type Rec<E extends EntityName = EntityName> = { seq: number; data: EntityData[E]; pending?: string };
@@ -24,7 +31,7 @@ export type TimelineRow = { entity: "input" | "item" | "approval" | "task"; id: 
 const TIMELINE = ["input", "item", "approval", "task"] as const;
 type TimelineEntity = (typeof TIMELINE)[number];
 const isTimeline = (e: string): e is TimelineEntity => (TIMELINE as readonly string[]).includes(e);
-const isEntity = (e: string): e is EntityName => Object.hasOwn(ENTITY_DATA, e);
+const isEntity = (e: string): e is EntityName => Object.hasOwn(STORE_DATA, e);
 
 /** Which lane a row belongs to; null = it isn't on any thread's timeline. */
 function laneOf(entity: EntityName, data: unknown): string | null {
@@ -255,7 +262,7 @@ export class Store {
     const held = this.base(entity, id);
     if (held && held.seq > seq) return;
     // the schema is the contract; a row that doesn't fit it is skipped rather than shown half-understood
-    const parsed = ENTITY_DATA[entity].safeParse(raw);
+    const parsed = (STORE_DATA[entity] as z.ZodType).safeParse(raw);
     if (!parsed.success) return;
     let rows = this.#rows.get(entity);
     if (!rows) this.#rows.set(entity, (rows = new Map()));

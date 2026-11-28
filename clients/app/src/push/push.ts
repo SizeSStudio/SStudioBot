@@ -6,8 +6,9 @@
 // none) and only when the hub says `fcm_enabled` asks Android for the permission and the token. A build without
 // google-services.json (no Firebase project yet) never touches FCM at all.
 import { PushData, PushTokenRes, type PushChannel } from "../../../../protocol/api/push.ts";
+import { PRIVATE_TEXT, privateRef } from "../w5/privacy.ts";
 
-export const PRIVATE_TEXT = "有一条私人的";
+export { PRIVATE_TEXT };
 
 /** The four channels (07); the user can retune each in Android's settings. */
 export const CHANNELS: readonly { id: PushChannel; name: string; importance: "high" | "default" | "low" }[] = [
@@ -17,11 +18,14 @@ export const CHANNELS: readonly { id: PushChannel; name: string; importance: "hi
   { id: "fyi", name: "知道就好", importance: "low" },
 ];
 
-/** What a notification may say on this phone. `personal`: only 「有一条私人的」, whatever the payload carried. */
+/**
+ * What a notification may say on this phone. `personal`, or a ref to an owner / personal entity (W5: readings,
+ * self_items, body, notes, … — ledgers.ts PRIVACY): only 「有一条私人的」, whatever the payload carried.
+ */
 export function presentation(data: unknown, title: string | null, body: string | null): { title: string; body: string; ref: string | null; channel: PushChannel } {
   const d = PushData.safeParse(data);
   if (!d.success) return { title: "SStudioBot", body: "有新的", ref: null, channel: "fyi" };
-  if (d.data.personal === "1") return { title: PRIVATE_TEXT, body: "", ref: d.data.ref, channel: d.data.channel };
+  if (d.data.personal === "1" || privateRef(d.data.ref)) return { title: PRIVATE_TEXT, body: "", ref: d.data.ref, channel: d.data.channel };
   return { title: title ?? "SStudioBot", body: body ?? "", ref: d.data.ref, channel: d.data.channel };
 }
 

@@ -75,6 +75,9 @@ const signer = makeSigner();
 // real timers, but the client's backoff is shrunk 100× so the test doesn't sit through 1–30 s (delays are recorded)
 const delays: number[] = [];
 const fastTimeout = (fn: () => void, ms: number) => { if (ms < 15_000) delays.push(ms); return setTimeout(fn, ms / 100); };
+// the setup guard is a deadline, not a backoff: passed 100× so it is the real 15 s after fastTimeout. Shrunk to 150 ms,
+// a cold first pairing on a slow Linux runner (≈1.5 s: first crypto and first bootstrap) failed every test after it
+const SETUP_MS = 15_000 * 100;
 
 const until = async (what: string, f: () => boolean, ms = 8000) => {
   const t = Date.now();
@@ -88,7 +91,7 @@ const LANE = "console:t:th_e2e00001";
 const store = new Store();
 let saved: Pairing | null = null;
 const states: ConnState["s"][] = [];
-const conn = new Connection({ openSocket, signer, store, setTimeout: fastTimeout, onPaired: (p) => { saved = p; } });
+const conn = new Connection({ openSocket, signer, store, setTimeout: fastTimeout, setupTimeoutMs: SETUP_MS, onPaired: (p) => { saved = p; } });
 conn.subscribe((s) => states.push(s.s));
 const texts = () => store.timeline(LANE).map((r) => (r.rec.data as { text?: string | null }).text ?? (r.rec.data as { body?: { text?: string } }).body?.text);
 const pairCode = async () => {
@@ -384,7 +387,7 @@ test("a removed device: CLOSE 4410 → auth_failed (removed), and it stops retry
   const n = urls.length;
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(urls.length, n, "no reconnects after an auth failure");
-  const c2 = new Connection({ openSocket, signer, store: new Store(), setTimeout: fastTimeout });
+  const c2 = new Connection({ openSocket, signer, store: new Store(), setTimeout: fastTimeout, setupTimeoutMs: SETUP_MS });
   c2.start({ pairing: saved! });
   await until("auth_failed on a new connection", () => c2.state.s === "auth_failed");
   assert.deepEqual(c2.state, { s: "auth_failed", why: "refused" });
@@ -392,11 +395,11 @@ test("a removed device: CLOSE 4410 → auth_failed (removed), and it stops retry
 });
 
 test("pairing again needs a fresh key: the old key is refused, a new one pairs", async () => {
-  const old = new Connection({ openSocket, signer, store: new Store(), setTimeout: fastTimeout });
+  const old = new Connection({ openSocket, signer, store: new Store(), setTimeout: fastTimeout, setupTimeoutMs: SETUP_MS });
   old.start({ pair: { code: await pairCode(), name: "旧钥匙", platform: "macos" } });
   await until("old key refused", () => old.state.s === "pair_failed");
   old.stop();
-  const fresh = new Connection({ openSocket, signer: makeSigner(), store: new Store(), setTimeout: fastTimeout });
+  const fresh = new Connection({ openSocket, signer: makeSigner(), store: new Store(), setTimeout: fastTimeout, setupTimeoutMs: SETUP_MS });
   fresh.start({ pair: { code: await pairCode(), name: "新钥匙", platform: "macos" } });
   await until("new key paired", () => fresh.state.s === "live");
   fresh.stop();
@@ -405,7 +408,7 @@ test("pairing again needs a fresh key: the old key is refused, a new one pairs",
 test("a forged code: pair_failed, no device written", async () => {
   const code = await pairCode();
   const forged = { ...code, secret: b64u(new Uint8Array(32).fill(9)) };
-  const c3 = new Connection({ openSocket, signer: makeSigner(), store: new Store(), setTimeout: fastTimeout });
+  const c3 = new Connection({ openSocket, signer: makeSigner(), store: new Store(), setTimeout: fastTimeout, setupTimeoutMs: SETUP_MS });
   c3.start({ pair: { code: forged, name: "冒名", platform: "linux" } });
   await until("pair_failed", () => c3.state.s === "pair_failed");
   c3.stop();

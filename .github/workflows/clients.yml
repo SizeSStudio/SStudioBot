@@ -12,6 +12,8 @@ permissions:
 jobs:
   clients:
     runs-on: ubuntu-latest
+    # a hung test once held the runner for GitHub's 6 h default; a green run takes ~1–2 min
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: clients

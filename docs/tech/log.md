@@ -4,7 +4,7 @@
 
 ## 断点
 
-- 当前：W0 ② 探针除 P2、P4 安卓真机项外都已合。W1 完成（#35、#39、#43、#45、#46、#47）。W2 完成（#49–#52，验收 #56），只剩要公网中继、手机、飞书测试应用的三项。W3、W4 的 schema 已合（#55、#54），W3 客户端已合（#58）；W3 主的一侧（`w3a-writes` → `w3b-push`）、W4（`w4a-hub` → `w4b-node`）停着，等换模型。
+- 当前：W0 ② 探针除 P2、P4 安卓真机项外都已合。W1 完成（#35、#39、#43、#45、#46、#47）。W2 完成（#49–#52，验收 #56），只剩要公网中继、手机、飞书测试应用的三项。W3 已合（#55、#58、#60、#62）。W4 已合（#54、#61、#63、#64），验收 PR 开了（`smoke-w4`），只剩手机上的几项。
 - 11-27 21:20 前后所有子线程同时死于「Claude API server error」（额度）。11-28 按你说的换 Gemini 4 Neon（magpie-us）续：W3c 做完合了；W3a、W4a 半路被 403 停掉（Google 停了那个账号的 Antigravity），这条路不能再用。半成品都存成本地 ref（没推）：`refs/wip/w3a-writes`、`refs/wip/w4a-hub`（换 Neon 前），`refs/wip/w3a-writes-neon`、`refs/wip/w4a-hub-neon`（Neon 做到的，含前者，基于 08985c2）。
 - 下一步：换好模型后，W3a 从 `refs/wip/w3a-writes-neon`、W4a 从 `refs/wip/w4a-hub-neon` 接着做（W4a 的 `api/index.ts` 和 #54 的 `nodeView`、`nodes` 冲突，两边都留）；`w4a-hub` 合了开 W4 客户端一侧（任务 thread、步骤、diff、节点页）；`w3a-writes` 合了让 W3 客户端补 e2e。审：W3 的审批、闸门、鉴权逐行；W4 的节点权限、沙箱、`deploy/node/` 逐行。W2 验收里经中继公网入口、手机、飞书测试应用的几项停下等我（等你准备）；`deploy/relay/`、`deploy/node/` 写好不装。
 - 被打断时：`git ls-remote --heads origin 'probe/*' 'w0-probe-*' 'w1*' 'w2*' 'w3*' 'w4*'` 看哪些交了；子线程死了先看它的 worktree（`git worktree list`）里有没有半成品，有就在原线程里续，没有才按本表重开。
@@ -31,6 +31,15 @@
   - Sentinel 还不查异地备份，等备份同步到节点再加。
   - 长连接断开再连上后，待批的卡不重发、不刷新：断网期间点的算丢（P9），卡还在，再点一次或在客户端批。
   - 合并时定的：分拣开了，模型经代理（每次调用一个 light 令牌，用完吊销）；`runDraft` 还没接，draft 眼下都降成提醒；以我名义发时对不上审批行就 `retry:false`，不重试也不发；卡片点击由代码处理（审批 → `decide`，群开关 → `actions.ts`），不进 run。
+- W4 验收的 ※（`smoke-w4`，05、08）：
+  - Claude Code 插话改用 `priority: "now"`：CLI 截住这一轮、带着这句重开（会重读刚读过的文件，多花一点）；推几条就等几个 `result` 才算这一轮完。`"next"` 在 CLI 2.1.332 上不进本轮，复测见 08 P5。
+  - Claude Code 的 sbot MCP 配置走 stdin（`mcpServersDelivery: "initialize"`）：节点上的 `claude` 不能比 SDK 自带的旧（2.1.261 以前起不来，报错明说），`node.yaml` 指向老 `claude` 的要升。
+  - `deploy/node/install.sh` 换 `current` 用 `rename`（node 一行）而不是 `mv -f`：GNU 和 BSD 的 `mv -f` 遇到指向目录的链接都会把新链接放进旧版本目录里，第二次装不换版本。没在任何机器上装过。
+  - 看一眼卡只带文字不带选项：`decide` 回 400（只有问我卡收自由文字）；「只说一句算拒」走的是卡开着时发消息 → 卡按 `code:owner_message` 拒、这句进本轮。节点一侧没选项一律算拒（`isReject`，单测）。
+  - 连不上主的坏版本从起来到退回约 34 s（30 s 试用期 + 重启），起来就崩的约 6 s；09「30 秒内退回」按前者理解为试用期满就退。
+  - Claude Code 的 usage 只记 `input_tokens`/`output_tokens`（不含缓存读写，`cost` 空）；要记缓存或 SDK 的 `total_cost_usd`，得在 `/node/v1` 的 usage 事件上加字段（只做加法）。
+  - SDK 提示 `allowedTools` 里的 `mcp__sbot__*`（含 `send`、`reply`）不过 `canUseTool`：按设计闸门在主上（05），节点不再拦。
+
 - 安卓客户端代码块折叠阈值 400 → 200 行，仍先显示前 80 行（P11 ※，08）：400 行整块一个 `<Text>` 时安卓 UI 线程卡 20 多秒。
 - 节点上 Claude Code 的工作区信任默认不预记，只用用户级规则；按仓库开、默认关、走 `widening()`（P5–P8 ※，05）。预记会让仓库里 `.claude/` 的 hooks 和 MCP 配置生效，等于跑仓库里的代码。
 - ACP 新 session 默认 `auto`、不发权限请求，节点建 session 后切到 `default`（P5–P8，05）。
@@ -112,8 +121,8 @@
 | 块 | 内容 | 谁写 | 状态 |
 |---|---|---|---|
 | W3 schema | 写路由、`client_ops`、审批决定、看一眼和问我、thread、在场、已读、FCM 令牌、省心 | 我 | 已合 #55 |
-| W3a 主的写 | `/api/v1` 写路由、`client_ops` 幂等、审批经 `decide`、草稿和重写、thread 操作 | 子线程，我逐行审（审批、闸门、鉴权） | 停着：Neon 被停，半成品在 `refs/wip/w3a-writes-neon` |
-| W3b 推送 | 推送通道、FCM（`fcm.enabled` 关）、在场和已读、省心 | 子线程，我审 | 等 W3a |
+| W3a 主的写 | `/api/v1` 写路由、`client_ops` 幂等、审批经 `decide`、草稿和重写、thread 操作 | 子线程，我逐行审（审批、闸门、鉴权） | 已合 #60 |
+| W3b 推送 | 推送通道、FCM（`fcm.enabled` 关）、在场和已读、省心 | 子线程，我审 | 已合 #62 |
 | W3c 客户端 | 写层（离线排队、同一 `client_op_id` 重发、乐观覆盖、409/410 取主的）、审批卡、在场、安卓推送、桌面 `html.open` | 子线程（Opus → Neon），我逐行审 | 已合 #58（clients 95/95，根 230/230）。e2e 等 W3a |
 
 ### W4 任务和节点
@@ -121,6 +130,7 @@
 | 块 | 内容 | 谁写 | 状态 |
 |---|---|---|---|
 | W4 schema | `/node/v1` 的会话、统一事件、权限、工具调用、CI、worktree；客户端的任务、节点实体 | 我 | 已合 #54 |
-| W4a 主的任务和节点 | 任务、节点登记、会话、权限转审批 | 子线程，我逐行审（节点权限） | 停着：Neon 被停，半成品在 `refs/wip/w4a-hub-neon` |
-| W4b 节点 | `node/`、ACP、沙箱、`deploy/node/`（写好不装） | 子线程，我逐行审 | PR 开了，等审（node 35/35，根 289/289；服务器冒烟 `smoke-w4b` 33/33，7830）。`deploy/node/` 没装 |
-| W4 客户端 | 任务 thread、步骤、diff、节点页 | 子线程，我审 | 等 W4a |
+| W4a 主的任务和节点 | 任务、节点登记、会话、权限转审批 | 子线程，我逐行审（节点权限） | 已合 #61 |
+| W4b 节点 | `node/`、ACP、沙箱、`deploy/node/`（写好不装） | 子线程，我逐行审 | 已合 #64（服务器冒烟 `smoke-w4b` 33/33，7830）。`deploy/node/` 没装 |
+| W4 客户端 | 任务 thread、步骤、diff、节点页 | 子线程，我审 | 已合 #63 |
+| W4 验收 | 09 W4 验收清单：真节点 CLI + 假 Codex/pi/ACP + 假 `gh`，中继在服务器回环上；真 agent 是 Mac 上的 Claude Code | 子线程（Opus） | PR 开了（`smoke-w4` 66/66，服务器 7829，home `hub-smoke-w4-1129040701`；`smoke-w4-live` 14/14，7831，home `hub-smoke-w4-live-1129040322`）。过：派活后步骤、运行中 diff、定稿 diff 实时到客户端（客户端经中继拉 blob）；权限 → 看一眼卡（只有「这次」）→ 我答「这次可以」生效、「不行」生效、卡开着只发一句话算拒（`code:owner_message`）且这句插进本轮；插话 Codex、pi 本轮生效，ACP 回 `{applied:false, queued:true}`、`queued_steers` 1、下一轮带上；杀节点（跑着、卡开着各一次）→ `waiting_node` → 重启 → `interrupted`「需要你处理」、卡作废 → 我说一句同一 session 续上；PR CI 换 3 个 head 连红 → 同一 session 醒 3 次、第 3 次进 push_queue 通知、同一 head 不再醒；额度 → 排到重置时刻、主自己的调度器到点续同一 session 并通知；主换 sha → 节点自己拉、验在 main 上、建、自检、换、过 30 s 试用期；起来就崩的版本 6 s 退回、连不上主的 30 s 试用期满退回（共 34 s）、管理通知、不再试；不在 main 上的拒升；节点钥匙打 `/api/v1` 6 条全 403、冒充 client 被拒（4401）；临时起的 sbot MCP 没钥匙 403；`usage.source = node`（11 行）；中继抓包 1132 条无明文。真 Claude Code（Mac，sonnet，临时目录和临时 `CLAUDE_CONFIG_DIR`，`ssh -L` 进 7831，没装服务、没碰本机 Claude 配置，完了停进程删钥匙）：派活、Read/Edit 步骤实时、两张 Edit 卡答「这次可以」、插话本轮生效（diff 里有插的那句）、定稿 diff +6 行、`usage.source = node`、收尾后没有悬着的卡和步骤。修了：Claude 插话（`"next"` 压到轮末、主收尾后自己再跑一轮、卡悬着 → `"now"` + 按欠的 `result` 收轮）；sbot MCP 的会话钥匙上了 Claude Code 命令行 → `mcpServersDelivery: "initialize"`；`deploy/node/install.sh` 重装不换版本（`mv -f` 跟进了目标链接）。待测（手机）：手机上派活、答卡、插话（没有 adb；同一套 `Connection`/`Store`/`makeActions` 在 Mac 上经真中继走过） |

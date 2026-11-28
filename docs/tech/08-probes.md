@@ -163,6 +163,7 @@
 - **Codex 挂 MCP 不用动 `~/.codex/config.toml`**：`thread/start`、`thread/resume` 的 `config` 里给 `mcp_servers.sbot.command/args/env` 就行。Codex 和 ACP 调这个工具都会先问一次（`mcpServer/elicitation/request`；ACP 是标题带 `sbot:` 的 `session/request_permission`）；闸门在主上，节点对 sbot 自己的工具直接答允许。
 - **acpx 库入口够用**：mcp、权限、续接三项都 3/3，不用换 SDK；SDK 直连也 3/3，作后备。acpx 对有 `sessionCapabilities.resume` 的 agent 发 `session/resume`，没有才退到 `session/load`；`unstable_resumeSession` 在 SDK 2.12.0 里已是 `session/resume`，**两条都可用**。`session/load` 会把历史重放成 `session/update`，适配器要在登记 session 之前接住，不然重放内容进事件流。
 - **插话的前提**：只在工具边界生效；同一回复里并行发的几个工具调用之间没有边界。探针第一版提示词没拆开，Codex 误报 1/3、pi 2/3、Claude 0/1，拆成两次回复后三家都 3/3。这是用例的毛病不是 agent 的，但产品上同样成立（插话最迟等到这批工具做完）。
+- **Claude 的插话复测（W4 验收，SDK 0.3.332 + CLI 2.1.332，2026-11-29）**：`priority: "next"` 在第一个 Read 跑着时推进去，这一轮没看到，轮末出了 `result` 才轮到它（一次没再跑，一次在主收尾后自己跑了一轮、开了张没人管的卡）。改成 `"now"`：CLI 先给被截住的这一轮出 `result`，再带着这句从头开（重读了文件，答里有这句），推几条就几个 `result`。适配器按欠的 `result` 数收轮（05）。
 - `acp:progress-md` 跑了 8 次，7/8 过；那一次失败是探针自己的策略拒掉了 agent 用 shell 读 `progress.md`（回复里写着「The shell command to read it was declined」）。放行只读命令后 3/3。agent 本身没问题，但提醒：新 session 读 `progress.md` 要给读文件的权限。
 
 额度上限原文（**一条也没真触发**，没去烧额度；下面都是从装好的 CLI 和 SDK 产物里读出来的，Codex 的整句是从二进制里拆开的片段，按代码拼，没见过整句实物。真遇到时把实物补进来；识别表在 `probes/p5-p8/lib/quota.ts`，单元测了表里的串）：

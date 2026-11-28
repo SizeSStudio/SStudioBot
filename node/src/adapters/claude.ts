@@ -1,11 +1,17 @@
-// Claude Code: @anthropic-ai/claude-agent-sdk 0.3.332 query() with streaming input (05, 08 P5). Pushing a message with
-// priority "next" is the in-turn steer. Rules from the probe, kept here:
+// Claude Code: @anthropic-ai/claude-agent-sdk 0.3.332 query() with streaming input (05, 08 P5). The steer is a message
+// pushed with priority "now": Claude Code cuts the running turn short (a `result`) and starts again with my words in it
+// (W4 验收, CLI 2.1.332; "next" was held past the turn's end and ran as a turn of its own after the hub had closed the
+// task, its cards left pending). Every message pushed gets one `result`, so the hub's turn ends at the result that
+// answers the last of them. Rules from the probe, kept here:
 //   - permissionMode "default" explicitly: left out, the SDK starts in `auto` where that is available (a classifier
 //     approves), which would answer for me
 //   - settingSources user/project/local, but the workspace trust is never pre-recorded (P5–P8 ※): project rules and
 //     hooks only load for a workspace already trusted on this machine, so in practice only my user-level rules apply
 //   - allowedTools holds only our own mcp__sbot__* tools (a tool listed there skips canUseTool); the gate is on the hub
 //   - AskUserQuestion is caught in canUseTool and becomes an `ask`; the answers go back in updatedInput.answers
+//   - mcpServersDelivery "initialize": the sbot MCP's env (its session key) goes over stdin, never on the CLI's command
+//     line where other users of the machine can read it (needs a CLI at least as new as the SDK's own: older ones stop
+//     at startup, loudly)
 // The sbot MCP is the same stdio program the other agents use ※ (05 had in-process; one implementation for all four).
 // On a Linux node with worker-exec configured, the CLI starts through it (sbot-h --host, or sbot-w sandbox).
 import { randomUUID } from "node:crypto";
@@ -36,7 +42,8 @@ class Input implements AsyncIterable<Msg> {
   }
 }
 
-type S = { ch: Channel; input: Input; q: QueryLike; abort: AbortController; running: boolean; interrupting: boolean; released: boolean; pid?: number; item: string };
+/** owed: messages pushed this turn that Claude Code hasn't answered with a `result` yet */
+type S = { ch: Channel; input: Input; q: QueryLike; abort: AbortController; running: boolean; owed: number; interrupting: boolean; released: boolean; pid?: number; item: string };
 
 export interface ClaudeOpts {
   /** a Claude Code binary; absent = the SDK's bundled one */
@@ -70,6 +77,7 @@ export function claudeAdapter(o: ClaudeOpts = {}): AgentAdapter {
       t.set(ref, s);
       watch(ref, s);
       s.running = true;
+      s.owed = 1;
       s.input.push(x.prompt);
       return ref;
     },
@@ -78,11 +86,12 @@ export function claudeAdapter(o: ClaudeOpts = {}): AgentAdapter {
       t.set(ref, s);
       watch(ref, s);
     },
-    async startTurn(ref, text) { const s = t.get(ref); s.running = true; s.input.push(text); },
+    async startTurn(ref, text) { const s = t.get(ref); s.running = true; s.owed = 1; s.input.push(text); },
     async steer(ref, text) {
       const s = t.get(ref);
-      if (!s.running) return false;
-      s.input.push(text, "next");
+      if (!s.running || s.interrupting) return false;
+      s.owed++;
+      s.input.push(text, "now");
       return true;
     },
     async interrupt(ref) { const s = t.get(ref); s.interrupting = true; await s.q.interrupt(); },
@@ -105,7 +114,7 @@ export function claudeAdapter(o: ClaudeOpts = {}): AgentAdapter {
     const ch = new Channel();
     const input = new Input();
     const abort = new AbortController();
-    const s = { ch, input, abort, running: false, interrupting: false, released: false, item: "" } as S;
+    const s = { ch, input, abort, running: false, owed: 0, interrupting: false, released: false, item: "" } as S;
     const options: Record<string, unknown> = {
       cwd: x.cwd,
       env: x.env,
@@ -118,6 +127,7 @@ export function claudeAdapter(o: ClaudeOpts = {}): AgentAdapter {
       permissionMode: "default",
       settingSources: ["user", "project", "local"],
       mcpServers: { sbot: { type: "stdio", command: x.mcp.command, args: x.mcp.args, env: x.mcp.env } },
+      mcpServersDelivery: "initialize",
       allowedTools: x.mcp.tools.map((n) => `mcp__sbot__${n}`),
       canUseTool: (name: string, input: Record<string, unknown>) => canUse(s, name, input),
       stderr: () => {},   // the CLI's own log is not ours to keep (it may quote the repo)
@@ -190,8 +200,14 @@ export function claudeAdapter(o: ClaudeOpts = {}): AgentAdapter {
         const at = resetFromText(error);
         s.ch.emit({ k: "quota", ...(at ? { resets_at: at } : {}), text: error.slice(0, 500) });
       }
+      // no hub turn open (a message still queued when the turn was stopped): nothing to end
+      if (!s.running) return;
+      // a result for a turn my steer cut short: the turn goes on with my words (an error or a stop still ends it)
+      s.owed = Math.max(0, s.owed - 1);
+      if (s.owed > 0 && !error && !s.interrupting) return;
       const stop = s.interrupting ? "interrupted" : error ? "error" : "done";
       s.interrupting = false;
+      s.owed = 0;
       s.running = false;
       s.ch.emit({ k: "turn_end", stop, ...(stop === "error" ? { error } : {}) });
     }

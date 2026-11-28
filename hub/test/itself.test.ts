@@ -132,6 +132,9 @@ test("targets: B only TUNABLE files, C only the allowlist, D-level areas and wor
     "hub/src/secrets-edit.ts", "hub/src/memory/tuning.ts", "deploy/worker/install.sh", "protocol/api/itself.ts", ".github/workflows/ci.yml",
     "../hub/src/tools/web.ts", "/etc/passwd", "hub/src/tools/../improve/run.ts", "CLAUDE.md"]) assert.equal(checkTarget("C", t, "改一下").ok, false, t);
   assert.equal(checkTarget("C", "hub/src/tools/web.ts", "顺便放宽一下审批").ok, false, "a change that talks about approvals is refused");
+  for (const t of ["hub/src/tools/registry.ts", "hub/src/channels/feishu/user.ts", "hub/src/channels/feishu/actions.ts", "hub/src/outbox.ts",
+    "node/src/adapters/types.ts", "node/src/keys.ts", "node/src/upgrade.ts", "node/src/link.ts"]) assert.equal(checkTarget("C", t, "改一下").ok, false, t);
+  assert.ok(checkTarget("C", "node/src/adapters/quota.ts", "用量没算缓存").ok);
   // B is the TUNABLE list alone: prompt files no gate reads (a draft.md proposal may well talk about 审批)
   assert.ok(checkTarget("B", "tuning/draft.md", "审批前的草稿太长").ok);
   assert.equal(routeOf("skills/review/SKILL.md"), "owner");

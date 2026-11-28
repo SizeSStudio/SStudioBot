@@ -5,14 +5,15 @@
 //
 //   B — exactly one of the TUNABLE files (memory/tuning.ts). Prompt text only; code still enforces every gate.
 //   C — a code area handed to a node agent as a PR I merge myself: a path under one of ALLOW_C, and none of DENY,
-//       and the problem / change text mustn't be about D-level things either (a PR could still touch them).
+//       and the problem / change text mustn't be about D-level things either. This is a first filter only: the node
+//       agent's PR can still touch anything, and every C PR waits for me to merge it (CLAUDE.md 流程).
 import { TUNABLE } from "../memory/tuning.ts";
 
 /** Code areas a C proposal may name (repo-relative prefixes). */
 const ALLOW_C = [
   "hub/src/tools/", "hub/src/runner/", "hub/src/triage/", "hub/src/sources/", "hub/src/channels/", "hub/src/memory/",
   "hub/src/tasks/", "hub/src/push/", "hub/src/ledgers/", "hub/src/timers/", "hub/src/reply.ts", "hub/src/dispatch.ts",
-  "hub/src/items.ts", "hub/src/inbox.ts", "hub/src/outbox.ts", "node/src/adapters/", "node/src/",
+  "hub/src/items.ts", "hub/src/inbox.ts", "node/src/adapters/",
 ];
 
 /**
@@ -26,6 +27,11 @@ const DENY = [
   /(^|\/)scripts\//, /(^|\/)protocol\//, /(^|\/)\.github\//, /(^|\/)docs\//, /(^|\/)CLAUDE\.md$/, /(^|\/)AGENTS\.md$/,
   /guard/i, /redact/i, /gate/i, /auto/i, /budget/i, /perm/i, /authz/i, /pair/i, /sandbox/i, /commit-check/i,
   /tuning\.ts$/, /turn\.ts$/, /scope/i,
+  // files that enforce a rule or hold keys though their names don't say so (reviewed W5b): tool registry (scopes),
+  // the Feishu user identity (sends as me) and card clicks (approval decisions), the redacting logger, the outbox
+  // (who gets what), node permission answers (isReject) and the node's keys, link, peer, exec and self-upgrade
+  /^hub\/src\/tools\/registry\.ts$/, /^hub\/src\/channels\/feishu\/(user|actions|logger)\.ts$/, /^hub\/src\/outbox\.ts$/,
+  /^node\/src\/adapters\/types\.ts$/, /^node\/src\/(keys|link|peer|exec|upgrade|config|main|cli)\.ts$/,
 ];
 
 /** D-level subjects in a C proposal's own words: refused even when the path looks harmless. */

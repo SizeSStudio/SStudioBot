@@ -11,6 +11,7 @@ import { setupCrypto } from './crypto'
 import { Connection, type ConnState, type Pairing } from './machine.ts'
 import { Presence } from './presence.ts'
 import { Writes } from './writes.ts'
+import { makeW5Actions } from '../w5/actions.ts'
 
 export const cryptoBackend = setupCrypto()
 export const store = new Store()
@@ -28,6 +29,8 @@ export const conn = new Connection({
 
 export const writes = new Writes({ conn, store })
 export const actions = makeActions(writes, store, () => paired?.device_id ?? null)
+/** W5 writes (读参觉改、它自己) */
+export const w5 = makeW5Actions(writes, store)
 export const presence = new Presence({ send: (p) => { void actions.presence(p) } })
 export const push = new PushRegistrar({
   source: tokenSource,

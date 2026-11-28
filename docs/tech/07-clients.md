@@ -9,7 +9,15 @@ clients/                 npm workspace，自己的 lockfile；Node 24 构建（E
   app/                   Expo + expo-router
     app/                 路由：(tabs)/ 对话 · 办 · 读 · 参 · 觉 · 改；self/（它自己：提案、节点、用量、配置、设备、连接、信息源）；pair.tsx
                          W3 有 对话 · 线程 · 等你、thread/[id]、item/[ref]、self/（省心、手机通知、设备）、pair、selftest（P11 ③ 恶意样本，桌面自检用）；
-                         W4 加 任务（(tabs)/tasks）、task/[id]、task/new（派活）、self/nodes；其余随波次加
+                         W4 加 任务（(tabs)/tasks）、task/[id]、task/new（派活）、self/nodes；
+                         W5 加 ban/（事、收件、整理、话头、建议、提醒）、du/（时间线、人、因缘、导入、身体、看法、self/、命盘）、
+                         can/（解读、互参、分歧）、jue/（复盘）、(tabs)/gai（学到的、功课）、today，和 self/ 下的状态、运行、定时、
+                         信息源、记忆、提案、用量、配置（文件、表单和原文、改动、模型、密钥）、群
+    src/w5/              W5 的纯逻辑（有单测）：写操作（actions.ts）、读（fetch.ts、useGet.ts）、配置放宽和 409（config.ts）、
+                         表单取值（form.ts）、分片上传（upload.ts）、Health Connect 同步（healthSync.ts，关着一条不读）、日期、
+                         通知隐私（privacy.ts）、因缘图布局、ref 路由、gunzip
+    src/w5ui/            表单编辑（ConfigForm、FormEditor：预览、放宽确认、409、历史回滚）、self/ 页编辑（PageEditor，比 hash）
+    src/body/            选文件和拍照、Health Connect 读取：input.native.ts（调 modules/body-input）、input.web.ts（文件框，没有 HC）
     src/task/            diff 切分（diff.ts）、DiffView（.web 用 @pierre/diffs，.native 文件列表）、DiffBlob、任务状态和插话措辞（status.ts）
     src/conn/            连接状态机（WS → Noise → auth → bootstrap → stream）、写层（writes.ts、actions.ts）、在场（presence.ts）
     src/store/           规范化 store（基线 + 乐观叠层）
@@ -19,6 +27,7 @@ clients/                 npm workspace，自己的 lockfile；Node 24 构建（E
     src/ui/              从 react-native-reusables（Uniwind 版）抄进来的组件，改成 coss 的变量；纯 View 二维码（QR.tsx）
     src/device/          设备密钥：device.native.ts（Expo 本地模块）、device.web.ts（调 Electron bridge）
     modules/device-key/  Expo 本地模块（Kotlin）：Keystore + 界面偏好
+    modules/body-input/  Expo 本地模块（Kotlin）：系统文件选择、分片读、Health Connect 日汇总（只在开关开了之后才调）
     global.css           coss 变量 → Tailwind 4 `@theme`
   desktop/
     main.ts  preload.cjs  protocol.ts  keys.ts  html.ts    preload 是 CJS：sandbox 下的 preload 不能是 ESM
@@ -131,69 +140,83 @@ agent 输出、消息、邮件、diff、工具结果一律当不可信：
 - **节点页**（`self/nodes`）：状态、版本和 sha、agent 和版本、剩余额度和恢复时间；worktree 列表来自 `GET /api/v1/nodes`（worktree 不是流里的实体，节点或任务的 seq 变了就重拉 ※），能清的那条有「清理」（`POST /api/v1/nodes/:id/worktrees/cleanup`，确认后才算）。
 - **节点来的卡**（`ApprovalCard`）：看一眼卡和问我卡显示「来自节点」、工具，命令、路径、cwd、参数各一个可折的代码块，**全文不截**（`permission.ts` 的 `detailOf`；以前只显示截断的预览）；请求里带的 diff 走 DiffView；请求太大、主只给了 `request_blob` 时点开拉全文。问我卡带 `questions`（AskUserQuestion）时每题一组选项（多选题可多选）加一个自己写的框，自己写的优先；**每题都答了**发送键才亮，发 `decide { action: "answer", answers }`，和别的决定一样带卡上显示的那个 `draft_version`，版本不对主回 409，卡换成新版。最多 20 题、每题 30 个选项，重复的题丢掉；只认卡上给的选项。
 
+## 读参觉改和它自己（W5）
+
+- **读**：`src/w5/fetch.ts` 用协议的 schema 解析，对不上就拒，不半懂地显示；流里有的实体灌进 store，乐观叠层和之后的 `ev` 作用在同一份上。主回 404 显示「W5 的主那块合进来之后才有」。
+- **写**：全走写层（`client_op_id`、离线队列、乐观叠层、409/410）。确认后才算的删除，成功后 `store.forget` 拿掉那一行。
+- **不可信**：解读、复盘、记忆页、提案、请求链路都是 agent 写的：只走 markdown 白名单（`Md`）、`Text` 或代码块，不渲染 HTML，不拉远程资源。完整模型请求是 gzip 的 blob，展开时才拉，用 `DecompressionStream` 解；平台没有（Hermes）就说「这台上解不开压缩（在桌面或网页上看）」※。
+- **通知**：`owner`、`personal` 的东西（`PRIVACY`，加按行判的 personal 域、`visibility: owner` 的学到的、`route: owner` 的提案）出了应用自己的界面只说「有一条私人的」（`privacy.ts`）。
+- **密钥页**（`self/secrets`）：只有名字、设没设、谁在用；能设、能清，看不到值。值只在那一行输入框的状态里，按下就取走、马上清空，再发；只在连着时发（不进离线队列），主回了 op 就丢掉值；没有显示开关、没有复制，不写日志。`settable: false` 的只说「只能在主那台机器上用命令行设」。
+- **配置**：表单和原文两种编辑同一套规矩（`config.ts`）：409 带 `need_ack` → 整段红框列出放宽的键，勾上「我知道这是放宽」才能重发，`ack` 正好是这些键，换了一组要重新勾；409 带 `hash` → 文件变了，我的改动留着，可以「重新载入」或「用主上的新版本作底」；422 → 逐项显示没过的字段。历史回滚同样走放宽确认。出生信息表单（读 › 命盘）、群的开关（`ack: true`）同理。
+- **`self/` 页**：比 hash 存；409 的 Conflict 只带 hash 不带正文，所以再拉一次当前版，给「用我的覆盖它」或「用它的」※。
+- **身体**：一句话感受、上传体检报告（分片、每片自己的 `client_op_id`，传完是未确认的一条，确认才入账）、Health Connect 开关。开关在主上，默认关；主说开了之前手机一条不读：不弹权限、不查、连「装没装 Health Connect」都不问（`healthSync.ts`，有单测）。关了以后正在跑的同步在下一次读或发之前停。只传日汇总，一次最多 31 天。
+- 「不再提的」没有单独一页，`dismissal:<id>` 打开它自己 › 提案的「不再提的」一栏 ※。
+
 ## P5 功能对照清单（W5，§触6.9）
 
 旧控制台（`core/console/pages/*.js`、`lib/*.js` 和它们调的 `core/src/console*.ts` 路由）每个功能一行，对到新客户端的位置和 `/api/v1` 路由（schema 在 `protocol/api/ledgers.ts`、`itself.ts`，写操作类型在 `write.ts` 的 `WRITES`）。全部打勾，`core/console` 才删、两个旧入口才撤（09 W5 验收）。位置照 §触6.1 的分区：「它自己」从右上角进；「今天」是对话里的一条消息，展开看全文 ※（§触6.1 第 4 条）。生活、`self/`、命盘、身体只在客户端整份看（§读5.1，`ledgers.ts` 的 `PRIVACY`）。旧控制台的密码登录、`/me`、SSE（`/events`）、徽标和「在线」点由配对和事件流取代（W2–W3），不列。
 
 | # | 旧：页 › 功能 | 旧路由 | 新位置 | 新路由 | 状态 |
 |---|---|---|---|---|---|
-| 1 | 待办 › 等你批（发送、计划卡：批、拒、改稿、让它改、看全文） | `/approvals`、`/approval/:id`、`/approval/:id/full`、`/approval/:id/{decide,edit,revise}` | 对话顶上「等你 N」、办 › 等你 | `GET /approvals`、`POST /approvals/:id/{decide,redraft,snooze}`、`PUT /approvals/:id/draft`（W3） | |
-| 2 | 待办 › 要你回 / 拍板（问我、看一眼） | 同上 | 同上 | `decide { action: "answer" }`（W3、W4） | |
-| 3 | 待办 › 任务在等你（回复、取消） | `/task/:id`、`/task/:id/reply`、`/task/:id/cancel` | 办 › 任务、`task/[id]` | `GET /tasks/:id`、`POST /tasks/:id/{steer,cancel}`（W4） | |
-| 4 | 待办 › 巡检在报 | `/status` 里的告警 | 它自己 › 状态；告警本身走推送（W3） | `GET /overview` 的 `alerts` | |
-| 5 | 待办 › 定时任务出了问题、重跑 | `/jobs`、`POST /jobs/:name/run` | 它自己 › 定时 | `GET /jobs`、`POST /jobs/:name/run` | |
-| 6 | 待办 › 没发出去的 | `/status` 里的 outbox 失败 | 它自己 › 状态 | `GET /overview` 的 `undelivered` | |
-| 7 | 待办 › 最近两天处理过的 | `/approvals` | 办 › 等你 ›「处理过的」 | `GET /approvals?status=decided` | |
-| 8 | 待办 › 事件卡改级别、改状态 | `POST /event/:id` | 办 › 收件、事详情 | `PATCH /events/:id` | |
-| 9 | 会话 › lane 列表、一条 lane 的 run | `/lanes?days=`、`/lane?key=&before=` | 对话 › 线程（有 thread 的 lane）；它自己 › 运行（其余 lane） | `GET /threads`、`GET /threads/:id/items`（W2b）；`GET /runs?lane=` | |
-| 10 | 会话 › 流水 | `/flow?before=` | 它自己 › 运行 | `GET /runs?before=` | |
-| 11 | 会话 › run 详情 | `/run/:id` | `item/[ref]`、它自己 › 运行 › 一条 | `GET /runs/:id` | |
-| 12 | 会话 › 链路（每次模型请求的 token 分段、缓存、版本、费用、完整请求） | `/run/:id/requests`、`/request/:id[?raw=1]` | 它自己 › 运行 › 一条 ›「链路」 | `GET /runs/:id/requests`；完整请求 `GET /blobs/:sha` | |
-| 13 | 生活 › 时间线（按天、按类、按域筛） | `/life/timeline`、`/life/meta` | 读 › 时间线 | `GET /timeline?from=&to=&domain=&person=&matter=&kind=` | |
-| 14 | 生活 › 随手记 | `POST /life/note` | 读 › 时间线 ›「记一句」 | `POST /notes` | |
-| 15 | 生活 › 事：列表、详情 | `/life/matters`、`/life/matter/:id` | 办 › 事 | `GET /matters`、`GET /matters/:id` | |
-| 16 | 生活 › 事：挂到主线、合并、拆出、设主线 | `POST /life/matter/:id/regroup` | 办 › 事详情 | `POST /matters/:id/regroup` | |
-| 17 | 生活 › 事：每日整理（答、撤回） | `/life/review`、`POST /life/review/:id`（`a`、undo） | 办 › 事 ›「整理」；「今天」里折着待整理数 | `GET /tidy`、`POST /tidy/:id`、`POST /tidy/:id/undo` | |
-| 18 | 生活 › 事：操作记录撤销 | `POST /life/op/:id/undo` | 办 › 事详情 › 记录 | `POST /matter-ops/:id/undo` | |
-| 19 | 生活 › 事：话头、话头的事件、挂到事 | `/life/topics`、`/life/topic?t=`、`POST /life/topic/link` | 办 › 事 ›「话头」 | `GET /topics`、`GET /topics/events?t=`、`POST /topics/link` | |
-| 20 | 生活 › 人：列表、搜索、按圈子 | `/life/people?q=&circle=` | 读 › 人 | `GET /persons?q=&circle=` | |
-| 21 | 生活 › 人：详情、改名、圈子、备注、隐藏 | `GET/POST /life/person/:id` | 读 › 人 › 一个 | `GET /persons/:id`、`PATCH /persons/:id` | |
-| 22 | 生活 › 人：合并、拆开 | `POST /life/person/merge`、`/split` | 同上 | `POST /persons/merge`、`POST /persons/:id/split` | |
-| 23 | 生活 › 人：加关系、确认或丢掉推断的关系 | `POST /life/relation`、`POST /life/relation/:id` | 同上 | `POST /relations`、`POST /relations/:id` | |
-| 24 | 生活 › 因缘：图、两点之间的路、重建 | `/life/graph`、`/life/graph/path`、`/life/yinyuan`、`POST /life/graph/rebuild` | 读 › 人 ›「因缘」（`lib/graph.js` 的力导向图换成 RN 画法） | `GET /graph`、`GET /graph/path`、`POST /graph/rebuild` | |
-| 25 | 生活 › 导入：提示词、预览、应用、撤销、历史 | `/import/prompt`、`/imports`、`POST /import/{preview,apply}`、`POST /import/:id/undo` | 读 › 时间线 ›「导入」 | `GET /imports`、`POST /imports/preview`、`POST /imports`、`POST /imports/:id/undo` | |
-| 26 | 生活 › 前瞻 | `/life/outlooks` | 觉 › 前瞻；今天的留意在「今天」里 | `GET /outlooks`、`POST /outlooks/:id/revisits`；不要了 `POST /dismissals` | |
-| 27 | 生活 › 习气与节律：看、认可、不要、送一程、放下（带一句） | `/life/self`、`POST /life/self/:id` | 读 › 它对我的看法（带依据，能改能删）；觉 › 习气和节律（候选） | `GET /self/items`、`POST /self/items/:id/mark`、`PATCH`/`DELETE /self/items/:id`、`POST /self/items` | |
-| 28 | 生活 › 解读：列表、一条（盘面、留意、可回看的断语） | `/life/readings`、`/life/reading/:id` | 参 › 镜头 | `GET /readings`、`GET /readings/:id`、`POST /readings/:id/revisits`、`POST /readings`、`GET /lenses` | |
-| 29 | 生活 › 复盘：列表、一篇 | `/life/reviews`、`/life/review/:id` | 觉 › 复盘（全文、上期对照） | `GET /reviews`、`GET /reviews/:id` | |
-| 30 | 生活 › 出生信息：表单、改、回滚 | `GET/PUT /life/birth`、`POST /life/birth/rollback` | 读 › 命盘 | `GET/PUT /self/profile`、`POST /self/profile/rollback`；盘面 `GET /self/charts` | |
-| 31 | 它自己 › 状态：今天花费、模型调用、待批、主动消息额度、在跑的 run 和任务、连接和健康、记忆页数和最近提交 | `/status` | 它自己 › 状态 | `GET /overview`、`GET /status` | |
-| 32 | 它自己 › 状态：定时任务列表、现在跑 | `/jobs`、`POST /jobs/:name/run` | 它自己 › 定时 | 同 #5 | |
-| 33 | 它自己 › 状态：dream 上次做了什么 | `/status` 里的 dream | 它自己 › 记忆 ›「整理」 | `GET /dream`（三个数在 `jobs.yaml` 表单里改，放宽要确认） | |
-| 34 | 它自己 › 体检（16 项周指标） | `/self/health?weeks=` | 它自己 › 提案 ›「体检」 | `GET /health?weeks=` | |
-| 35 | 它自己 › 提案：列表、一条、回滚 | `/self/proposals`、`/self/proposal/:id`、`POST /self/proposal/:id/rollback` | 它自己 › 提案 | `GET /proposals`、`GET /proposals/:id`、`POST /proposals/:id/decide`（批、拒、回滚） | |
-| 36 | 它自己 › 记忆：提交记录、某次提交、回滚 | `/memory/log`、`/memory/commit/:sha`、`POST /memory/rollback/:sha` | 它自己 › 记忆 | `GET /memory/log`、`GET /memory/commits/:sha`、`POST /memory/rollback` | |
-| 37 | 它自己 › 记忆：页面列表、一页、搜索 | `/memory/pages`、`/memory/page?path=`、`/memory/search?q=` | 它自己 › 记忆 | `GET /memory/pages`、`GET /memory/page?path=`、`GET /memory/search?q=` | |
-| 38 | 它自己 › 用量：按天按档、按请求方、按模型 | `/usage?days=` | 它自己 › 用量（加按设备、按来源、节点报的剩余额度） | `GET /usage?days=` | |
-| 39 | 它自己 › 模型：各档模型、端点、预算；换某档模型 | `/models`、`POST /models/:tier` | 它自己 › 配置 ›「模型」 | `GET /models`、`PUT /models/:tier` | |
-| 40 | 它自己 › 模型：密钥列表、写密钥 | `/secrets`、`PUT /secrets/:name` | 它自己 › 配置 ›「密钥」（只写不读，能清） | `GET /secrets`、`PUT`/`DELETE /secrets/:name` | |
-| 41 | 它自己 › 配置：文件列表 | `/config` | 它自己 › 配置 | `GET /config` | |
-| 42 | 它自己 › 配置：原文编辑（`lib/editor.js`，比 hash） | `GET/PUT /config/:file` | 它自己 › 配置 › 一个文件 ›「原文」 | `GET/PUT /config/:file`、`POST /config/:file/rollback` | |
-| 43 | 它自己 › 配置：表单（`lib/form.js`，预览、放宽要确认） | `GET/PUT /config/:file/form`、`POST /config/:file/form/preview` | 它自己 › 配置 › 一个文件 | `GET/PUT /config/:file/form`、`POST /config/:file/form/preview` | |
-| 44 | 它自己 › 配置：改动记录 | `/config-changes` | 它自己 › 配置 ›「改动」 | `GET /config/changes`；实体 `config` 进流 | |
-| 45 | 它自己 › 群：列表、开关 | `/groups`、`POST /groups/:oc_id` | 它自己 › 连接 ›「群」 | `GET /groups`、`POST /groups/:id` | |
-| 46 | 它自己 › 信息源：列表、上次结果、现在跑 | `/sources`、`POST /sources/:id/run` | 它自己 › 信息源 | `GET /sources`、`POST /sources/:id/run` | |
-| 47 | 早报（旧的在飞书私聊，控制台没有页） | — | 对话里的「今天」，展开看完整早报、今日一卦、今天的留意、待整理数 | `GET /morning?date=` | |
-| 48 | 建议（旧的只在飞书里说） | — | 办 › 建议 | `GET /suggestions`、`POST /suggestions/:id/act`、`POST /dismissals` | |
-| 49 | 驳回过的（旧的看不到） | — | 它自己 › 提案 ›「不再提的」 | `GET /dismissals`、`POST /dismissals/:id/lift` | |
-| 50 | 学到的（旧的看不到） | — | 改 › 学到的（每条能否决） | `GET /learned`、`POST /learned/:id/veto` | |
-| 51 | 互参、对不上（旧的看不到） | — | 参 › 互参和分歧 | `GET /crosschecks`、`POST /crosschecks/:id/revisit`、`GET /disagreements` | |
-| 52 | 功课（旧的只是 `self/practice.md`） | — | 改 › 功课 | `GET /self/page?path=practice.md`、`PUT /self/page` | |
-| 53 | `self/` 下其余文件 | — | 读 › `self/` | `GET /self/pages`、`GET /self/page` | |
-| 54 | 身体（P6：一句话、体检报告、Health Connect） | — | 读 › 身体 | `GET /body`、`POST /body`、`POST /body/uploads`、`POST /body/:id/confirm`、`PUT /body/sync`、`POST /body/sync/days` | |
-| 55 | 提醒（到点再看一眼） | — | 办 › 提醒 | 实体 `timer`；「今天」里带今天到点的 | |
+| 1 | 待办 › 等你批（发送、计划卡：批、拒、改稿、让它改、看全文） | `/approvals`、`/approval/:id`、`/approval/:id/full`、`/approval/:id/{decide,edit,revise}` | 对话顶上「等你 N」、办 › 等你 | `GET /approvals`、`POST /approvals/:id/{decide,redraft,snooze}`、`PUT /approvals/:id/draft`（W3） | 已做（W3） |
+| 2 | 待办 › 要你回 / 拍板（问我、看一眼） | 同上 | 同上 | `decide { action: "answer" }`（W3、W4） | 已做（W3、W4） |
+| 3 | 待办 › 任务在等你（回复、取消） | `/task/:id`、`/task/:id/reply`、`/task/:id/cancel` | 办 › 任务、`task/[id]` | `GET /tasks/:id`、`POST /tasks/:id/{steer,cancel}`（W4） | 已做（W4） |
+| 4 | 待办 › 巡检在报 | `/status` 里的告警 | 它自己 › 状态；告警本身走推送（W3） | `GET /overview` 的 `alerts` | 已做 |
+| 5 | 待办 › 定时任务出了问题、重跑 | `/jobs`、`POST /jobs/:name/run` | 它自己 › 定时 | `GET /jobs`、`POST /jobs/:name/run` | 已做 |
+| 6 | 待办 › 没发出去的 | `/status` 里的 outbox 失败 | 它自己 › 状态 | `GET /overview` 的 `undelivered` | 已做 |
+| 7 | 待办 › 最近两天处理过的 | `/approvals` | 办 › 等你 ›「处理过的」 | `GET /approvals?status=decided` | 已做 |
+| 8 | 待办 › 事件卡改级别、改状态 | `POST /event/:id` | 办 › 收件、事详情 | `PATCH /events/:id` | 已做 |
+| 9 | 会话 › lane 列表、一条 lane 的 run | `/lanes?days=`、`/lane?key=&before=` | 对话 › 线程（有 thread 的 lane）；它自己 › 运行（其余 lane） | `GET /threads`、`GET /threads/:id/items`（W2b）；`GET /runs?lane=` | 已做（W2b；运行 W5） |
+| 10 | 会话 › 流水 | `/flow?before=` | 它自己 › 运行 | `GET /runs?before=` | 已做 |
+| 11 | 会话 › run 详情 | `/run/:id` | `item/[ref]`、它自己 › 运行 › 一条 | `GET /runs/:id` | 已做 |
+| 12 | 会话 › 链路（每次模型请求的 token 分段、缓存、版本、费用、完整请求） | `/run/:id/requests`、`/request/:id[?raw=1]` | 它自己 › 运行 › 一条 ›「链路」 | `GET /runs/:id/requests`；完整请求 `GET /blobs/:sha` | 已做 |
+| 13 | 生活 › 时间线（按天、按类、按域筛） | `/life/timeline`、`/life/meta` | 读 › 时间线 | `GET /timeline?from=&to=&domain=&person=&matter=&kind=` | 已做 |
+| 14 | 生活 › 随手记 | `POST /life/note` | 读 › 时间线 ›「记一句」 | `POST /notes` | 已做 |
+| 15 | 生活 › 事：列表、详情 | `/life/matters`、`/life/matter/:id` | 办 › 事 | `GET /matters`、`GET /matters/:id` | 已做 |
+| 16 | 生活 › 事：挂到主线、合并、拆出、设主线 | `POST /life/matter/:id/regroup` | 办 › 事详情 | `POST /matters/:id/regroup` | 已做 |
+| 17 | 生活 › 事：每日整理（答、撤回） | `/life/review`、`POST /life/review/:id`（`a`、undo） | 办 › 事 ›「整理」；「今天」里折着待整理数 | `GET /tidy`、`POST /tidy/:id`、`POST /tidy/:id/undo` | 已做 |
+| 18 | 生活 › 事：操作记录撤销 | `POST /life/op/:id/undo` | 办 › 事详情 › 记录 | `POST /matter-ops/:id/undo` | 已做 |
+| 19 | 生活 › 事：话头、话头的事件、挂到事 | `/life/topics`、`/life/topic?t=`、`POST /life/topic/link` | 办 › 事 ›「话头」 | `GET /topics`、`GET /topics/events?t=`、`POST /topics/link` | 已做 |
+| 20 | 生活 › 人：列表、搜索、按圈子 | `/life/people?q=&circle=` | 读 › 人 | `GET /persons?q=&circle=` | 已做 |
+| 21 | 生活 › 人：详情、改名、圈子、备注、隐藏 | `GET/POST /life/person/:id` | 读 › 人 › 一个 | `GET /persons/:id`、`PATCH /persons/:id` | 已做 |
+| 22 | 生活 › 人：合并、拆开 | `POST /life/person/merge`、`/split` | 同上 | `POST /persons/merge`、`POST /persons/:id/split` | 已做 |
+| 23 | 生活 › 人：加关系、确认或丢掉推断的关系 | `POST /life/relation`、`POST /life/relation/:id` | 同上 | `POST /relations`、`POST /relations/:id` | 已做 |
+| 24 | 生活 › 因缘：图、两点之间的路、重建 | `/life/graph`、`/life/graph/path`、`/life/yinyuan`、`POST /life/graph/rebuild` | 读 › 人 ›「因缘」（`lib/graph.js` 的力导向图换成 RN 画法） | `GET /graph`、`GET /graph/path`、`POST /graph/rebuild` | 已做 |
+| 25 | 生活 › 导入：提示词、预览、应用、撤销、历史 | `/import/prompt`、`/imports`、`POST /import/{preview,apply}`、`POST /import/:id/undo` | 读 › 时间线 ›「导入」 | `GET /imports`、`POST /imports/preview`、`POST /imports`、`POST /imports/:id/undo` | 已做 |
+| 26 | 生活 › 前瞻 | `/life/outlooks` | 觉 › 前瞻；今天的留意在「今天」里 | `GET /outlooks`、`POST /outlooks/:id/revisits`；不要了 `POST /dismissals` | 已做 |
+| 27 | 生活 › 习气与节律：看、认可、不要、送一程、放下（带一句） | `/life/self`、`POST /life/self/:id` | 读 › 它对我的看法（带依据，能改能删）；觉 › 习气和节律（候选） | `GET /self/items`、`POST /self/items/:id/mark`、`PATCH`/`DELETE /self/items/:id`、`POST /self/items` | 已做 |
+| 28 | 生活 › 解读：列表、一条（盘面、留意、可回看的断语） | `/life/readings`、`/life/reading/:id` | 参 › 镜头 | `GET /readings`、`GET /readings/:id`、`POST /readings/:id/revisits`、`POST /readings`、`GET /lenses` | 已做 |
+| 29 | 生活 › 复盘：列表、一篇 | `/life/reviews`、`/life/review/:id` | 觉 › 复盘（全文、上期对照） | `GET /reviews`、`GET /reviews/:id` | 已做 |
+| 30 | 生活 › 出生信息：表单、改、回滚 | `GET/PUT /life/birth`、`POST /life/birth/rollback` | 读 › 命盘 | `GET/PUT /self/profile`、`POST /self/profile/rollback`；盘面 `GET /self/charts` | 已做 |
+| 31 | 它自己 › 状态：今天花费、模型调用、待批、主动消息额度、在跑的 run 和任务、连接和健康、记忆页数和最近提交 | `/status` | 它自己 › 状态 | `GET /overview`、`GET /status` | 已做 |
+| 32 | 它自己 › 状态：定时任务列表、现在跑 | `/jobs`、`POST /jobs/:name/run` | 它自己 › 定时 | 同 #5 | 已做 |
+| 33 | 它自己 › 状态：dream 上次做了什么 | `/status` 里的 dream | 它自己 › 记忆 ›「整理」 | `GET /dream`（三个数在 `jobs.yaml` 表单里改，放宽要确认） | 已做 |
+| 34 | 它自己 › 体检（16 项周指标） | `/self/health?weeks=` | 它自己 › 提案 ›「体检」 | `GET /health?weeks=` | 已做 |
+| 35 | 它自己 › 提案：列表、一条、回滚 | `/self/proposals`、`/self/proposal/:id`、`POST /self/proposal/:id/rollback` | 它自己 › 提案 | `GET /proposals`、`GET /proposals/:id`、`POST /proposals/:id/decide`（批、拒、回滚） | 已做 |
+| 36 | 它自己 › 记忆：提交记录、某次提交、回滚 | `/memory/log`、`/memory/commit/:sha`、`POST /memory/rollback/:sha` | 它自己 › 记忆 | `GET /memory/log`、`GET /memory/commits/:sha`、`POST /memory/rollback` | 已做 |
+| 37 | 它自己 › 记忆：页面列表、一页、搜索 | `/memory/pages`、`/memory/page?path=`、`/memory/search?q=` | 它自己 › 记忆 | `GET /memory/pages`、`GET /memory/page?path=`、`GET /memory/search?q=` | 已做 |
+| 38 | 它自己 › 用量：按天按档、按请求方、按模型 | `/usage?days=` | 它自己 › 用量（加按设备、按来源、节点报的剩余额度） | `GET /usage?days=` | 已做 |
+| 39 | 它自己 › 模型：各档模型、端点、预算；换某档模型 | `/models`、`POST /models/:tier` | 它自己 › 配置 ›「模型」 | `GET /models`、`PUT /models/:tier` | 已做 |
+| 40 | 它自己 › 模型：密钥列表、写密钥 | `/secrets`、`PUT /secrets/:name` | 它自己 › 配置 ›「密钥」（只写不读，能清） | `GET /secrets`、`PUT`/`DELETE /secrets/:name` | 已做 |
+| 41 | 它自己 › 配置：文件列表 | `/config` | 它自己 › 配置 | `GET /config` | 已做 |
+| 42 | 它自己 › 配置：原文编辑（`lib/editor.js`，比 hash） | `GET/PUT /config/:file` | 它自己 › 配置 › 一个文件 ›「原文」 | `GET/PUT /config/:file`、`POST /config/:file/rollback` | 已做 |
+| 43 | 它自己 › 配置：表单（`lib/form.js`，预览、放宽要确认） | `GET/PUT /config/:file/form`、`POST /config/:file/form/preview` | 它自己 › 配置 › 一个文件 | `GET/PUT /config/:file/form`、`POST /config/:file/form/preview` | 已做 |
+| 44 | 它自己 › 配置：改动记录 | `/config-changes` | 它自己 › 配置 ›「改动」 | `GET /config/changes`；实体 `config` 进流 | 已做 |
+| 45 | 它自己 › 群：列表、开关 | `/groups`、`POST /groups/:oc_id` | 它自己 ›「群」※ | `GET /groups`、`POST /groups/:id` | 已做 |
+| 46 | 它自己 › 信息源：列表、上次结果、现在跑 | `/sources`、`POST /sources/:id/run` | 它自己 › 信息源 | `GET /sources`、`POST /sources/:id/run` | 已做 |
+| 47 | 早报（旧的在飞书私聊，控制台没有页） | — | 对话里的「今天」，展开看完整早报、今日一卦、今天的留意、待整理数 | `GET /morning?date=` | 已做 |
+| 48 | 建议（旧的只在飞书里说） | — | 办 › 建议 | `GET /suggestions`、`POST /suggestions/:id/act`、`POST /dismissals` | 已做 |
+| 49 | 驳回过的（旧的看不到） | — | 它自己 › 提案 ›「不再提的」 | `GET /dismissals`、`POST /dismissals/:id/lift` | 已做 |
+| 50 | 学到的（旧的看不到） | — | 改 › 学到的（每条能否决） | `GET /learned`、`POST /learned/:id/veto` | 已做 |
+| 51 | 互参、对不上（旧的看不到） | — | 参 › 互参和分歧 | `GET /crosschecks`、`POST /crosschecks/:id/revisit`、`GET /disagreements` | 已做 |
+| 52 | 功课（旧的只是 `self/practice.md`） | — | 改 › 功课 | `GET /self/page?path=practice.md`、`PUT /self/page` | 已做 |
+| 53 | `self/` 下其余文件 | — | 读 › `self/` | `GET /self/pages`、`GET /self/page` | 已做 |
+| 54 | 身体（P6：一句话、体检报告、Health Connect） | — | 读 › 身体 | `GET /body`、`POST /body`、`POST /body/uploads`、`POST /body/:id/confirm`、`PUT /body/sync`、`POST /body/sync/days` | 已做：一句话、确认、删除、上传两端；安卓的选文件、拍照、Health Connect 待测（`modules/body-input` 的 Kotlin 还没在真机上编过） |
+| 55 | 提醒（到点再看一眼） | — | 办 › 提醒 | 实体 `timer`；「今天」里带今天到点的 | 已做 |
 
 路由前缀都是 `/api/v1`，表里省掉。#47–#55 旧控制台没有，W5 一起做，不算对照项也照样验。
+
+「已做」= 页面和写操作接好、纯逻辑有单测（`app/test/w5.test.ts`，对着假连接跑）；对真主的 e2e 等 W5a、W5b 的主路由合进来再跑（09 W5 验收）。
 
 ## Electron（`desktop/`）
 

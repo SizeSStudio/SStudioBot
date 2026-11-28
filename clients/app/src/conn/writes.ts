@@ -12,10 +12,13 @@
 // Memory only: if the app is killed, they are gone, and the screen never pretends they went out.
 //
 // Presence (kind `none`) has no id, no queue, no resend.
+//
+// W5 `sensitive` writes (a secret's value): only sent while live — never queued for later — and the body is dropped
+// from the op as soon as the hub has answered, so the value sits in memory only for the time of one round trip (and a
+// resend with the same id if the connection drops while it's out). Nothing in this layer is ever written to disk.
 import type { Req, Res } from "../../../../protocol/frames.ts";
 import { Conflict, WRITES, type WriteKind } from "../../../../protocol/api/write.ts";
-import type { EntityName } from "../../../../protocol/api/entities.ts";
-import type { Patch, Store } from "../store/store.ts";
+import type { EntityName, Patch, Store } from "../store/store.ts";
 
 /** The bits of Connection the write layer uses (tests pass a fake). */
 export interface WriteConn {
@@ -48,11 +51,15 @@ export type Op = {
   /** the hub's `error` (untrusted text: shown as text) */
   error?: string;
   conflict?: Conflict;
+  /** the refusal's whole body (config writes: ConfigRefused with need_ack / errors); untrusted, shown as text */
+  refused_body?: unknown;
+  /** WriteSpec.sensitive: online only, body dropped once answered */
+  sensitive?: true;
 };
 
 export type WriteResult =
   | { ok: true; status: number; body: unknown; seq?: number; op: string }
-  | { ok: false; status: number; error: string; conflict?: Conflict; op: string };
+  | { ok: false; status: number; error: string; conflict?: Conflict; body?: unknown; op: string };
 
 export type WriteSpec = {
   method: Req["method"];
@@ -61,6 +68,8 @@ export type WriteSpec = {
   target?: string | null;
   /** optimistic routes: the patches to show now, given this write's client_op_id (for rows of its own: `op:<id>`) */
   patches?: (op: string) => Patch[];
+  /** a secret's value: refused at once when offline (never queued), body dropped from the op once answered */
+  sensitive?: true;
 };
 
 const route = (method: string, path: string): string | null => {
@@ -88,7 +97,7 @@ export function newOpId(): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-const CONFLICT_ENTITIES = ["approval", "thread", "input", "run"] as const satisfies readonly EntityName[];
+const CONFLICT_ENTITIES = ["approval", "thread", "input", "run", "proposal", "learned", "tidy", "matter_op", "self_item"] as const satisfies readonly EntityName[];
 const KEEP_FAILED = 50;
 
 /** What a refusal means, in a line (the hub's own `error` goes after it). */
@@ -98,6 +107,8 @@ export function refusalText(status: number): string {
   if (status === 404) return "主上没有这个（或者还不支持）";
   if (status === 409) return "别处先动了：显示的是现在的样子";
   if (status === 410) return "已经过期、被新稿换掉或作废了";
+  if (status === 422) return "主没收：有几处不对";
+  if (status === 0) return "没连上主：没发出去";
   return `主出错了（${status}）`;
 }
 
@@ -145,8 +156,10 @@ export class Writes {
     const r = routeOf(w.method, w.path);
     if (!r) throw new Error(`not a write route: ${w.method} ${w.path}`);
     if (r.kind === "none") return this.#fireAndForget(w);
+    if (w.sensitive && !this.#conn.live) return Promise.resolve({ ok: false, status: 0, error: "offline", op: "-" });
     const id = this.#newId();
     const op: Op = { id, method: w.method, path: w.path, body: w.body ?? {}, route: r.route, kind: r.kind, locked: r.locked, target: w.target ?? null, state: "queued", tries: 0 };
+    if (w.sensitive) op.sensitive = true;
     this.#ops.set(id, op);
     const done = new Promise<WriteResult>((resolve) => this.#done.set(id, resolve));
     if (r.kind === "optimistic" && w.patches) this.#store.overlay(id, w.patches(id));
@@ -158,6 +171,7 @@ export class Writes {
   /** Unpairing: drop everything (and its patches). */
   clear(): void {
     for (const id of this.#ops.keys()) this.#finish(id, { ok: false, status: 0, error: "unpaired", op: id });
+    for (const o of this.#ops.values()) if (o.sensitive) o.body = null;
     this.#ops.clear();
     this.#store.clearOverlays();
     this.#bump();
@@ -199,6 +213,7 @@ export class Writes {
     if (this.#ops.get(op.id) !== op || op.state !== "sent") return;
     op.status = res.status;
     op.seq = res.seq;
+    if (op.sensitive) op.body = null; // answered: the value isn't needed for a resend any more
     if (res.status >= 200 && res.status < 300) {
       op.state = "settling";
       op.body_res = res.body;
@@ -211,6 +226,7 @@ export class Writes {
     // refused: roll back, and if the hub sent its current copy, show that (never ours over it)
     this.#store.dropOverlay(op.id);
     op.error = errorOf(res.body);
+    op.refused_body = res.body;
     const c = (res.status === 409 || res.status === 410) ? Conflict.safeParse(res.body) : null;
     if (c?.success) {
       op.state = "conflict";
@@ -221,7 +237,7 @@ export class Writes {
     }
     this.#trimFailed();
     this.#bump();
-    this.#finish(op.id, { ok: false, status: res.status, error: op.error, conflict: op.conflict, op: op.id });
+    this.#finish(op.id, { ok: false, status: res.status, error: op.error, conflict: op.conflict, body: res.body, op: op.id });
   }
 
   /** answered ops whose seq the stream has reached are over */

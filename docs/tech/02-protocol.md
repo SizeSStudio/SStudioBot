@@ -105,6 +105,8 @@ type Pair   = { t: "pair"; secret: string; public_key: string; name: string; pla
 | `PUT /api/v1/devices/self/push-token { token }` | FCM 令牌（07）；`null` 清掉 | 确认后才算 |
 | `PUT /api/v1/ease { on }` | 省心一键（§寸6，W3 加） | 确认后才算 |
 | `GET /api/v1/blobs/:sha` | 拉大载荷 | — |
+| W5 读参觉改：`GET /api/v1/morning`、`/tidy`、`/topics`、`/notes`、`/persons/:id`、`/relations`、`/graph`、`/imports`、`/self/{items,pages,page,charts,profile}`、`/lenses`、`/disagreements`、`/suggestions`、`/dismissals` 及其写 | 今天、整理、人和因缘、导入、它对我的看法、`self/`、命盘、镜头、对不上、建议、不要了（`protocol/api/ledgers.ts`） | 见 `WRITES` |
+| W5 它自己：`GET /api/v1/overview`、`/runs`、`/runs/:id/requests`、`/config`、`/config/changes`、`/secrets`、`/models`、`/sources`、`/jobs`、`/dream`、`/health`、`/groups`、`/memory/*` 及其写；`DELETE /api/v1/secrets/:name` | 状态、运行和链路、配置、密钥、模型、信息源、定时、dream、体检、群、记忆（`protocol/api/itself.ts`） | 见 `WRITES` |
 
 具体字段写在 `protocol/api/` 的 zod schema 里，那里是唯一出处；这张表只是第一版清单，后面只加不删。写路由的类型在 `protocol/api/write.ts` 的 `WRITES`（客户端照它显示）。
 
@@ -115,6 +117,19 @@ W3 定的（`protocol/api/write.ts`、`push.ts`）：
 - 一般 thread 默认 `work` ※（可选 `personal`）；主线 thread 跟它的事的域。飞书镜像 thread 发消息回 409（D9 先只读）。
 - 新实体 `read`（id 是 ref）、`ease`（只有一个 id `ease`）；`approval` 加可选的 `snooze`、`snooze_until`，`device` 加可选的 `push`（有没有令牌），`thread` 加可选的 `mainline_id`；bootstrap 加可选的 `ease`、`reads`。全是可选字段，W2 的主和客户端互相解析不坏。
 - FCM 消息的 `data` 是 `PushData`（`ref`、`cat`、`channel`、`personal`、`push_id`）；`personal` 的标题和正文只说「有一条私人的」。
+
+W5 定的（`protocol/api/ledgers.ts`、`itself.ts`；※ 的等我过目）：
+- 新实体（04 §10.1 的名字）先放在 `entities.ts` 的 `W5_ENTITY_DATA`，schema 已按 `entity.<名>` 登记，`ENTITY_DATA` 不动 ※：并进去主就欠每个实体一个视图（`views.ts` 的 `SOURCE`），等 W5 主那一块和视图一起并。在那之前这些行 pump 照旧跳过。
+- 每个 W5 实体和私人视图标 §读5.1 的级别（`PRIVACY`）：`owner`（`self/`、命盘、出生信息、解读、互参、前瞻、复盘、`self_items`、身体）、`personal`（时间线、随手记、导入）、`row`（按行的 `domain`、`visibility`、`route`、`kind`、`circle`）。客户端和我同权，全都整份给；级别管的是流只发 `client`、推送只说「有一条私人的」、飞书那边怎么说。
+- 密钥只写不读：`GET /api/v1/secrets` 只有名字、`set`、`used_by`、`settable`；`PUT` 回 `{ name, set, replaced }`；新加 `DELETE /api/v1/secrets/:name` 清掉。任何响应都没有值的字段（测试按 schema 走一遍查）。`client_ops` 不存这条写的请求摘要 ※（短密钥的 sha256 能猜；`NO_BODY_DIGEST`），代价是同一个 `client_op_id` 换了值不会 409，按第一次的结果回。
+- 配置写的 409 / 422 用 `ConfigRefused { error, hash?, need_ack?, errors? }`：过期（`hash` 是现在的）、放宽没确认（`need_ack`，带 `ack` 重发）、校验不过（422，`errors`）。原文、表单、回滚、换模型同一套。`self.yaml`（出生信息）走 `/api/v1/self/profile`，形状同表单 ※。
+- dream 的三个数只读（`GET /api/v1/dream`），改在 `jobs.yaml` 的表单里，放宽照 `widening()` 要确认 ※。
+- 提案：`POST /api/v1/proposals/:id/decide { action: approve | reject | rollback }`；批、拒和它的卡是同一个 `decide`（谁先算谁）；回滚是我点了就算 ※；`held` 的在复盘里答，这里批也算放出来 ※。「学到的」= `learned_items` ∪ 上线中的提案（`LearnedRes.live`）。
+- 不要了：`POST /api/v1/dismissals { ref }` 管建议、前瞻条目、整理、候选；提案在卡上拒、学到的用 `veto`，两者也落进 `dismissals`。删一条候选（`DELETE /api/v1/self/items/:id`）同时记一条 `self_candidate` ※。
+- 身体（P6）：一句话 `POST /api/v1/body`；体检报告 `POST /api/v1/body/uploads` 分片（每片 ≤ 512 KiB，一份 ≤ 32 MiB ※），确认 `POST /api/v1/body/:id/confirm`；Health Connect 开关 `PUT /api/v1/body/sync`（默认关），关着时 `POST /api/v1/body/sync/days` 回 409，只收日级汇总。
+- 「今天」是对话里的一条消息（§触6.1），展开拉 `GET /api/v1/morning`：早报那一轮、今日一卦、今天的留意、夜里来的、知道就好、待整理数、新建议数、今天到点的提醒。
+- 时间线一次最多 93 天 ※；`GET /api/v1/approvals?status=decided` 给「处理过的」（07 对照清单 #7）。
+- 预览（`imports/preview`、`config/:file/form/preview`）不写库，不进 `WRITES`，不带 `client_op_id`。
 
 ## `/node/v1`（主 ↔ 节点）
 

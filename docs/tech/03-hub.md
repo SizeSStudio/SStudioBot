@@ -292,11 +292,32 @@ interface OutboxRow { id; approval_id; run_id; lane; channel; kind: "text" | "ca
 ## improve（§进2、§附2.18）
 
 - 提案 `status` 默认 `'proposed'`（沿用代码；§底5 的 `'pending'` 是草稿笔误）。
-- 节奏：去掉 `min_days`，留 `max_days` 和 `min_signals`；有待批的提案卡也照跑。新提案和待批的同 `target` 且内容一样就丢，不一样另开一张卡（§附2.18）。旧代码「有待批卡就整体不跑」删。
+- 节奏：去掉 `min_days`，留 `max_days` 和 `min_signals`；有待批的提案卡也照跑。照 §进2.4：新发现并进同一去向的待批卡（卡上加一条），不另开；和待批卡里某条 `target` 一样的不再提，丢掉 ※（W5 schema 改口：原来照 §附2.18 写成「内容不一样另开一张卡」，和 §进2.4 对不上，以 §进2.4 为准）。旧代码「有待批卡就整体不跑」删。
 - 被拒：同一条一直挡（不再 8 周冷却）；有新案例当证据可再提一次，卡上写上次的理由；再被拒不再提（§附2.18）。
 - 卡发到哪：目标是 `skills/review/`、`skills/outlook/`、互参提示词的发主对话出口，其余发管理通知出口。
 - C 级：批了 → `task_start` 派到默认节点 → PR 链接回卡片话题 → 按主的提交号两周回看。
 - 对不上：体检标出的进 `proposals.status = 'held'`，周、月复盘带上（§进3.1）。
+
+## W5：读参觉改、它自己（09 W5）
+
+协议在 `protocol/api/ledgers.ts`、`itself.ts`（W5 schema PR），这里只记主这边加什么、替掉旧的哪些文件。
+
+| 新模块（`hub/src/`） | 做什么 | 替掉的旧文件（`core/src/`） |
+|---|---|---|
+| `ledgers/` | 随手记、时间线（`timeline_query`，不是 SQL 视图，04 §12）、前瞻、复盘、`self_items`、`noticings`、送一程、身体、每日整理、因缘、导入、建议、`dismissals`、早报文本 | `life.ts`、`reflect.ts`、`matter-review.ts`、`self-profile.ts`、`importer.ts`、`graph.ts`；`digest.ts` 的 `morningText` |
+| `lens/` | 解读账本、排盘脚本子进程、镜头 run、出生信息校验和排盘输入 | `lens.ts`、`birth.ts` |
+| `memory/` 的 dream | 每晚整理（只交 `memory_patch`，三个数在 `jobs.yaml` 的 dream 行） | `dream.ts` |
+| `improve/` | 信号、评测集、回放、提案（按 `target` 去重，上面 improve 节）、`held`、C 级经节点 agent 开 PR、两周回看、回滚 | `improve.ts`、`tuning.ts` |
+| `push/` | 主动消息计数、先安静（早报的事实已在 `queue.ts` 的 `morningFacts`） | `digest.ts` 的计数部分 |
+| `config/` | 追加默认镜头 job（kv 标记只做一次） | `lens-jobs.ts` |
+| `api/` | W5 的读写路由和视图；`W5_ENTITY_DATA` 并进 `ENTITY_DATA`，`views.ts` 的 `SOURCE` 每个实体一条 | 旧控制台剩下的页：`console.ts`、`console-data.ts` 的视图和写入口（`console-passwd.ts` 随公网密码入口 W7 撤） |
+
+- 对照：07「P5 功能对照清单」每行一个路由，全打勾才删 `core/console`。
+- 实体进流：04 §10.1 已经写 `change_log` 的十六个实体（`event`、`matter`、`matter_op`、`timer`、`config`、`suggestion`、`tidy`、`learned`、`proposal`、`reading`、`crosscheck`、`outlook`、`review`、`self_item`、`body`、`note`），视图写好后从 `W5_ENTITY_DATA` 并进 `ENTITY_DATA`，pump 才发；`owner`、`personal` 级（`PRIVACY`）只发 `client` 连接 ※。
+- 私人的（§读5.1，R1）：`self/`、命盘、出生信息、身体、看法全文在客户端整份给；工具层的守卫照旧拦定时、审批、任务、系统事件触发的 run 整份读写（`self_profile`、`self_page`）。客户端的写算我亲手（`ownerDirect`，`src = owner@client`）。
+- 密钥：`PUT/DELETE /api/v1/secrets/:name` 走 `writeSecret`，只写不读；`client_ops` 存结果（名字和 `set`），`req` 不存值的摘要（`NO_BODY_DIGEST`）；`config_changes` 记 `added NAME` / `updated NAME` / `cleared NAME`；管理通知只带名字。客户端设不了的（连接本身靠的那几个）`settable: false`，只能在主上用 CLI。
+- 配置写：原文和表单两条路都比 hash、zod、`widening()`；放宽没确认回 409 `need_ack`，确认后带 `ack` 重发（`ConfigRefused`）。`self.yaml` 也走这条（`/api/v1/self/profile`），提交说明和通知不带内容。
+- 身体：Health Connect 的开关存在主上（kv `body_sync`，默认关 ※）；关着时 `POST /api/v1/body/sync/days` 回 409，手机端也一条不读。体检报告分片传，原件进只有我能看的附件区，解析出来 `confirmed = 0`，我确认后才写进 `self/body/`。
 
 ## backup（§底1.3 R4）
 

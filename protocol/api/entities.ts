@@ -342,3 +342,413 @@ export const TimelineEntry = z.object({
   data: z.unknown(),
 });
 export type TimelineEntry = z.infer<typeof TimelineEntry>;
+
+// ── W5: 读参觉改、它自己 (04 §7–§9, §10.1; DESIGN §读 §参 §觉 §改 §进) ────────────────────────────────────────────────
+//
+// The hub already writes change_log rows for these (04 §10.1); the pump skips them until they are in ENTITY_DATA.
+// They live in W5_ENTITY_DATA for now ※: putting them into ENTITY_DATA would make the hub owe a view for each
+// (hub/src/api/views.ts SOURCE) in this contract-only PR. The W5 hub chunk spreads W5_ENTITY_DATA into ENTITY_DATA
+// together with the views; this map stays (protocol-check registers its schemas as entity.<name> already).
+// Who may see what: PRIVACY in api/ledgers.ts (§读5.1). Every id is a string like the other entities' (`ev.id`);
+// foreign keys stay numbers like Thread.matter_id. JSON columns arrive parsed (no *_json on the wire).
+
+const rowId = z.string();
+const int = z.number().int();
+
+/** events (04 §3): one thing someone needs from me or told me, from triage, replies, approvals, imports. */
+export const Event = z.object({
+  id: rowId,
+  ts: ms,
+  source: z.string(),
+  ref: z.string(),
+  place: text.nullable(),
+  actor: text.nullable(),
+  /** ask | decision | commitment | progress | risk | deadline | info */
+  kind: z.string(),
+  /** fyi | watch | reply | decide */
+  level: z.string(),
+  summary: text,
+  link: z.string().nullable(),
+  /** work | personal */
+  domain: z.string().nullable(),
+  matter_id: int.nullable(),
+  topic: text.nullable(),
+  /** open | done | dropped | seen */
+  state: z.string(),
+  done_at: ms.nullable(),
+  /** replied | approved | rejected | owner | owner@<surface> | import */
+  done_by: z.string().nullable(),
+});
+export type Event = z.infer<typeof Event>;
+
+/** matters (04 §3). `parent_id` = the mainline it sits under (one level); computed counts are optional. */
+export const Matter = z.object({
+  id: rowId,
+  title: text.nullable(),
+  domain: z.string().nullable(),
+  lane: z.string().nullable(),
+  /** open | active | paused | closing | reviewed | done | dropped | merged */
+  status: z.string(),
+  close_condition: text.nullable(),
+  /** 话头、关键词 */
+  keys: z.array(text),
+  parent_id: int.nullable(),
+  merged_into: int.nullable(),
+  paused_at: ms.nullable(),
+  last_activity_at: ms.nullable(),
+  opened_at: ms.nullable(),
+  closed_at: ms.nullable(),
+  reviewed_at: ms.nullable(),
+  /** events still open at reply / decide level */
+  open_events: int.nonnegative().optional(),
+  children: int.nonnegative().optional(),
+});
+export type Matter = z.infer<typeof Matter>;
+
+/** matter_ops (04 §3): merge, attach, move… each one undoable until undone. */
+export const MatterOp = z.object({
+  id: rowId,
+  ts: ms,
+  /** merge | attach | main | detach | status | event | move | topic | rename */
+  kind: z.string(),
+  summary: text.nullable(),
+  why: text.nullable(),
+  by: z.string(),
+  review_id: int.nullable(),
+  /** ["m12", "e88"] */
+  touches: z.array(z.string()),
+  /** has undo data and isn't undone yet */
+  undoable: z.boolean(),
+  undone_at: ms.nullable(),
+  undone_by: z.string().nullable(),
+});
+export type MatterOp = z.infer<typeof MatterOp>;
+
+/** timers, kind followup only (04 §10.1): 到点再看一眼. schedule / task timers are internal. */
+export const Timer = z.object({
+  id: rowId,
+  /** followup */
+  kind: z.string(),
+  lane: z.string().nullable(),
+  due_at: ms,
+  note: text.nullable(),
+  /** pending | done | cancelled | missed | skipped | skipped_by_check */
+  status: z.string(),
+  /** owner | agent */
+  created_by: z.string().nullable(),
+  matter_id: int.nullable(),
+  task_id: z.string().nullable(),
+  fired_at: ms.nullable(),
+  ts: ms.nullable(),
+});
+export type Timer = z.infer<typeof Timer>;
+
+/**
+ * config_changes (04 §9), entity `config`. Never a secret value: secrets.env rows only say "added NAME" / "updated
+ * NAME" / "cleared NAME"; self.yaml rows only say it changed.
+ */
+export const ConfigChange = z.object({
+  id: rowId,
+  ts: ms.nullable(),
+  file: z.string().nullable(),
+  diff: text.nullable(),
+  /** console | client | chat | card | command | upgrade | proposal | manual */
+  source: z.string().nullable(),
+  /** device:<id> | <channel> | run:<id> */
+  actor: z.string().nullable(),
+});
+export type ConfigChange = z.infer<typeof ConfigChange>;
+
+/** suggestions (04 §2): something it thought of, with why now and how I'd ask for it. */
+export const Suggestion = z.object({
+  id: rowId,
+  ts: ms,
+  /** agent */
+  origin: z.string(),
+  text,
+  why_now: text.nullable(),
+  opener: text.nullable(),
+  /** work | personal */
+  domain: z.string(),
+  matter_id: int.nullable(),
+  refs: z.array(z.string()),
+  /** new | acted | dismissed | expired */
+  status: z.string(),
+  decided_at: ms.nullable(),
+});
+export type Suggestion = z.infer<typeof Suggestion>;
+
+/** matter_reviews (04 §3), entity `tidy`: one 每日整理 question with its options (§读3). */
+export const Tidy = z.object({
+  id: rowId,
+  /** group | stale | old_ask | suspect | topic */
+  kind: z.string(),
+  prio: int,
+  why: text.nullable(),
+  /** what the question is about (events, matters, topic); shape per kind */
+  data: z.unknown(),
+  /** code | model */
+  origin: z.string(),
+  /** pending | shown | acted | ok | void */
+  status: z.string(),
+  snooze_until: ms.nullable(),
+  created_at: ms.nullable(),
+  decided_at: ms.nullable(),
+  decided_by: z.string().nullable(),
+  /** the option I took, and the matter_op it made (undo goes through that op) */
+  action: z.string().nullable(),
+  op_id: int.nullable(),
+  /** what I can answer: `a` goes into POST /api/v1/tidy/:id */
+  options: z.array(z.object({ a: z.string(), label: text })),
+});
+export type Tidy = z.infer<typeof Tidy>;
+
+/** learned_items (04 §9), entity `learned`: 学到的, each one I can veto (§进3.2). */
+export const Learned = z.object({
+  id: rowId,
+  /** insight | style | reminder_pref | example | memory_edit */
+  kind: z.string(),
+  /** insight: lens:<lens> | crosscheck | guidance; style, example: person:<id> | scene:<name> */
+  scope: z.string().nullable(),
+  text,
+  /** ["approval:12", "review:3", "reading:7"] */
+  src: z.array(z.string()),
+  /** memory_edit → home:<path>@<commit>; example → approval:<id> */
+  ref: z.string().nullable(),
+  /** owner | work | shared */
+  visibility: z.string(),
+  /** live | vetoed | superseded */
+  status: z.string(),
+  effective_at: ms,
+  vetoed_at: ms.nullable(),
+  /** dismissal:<id> */
+  veto_ref: z.string().nullable(),
+  created_at: ms,
+  updated_at: ms.nullable(),
+});
+export type Learned = z.infer<typeof Learned>;
+
+/** proposals (04 §9): one improve proposal. B changes a TUNABLE file, C code via a node agent's PR (§进2.4). */
+export const Proposal = z.object({
+  id: rowId,
+  ts: ms.nullable(),
+  /** B | C */
+  tier: z.string(),
+  /** B: the file; C: the code area. Dedupe against waiting cards goes by it (§进2.4) */
+  target: z.string(),
+  /** owner (reviews, outlooks, crosscheck method → my DM and clients) | admin */
+  route: z.string().nullable(),
+  problem: text.nullable(),
+  hypothesis: text.nullable(),
+  change: text.nullable(),
+  /** case ids, at least 2 */
+  evidence: z.array(z.string()),
+  /** status held: what I said vs what it saw me do (§进3.1) */
+  held: z.object({ said: z.array(z.string()), used: z.array(z.string()) }).nullable(),
+  /** B: whole file before / after; C: null (no patch) */
+  old_ref: BlobRef.nullable(),
+  new_ref: BlobRef.nullable(),
+  old_version: z.string().nullable(),
+  new_version: z.string().nullable(),
+  /** replay: old vs new, expected cost change */
+  replay: z.unknown(),
+  /** proposed | held | approved | live | kept | rolled_back | rejected | expired | superseded | conflict */
+  status: z.string(),
+  /** the card (approval kind proposal) it rides on */
+  approval_id: z.string().nullable(),
+  decide_note: text.nullable(),
+  task_id: z.string().nullable(),
+  pr_url: z.string().nullable(),
+  applied_at: ms.nullable(),
+  applied_sha: z.string().nullable(),
+  /** two weeks after going live */
+  review_due: ms.nullable(),
+  review: z.unknown(),
+  rollback_approval_id: z.string().nullable(),
+  rollback_of: int.nullable(),
+});
+export type Proposal = z.infer<typeof Proposal>;
+
+/** reading_revisits / outlook_revisits: what I said looking back. */
+export const Revisit = z.object({
+  id: rowId,
+  /** reading: which claim (claims[i]); null = the whole reading. Absent on outlook revisits */
+  claim_idx: int.nullable().optional(),
+  ts: ms.nullable(),
+  /** my own words */
+  text: text.nullable(),
+  /** resonant | neutral | not_yet (my words win) */
+  feeling: z.string().nullable(),
+  src: z.string().nullable(),
+});
+export type Revisit = z.infer<typeof Revisit>;
+
+/** readings + reading_revisits (04 §8), entity `reading`: one lens's view, frozen once done (§参1). */
+export const Reading = z.object({
+  id: rowId,
+  ts: ms,
+  /** a lens id | agent */
+  lens: z.string(),
+  /** the lens's display name */
+  lens_name: text.nullable().optional(),
+  method: z.string().nullable(),
+  profile_version: z.string().nullable(),
+  question: text.nullable(),
+  /** day | week | month | matter */
+  horizon: z.string().nullable(),
+  period: z.string().nullable(),
+  matter_id: int.nullable(),
+  outlook_id: int.nullable(),
+  reading: text.nullable(),
+  notice: z.array(text),
+  claims: z.array(z.object({ claim: text, revisit_at: z.string().nullable().optional(), look_for: text.nullable().optional() })),
+  /** the chart as it was (blob) */
+  chart_ref: BlobRef.nullable(),
+  frozen_hash: z.string().nullable(),
+  /** queued | running | done | failed */
+  status: z.string(),
+  error: text.nullable(),
+  /** job | owner | agent */
+  requested_by: z.string().nullable(),
+  done_at: ms.nullable(),
+  revisits: z.array(Revisit),
+});
+export type Reading = z.infer<typeof Reading>;
+
+/** crosschecks (04 §8): facts, lenses, body, others' words and mine side by side; frozen when written (§参2). */
+export const Crosscheck = z.object({
+  id: rowId,
+  ts: ms,
+  /** matter | outlook | review | habit | relation | body | ad_hoc */
+  kind: z.string(),
+  matter_id: int.nullable(),
+  outlook_id: int.nullable(),
+  person_id: int.nullable(),
+  question: text.nullable(),
+  prompt_version: z.string().nullable(),
+  /** which views it actually used: [{slot: facts | lens | body | others | mine, refs}] */
+  sources: z.array(z.object({ slot: z.string(), refs: z.array(z.string()) })),
+  reading_ids: z.array(int),
+  agreements: text.nullable(),
+  divergences: text.nullable(),
+  blind_spots: text.nullable(),
+  suggestion: text.nullable(),
+  /** 取信: what can't be settled, [{a: {ref, date}, b: {ref, date}}] */
+  disputes: z.array(z.unknown()),
+  frozen_hash: z.string(),
+  /** done | revisited */
+  status: z.string(),
+  feeling: z.string().nullable(),
+  owner_words: text.nullable(),
+  revisited_at: ms.nullable(),
+});
+export type Crosscheck = z.infer<typeof Crosscheck>;
+
+/** outlooks + outlook_revisits (04 §8): one 前瞻 item, frozen when written (§觉2). */
+export const Outlook = z.object({
+  id: rowId,
+  /** day | week | month | matter */
+  horizon: z.string(),
+  period: z.string(),
+  lane: z.string().nullable(),
+  parent_id: int.nullable(),
+  text,
+  /** ["reading:12", "review:3"] */
+  why_refs: z.array(z.string()),
+  look_for: text.nullable(),
+  /** local date */
+  revisit_at: z.string().nullable(),
+  reading_ids: z.array(int),
+  frozen_hash: z.string().nullable(),
+  /** drafted | sent | discussed | revisited */
+  status: z.string(),
+  matter_id: int.nullable(),
+  ts: ms,
+  revisits: z.array(Revisit),
+});
+export type Outlook = z.infer<typeof Outlook>;
+
+/** reviews (04 §8): day, week, month, or a matter closing (§觉4). */
+export const Review = z.object({
+  id: rowId,
+  /** day | week | month | matter */
+  kind: z.string(),
+  period: z.string(),
+  matter_id: int.nullable(),
+  facts: text.nullable(),
+  owner_words: z.array(text),
+  agent_notes: text.nullable(),
+  /** chatted | unchatted */
+  status: z.string(),
+  /** sent | replied | not_sent */
+  delivery: z.string().nullable(),
+  ts: ms.nullable(),
+});
+export type Review = z.infer<typeof Review>;
+
+/** self_items (04 §8): 习气 and 节律 it sees in me, each with its evidence; I can endorse, edit, drop, delete (§改1). */
+export const SelfItem = z.object({
+  id: rowId,
+  /** habit | rhythm */
+  kind: z.string(),
+  /** drain | nourish | null */
+  side: z.string().nullable(),
+  text,
+  /** candidate | endorsed | seeing_off | faded | let_go | dropped */
+  status: z.string(),
+  /** ["msg:…", "review:3", …] */
+  evidence: z.array(z.string()),
+  /** I said it myself */
+  owner_said: z.boolean(),
+  /** 对不上: endorsed items it contradicts */
+  mismatch: z.array(int),
+  first_seen: ms.nullable(),
+  last_seen: ms.nullable(),
+  updated_at: ms.nullable(),
+  note: text.nullable(),
+});
+export type SelfItem = z.infer<typeof SelfItem>;
+
+/** body_entries (04 §8), entity `body` (§读5.2). */
+export const Body = z.object({
+  id: rowId,
+  ts: ms,
+  /** local date */
+  date: z.string(),
+  /** daily_summary | checkup | symptom | note */
+  kind: z.string(),
+  summary: text,
+  /** {sleep_min, steps, hr_rest, …} or checkup values */
+  metrics: z.record(z.string(), z.unknown()).nullable(),
+  /** owner_chat (a sentence I said, in chat or typed into a client) | upload | device_sync */
+  source: z.string(),
+  /** body:<relative path>: the original, in the owner-only attachment area */
+  raw_ref: z.string().nullable(),
+  /** a checkup is parsed first; only after I confirm it goes into self/body/ */
+  confirmed: z.boolean(),
+  note: text.nullable(),
+});
+export type Body = z.infer<typeof Body>;
+
+/** life_notes (04 §8), entity `note`: 随手记. */
+export const Note = z.object({
+  id: rowId,
+  ts: ms.nullable(),
+  text,
+  /** work | family | friends | body | mind */
+  domain: z.string().nullable(),
+  matter_id: int.nullable(),
+  people: z.array(text),
+  /** owner@<surface> */
+  src: z.string().nullable(),
+});
+export type Note = z.infer<typeof Note>;
+
+/** W5 entities (04 §10.1 names). Moves into ENTITY_DATA with the W5 hub views ※; only grows. */
+export const W5_ENTITY_DATA = {
+  event: Event, matter: Matter, matter_op: MatterOp, timer: Timer, config: ConfigChange,
+  suggestion: Suggestion, tidy: Tidy, learned: Learned, proposal: Proposal,
+  reading: Reading, crosscheck: Crosscheck, outlook: Outlook, review: Review, self_item: SelfItem, body: Body, note: Note,
+} as const;
+export type W5EntityName = keyof typeof W5_ENTITY_DATA;
+export const W5_ENTITY_NAMES = Object.keys(W5_ENTITY_DATA) as W5EntityName[];

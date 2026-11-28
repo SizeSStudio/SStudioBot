@@ -1,0 +1,312 @@
+// 它自己 on /api/v1 (W5; docs/tech/02 路由表, DESIGN §进 §办2 §底3, §触6.9 P5): what it learned, proposals, usage,
+// config and secrets, models, sources, jobs, dream, memory, the request trace (链路). Writes are in write.ts WRITES.
+//
+// Secrets are write-only (CLAUDE.md 底线, §底3.6): nothing in this file, and nothing any /api/v1 route returns, carries
+// a secret value — only the name, whether it is set, and who uses it. A secret write's client_ops row keeps neither
+// the value nor a hash of it (02 「写操作和 client_ops」 ※).
+import { z } from "zod";
+import { ConfigChange, Item, Learned, Proposal, Run } from "./entities.ts";
+import { FormFieldError, FormPayload } from "./config-form.ts";
+import { Dismissal } from "./ledgers.ts";
+
+const seq = z.number().int().nonnegative();
+const ms = z.number().int();
+const int = z.number().int();
+const text = z.string();
+const uint = z.string().regex(/^\d{1,15}$/);
+const money = z.number();
+
+// ── 学到的 (§进3.2) ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * GET /api/v1/learned?kind=&status= — 学到的 = learned_items ∪ proposals that are live or kept (a change that is on
+ * now is also something it learned). Vetoing a proposal is rolling it back (POST /api/v1/proposals/:id/decide).
+ */
+export const LearnedQuery = z.object({ kind: z.string().max(20).optional(), status: z.string().max(20).optional() });
+export const LearnedRes = z.object({ seq, items: z.array(Learned), live: z.array(Proposal) });
+export type LearnedRes = z.infer<typeof LearnedRes>;
+/**
+ * POST /api/v1/learned/:id/veto — 否掉: memory_edit → forget into archive; example → off the example list; the rest
+ * stop being cited. A dismissal (kind learned) blocks the same one; new evidence may raise it once more (§寸1).
+ * Confirmed: it counts once the hub says so. 409 (with the item) when it isn't live.
+ */
+export const VetoReq = z.object({ reason: z.string().max(1000).optional() });
+export const VetoRes = z.object({ learned: Learned, dismissal: Dismissal });
+
+// ── proposals (§进2.4, §进3.1) ──────────────────────────────────────────────────────────────────────────────────
+
+/** GET /api/v1/proposals?status= — status: one | open (proposed, held, approved, live; default) | all. */
+export const ProposalsQuery = z.object({ status: z.string().max(20).optional() });
+export const ProposalsRes = z.object({ seq, proposals: z.array(Proposal) });
+export const ProposalRes = z.object({ seq, proposal: Proposal });
+/**
+ * POST /api/v1/proposals/:id/decide
+ *   approve | reject — the same `decide` as its card (approvals), so the first answer from any end wins (409 after);
+ *                      reject takes `note` as the reason and writes a dismissal (fingerprint target + problem)
+ *   rollback         — a live / kept B change goes back to old_version (my click is the approval), a C change gets a
+ *                      revert task; status rolled_back
+ * held proposals are answered in the weekly / monthly review; approving one here also releases it ※.
+ */
+export const ProposalDecideReq = z.object({
+  action: z.enum(["approve", "reject", "rollback"]),
+  note: z.string().max(1000).optional(),
+});
+export const ProposalDecideRes = z.object({ proposal: Proposal, dismissal: Dismissal.optional() });
+
+// ── usage (§办2.2, §底3.8) ──────────────────────────────────────────────────────────────────────────────────────
+
+/** GET /api/v1/usage?days= (default 14, at most 92) */
+export const UsageQuery = z.object({ days: uint.optional() });
+const UsageSum = z.object({
+  calls: int.nonnegative(),
+  input_tokens: int.nonnegative(),
+  output_tokens: int.nonnegative(),
+  cache_read: int.nonnegative(),
+  /** USD; node rows that couldn't say are left out and counted in `unpriced` */
+  cost: money,
+  unpriced: int.nonnegative(),
+});
+export const UsageRes = z.object({
+  /** per local day and tier */
+  days: z.array(UsageSum.extend({ date: z.string(), tier: z.string().nullable() })),
+  /** proxy (through the LLM proxy) | node (agents on their own subscription, self-reported) */
+  by_source: z.record(z.string(), UsageSum),
+  by_model: z.record(z.string(), UsageSum),
+  by_requester: z.record(z.string(), UsageSum),
+  by_device: z.record(z.string(), UsageSum),
+  /** today against the budgets in models.yaml */
+  today: z.object({ cost: money, budget: money.nullable() }),
+  /** what node agents report left of their subscriptions: {<node>: {<agent>: {left, resets_at}}} */
+  quotas: z.unknown(),
+});
+export type UsageRes = z.infer<typeof UsageRes>;
+
+/** GET /api/v1/runs/:id/requests — 链路: the model requests one run made, with tokens, cache and cost. */
+export const RequestRow = z.object({
+  id: z.string(), ts: ms, run_id: z.string().nullable(), tier: z.string().nullable(), model: z.string().nullable(),
+  input_tokens: int.nullable(), output_tokens: int.nullable(), cache_read: int.nullable(), cache_write: int.nullable(),
+  cost: money.nullable(), status: int.nullable(), ms: int.nullable(),
+  /** prompt / tools / skills versions the request was built from */
+  versions: z.record(z.string(), z.string()),
+  /** the whole request, gzip in a blob (already redacted by the proxy) */
+  body_ref: z.string().nullable(),
+});
+export const RunRequestsRes = z.object({ requests: z.array(RequestRow) });
+
+/**
+ * GET /api/v1/runs?lane=&before= — every lane's runs, newest first, at most 100 (the old 会话 › 流水). Lanes with a
+ * thread are better read there; this also covers triage, draft, outlet and the other lanes without one.
+ */
+export const RunsQuery = z.object({ lane: z.string().max(200).optional(), before: z.string().max(100).optional() });
+export const RunsRes = z.object({ seq, runs: z.array(Run), next_before: z.string().nullable() });
+/** GET /api/v1/runs/:id — one run and its items. */
+export const RunRes = z.object({ seq, run: Run, items: z.array(Item) });
+
+/** GET /api/v1/overview — 它自己 › 状态: the tiles of the old status page, computed on read. */
+export const OverviewRes = z.object({
+  seq,
+  today: z.object({
+    cost: money, budget: money.nullable(), calls: int.nonnegative(),
+    approvals_pending: int.nonnegative(),
+    /** proactive messages today against the daily cap (§寸2) */
+    proactive: int.nonnegative(), proactive_cap: int.nullable(),
+  }),
+  running: z.object({ runs: int.nonnegative(), tasks: int.nonnegative() }),
+  /** channels, source plugins, relay, inbox / outbox, Sentinel: one line each */
+  health: z.array(z.object({ name: z.string(), ok: z.boolean(), detail: text.nullable(), at: ms.nullable() })),
+  /** 没发出去的 */
+  undelivered: z.array(z.object({ id: z.string(), ts: ms, to: text.nullable(), error: text.nullable(), approval_id: z.string().nullable() })),
+  /** 巡检在报: recent Sentinel alerts */
+  alerts: z.array(z.object({ ts: ms, kind: z.string(), text })),
+  memory: z.object({ pages: int.nonnegative(), last_commit: z.object({ sha: z.string(), at: ms, subject: text }).nullable() }),
+});
+
+// ── config (§触6.6, the old console's editor) ───────────────────────────────────────────────────────────────────
+
+/** GET /api/v1/config — the files I can edit, and which have a form. */
+export const ConfigFile = z.object({
+  file: z.string(), title: text, exists: z.boolean(), hash: z.string().nullable(), form: z.boolean(), mtime: ms.nullable(),
+  /** self.yaml: edited from 读 › 命盘 (GET /api/v1/self/profile), owner only */
+  owner: z.boolean(),
+});
+export const ConfigListRes = z.object({ files: z.array(ConfigFile) });
+
+/**
+ * GET /api/v1/config/:file — the raw YAML. secrets.env is never one of these files: secrets are only listed by name
+ * (GET /api/v1/secrets). A `secret:` reference inside a file is a name, not a value.
+ */
+export const ConfigRawRes = z.object({
+  file: z.string(), yaml: text, hash: z.string(), exists: z.boolean(),
+  history: z.array(z.object({ sha: z.string(), at: ms, subject: text })),
+});
+/**
+ * PUT /api/v1/config/:file { yaml, hash, ack? } — locked by hash. Same checks as the form: 409 (ConfigRefused) when
+ * the file changed since it was opened (`hash` = current) or when it widens a limit I haven't acknowledged
+ * (`need_ack`; resend with `ack` = those keys); 422 with `errors` when it doesn't validate.
+ */
+export const ConfigPutReq = z.object({
+  yaml: z.string().max(1_000_000),
+  hash: z.string().min(1).max(100),
+  ack: z.array(z.string().max(200)).max(100).optional(),
+});
+/** PUT /api/v1/config/:file/form { values, hash, ack? } — the form's save. POST …/form/preview takes { values, hash }. */
+export const FormSaveReq = z.object({
+  values: z.unknown(),
+  hash: z.string().min(1).max(100),
+  ack: z.array(z.string().max(200)).max(100).optional(),
+});
+export const FormPreviewReq = z.object({ values: z.unknown(), hash: z.string().min(1).max(100) });
+/** 200 after a form save: the form as it is now, whether anything changed, which limits it widened (acknowledged). */
+export const FormSaveRes = FormPayload.extend({ changed: z.boolean(), widened: z.array(z.string()) });
+export const ConfigSaveRes = z.object({ file: z.string(), hash: z.string(), changed: z.boolean(), widened: z.array(z.string()) });
+/** 409 / 422 body of a config write. */
+export const ConfigRefused = z.object({
+  error: z.string(),
+  /** stale: the file as it is now */
+  hash: z.string().optional(),
+  /** widening not acknowledged yet: what it widens (the same keys go back in `ack`) */
+  need_ack: z.array(z.string()).optional(),
+  errors: z.array(FormFieldError).optional(),
+});
+/** POST /api/v1/config/:file/rollback { sha } — back to that version (a new commit; widening rules apply). */
+export const ConfigRollbackReq = z.object({ sha: z.string().regex(/^[0-9a-f]{7,64}$/), ack: z.array(z.string().max(200)).max(100).optional() });
+/** GET /api/v1/config/changes?file=&before= — newest first, at most 100. */
+export const ConfigChangesQuery = z.object({ file: z.string().max(100).optional(), before: uint.optional() });
+export const ConfigChangesRes = z.object({ seq, changes: z.array(ConfigChange), next_before: z.string().nullable() });
+
+// ── secrets: write-only ─────────────────────────────────────────────────────────────────────────────────────────
+
+/** A secret's name: what secrets.env and `secret:` references use. */
+export const SECRET_NAME = z.string().regex(/^[A-Z][A-Z0-9_]{1,63}$/);
+/** GET /api/v1/secrets — names only. */
+export const SecretInfo = z.object({
+  name: z.string(),
+  set: z.boolean(),
+  /** endpoints, source plugins, channels that reference it */
+  used_by: z.array(z.string()),
+  /** false: can't be set from a client (keys the link itself depends on); the hub's CLI only */
+  settable: z.boolean(),
+});
+export const SecretsRes = z.object({ secrets: z.array(SecretInfo) });
+/**
+ * PUT /api/v1/secrets/:name { value } — one line, ≤ 8192 chars. Confirmed. The value goes to secrets.env and nowhere
+ * else: not logs, not events, not client_ops, not the admin notice (that one says the name only).
+ * DELETE /api/v1/secrets/:name — clear it.
+ */
+export const SecretPutReq = z.object({ value: z.string().min(1).max(8192).regex(/^[^\r\n\0]+$/) });
+/** Both answer this: the name and whether it is set now. Never the value. */
+export const SecretRes = z.object({
+  name: z.string(),
+  set: z.boolean(),
+  /** PUT: true = it replaced an earlier value; DELETE: true = there was one to clear */
+  replaced: z.boolean(),
+});
+export type SecretRes = z.infer<typeof SecretRes>;
+
+// ── models (§办2) ───────────────────────────────────────────────────────────────────────────────────────────────
+
+/** GET /api/v1/models — tiers, endpoints (base_url masked, key by name only), budgets. Edit models.yaml via config. */
+export const ModelsRes = z.object({
+  tiers: z.array(z.object({
+    name: z.string(), endpoint: z.string().nullable(), model: z.string().nullable(), price: z.unknown(), today: money,
+  })),
+  endpoints: z.array(z.object({
+    name: z.string(), auth: z.string().nullable(), key_ref: z.string().nullable(), key_set: z.boolean(), base_url: z.string().nullable(),
+  })),
+  budgets: z.unknown(),
+  hash: z.string(),
+});
+/** PUT /api/v1/models/:tier { model, hash } — switch one tier's model (a models.yaml write: hash-locked, 409 like config). */
+export const TierModelReq = z.object({ model: z.string().regex(/^[\w./:@-]{2,120}$/), hash: z.string().min(1).max(100) });
+
+// ── sources, jobs, dream, health, groups ────────────────────────────────────────────────────────────────────────
+
+const LastRun = z.object({ at: ms, ok: z.boolean(), n: int.nonnegative(), err: text.optional() });
+/** GET /api/v1/sources — 信息源 and how each last ran. */
+export const SourcesRes = z.object({
+  sources: z.array(z.object({
+    id: z.string(), kind: z.string(), title: text.nullable(), enabled: z.boolean(), every: z.string().nullable(),
+    last: LastRun.nullable(), next: ms.nullable(),
+    /** secrets it needs that aren't set (names) */
+    missing: z.array(z.string()),
+  })),
+});
+/** POST /api/v1/sources/:id/run — run it now. */
+export const RunNowRes = z.object({ queued: z.boolean(), at: ms });
+
+/** GET /api/v1/jobs — 定时任务 (jobs.yaml) with next and last. */
+export const JobsRes = z.object({
+  jobs: z.array(z.object({
+    name: z.string(), when: z.string().nullable(), enabled: z.boolean(), next: ms.nullable(),
+    last: z.object({ at: ms, outcome: z.string() }).nullable(),
+    /** the last run failed or the check skipped it */
+    failing: z.boolean(),
+  })),
+});
+/** POST /api/v1/jobs/:name/run — run it now (重跑). */
+
+/**
+ * GET /api/v1/dream — the three numbers (jobs.yaml dream row; loosening any of them is widening, edited through the
+ * jobs.yaml form ※) and what the last dream did.
+ */
+export const DreamRes = z.object({
+  limits: z.object({ max_delete: z.number(), max_add: int, archive_days: int }),
+  last: z.object({
+    at: ms,
+    commits: z.array(z.object({ sha: z.string(), subject: text })),
+    added: int.nonnegative(), deleted: int.nonnegative(), archived: int.nonnegative(),
+    notes: z.array(text),
+    /** it told me something about it (a push or a line in the brief) */
+    sent: z.boolean(),
+  }).nullable(),
+});
+
+/** GET /api/v1/health?weeks= (default 8) — the weekly 体检 numbers improve works from (§进2). */
+export const HealthQuery = z.object({ weeks: uint.optional() });
+export const HealthRes = z.object({
+  metrics: z.array(z.object({ key: z.string(), label: text, better: z.enum(["up", "down"]).nullable() })),
+  weeks: z.array(z.object({ week: z.string(), values: z.record(z.string(), z.number().nullable()) })),
+});
+
+/** GET /api/v1/groups — group chats on the channels and whether it listens (§触2.5). */
+export const GroupsRes = z.object({
+  groups: z.array(z.object({
+    id: z.string(), channel: z.string(), name: text, mode: z.string(), external: z.boolean(), sensitive: z.boolean(),
+    last_msg_at: ms.nullable(),
+  })),
+});
+/**
+ * POST /api/v1/groups/:id { mode, ack? } — off | mention | always. Listening more than before is widening: 409
+ * ConfigRefused with need_ack until `ack: true`.
+ */
+export const GroupModeReq = z.object({ mode: z.enum(["off", "mention", "always"]), ack: z.boolean().optional() });
+export const GroupModeRes = z.object({ id: z.string(), mode: z.string(), widened: z.boolean() });
+
+// ── memory (§读1) ───────────────────────────────────────────────────────────────────────────────────────────────
+
+/** GET /api/v1/memory/log?before= — agent-home commits, newest first. */
+export const MemoryLogQuery = z.object({ before: z.string().max(64).optional() });
+export const MemoryLogRes = z.object({
+  commits: z.array(z.object({ sha: z.string(), at: ms, subject: text, files: z.array(z.string()), by: z.string().nullable() })),
+  next_before: z.string().nullable(),
+});
+/** GET /api/v1/memory/pages?q= — pages, with visibility (owner | work | shared). self/ pages are owner. */
+export const MemoryPagesQuery = z.object({ q: z.string().max(200).optional() });
+export const MemoryPage = z.object({
+  path: z.string(), title: text.nullable(), summary: text.nullable(), visibility: z.string().nullable(), mtime: ms.nullable(),
+  bytes: int.nullable(),
+});
+export const MemoryPagesRes = z.object({ pages: z.array(MemoryPage) });
+/** GET /api/v1/memory/page?path= */
+export const MemoryPageQuery = z.object({ path: z.string().min(1).max(300) });
+export const MemoryPageRes = z.object({ page: MemoryPage, text });
+/** GET /api/v1/memory/search?q= */
+export const MemorySearchQuery = z.object({ q: z.string().min(1).max(200) });
+export const MemorySearchRes = z.object({ hits: z.array(z.object({ path: z.string(), title: text.nullable(), snippet: text })) });
+/** GET /api/v1/memory/commits/:sha — one commit's diff (large ones as a blob). */
+export const MemoryCommitRes = z.object({
+  sha: z.string(), at: ms, subject: text, diff: text.nullable(), diff_ref: z.string().nullable(),
+});
+/** POST /api/v1/memory/rollback { sha } — undo that commit (a new revert commit). */
+export const MemoryRollbackReq = z.object({ sha: z.string().regex(/^[0-9a-f]{7,64}$/) });
+export const MemoryRollbackRes = z.object({ sha: z.string(), reverted: z.string() });

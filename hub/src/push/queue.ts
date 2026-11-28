@@ -269,7 +269,7 @@ export class Push {
     const present = this.presence.present(now), viewing = this.presence.viewing(now);
     const night = isNight(db, now);
     const quiet = now - lastOwnerTs(db) >= g.push.quiet_minutes * MIN;
-    const send: Row[] = [];
+    const send: { r: Row; fcm: boolean }[] = [];
     db.tx(() => {
       let used = usedToday(db, now);
       for (const r of due) {
@@ -286,29 +286,30 @@ export class Push {
             continue;
           }
         }
-        if (present) { if (r.state !== "counted") db.run("UPDATE push_queue SET state = 'counted' WHERE id = ?", id); continue; }
+        if (present && !rule.message) { if (r.state !== "counted") db.run("UPDATE push_queue SET state = 'counted' WHERE id = ?", id); continue; }
         // 对话中先等 — until the deadline (enqueued + max_delay)
         if (rule.waitQuiet && !(r.deadline != null && now >= Number(r.deadline)) && (!quiet || this.#busy((r.lane as string | null) ?? null))) continue;
         if (Number(r.quota) === 1) {
           if (used >= g.proactive_daily_cap) { db.run("UPDATE push_queue SET state = 'night', deadline = NULL WHERE id = ?", id); continue; }
           used++;
         }
-        send.push(r);
+        // an alert while I'm here: the outlet only, the phone stays quiet (I'm at a client)
+        send.push({ r, fcm: !present });
       }
     });
-    for (const r of send) await this.#send(r, now);
+    for (const s of send) await this.#send(s.r, now, s.fcm);
   }
 
   /** D1: urgent = FCM and the channel; D15: the rest = FCM if it took it, else the channel. */
-  async #send(r: Row, now: number) {
+  async #send(r: Row, now: number, fcm = true) {
     const { db } = this;
     const id = Number(r.id), rule = ruleOf(String(r.cat)), personal = r.domain === "personal";
     const n = openCount(db);
     const line = String(r.text ?? r.ref);
-    const more = n > 1 ? `（等你的共 ${n} 条）` : "";
+    const more = n > 1 && !rule.message ? `（等你的共 ${n} 条）` : "";
     const ways: Way[] = [];
     let fcmOk = false;
-    if (this.fcmEnabled()) {
+    if (fcm && this.fcmEnabled()) {
       const devices = db.all<{ id: string; push_token: string }>(
         "SELECT id, push_token FROM devices WHERE role = 'client' AND removed_at IS NULL AND push_token IS NOT NULL AND push_token != ''");
       const data: PushData = { ref: String(r.ref).split(":").slice(0, 2).join(":"), cat: String(r.cat), channel: rule.channel, personal: personal ? "1" : "0", push_id: String(id) };
@@ -337,11 +338,14 @@ export class Push {
       if (rule.urgent || !fcmOk) {
         // personal never goes to a shared outlet (§读5.1)
         const outlet = personal ? "main" : rule.outlet;
-        const ids = toOutlet(db, outlet, personal ? PRIVATE_CHANNEL : line + more, { lane: (r.lane as string | null) ?? undefined, idem: `push:${id}`, noClient: true });
+        // a client reads cards and rows from its own views; an alert has none, so its client copy goes out here
+        const ids = toOutlet(db, outlet, personal ? PRIVATE_CHANNEL : line + more, { lane: (r.lane as string | null) ?? undefined, idem: `push:${id}`, noClient: !rule.message });
         ways.push(...(ids.length ? ids.map((o) => ({ via: "channel", at: now, ok: true, outbox_id: o })) : [{ via: "channel", at: now, ok: false, why: "no channel running" }]));
       }
+      // an alert asks nothing of me once it is out: it doesn't stay open in 「N 条」
+      const open = rule.replay && !rule.message;
       db.run("UPDATE push_queue SET state = ?, sent_at = ?, sent_json = ?, closed_at = ? WHERE id = ?",
-        rule.replay ? "sent" : "done", now, JSON.stringify(ways), rule.replay ? null : now, id);
+        open ? "sent" : "done", now, JSON.stringify(ways), open ? null : now, id);
       if (r.snooze && String(r.ref).startsWith("approval:")) db.emit("approval", String(r.ref).slice(9));
     });
     log("push", "sent", { id, cat: r.cat, ways: ways.map((w) => `${w.via}:${w.ok ? "ok" : "no"}`).join(",") });

@@ -2,6 +2,7 @@
 // → proxy → inbox.recover → hub.sock (local node) → channels, timers, Sentinel, sources, triage → outbox, dispatcher →
 // api (read-only /api/v1 + event pump, W2b) → hub-admin.sock → the relay link (only when console.yaml relay.enabled)
 // → "hub up" → notices through the admin outlet. Shutdown is the reverse. push comes in W3.
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,7 +50,7 @@ import { proxyComplete } from "./triage/complete.ts";
 import { runBackup } from "./backup.ts";
 import { nodeCheck } from "./check.ts";
 import { createApi, type Api } from "./api/index.ts";
-import { Push, morningFacts } from "./push/queue.ts";
+import { Push, morningFacts, enqueue as pushEnqueue } from "./push/queue.ts";
 import { httpFcm } from "./push/fcm.ts";
 import { OWNER_LANE } from "./timers/schedule.ts";
 import { useCrypto } from "../../protocol/noise/crypto.ts";
@@ -88,6 +89,8 @@ export interface BootOpts {
   /** tests inject a runner; the hub itself always uses pi */
   runner?: (proxyBase: string) => Runner;
   proxyPort?: number;
+  /** tests hand the real FCM sender (push/fcm.ts) a fake fetch; the hub itself always uses the global one */
+  fcmFetch?: typeof fetch;
 }
 
 /** A triage draft (triage.ts) filed as W1d's send approval: the only way it leaves, and only as me after I approve. */
@@ -97,6 +100,11 @@ export const sendApproval = (db: Db) => (a: SendApproval) => submitApproval(db, 
   checks: { hits: Array.isArray((a.checks as { hits?: unknown })?.hits) ? ((a.checks as { hits: unknown[] }).hits.filter((x) => typeof x === "string") as string[]) : ["承诺检测结果读不出"] },
   trigger: { chat: a.trigger_chat, msg_id: a.trigger_msg_id, ts: a.trigger_ts },
 });
+
+/** Sentinel's sink: one push row per alert (a fresh ref each time; Sentinel itself keeps a finding from repeating). */
+export const sentinelAlert = (db: Db) => (cat: "alert_ops" | "alert_security", text: string) => {
+  pushEnqueue(db, { cat, ref: `sentinel:${cat}:${Date.now()}:${randomUUID().slice(0, 8)}`, lane: "outlet:admin", text });
+};
 
 /**
  * The channel side (03 「channels」「timers 和 Sentinel」): Feishu when channels.yaml has it, then timers, Sentinel,
@@ -128,7 +136,8 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
     // the nightly backup (default job `backup`); a thrown error is the job's `failed`, which Sentinel reports
     handlers: { backup: async () => { await runBackup(db, h, backupConf()); } },
   });
-  const sentinel = new Sentinel({ userReady: f ? () => userIdentityReady(f.lark) : undefined });
+  // alerts go through push (03 Sentinel, §触1.1 D1): the route table decides night, FCM and the admin outlet
+  const sentinel = new Sentinel({ userReady: f ? () => userIdentityReady(f.lark) : undefined, alert: sentinelAlert(db) });
   const sources = new Sources();
   // a group draft: W1d's runner in the others' read-only scope, W1d's commitment check, out only as a send approval
   const triage = new Triage({
@@ -207,7 +216,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     const redraftTriage = (id: number) => { void side.triage?.redraft(id); };
     const late: { d?: Dispatcher } = {};   // the api is made first (the dispatcher streams into its pump)
     // FCM stays off unless console.yaml fcm.enabled and the service account is in secrets.env (Push.fcmEnabled)
-    const push = new Push({ db, fcm: httpFcm(), replying: (l) => !!late.d?.activeRun(l) });
+    const push = new Push({ db, fcm: httpFcm(o.fcmFetch), replying: (l) => !!late.d?.activeRun(l) });
     const api = createApi({ push,
       db, blobs: h.blobs, hubSha: () => revision().sha, status: () => statusOf({ db, startedAt, hubKey, link }), authorize,
       runs: { activeRun: (l) => late.d?.activeRun(l), stopLane: (l) => late.d?.stopLane(l) ?? false },

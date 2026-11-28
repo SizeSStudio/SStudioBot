@@ -17,6 +17,7 @@ import { registerBuiltinTools } from "../src/tools/builtin.ts";
 import { allTools, toolNamed } from "../src/tools/registry.ts";
 import { wallTime } from "../src/time.ts";
 import { fakeChannel, w1dHome } from "./w1d-helpers.ts";
+import { sentinelAlert } from "../src/main.ts";
 
 const PHONE = "a".repeat(64), LAPTOP = "b".repeat(64);
 const TOKEN = "fake-fcm-token-0001";
@@ -34,10 +35,11 @@ const fakeFcm = (): Fcm => {
 };
 
 interface S { db: Db; api: Api; push: Push; fcm: Fcm; feishu: ReturnType<typeof fakeChannel>; done: () => void }
-async function setup(tag: string, o: { fcm?: boolean; gate?: string } = {}): Promise<S> {
+async function setup(tag: string, o: { fcm?: boolean; gate?: string; files?: Record<string, string> } = {}): Promise<S> {
   const home = await w1dHome(tag, { files: {
     ...(o.fcm !== false ? { "console.yaml": "fcm:\n  enabled: true\n" } : {}),
     ...(o.gate ? { "gate.yaml": o.gate } : {}),
+    ...o.files,
   } });
   const db = openDb(home.db);
   const feishu = fakeChannel("feishu");
@@ -337,5 +339,33 @@ test("a snoozed card sent at 20:00 counts one against the cap; reading it doesn'
   await s.push.drain(wallTime(2026, 12, 2, 20, 0));
   assert.equal(row(s.db, "approval", "approval:51").state, "sent");
   assert.equal(usedToday(s.db, wallTime(2026, 12, 2, 20, 1)), 1);
+  s.done();
+});
+
+test("Sentinel's alerts go through push: security → FCM and the admin chat (D1); here → the admin chat only; ops at night → the morning", async () => {
+  const s = await setup("w3-alerts");
+  const alert = sentinelAlert(s.db);
+  const adminRows = () => channelRows(s.db).filter((r) => r.channel === "feishu" && JSON.parse(String(r.target_json)).outlet === "admin");
+  alert("alert_security", "**🔔 巡检**\n- 虚构：密钥文件权限不对");
+  await s.push.drain(DAY);
+  const sec = s.db.one<Row>("SELECT * FROM push_queue WHERE cat = 'alert_security'")!;
+  assert.equal(sec.state, "done", "out, and nothing left open in 「N 条」");
+  assert.equal(openCount(s.db), 0);
+  assert.equal(s.fcm.sent.length, 1, "away: the phone too");
+  assert.equal(adminRows().length, 1, "and the admin chat, though FCM took it");
+  assert.ok(channelRows(s.db).some((r) => r.channel === "client"), "the client keeps its copy (as notify.admin gave it)");
+  assert.equal(String(adminRows()[0]!.payload).includes("等你的共"), false);
+
+  here(s, null, DAY + 1000);
+  alert("alert_ops", "**🔔 巡检**\n- 虚构：备份 31 小时没跑");
+  await s.push.drain(DAY + 2000);
+  assert.equal(s.db.one<Row>("SELECT * FROM push_queue WHERE cat = 'alert_ops'")!.state, "done", "present: not just counted");
+  assert.equal(s.fcm.sent.length, 1, "present: the phone stays quiet");
+  assert.equal(adminRows().length, 2, "…the admin chat still gets it");
+
+  enqueue(s.db, { cat: "alert_ops", ref: "sentinel:alert_ops:night1", lane: "outlet:admin", text: "**🔔 巡检**\n- 虚构：上游 5xx 变多" }, NIGHT);
+  await s.push.drain(NIGHT + 1000);
+  assert.equal(row(s.db, "alert_ops", "sentinel:alert_ops:night1").state, "night", "an ops alert waits for the morning");
+  assert.match(morningFacts(s.db, wallTime(2026, 12, 3, 8, 30)).text, /上游 5xx 变多/);
   s.done();
 });

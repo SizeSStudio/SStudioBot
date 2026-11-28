@@ -187,7 +187,7 @@ interface OutboxRow { id; approval_id; run_id; lane; channel; kind: "text" | "ca
   - 不设时长和输出上限。
   - check 命令和 `bash` 过同一个命令守卫 ※（命令是我写在 `jobs.yaml` 里的，但它在 bash 那儿跑）；被拒算「脚本坏了」。W1d 给出 `runCheck()`，到点调用是 timers（W1e）的事。
 - 上游错误重试照 §底4.3，照搬旧 `retry.ts` 的分类和退避表。
-- Sentinel 每 5 分钟，纯代码，告警经 `push`（`alert_security` / `alert_ops`）。W1e 里 `Sentinel({ alert })` 注入出口，push 接上前默认 `notify.admin`；每类一次一条，同一项在 `again` 窗口内不重复，恢复了清掉，再坏再报；状态在 kv `sentinel.state/findings/last`。查：审批挂 2 小时、非任务 run 跑 20 分钟、任务 20 分钟没动静、24 小时内 outbox 失败或不确定、代理错误率、预算到八成、飞书 user 授权（security）、夜间备份超 30 小时、job 上次失败。异地备份那项等备份同步到节点再加 ※。
+- Sentinel 每 5 分钟，纯代码，告警经 `push`（`alert_security` / `alert_ops`）。W1e 里 `Sentinel({ alert })` 注入出口；W3 验收起主传 `main.ts` 的 `sentinelAlert`：每条告警 `enqueue` 一行（`ref` 每次新的，不重复由 Sentinel 自己管），夜间、FCM、出口都按 `table.ts`（之前一直走 `notify.admin`，安全告警没有 FCM、运维告警夜里照发）；每类一次一条，同一项在 `again` 窗口内不重复，恢复了清掉，再坏再报；状态在 kv `sentinel.state/findings/last`。查：审批挂 2 小时、非任务 run 跑 20 分钟、任务 20 分钟没动静、24 小时内 outbox 失败或不确定、代理错误率、预算到八成、飞书 user 授权（security）、夜间备份超 30 小时、job 上次失败。异地备份那项等备份同步到节点再加 ※。
 - 搁着（§寸5）：`ledgers/matters.ts` 的 `OPEN`（含 paused）、`NAGGING`（不含）、`RESURFACED`（paused 且 `last_activity_at > paused_at`）三个 SQL 片段；`pauseMatter`/`resumeMatter` 连同子事一起改，撤销能还原 `paused_at`、`last_activity_at`。
 - `check` 的执行者是注入的 `CheckRunner`（W1d 接本机节点）；没接上算脚本坏了（退出码 −1），照常跑 run 并告警，不换别的办法跑。
 
@@ -206,7 +206,7 @@ interface OutboxRow { id; approval_id; run_id; lane; channel; kind: "text" | "ca
   6. 占额度的，今天已发的到了 `proactive_daily_cap` → `night`，进早报；
   7. 发 → `sent`；不补推的类（`tidy`、`fyi`、`suggestion`）直接 `done`。
   任何开着的行过了 `expires_at` → `void`。启用的 `do: morning` 任务一个都没有时，白天把 `night` 的放回 `wait` ※（不然没人收）。
-- 发几路：急的 FCM 和渠道同发，不要回执（D1）；不急的 FCM 收下了就不推渠道，FCM 关着、没令牌或令牌失效推渠道（D15）。渠道 = `toOutlet(表里的出口组, …, { noClient: true, idem: push:<id> })`：告警进 `admin`，其余进 `main`；`personal` 一律进 `main`。客户端自己从视图里看，不另写 `messages`。
+- 发几路：急的 FCM 和渠道同发，不要回执（D1）；不急的 FCM 收下了就不推渠道，FCM 关着、没令牌或令牌失效推渠道（D15）。渠道 = `toOutlet(表里的出口组, …, { noClient: true, idem: push:<id> })`：告警进 `admin`，其余进 `main`；`personal` 一律进 `main`。客户端自己从视图里看，不另写 `messages`。告警（表里 `message: true`）例外：推的就是消息本身，后面没有卡或行 ※——我在场也照发出口（§触1.1「管理通知出口照发，客户端同时计数」，在场时不发 FCM），出口的客户端那份留着（`noClient: false`，同 `notify.admin`），发出去就 `done`，不算进「N 条」，也不带「（等你的共 N 条）」。
 - 「N 条」= 开着（`wait`、`counted`、`sent`）的行数，含这一条；大于 1 时渠道那句后面带「（等你的共 N 条）」，FCM 放在正文。已读把行关掉，数就跟着变。
 - `personal`：FCM 标题只有「有一条私人的」、正文空，`data.personal = "1"`；渠道只发「客户端有新消息」。
 - **FCM**（veto 8）：HTTP v1，自己签 JWT（RS256，`node:crypto`），换 access token 缓存 50 分钟；不用 firebase-admin。服务账号在 `secrets.env`：`FCM_PROJECT_ID`、`FCM_CLIENT_EMAIL`、`FCM_PRIVATE_KEY` ※（PEM，换行写成 `\n`）。`UNREGISTERED`/`INVALID_ARGUMENT`/404 视为令牌失效：清 `devices.push_token`、记 `device_audit token_cleared`（actor `code`）、发 `device`，这条改推渠道。开关是 `console.yaml` 的 `fcm.enabled`（06），默认关，打开走 `widening()`（Y11）；开关开着且三个密钥都在才算开（`PushTokenRes.fcm_enabled`）。令牌不进日志、不回给客户端、不进 `client_ops`（只进请求的 hash）。眼下没有 Firebase 项目（等你准备），测试用假的发送器。
@@ -252,7 +252,7 @@ interface OutboxRow { id; approval_id; run_id; lane; channel; kind: "text" | "ca
 - **pump**：每 100 ms 读 `change_log` 里 `seq > 上次`，同批同实体合并，发送时用和 GET 同一个视图函数取最新内容，按连接过滤（`node` 不收客户端流；`personal` 只发 `client`）。心跳带最新 `seq`。慢连接：持久事件停读、之后补；delta 直接丢、缓过来发 snapshot（§触6.4）。
 - 视图函数是 bootstrap、GET、事件三处共用的唯一取数处。
 - W2b 落地（`hub/src/api/`）：入口 `Api.dispatch(req, { device_id, role, conn? })`，进来先调一次 `authorize(caller, req)`（`authz.ts`），W2a 起是 `link/roles.ts` 的（只认规范路径，`..`、`//`、`%2e` 之类在入口就 403），`main.ts` 经 `createApi({ authorize })` 传进来；不过就 403，`node` 在 `/api/v1` 下全 403。路径里的 `?a=b` 并进 `query`（CLI 用）。错方法 405，没有的路由 404。`conn` 是 link 给的 `{ send(frame), writable() }`，没有 `conn` 的调用方（CLI、测试）开不了流。列表和 bootstrap 都在一个事务里读，带当时的 `seq`。
-- pump 落地：每条连接一个游标；心跳的 `seq` 是这条连接补到的位置。回复正文的 delta 由派发的 `onItem` 喂进来（`main.ts`），键 `<run>:a<n>`；工具输出 `toolText(run, item, text)`（W4 节点流式时接）。游标落后到被清理（04 §10.4）或 `after` 比最新还新 → `reset` 并关掉这条流。
+- pump 落地：每条连接一个游标；心跳的 `seq` 是这条连接补到的位置。回复正文的 delta 由派发的 `onItem` 喂进来（`main.ts`），键 `<run>:a<n>`；工具输出 `toolText(run, item, text)`（W4 节点流式时接）。游标落后到被清理（04 §10.4）或 `after` 比最新还新 → `reset` 并关掉这条流。一轮读完，游标停在这条连接收不到的行上（`config`、`learned`、别的角色的），当场补一个 `beat` 带上游标，不等 20 秒那次：写的 `res.seq` 可能就是这样一行（`setEase` 最后一行是 `config_changes`），客户端的写要等流追到它才算完（§触6.4，W3 验收修）。
 - `threads` 行 ※：进输入时（`inbox.ingest` 同一事务）和 run 结束时由 `touchThread` 建或更新 `last_item_at`。`console:main`、`feishu:dm:owner` 是 `personal`，`feishu:wb:*`、`console:t:th_*`、`task:t*` 是 `work`，别的 lane（triage、draft、outlet……）没有。时间线按 `(ts, 来源次序, id)` 排，游标对客户端不透明；inbox、approvals、tasks 按 lane 还没索引 ※（04 §13 的量级扫一遍是毫秒）。
 
 ## link

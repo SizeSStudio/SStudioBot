@@ -247,6 +247,18 @@ test("confirmed + locked decide: busy until stream reaches seq; 409 / 410 replac
   assert.equal((await p3).ok, true);
   assert.equal(writes.busy("ease"), undefined);
   assert.equal(store.get("ease", "ease")?.data.on, true);
+
+  // 4) as the hub does it: the ease row comes on the stream, the write's seq is the config_changes row after it
+  //    (not streamed), and only a beat says the stream is past it. That beat alone settles the write
+  const p4 = actions.setEase(false);
+  conn.answer(3, 200, { ease: { on: false, since: null, day: null } }, 21);
+  await flush();
+  store.ev({ t: "ev", seq: 20, ts: 1100, entity: "ease", id: "ease", op: "upsert", data: { on: false, since: null, day: null } });
+  assert.equal(writes.busy("ease")?.state, "settling", "the ease ev is seq 20, the write's 21");
+  store.beat(21);
+  await flush();
+  assert.equal((await Promise.race([p4, new Promise<null>((r) => setTimeout(() => r(null), 50))]))?.ok, true, "settled by the beat");
+  assert.equal(writes.busy("ease"), undefined);
 });
 
 test("409 Conflict current entity never regresses a newer row already delivered on the stream", async () => {

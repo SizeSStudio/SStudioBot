@@ -18,10 +18,10 @@
 import type { Db, Row } from "../db/db.ts";
 import type { Home } from "../home.ts";
 import type { Out } from "../api/index.ts";
-import type { Hello } from "../../../protocol/node/hello.ts";
+import type { Hello, HelloRes } from "../../../protocol/node/hello.ts";
 import {
   AgentEvent, GitChecksRes, PermissionAnswerRes, PermissionPost, SessionOpenRes, SteerRes, TaskEvents, ToolCall, WorktreeCleanupRes,
-  type PermissionAnswer, type SessionOpen,
+  type PermissionAnswer, type SessionOpen, type ToolCallRes,
 } from "../../../protocol/node/v1.ts";
 import type { TaskStart } from "../../../protocol/api/tasks.ts";
 import type { ItemEvent } from "../runner/types.ts";
@@ -61,6 +61,25 @@ export interface EngineDeps {
   onItem?: (run: string, lane: string, e: ItemEvent) => void;
 }
 
+/**
+ * A kind of task with its own tools (W5d: the lens run, lens/runner.ts). Its session gets only `tools()` — with
+ * `offline` the node runs nothing else (node adapters/offline.ts) — its calls are answered by `call`, never through
+ * the sbot MCP's columns, and the lane keeps no text or tool payloads of it (its material is owner-level and its
+ * result has its own ledger). Which profile a task has is kv `task.profile:<id>` (no column for it ※).
+ */
+export interface TaskProfile {
+  offline: boolean;
+  tools(): NonNullable<HelloRes["tools"]>;
+  call(task: Row, call: ToolCall): Promise<ToolCallRes>;
+  /** the turn ended: done | interrupted | error (cancel ends it as interrupted too) */
+  ended(task: Row, stop: string, error?: string): void;
+  /**
+   * May this call's answer be kept for a retry (kv task.tc:*, never cleaned)? Default yes. Read-only calls whose
+   * answer holds owner-level material (lens kb_read: birth methods, charts) say no, so no copy stays in the db.
+   */
+  cache?(name: string): boolean;
+}
+
 export class TaskError extends Error {
   readonly status: number;
   constructor(status: number, msg: string) { super(msg); this.status = status; }
@@ -91,6 +110,7 @@ export class TaskEngine {
   readonly #stopping = new Set<string>();
   /** live assistant text per (task, attempt, item) */
   readonly #text = new Map<string, { text: string; red: StreamRedactor }>();
+  readonly #profiles = new Map<string, TaskProfile>();
 
   constructor(d: EngineDeps) {
     this.#d = d;
@@ -98,6 +118,15 @@ export class TaskEngine {
     d.nodes.onOnline = (dev, hello) => this.online(dev, hello);
     d.nodes.onOffline = (dev) => this.offline(dev);
   }
+
+  /** W5d: a task kind with its own tools (lens/runner.ts). */
+  registerProfile(name: string, p: TaskProfile | undefined) { if (p) this.#profiles.set(name, p); else this.#profiles.delete(name); }
+  #profile(id: string): TaskProfile | undefined {
+    const n = this.#d.db.kvGet(`task.profile:${id}`);
+    return n ? this.#profiles.get(n) : undefined;
+  }
+  /** a profile task whose profile isn't registered (any more) never runs with the default tools */
+  #orphan(id: string): boolean { return !!this.#d.db.kvGet(`task.profile:${id}`) && !this.#profile(id); }
 
   startLoop(everyMs = 1000) {
     this.#timer = setInterval(() => this.kick(), everyMs);
@@ -137,8 +166,9 @@ export class TaskEngine {
   // ── client side (03 task_start; protocol/api/tasks.ts) ──────────────────────────────────────────────────────
 
   /** 派活. The task row is written first (status queued); opening the session follows without waiting. */
-  start(o: TaskStart & { device_id?: string }): Row {
+  start(o: TaskStart & { device_id?: string; profile?: string }): Row {
     const { db, nodes } = this.#d;
+    if (o.profile && !this.#profiles.has(o.profile)) throw new TaskError(400, `没有这种任务：${o.profile}`);
     const node = o.node ?? nodes.defaultNode();
     if (o.node && !nodes.known(o.node)) throw new TaskError(404, "没有这台节点");
     const hello = nodes.helloOf(node);
@@ -151,6 +181,7 @@ export class TaskEngine {
       db.run(`INSERT INTO tasks(id, origin_lane, goal, context, status, repo, node, agent, workdir, mode, ts) VALUES (?,?,?,?, 'queued', ?,?,?,?,?,?)`,
         id, o.origin_lane ?? null, redact(o.goal), o.context != null ? redact(o.context) : null, o.repo ?? null, node, agent,
         o.cwd ?? o.repo ?? null, o.mode ?? null, now);
+      if (o.profile) db.kvSet(`task.profile:${id}`, o.profile);
       touchThread(db, lane(id), now);
       // 限1 (§办3.3): work on a machine other than the hub's own → tell me once, don't wait for me
       if (node !== "local") pushNotice(db, `task:${id}:dispatched`, lane(id), `任务 ${id} 派到了「${nodes.name(node)}」：${redact(o.goal).slice(0, 80)}`);
@@ -233,6 +264,7 @@ export class TaskEngine {
       try { await this.#d.nodes.request(String(t.node), "POST", `/node/v1/sessions/${encodeURIComponent(String(t.session_ref))}/interrupt`, {}); }
       catch (e) { log("tasks", "cancel: interrupt failed", { task: id, err: errText(e) }); }
     }
+    this.#profile(id)?.ended(this.#must(id), "interrupted", "cancelled");
     return this.#must(id);
   }
 
@@ -322,6 +354,17 @@ export class TaskEngine {
     const cur = this.#task(id)!;
     const run = runId(id, attempt, Number(cur.turn));
     const tk = (item: string) => `${id}:${attempt}:${item}`;
+    // a profile task (lens): its text and tool payloads stay out of the lane (TaskProfile); the steps' names stay
+    if (this.#d.db.kvGet(`task.profile:${id}`)) {
+      if (e.k === "text" || e.k === "message") return;
+      if (e.k === "tool_start") { itemStart(db, h.blobs, { lane: ln, run_id: run, kind: "tool", name: e.name.slice(0, 100), call_id: e.item.slice(0, 200), body: {} }); return; }
+      if (e.k === "tool_end") {
+        const it = db.one<{ id: number }>("SELECT id FROM run_items WHERE run_id = ? AND call_id = ? ORDER BY id DESC LIMIT 1", run, e.item.slice(0, 200));
+        if (it) itemEnd(db, h.blobs, it.id, e.ok ? "done" : "error", {});
+        return;
+      }
+      if (e.k === "diff" || e.k === "progress" || e.k === "pr") return;
+    }
     switch (e.k) {
       case "text": {
         let s = this.#text.get(tk(e.item));
@@ -421,11 +464,15 @@ export class TaskEngine {
       // the node or the agent restarted under it (05 权限和问我): cards are void, 「需要你处理」, my next message resumes
       voidTaskCards(db, id, { attempt, status: "invalidated", by: "code:restart" });
       db.run("UPDATE tasks SET status = 'interrupted' WHERE id = ?", id);
+      const p = this.#profile(id);
+      if (p) { const t2 = this.#task(id)!; queueMicrotask(() => p.ended(t2, "interrupted", error ?? "节点或 agent 重启了")); return; }
       this.#notice(id, run, "task", "节点或 agent 重启了，这一轮断在半路；你说一句我就在同一个 session 里接着来");
       return;
     }
     if (stop === "error") db.run("UPDATE tasks SET status = 'failed', error = ?, ended = ? WHERE id = ?", redact(error ?? "出错了").slice(0, 2000), now, id);
     else db.run("UPDATE tasks SET status = 'done', ended = ?, error = NULL WHERE id = ?", now, id);
+    const p = this.#profile(id);
+    if (p) { const t2 = this.#task(id)!; queueMicrotask(() => p.ended(t2, stop, error)); }
     db.run("UPDATE timers SET status = 'cancelled' WHERE task_id = ? AND kind = 'task' AND status = 'pending' AND json_extract(payload_json, '$.op') = 'release'", id);
     this.#timer_(id, now + TIMES.releaseAfterMs, { op: "release", attempt });
   }
@@ -468,6 +515,18 @@ export class TaskEngine {
     const t = this.#task(c.task_id);
     if (!t || t.node !== device) return { status: 403, body: { error: "这个任务不在这台节点上" } };
     if (c.attempt !== undefined && c.attempt !== Number(t.attempt)) return { status: 200, body: { text: "error: 这次调用属于旧的一次 session，没执行", is_error: true } };
+    if (this.#d.db.kvGet(`task.profile:${c.task_id}`)) {
+      // a profile task's tools are its own; never the sbot MCP's (an unregistered profile gets nothing)
+      const p = this.#profile(c.task_id);
+      if (!p) return { status: 200, body: { text: "error: 这种任务的工具现在不在", is_error: true } };
+      const key = `task.tc:${c.task_id}:${Number(t.attempt)}:${c.tool_call_id}`;
+      const had = this.#d.db.kvGet(key);
+      if (had) { try { return { status: 200, body: JSON.parse(had) as ToolCallRes }; } catch { /* run it again */ } }
+      let res: ToolCallRes;
+      try { res = await p.call(t, c); } catch (e) { res = { text: `error: ${errText(e)}`, is_error: true }; }
+      if (p.cache?.(c.name) ?? true) this.#d.db.kvSet(key, JSON.stringify(res));
+      return { status: 200, body: res };
+    }
     return { status: 200, body: await callNodeTool(this.#d.db, this.#d.h, { device, call: c, task: t, run_id: runId(String(t.id), Number(t.attempt), Number(t.turn)) }) };
   }
 
@@ -545,6 +604,11 @@ export class TaskEngine {
       return;
     }
     const attempt = Number(t.attempt) + 1, now = Date.now();
+    if (this.#orphan(id)) {
+      db.tx(() => { db.run("UPDATE tasks SET status = 'failed', error = ?, ended = ? WHERE id = ?", "这种任务的运行器不在了", now, id); db.emit("task", id); });
+      return;
+    }
+    const prof = this.#profile(id);
     const agent = String(t.agent ?? nodes.helloOf(node)?.agents[0]?.kind ?? "");
     if (!agent) {
       db.tx(() => { db.run("UPDATE tasks SET status = 'failed', error = ?, ended = ? WHERE id = ?", "这台节点没报有哪个 agent", now, id); });
@@ -562,6 +626,7 @@ export class TaskEngine {
     });
     const req: SessionOpen = {
       task_id: id, attempt, agent, cwd, prompt: redact(prompt), ...(t.mode ? { mode: String(t.mode) } : {}),
+      ...(prof ? { tools: prof.tools(), ...(prof.offline ? { offline: true } : {}) } : {}),
       ...(busy ? { worktree: { repo: String(t.repo), branch: `sbot/${id}` } } : {}),
       ...(o.resume ? { resume_ref: o.resume } : {}),
       // ※ also on a resume: the node uses it only when the old session can't be resumed (res.fresh)
@@ -577,6 +642,7 @@ export class TaskEngine {
         else db.run("UPDATE tasks SET status = 'failed', error = ?, ended = ? WHERE id = ? AND status = 'running'", redact(errText(e)), Date.now(), id);
       });
       log("tasks", "open failed", { task: id, err: errText(e) });
+      if (prof && !off) prof.ended(this.#must(id), "error", errText(e));
       return;
     }
     db.tx(() => {

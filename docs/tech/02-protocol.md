@@ -149,7 +149,7 @@ W5 定的（`protocol/api/ledgers.ts`、`itself.ts`；※ 的等我过目）：
 
 | 路由 | 用途 |
 |---|---|
-| `POST /node/v1/sessions { task_id, attempt, agent, cwd, worktree?, prompt, resume_ref?, handoff? }` | 开或续一个 session，回 `{ session_ref }` |
+| `POST /node/v1/sessions { task_id, attempt, agent, cwd, worktree?, prompt, resume_ref?, handoff?, tools?, offline? }` | 开或续一个 session，回 `{ session_ref }`。`offline: true`（W5d 加，镜头用）：断网 session，只有 `tools` 里主给的工具；agent 答应不了或没给 `tools` → 422（05「断网 session」） |
 | `POST /node/v1/sessions/:ref/turns { text }`、`/steer { text }`、`/interrupt` | 发消息、插话、停这一轮 |
 | `DELETE /node/v1/sessions/:ref` | 空闲释放：放掉进程，留 session |
 | `POST /node/v1/permissions/:request_id { option_id, text? }` | 我答了看一眼 |

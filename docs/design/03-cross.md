@@ -64,9 +64,9 @@
 - **reflect**：不是独立角色，是主 agent 换了个场景。复盘、前瞻、起局由 job 或事收往我的主对话 lane 放一个事件，附上代码整理好的事实和 `skills/` 里的方法，主 agent 在那场对话里做，我的回复接在同一个 session 里（`core/src/reflect.ts`）。档位：chat；月前瞻、月复盘和大事起局可以走 expert。
   - 读事实的工具：`timeline_query`（§读5.3）、messages、outbox、approvals（包括我改过的草稿和拒绝理由）、日历、matter 文件，以及 `self/` 里允许读的部分。
   - 写的工具（按代码里的名字）：`outlook_submit`、`review_submit`、`followup_set`、`matter_note`、`self_candidate`（习气和节律都用它提候选，`kind` 分 `habit`/`rhythm`；只能提候选）。
-- **lens**：三件套。※ 不再依赖 Claude SDK 和 Linux 沙箱：只给只读工具就没有外传通道，全平台都能断网跑。
+- **lens**：三件套。只给只读工具就没有外传通道，全平台都能断网跑，不靠 Linux 沙箱。
   - **确定性脚本排盘**：八字、紫微、六爻的盘由脚本算，不让模型算。
-  - **pi 解读**：pi 拿盘面、`self/lens-notes/<lens>.md` 和镜头的 skill 写解读。
-  - **只读 `kb_read`**：唯一的工具，读 `self/charts/` 和 `lens-notes/`；没有 bash、没有文件写、没有网络。
+  - **断网 Claude Code 解读**（W5d ※，原写 pi）：主自己节点上的一个任务（走 §办3 的任务机制，不另开通道），Claude Code 以断网方式开（内置工具全关、不读那台机器的设置，只有主给的工具，别的一律拒）；拿盘面、`self/lens-notes/<lens>.md` 和镜头的 skill 写解读。只在主自己的节点 ※：材料可能带出生信息，不出主这台机器。pi 等答应不了断网的 agent 不接。
+  - **只读 `kb_read`**：读这次的材料（脚本排好的盘、`lens-notes`、skill 的说明、要生辰时的 `self.yaml` 切片），在主上答；没有 bash、没有文件写、没有网络。排盘、起卦在开 session 之前由主跑脚本 ※。
   - **断网**：它可能拿到出生信息，不能有任何外传通道。需要生辰的方法才拿到 `config/self.yaml`（含换算好的 `chart_input`）。
   - 输出：用 `submit_reading` 交回统一格式的结果（§参1）。无特权的活复用 `sbot-w`（R5）。

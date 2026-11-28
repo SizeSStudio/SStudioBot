@@ -15,12 +15,15 @@ import type { Found } from "./adapters/index.ts";
 import { Outbox, type Send } from "./outbox.ts";
 import { finalDiff, headOf, makeWorktree, prFrom } from "./git.ts";
 import { newMcpKey, type Tool } from "./mcp.ts";
+import { OFFLINE } from "./adapters/offline.ts";
 
 type Reply = { status: number; body?: unknown };
 
 /** One session. `live`: its agent process is up in this node process. */
 export interface Sess {
   ref: string; task_id: string; attempt: number; agent: string; cwd: string; mode?: string;
+  /** an offline (lens) session: its tools are the hub's list only, and it is never revived with hello's tools */
+  offline?: boolean;
   state: "running" | "idle" | "waiting" | "released";
   live: boolean; key: string; tools: Tool[]; base?: string; progress?: string;
   unsub?: () => void;
@@ -93,7 +96,7 @@ export class Sessions {
 
   // ── state file ──
 
-  #load(): { sessions: Pick<Sess, "ref" | "task_id" | "attempt" | "agent" | "cwd" | "state" | "base" | "mode">[]; seqs: Record<string, number> } {
+  #load(): { sessions: Pick<Sess, "ref" | "task_id" | "attempt" | "agent" | "cwd" | "state" | "base" | "mode" | "offline">[]; seqs: Record<string, number> } {
     if (!existsSync(this.#file)) return { sessions: [], seqs: {} };
     try {
       const j = JSON.parse(readFileSync(this.#file, "utf8"));
@@ -102,7 +105,7 @@ export class Sessions {
   }
 
   #save() {
-    const sessions = [...this.#byRef.values()].map((s) => ({ ref: s.ref, task_id: s.task_id, attempt: s.attempt, agent: s.agent, cwd: s.cwd, state: s.state, ...(s.base ? { base: s.base } : {}), ...(s.mode ? { mode: s.mode } : {}) }));
+    const sessions = [...this.#byRef.values()].map((s) => ({ ref: s.ref, task_id: s.task_id, attempt: s.attempt, agent: s.agent, cwd: s.cwd, state: s.state, ...(s.base ? { base: s.base } : {}), ...(s.mode ? { mode: s.mode } : {}), ...(s.offline ? { offline: true } : {}) }));
     const tmp = `${this.#file}.tmp`;
     writeFileSync(tmp, JSON.stringify({ sessions, seqs: this.#seqs }), { mode: 0o600 });
     renameSync(tmp, this.#file);
@@ -146,7 +149,7 @@ export class Sessions {
     return { command: m.command, args: m.args, env: { SBOT_NODE_CTL: m.ctl, SBOT_NODE_MCP_KEY: s.key }, tools: s.tools.map((t) => t.name) };
   }
 
-  #opts(s: Sess) { return { cwd: s.cwd, mcp: this.#mount(s), env: childEnv(), ...(s.mode ? { mode: s.mode } : {}) }; }
+  #opts(s: Sess) { return { cwd: s.cwd, mcp: this.#mount(s), env: childEnv(), ...(s.mode ? { mode: s.mode } : {}), ...(s.offline ? { offline: true } : {}) }; }
 
   /** POST /node/v1/sessions */
   async open(body: unknown): Promise<Reply> {
@@ -156,6 +159,8 @@ export class Sessions {
     const o = b.data;
     const adapter = this.#adapter(o.agent);
     if (!adapter) return { status: 422, body: { error: `这台节点没有 ${o.agent}` } };
+    // offline (adapters/offline.ts): only agents that can promise no way out; its tools must come from the hub
+    if (o.offline && (!OFFLINE.has(o.agent) || !o.tools)) return { status: 422, body: { error: `${o.agent} 不能断网跑（只有 ${[...OFFLINE].join("、")} 可以），没开` } };
     let cwd = resolve(o.cwd || this.#d.defaultCwd);
     let worktree: SessionOpenRes["worktree"];
     if (o.worktree) {
@@ -165,7 +170,7 @@ export class Sessions {
     if (!existsSync(cwd)) return { status: 422, body: { error: `目录不存在：${cwd}` } };
     const old = o.resume_ref ? this.#byRef.get(o.resume_ref) : undefined;
     const s: Sess = {
-      ref: o.resume_ref ?? "", task_id: o.task_id, attempt: o.attempt, agent: o.agent, cwd, ...(o.mode ? { mode: o.mode } : {}),
+      ref: o.resume_ref ?? "", task_id: o.task_id, attempt: o.attempt, agent: o.agent, cwd, ...(o.mode ? { mode: o.mode } : {}), ...(o.offline ? { offline: true } : {}),
       state: "running", live: false, key: newMcpKey(), tools: o.tools ?? this.#d.helloTools(), cmds: new Map(), text: new Map(), chain: Promise.resolve(),
       ...(old?.base ? { base: old.base } : {}),
     };
@@ -207,6 +212,8 @@ export class Sessions {
     const a = this.#adapter(s.agent);
     if (!a) throw new Error(`这台节点没有 ${s.agent} 了`);
     if (s.live) return a;
+    // its tool list was the hub's and isn't kept: never bring it back with hello's tools
+    if (s.offline) throw new Error("断网的 session 不续接");
     s.key = newMcpKey();
     if (!s.tools.length) s.tools = this.#d.helloTools();
     await a.resumeSession(s.ref, this.#opts(s));

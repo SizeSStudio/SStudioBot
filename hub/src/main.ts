@@ -75,7 +75,10 @@ import { ledgerHandlers, ledgerHooks, ledgerTexts, morningLedgerText } from "./l
 import { registerLedgerTools } from "./ledgers/tools.ts";
 import { setLedgerComplete } from "./ledgers/model.ts";
 import { setImportComplete } from "./ledgers/imports.ts";
-import { kickLens, recoverLens } from "./lens/lens.ts";
+import { kickLens, recoverLens, setLensRunner } from "./lens/lens.ts";
+import { chartFiles, pluginVersion } from "./lens/chart.ts";
+import { LENS_NODE, nodeLensRunner } from "./lens/runner.ts";
+import { dreamExpert, postDreamDiff, runDream } from "./memory/dream.ts";
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -101,6 +104,8 @@ export interface BootOpts {
   proxyPort?: number;
   /** tests hand the real FCM sender (push/fcm.ts) a fake fetch; the hub itself always uses the global one */
   fcmFetch?: typeof fetch;
+  /** tests stand in for the lens plugin's chart scripts (lens/chart.ts); the hub itself always runs them */
+  lensCharts?: typeof chartFiles;
 }
 
 /** A triage draft (triage.ts) filed as W1d's send approval: the only way it leaves, and only as me after I approve. */
@@ -120,7 +125,7 @@ export const sentinelAlert = (db: Db) => (cat: "alert_ops" | "alert_security", t
  * The channel side (03 「channels」「timers 和 Sentinel」): Feishu when channels.yaml has it, then timers, Sentinel,
  * sources and triage. Every wake-up goes to the dispatcher (kickInbox). Returns the stop, in reverse order.
  */
-async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: Dispatcher, node: NodeLink, side: { triage?: Triage; scheduler?: Scheduler }): Promise<() => Promise<void>> {
+async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: Dispatcher, node: NodeLink, side: { triage?: Triage; scheduler?: Scheduler }, runner: Runner): Promise<() => Promise<void>> {
   // the morning report's facts from push (夜里来的, 省心中 · 第 N 天); what it took is marked once its input is written ※
   // (approvals, tasks, matters, lens, tidy, outlook: the ledgers' half, ledgers/morning.ts)
   let tookNight: (() => void) | undefined;
@@ -151,6 +156,9 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
       // §进2 (W5b): the run checks max_days / min_signals itself; review is the two-week look-back, then apply what's approved
       improve: async (_n, j) => { await runImprove({ db, blobs: h.blobs, llm: proxyLlm(db, proxyBase) }, j as ImproveJob); },
       improve_review: async () => { improveReview(db); await improveTick(); },
+      // §读1.3 (W5d): the nightly tidy on the work tier, USER.md past the expert; the diff goes to the admin outlet
+      dream: async () => { await runDream({ db, h, runner, expert: dreamExpert(proxyComplete(db, proxyBase)) }); },
+      dream_diff: async () => { await postDreamDiff(db, h); },
       ...ledgerHandlers,
     },
   });
@@ -276,13 +284,20 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     opened.push({ close: () => setDb(undefined) });
     // the ledgers' model calls (tidy, body extract, imports) go through the proxy's light tier like triage's ※
     const ledgerModel = proxyComplete(db, proxyBase);
-    setLedgerComplete((c) => ledgerModel({ ...c, tier: "light" }));
+    setLedgerComplete((c) => ledgerModel({ ...c, tier: c.tier === "work" ? "work" : "light" }));
     setImportComplete((c) => ledgerModel({ tier: "light", system: c.system, user: c.user, maxTokens: c.maxTokens ?? 4000, json: true, requester: c.requester ?? "import" }));
     opened.push({ close: () => setLedgerComplete(undefined) });
     // readings a crash left running go back to the queue; the queue runs once a runner is set (lens/lens.ts ※)
     recoverLens();
+    // W5d: readings run as offline tasks on the hub's own node (lens/runner.ts); they wait while it is away
+    const lens = nodeLensRunner({ db, engine: tasks, nodes, ...(o.lensCharts ? { charts: o.lensCharts } : {}) });
+    lens.recover();
+    setLensRunner(lens.run, pluginVersion(), lens.ready);
+    opened.push({ close: () => { setLensRunner(undefined); tasks.registerProfile("lens", undefined); } });
+    const onOnline = nodes.onOnline;
+    nodes.onOnline = (dev, hello) => { onOnline(dev, hello); if (dev === LENS_NODE) void kickLens(); };
     void kickLens();
-    const stopSide = await startChannelSide(db, h, proxyBase, dispatcher, node, side);
+    const stopSide = await startChannelSide(db, h, proxyBase, dispatcher, node, side, runner);
     opened.push({ close: stopSide });
     outbox.start();
     opened.push({ close: () => outbox.stop() });
@@ -291,6 +306,8 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     const sweeper = setInterval(() => {
       try { sweepApprovals(db); } catch (e) { log("main", "approval sweep failed", { err: String((e as Error).message).slice(0, 200) }); }
       improveTick().catch((e) => log("main", "improve tick failed", { err: String((e as Error)?.message ?? e).slice(0, 200) }));
+      // readings whose not_before passed, or that waited for the node
+      void kickLens();
     }, 60_000);
     sweeper.unref();
     dispatcher.start();

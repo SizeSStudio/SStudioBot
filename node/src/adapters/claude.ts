@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { Channel, ONCE, Table, errText, isReject, toMs, type AgentAdapter, type Answer, type OpenOpts } from "./types.ts";
 import { looksLikeQuota, resetFromText } from "./quota.ts";
+import { CLAUDE_OFFLINE, OFFLINE_DENY } from "./offline.ts";
 
 type Msg = Record<string, any>;
 /** The slice of the SDK's Query the adapter uses (a fake in tests). */
@@ -132,6 +133,8 @@ export function claudeAdapter(o: ClaudeOpts = {}): AgentAdapter {
       canUseTool: (name: string, input: Record<string, unknown>) => canUse(s, name, input),
       stderr: () => {},   // the CLI's own log is not ours to keep (it may quote the repo)
       ...(o.workerExec && process.platform === "linux" ? { spawnClaudeCodeProcess: viaWorkerExec(o.workerExec, x.mode, (pid) => { s.pid = pid; }) } : {}),
+      // offline (lens): last, so it overrides tools, settings and permissions above; everything else is denied
+      ...(x.offline ? { ...CLAUDE_OFFLINE, canUseTool: async () => OFFLINE_DENY } : {}),
     };
     s.q = q({ prompt: input, options });
     return s;

@@ -1,4 +1,5 @@
-// Triage's model call (§读2.4) the way the commitment check makes its own (commit-check.ts): one light-tier request
+// Triage's model call (§读2.4) the way the commitment check makes its own (commit-check.ts): one request (light; the
+// ledgers' and dream's expert check name their tier, which the token is issued for)
 // through our proxy with a token issued for this call alone and revoked when it ends, so it is metered like any run
 // and the upstream key never leaves the proxy. Triage isn't a run: the token's run_id is a label (`triage:…`).
 import { randomBytes } from "node:crypto";
@@ -25,7 +26,7 @@ export function proxyComplete(db: Db, proxyBase: string, timeoutMs = 120_000): C
       const res = await fetch(`${proxyBase}/v1/messages`, {
         method: "POST", signal: AbortSignal.timeout(timeoutMs),
         headers: { "x-api-key": token, "content-type": "application/json", "anthropic-version": "2023-06-01" },
-        body: JSON.stringify({ model: "sbot-light", max_tokens: o.maxTokens, stream: true, system: o.system, messages: [{ role: "user", content: o.user }] }),
+        body: JSON.stringify({ model: `sbot-${o.tier}`, max_tokens: o.maxTokens, stream: true, system: o.system, messages: [{ role: "user", content: o.user }] }),
       });
       const raw = await res.text();
       if (!res.ok) throw new Error(`HTTP ${res.status}`);

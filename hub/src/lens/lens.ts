@@ -2,8 +2,8 @@
 // no scoring, no hit rate. The ledger half moved over as is (requestReading's checks, 渎则不告, version freezing,
 // revisits, periods). The engine half didn't: core ran the Claude Agent SDK as a sandboxed worker on the hub; docs/tech/10
 // says 排盘脚本子进程 + a lens run through the local node's Claude Code with no network. That runner is injected
-// (setLensRunner); without one, readings wait in `queued` and GET /api/v1/lenses says so (※ W5a: the node side of
-// the lens run is a follow-up).
+// (setLensRunner; W5d: lens/runner.ts, a task on the local node). Without one, or while it isn't ready (node away),
+// readings wait in `queued` and GET /api/v1/lenses says why.
 //
 //   queued ─► running ─┬─ runner answers ─► done (frozen_hash) ─► event into the origin lane (job: silent)
 //                      └─ error / timeout ─► failed (a job's upstream error retries) ─► short notice
@@ -64,6 +64,8 @@ export interface LensJob {
   reading: Row;
   lens: string; method: string; skills: string[];
   prompt: string;
+  /** how 六爻 casts (CAST_METHODS key), from the lens profile; the script casts, not the model */
+  cast?: string;
   /** the task dir's files: self.yaml slice (birth methods only), lens-notes.md, charts/* of this profile version */
   files: Record<string, string>;
 }
@@ -78,8 +80,12 @@ export type LensRunner = (job: LensJob) => Promise<LensAnswer>;
 
 let runner: LensRunner | undefined;
 let pluginVersion = "?";
-export function setLensRunner(r: LensRunner | undefined, version = "?") { runner = r; pluginVersion = version; }
-export const lensRunnerReady = () => !!runner;
+/** why the runner can't take a reading now (null = it can); readings wait meanwhile */
+let notReady: () => string | null = () => null;
+export function setLensRunner(r: LensRunner | undefined, version = "?", ready?: () => string | null) {
+  runner = r; pluginVersion = version; notReady = ready ?? (() => null);
+}
+export const lensRunnerReady = () => !!runner && notReady() == null;
 
 /** §参1 版本冻结: chart parameters (and the birth data they use) → a new version; the ledger is split by it */
 export function profileVersion(lens: string, method: string): string {
@@ -197,7 +203,7 @@ let busy = false;
 
 /** take the next queued reading to the runner; nothing happens without one (they wait) */
 export async function kickLens(): Promise<void> {
-  if (busy || !runner) return;
+  if (busy || !runner || notReady() != null) return;
   const r = one("SELECT * FROM readings WHERE status='queued' AND COALESCE(not_before,0)<=? ORDER BY id LIMIT 1", Date.now());
   if (!r) return;
   busy = true;
@@ -254,11 +260,14 @@ function jobOf(r: Row): LensJob {
     profile.notes ? `对这门镜头的要求：${profile.notes}` : "",
     `问题：${r.question}`,
     matter ? `这是一件事：#${r.matter_id}「${matter.title}」。` : "",
-    m.birth ? `出生信息在 ./self.yaml。排盘一律用其中的 chart_input（已是公历），不要自己换算。${files["charts/README.md"] || Object.keys(files).some((k) => k.startsWith("charts/")) ? "./charts/ 里是这个版本已经排好的盘，直接用，不要重排。" : "还没有排好的盘：先排盘，交回时把盘的文件列进 keep_files。"}` : "",
-    "./lens-notes.md 是以前回看这门镜头时的感受笔记，参考它决定怎么说、说多少。",
+    // W5d: the runner's scripts chart before the session (lens/chart.ts); the session only reads
+    m.birth ? "出生信息在 self.yaml。charts/ 里是这个版本的盘（排盘脚本按 chart_input 排的），直接用，不要重排，也不要自己换算。" : "",
+    r.lens === "liuyao" ? "卦已经由起卦脚本起好，在 cast.txt 里，按它看，不重起。" : "",
+    r.lens === "ziwei" && r.method === "zhanbu" ? "event/ 里是起念此刻的事件盘（脚本排的），按它看。" : "",
+    "lens-notes.md 是以前回看这门镜头时的感受笔记，参考它决定怎么说、说多少。",
     "立场：这是一种看法，给人结合生活去感受，不是判决，不打分。写清楚依据。没有网络，也不需要网络。",
   ].filter(Boolean).join("\n");
-  return { reading: r, lens: r.lens, method: r.method, skills: def.skills, prompt, files };
+  return { reading: r, lens: r.lens, method: r.method, skills: def.skills, prompt, files, ...(r.lens === "liuyao" ? { cast } : {}) };
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -339,7 +348,9 @@ export function lensList(): { id: string; name: string; on: boolean; needs_birth
   return Object.entries(LENSES).map(([id, d]) => {
     const needs = Object.values(d.methods).some((m) => m.birth);
     const on = lenses[id]?.enabled !== false;
+    const wait = runner ? notReady() : null;
     const why = !runner ? "镜头的运行环境还没接上（解读会排着，接上后才出结果）"
+      : wait ? `${wait}（解读会排着，好了再出结果）`
       : needs && !ready ? "出生信息没填全：要生辰的方法用不了，其他的可以" : null;
     return { id, name: d.zh, on, needs_birth: needs, methods: Object.keys(d.methods), unavailable: on ? why : "在出生信息页关掉了" };
   });

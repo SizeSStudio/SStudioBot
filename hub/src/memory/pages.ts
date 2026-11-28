@@ -48,6 +48,24 @@ export function journalLine(text: string, o: { run?: string; src: string; ms?: n
   return { rel: `journal/${day}.md`, line: `- ${tags} ${text.replace(/\s*\n\s*/g, " / ").trim()}\n` };
 }
 
+/** "journal/2026-11-17.md:12" → that line's source tag and text; throws when it isn't a journal entry (dream, self_candidate) */
+export function resolveCite(ref: string): { ref: string; src: string; text: string } {
+  const m = /^(journal\/\d{4}-\d{2}-\d{2}\.md):(\d+)$/.exec(ref.trim());
+  if (!m) throw new Error(`出处要写成 journal/2026-11-17.md:12（收到 ${ref}）`);
+  const f = join(home().agentHome, m[1]!);
+  if (!existsSync(f)) throw new Error(`没有这天的 journal：${m[1]}`);
+  const line = readFileSync(f, "utf8").split("\n")[Number(m[2]) - 1] ?? "";
+  const s = /\[src=([^\]]+)\]/.exec(line);
+  if (!s) throw new Error(`${ref} 不是一条 journal 记录`);
+  return { ref: ref.trim(), src: s[1]!, text: line };
+}
+
+/**
+ * §读1.3: the journal lines that count as my own words — typed by me (owner@), the wrap-up of a main lane of mine,
+ * a review (I confirmed it there). job@ / system@ lines don't ※.
+ */
+export const OWNER_SRC = /^(owner@|summary@(feishu:dm:owner|console:main)\b|review(@|$))/;
+
 /** append to today's journal through the agent-home queue; resolves to the commit sha */
 export async function appendJournal(text: string, o: { run?: string; src: string; ms?: number }): Promise<string | null> {
   const { rel, line } = journalLine(text, o);

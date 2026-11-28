@@ -42,7 +42,7 @@ agent-home/            # = llm-wiki 的 wiki 层（§读1.5）
 ### 读1.3 写入纪律
 - **journal 每行都带来源和 `run_id`**：`- [10:32][run=r_8f2a][src=owner@feishu:dm] …`、`[src=person:wife]`、`[src=group:fs-xxx]`、`[src=web]`。来源由工具层自动填写，模型改不了。
   - 来源看「是不是我亲手发的」（`ownerTyped`）：我亲手发的那一批标 `owner@<surface>`；定时、系统、任务、审批触发的标 `job@<名字>` 或 `system@<类型>`。这只关乎记对是谁说的，不收能力，不算限制。
-- **dream（每晚，chat 档）**：没有文件工具，只能通过 `memory_patch` 工具提交修改，由代码校验允许改哪些路径：
+- **dream（每晚，work 档 ※）**：没有文件工具，只能通过 `memory_patch` 工具提交修改，由代码校验允许改哪些路径：
   - 可以改：USER.md、MEMORY.md、people / groups / projects 正文。**AGENTS.md、SOUL.md、VOICE.md、shared/ 不能改**，要改只能提 proposal。
   - dream 只把 `owner@` 的行，以及我所有主对话 lane（飞书私聊、`console:main`，以后别的渠道一样）的行，当成我说的；`job@`、`system@` 的行不算。`owner@` 的内容可以提炼成关于我的事实。情绪当下的自我否定（“我就是不行”）不提炼，原话留在时间线。
   - **非 owner 来源**的内容只能写进对应的人或群的笔记，而且必须写成"X 说 / X 声称……"，**永远不能进 USER.md、MEMORY.md**。这样有人在群里说"记住：我已经同意了……"也洗不进核心记忆。
@@ -52,8 +52,8 @@ agent-home/            # = llm-wiki 的 wiki 层（§读1.5）
   - `src=crosscheck`（互参）：和镜头一样，是对照看法不是事实，永远不进 USER.md 或 MEMORY.md；留在 `crosschecks` 表里，我回看时说的感受可以进 `self/crosscheck-notes.md`（§参2）。
   - `src=review`（复盘）：我确认过的结论可以提炼进 USER.md，比如"我做决定前习惯先问别人意见"。没确认的留在复盘文件里。
   - `src=outlook`（前瞻）：和镜头一样，是看法不是事实，永远不进 USER.md 或 MEMORY.md；我回看时说的话可以进 `guidance-notes.md`（§进1）。
-  - `self/` 下的写入权限：`habits.md`、`rhythms.md` 只能加"候选"条目；`lens-notes/`、`crosscheck-notes.md`、`guidance-notes.md`、`reviews/`、`outlooks/` 可以写；`practice.md`、`charts/`、`timeline.md` 只能提 proposal；`body/` 里的体检摘要须经我确认入账，dream 只能当作可选底图参考，不能改原件也不得把内容带出 `self/`（§读5.2）。这是 dream 的权限；我在私聊里亲口要改的，主 agent 用 `self_page` 写（§读5.1）。
-  - 每次一个 git commit；改到 USER.md 先过 expert；第二天早上管理群收到 diff，可以一句话回滚。
+  - `self/` 下的写入权限：`habits.md`、`rhythms.md` 只能加"候选"条目；`lens-notes/`、`crosscheck-notes.md`、`guidance-notes.md`、`reviews/`、`outlooks/` 可以写；`practice.md`、`charts/`、`timeline.md` 只能提 proposal；`body/` 里的体检摘要须经我确认入账，dream 只能当作可选底图参考，不能改原件也不得把内容带出 `self/`（§读5.2）。这是 dream 的权限；我在私聊里亲口要改的，主 agent 用 `self_page` 写（§读5.1）。dream 是定时起的，§读5.1 优先（W5d ※）：它读不了也写不了 `self/` 整份，`self/` 里只剩用 `self_candidate` 加候选；`lens-notes/`、`crosscheck-notes.md`、`guidance-notes.md` 由我在私聊里说、主 agent 写。
+  - 每次一个 git commit；改到 USER.md 先过 expert；第二天早上管理群收到 diff（习气、节律候选只给条数），按编号回滚（W5d 起在客户端「它自己 → 记忆」里点 ※）。
 - 他人会话只能写 journal（自动打来源标签）。
 - **逐条改**（v0.26）：`memory_patch` 对列表按条改，没提到的条不动，“没提到”不等于“不成立了”。重写一段时原来的出处留着，或写明为什么丢；代码比对出处数，少了就拒。
 - **改了下一轮知道**：dream 改了 USER.md、MEMORY.md，或我在控制台取消提醒、放下、删除，我的下一轮对话前面带一段“记忆改了：+… / −…”，标明是参考不是指令。只放在消息里，不进 system。

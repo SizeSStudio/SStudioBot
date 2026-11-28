@@ -73,6 +73,11 @@ export interface TaskProfile {
   call(task: Row, call: ToolCall): Promise<ToolCallRes>;
   /** the turn ended: done | interrupted | error (cancel ends it as interrupted too) */
   ended(task: Row, stop: string, error?: string): void;
+  /**
+   * May this call's answer be kept for a retry (kv task.tc:*, never cleaned)? Default yes. Read-only calls whose
+   * answer holds owner-level material (lens kb_read: birth methods, charts) say no, so no copy stays in the db.
+   */
+  cache?(name: string): boolean;
 }
 
 export class TaskError extends Error {
@@ -519,7 +524,7 @@ export class TaskEngine {
       if (had) { try { return { status: 200, body: JSON.parse(had) as ToolCallRes }; } catch { /* run it again */ } }
       let res: ToolCallRes;
       try { res = await p.call(t, c); } catch (e) { res = { text: `error: ${errText(e)}`, is_error: true }; }
-      this.#d.db.kvSet(key, JSON.stringify(res));
+      if (p.cache?.(c.name) ?? true) this.#d.db.kvSet(key, JSON.stringify(res));
       return { status: 200, body: res };
     }
     return { status: 200, body: await callNodeTool(this.#d.db, this.#d.h, { device, call: c, task: t, run_id: runId(String(t.id), Number(t.attempt), Number(t.turn)) }) };

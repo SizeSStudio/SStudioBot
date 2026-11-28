@@ -104,6 +104,8 @@ export function nodeLensRunner(d: LensRunnerDeps): { run: LensRunner; ready: () 
       }
       return { text: `error: 这个 session 没有 ${c.name}`, is_error: true };
     },
+    // kb_read answers carry birth methods and charts: read-only, safe to run again, so no copy is kept in kv
+    cache: (name: string) => name !== "kb_read",
     ended(task: Row, stop: string, error?: string) {
       finish(String(task.id), (p) => p.bad(new Error(error ? `镜头 session 断了：${error}` : `镜头 session 结束了，没交回看法（${stop}）`)));
     },

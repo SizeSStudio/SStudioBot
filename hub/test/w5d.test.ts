@@ -143,6 +143,8 @@ test("lens: waits for the hub's node; then one offline Claude Code task with onl
     const job = (await s.fake.tool(task, "c2", "kb_read", { path: "job.md" })).body as any;
     assert.ok(job.text.includes(question)); assert.match(job.text, /cast\.txt/); assert.match(job.text, /没有 shell/);
     assert.match(((await s.fake.tool(task, "c3", "kb_read", { path: "./cast.txt" })).body as any).text, /地天泰/);
+    // the material stays behind kb_read: no copy of an answer is kept in kv for a retry
+    assert.equal(s.db.one<any>("SELECT count(*) AS n FROM kv WHERE k LIKE ?", `task.tc:${task}:%`)!.n, 0, "kb_read answers aren't cached");
     assert.equal(((await s.fake.tool(task, "c4", "kb_read", { path: "../../etc/passwd" })).body as any).is_error, true);
     assert.equal(((await s.fake.tool(task, "c5", "Bash", { command: "id" })).body as any).is_error, true);
     assert.equal(((await s.fake.tool(task, "c6", "submit_reading", { reading: "太短" })).body as any).is_error, true);

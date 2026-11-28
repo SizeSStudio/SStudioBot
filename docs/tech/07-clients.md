@@ -162,7 +162,7 @@ agent 输出、消息、邮件、diff、工具结果一律当不可信：
 | 2 | 待办 › 要你回 / 拍板（问我、看一眼） | 同上 | 同上 | `decide { action: "answer" }`（W3、W4） | 过（W3、W4 验收；W5 验收再走问我卡） |
 | 3 | 待办 › 任务在等你（回复、取消） | `/task/:id`、`/task/:id/reply`、`/task/:id/cancel` | 办 › 任务、`task/[id]` | `GET /tasks/:id`、`POST /tasks/:id/{steer,cancel}`（W4） | 过（W4 验收） |
 | 4 | 待办 › 巡检在报 | `/status` 里的告警 | 它自己 › 状态；告警本身走推送（W3） | `GET /overview` 的 `alerts` | 过 |
-| 5 | 待办 › 定时任务出了问题、重跑 | `/jobs`、`POST /jobs/:name/run` | 它自己 › 定时 | `GET /jobs`、`POST /jobs/:name/run` | 过 |
+| 5 | 待办 › 定时任务出了问题、重跑 | `/jobs`、`POST /jobs/:name/run` | 它自己 › 定时 | `GET /jobs`、`POST /jobs/:name/run` | 过（跑失败的：定时页带原因，管理通知一条） |
 | 6 | 待办 › 没发出去的 | `/status` 里的 outbox 失败 | 它自己 › 状态 | `GET /overview` 的 `undelivered` | 过 |
 | 7 | 待办 › 最近两天处理过的 | `/approvals` | 办 › 等你 ›「处理过的」 | `GET /approvals?status=decided` | 过 |
 | 8 | 待办 › 事件卡改级别、改状态 | `POST /event/:id` | 办 › 收件、事详情 | `PATCH /events/:id` | 过 |
@@ -185,12 +185,12 @@ agent 输出、消息、邮件、diff、工具结果一律当不可信：
 | 25 | 生活 › 导入：提示词、预览、应用、撤销、历史 | `/import/prompt`、`/imports`、`POST /import/{preview,apply}`、`POST /import/:id/undo` | 读 › 时间线 ›「导入」 | `GET /imports`、`POST /imports/preview`、`POST /imports`、`POST /imports/:id/undo` | 过 |
 | 26 | 生活 › 前瞻 | `/life/outlooks` | 觉 › 前瞻；今天的留意在「今天」里 | `GET /outlooks`、`POST /outlooks/:id/revisits`；不要了 `POST /dismissals` | 过 |
 | 27 | 生活 › 习气与节律：看、认可、不要、送一程、放下（带一句） | `/life/self`、`POST /life/self/:id` | 读 › 它对我的看法（带依据，能改能删）；觉 › 习气和节律（候选） | `GET /self/items`、`POST /self/items/:id/mark`、`PATCH`/`DELETE /self/items/:id`、`POST /self/items` | 过 |
-| 28 | 生活 › 解读：列表、一条（盘面、留意、可回看的断语） | `/life/readings`、`/life/reading/:id` | 参 › 镜头 | `GET /readings`、`GET /readings/:id`、`POST /readings/:id/revisits`、`POST /readings`、`GET /lenses` | 列表、一条、回看过；问一卦排上（`queued`），出结果等 W5d（镜头运行器） |
+| 28 | 生活 › 解读：列表、一条（盘面、留意、可回看的断语） | `/life/readings`、`/life/reading/:id` | 参 › 镜头 | `GET /readings`、`GET /readings/:id`、`POST /readings/:id/revisits`、`POST /readings`、`GET /lenses` | 过（问一卦排上 → 主自己节点上线 → 断网 session 出结果 → 回看；smoke 里 Claude Code 是替身） |
 | 29 | 生活 › 复盘：列表、一篇 | `/life/reviews`、`/life/review/:id` | 觉 › 复盘（全文、上期对照） | `GET /reviews`、`GET /reviews/:id` | 过 |
-| 30 | 生活 › 出生信息：表单、改、回滚 | `GET/PUT /life/birth`、`POST /life/birth/rollback` | 读 › 命盘 | `GET/PUT /self/profile`、`POST /self/profile/rollback`；盘面 `GET /self/charts` | 过；盘面要镜头运行器排，等 W5d |
+| 30 | 生活 › 出生信息：表单、改、回滚 | `GET/PUT /life/birth`、`POST /life/birth/rollback` | 读 › 命盘 | `GET/PUT /self/profile`、`POST /self/profile/rollback`；盘面 `GET /self/charts` | 过（问本命盘 → 插件脚本排盘、冻结，客户端逐个打开盘里的文件；Claude Code 是替身） |
 | 31 | 它自己 › 状态：今天花费、模型调用、待批、主动消息额度、在跑的 run 和任务、连接和健康、记忆页数和最近提交 | `/status` | 它自己 › 状态 | `GET /overview`、`GET /status` | 过 |
 | 32 | 它自己 › 状态：定时任务列表、现在跑 | `/jobs`、`POST /jobs/:name/run` | 它自己 › 定时 | 同 #5 | 过 |
-| 33 | 它自己 › 状态：dream 上次做了什么 | `/status` 里的 dream | 它自己 › 记忆 ›「整理」 | `GET /dream`（三个数在 `jobs.yaml` 表单里改，放宽要确认） | `GET /dream` 过；dream 本身等 W5d |
+| 33 | 它自己 › 状态：dream 上次做了什么 | `/status` 里的 dream | 它自己 › 记忆 ›「整理」 | `GET /dream`（三个数在 `jobs.yaml` 表单里改，放宽要确认） | 过（现在跑 dream → 三个数、上次结果；`dream_diff` 进管理通知；模型是替身） |
 | 34 | 它自己 › 体检（16 项周指标） | `/self/health?weeks=` | 它自己 › 提案 ›「体检」 | `GET /health?weeks=` | 过 |
 | 35 | 它自己 › 提案：列表、一条、回滚 | `/self/proposals`、`/self/proposal/:id`、`POST /self/proposal/:id/rollback` | 它自己 › 提案 | `GET /proposals`、`GET /proposals/:id`、`POST /proposals/:id/decide`（批、拒、回滚） | 过 |
 | 36 | 它自己 › 记忆：提交记录、某次提交、回滚 | `/memory/log`、`/memory/commit/:sha`、`POST /memory/rollback/:sha` | 它自己 › 记忆 | `GET /memory/log`、`GET /memory/commits/:sha`、`POST /memory/rollback` | 过 |
@@ -204,17 +204,17 @@ agent 输出、消息、邮件、diff、工具结果一律当不可信：
 | 44 | 它自己 › 配置：改动记录 | `/config-changes` | 它自己 › 配置 ›「改动」 | `GET /config/changes`；实体 `config` 进流 | 过 |
 | 45 | 它自己 › 群：列表、开关 | `/groups`、`POST /groups/:oc_id` | 它自己 ›「群」※ | `GET /groups`、`POST /groups/:id` | 过 |
 | 46 | 它自己 › 信息源：列表、上次结果、现在跑 | `/sources`、`POST /sources/:id/run` | 它自己 › 信息源 | `GET /sources`、`POST /sources/:id/run` | 过 |
-| 47 | 早报（旧的在飞书私聊，控制台没有页） | — | 对话里的「今天」，展开看完整早报、今日一卦、今天的留意、待整理数 | `GET /morning?date=` | 早报、留意、待整理、建议过；今日一卦等 W5d |
+| 47 | 早报（旧的在飞书私聊，控制台没有页） | — | 对话里的「今天」，展开看完整早报、今日一卦、今天的留意、待整理数 | `GET /morning?date=` | 过（早报带今日一卦，「今天」换到新早报，readings 里有这一卦） |
 | 48 | 建议（旧的只在飞书里说） | — | 办 › 建议 | `GET /suggestions`、`POST /suggestions/:id/act`、`POST /dismissals` | 过 |
 | 49 | 驳回过的（旧的看不到） | — | 它自己 › 提案 ›「不再提的」 | `GET /dismissals`、`POST /dismissals/:id/lift` | 过 |
 | 50 | 学到的（旧的看不到） | — | 改 › 学到的（每条能否决） | `GET /learned`、`POST /learned/:id/veto` | 过 |
 | 51 | 互参、对不上（旧的看不到） | — | 参 › 互参和分歧 | `GET /crosschecks`、`POST /crosschecks/:id/revisit`、`GET /disagreements` | 过 |
 | 52 | 功课（旧的只是 `self/practice.md`） | — | 改 › 功课 | `GET /self/page?path=practice.md`、`PUT /self/page` | 过 |
 | 53 | `self/` 下其余文件 | — | 读 › `self/` | `GET /self/pages`、`GET /self/page` | 过 |
-| 54 | 身体（P6：一句话、体检报告、Health Connect） | — | 读 › 身体 | `GET /body`、`POST /body`、`POST /body/uploads`、`POST /body/:id/confirm`、`PUT /body/sync`、`POST /body/sync/days` | 一句话、体检报告分片上传 → 确认、删、Health Connect 开关和同步（关着 0 次读、0 行）过；PDF / 照片解析等 W5d；安卓选文件、拍照、Health Connect 原生模块待测（真机） |
+| 54 | 身体（P6：一句话、体检报告、Health Connect） | — | 读 › 身体 | `GET /body`、`POST /body`、`POST /body/uploads`、`POST /body/:id/confirm`、`PUT /body/sync`、`POST /body/sync/days` | 一句话、体检报告分片上传和照片 → 解析（模型是替身）→ 确认入账、删、Health Connect 开关和同步（关着 0 次读、0 行）过；安卓选文件、拍照、Health Connect 原生模块待测（真机） |
 | 55 | 提醒（到点再看一眼） | — | 办 › 提醒 | 实体 `timer`；「今天」里带今天到点的 | 过 |
 
-状态是 W5 验收跑出来的（`hub/test/smoke-w5.ts`：app 自己的 Connection、Store、Writes 和 `src/w5/` 经真中继打测试 home 里的主，读用契约的 schema，写看主的库和另一台设备的 store）。「等 W5d」的补上镜头运行器、dream、报告解析后再勾；「待测（真机）」要安卓手机。
+状态是 W5 验收跑出来的（`hub/test/smoke-w5.ts`：app 自己的 Connection、Store、Writes 和 `src/w5/` 经真中继打测试 home 里的主，读用契约的 schema，写看主的库和另一台设备的 store）。真模型和真的断网 Claude Code session 没在 smoke 里跑；「待测（真机）」要安卓手机。
 
 路由前缀都是 `/api/v1`，表里省掉。#47–#55 旧控制台没有，W5 一起做，不算对照项也照样验。
 

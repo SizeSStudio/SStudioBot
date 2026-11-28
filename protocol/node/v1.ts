@@ -135,6 +135,11 @@ export const SessionOpen = z.object({
   mode: z.string().optional(),
   /** the hub's tools for this session's sbot MCP (same shape as HelloRes.tools); absent = what hello gave */
   tools: z.array(z.object({ name: z.string(), description: z.string(), schema: z.unknown() })).optional(),
+  /**
+   * W5d (§参3 lens): offline — no built-in tools, nothing from the machine's own settings, only `tools` (required with
+   * it). A node or agent that can't promise that answers 422 instead of running it with more (node adapters/offline.ts).
+   */
+  offline: z.boolean().optional(),
 });
 export const SessionOpenRes = z.object({
   session_ref: ref,

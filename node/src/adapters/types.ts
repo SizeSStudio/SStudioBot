@@ -14,7 +14,11 @@ export type McpMount = { command: string; args: string[]; env: Record<string, st
 
 export type Answer = { option_id?: string; text?: string; answers?: Record<string, string> };
 
-export interface OpenOpts { cwd: string; mcp: McpMount; env: Record<string, string>; mode?: string }
+export interface OpenOpts {
+  cwd: string; mcp: McpMount; env: Record<string, string>; mode?: string;
+  /** an offline session (lens): only the hub's tools, nothing from this machine (offline.ts says what that means) */
+  offline?: boolean;
+}
 
 export interface AgentAdapter {
   readonly kind: string;

@@ -11,6 +11,7 @@
 import { z } from "zod";
 import { one } from "../db/ambient.ts";
 import { colAccess, guardText, refuseWhole } from "../memory/self-guard.ts";
+import { OWNER_SRC, resolveCite } from "../memory/pages.ts";
 import { registerTool, toolNamed, type ToolCtx } from "../tools/registry.ts";
 import { CAST_METHODS, LENSES, LensRefused, readingsQuery, requestReading, revisitReading } from "../lens/lens.ts";
 import { addBodyNote } from "./body.ts";
@@ -253,7 +254,12 @@ export function registerLedgerTools() {
       let ownerSaid = false;
       for (const ref of a.evidence) {
         const m = /^(review|note|approval|msg):(.+)$/.exec(ref.trim());
-        if (!m) { if (!/^journal\/\d{4}-\d{2}-\d{2}\.md(:\d+)?$/.test(ref.trim())) return `error: 看不懂的证据：${ref}`; continue; }
+        if (!m) {
+          if (!/^journal\/\d{4}-\d{2}-\d{2}\.md(:\d+)?$/.test(ref.trim())) return `error: 看不懂的证据：${ref}`;
+          // W5d: a journal line I typed is my own words (§读1.3, the same rule dream uses)
+          if (/:\d+$/.test(ref.trim())) { try { if (OWNER_SRC.test(resolveCite(ref).src)) ownerSaid = true; } catch (e) { return `error: ${(e as Error).message}`; } }
+          continue;
+        }
         const key = m[2]!;
         if (m[1] === "review") { const r = one("SELECT owner_words_json FROM reviews WHERE id=?", Number(key)); if (!r) return `error: 没有 ${ref}`; if ((JSON.parse(r.owner_words_json ?? "[]") as unknown[]).length) ownerSaid = true; }
         if (m[1] === "note") { const r = one("SELECT src FROM life_notes WHERE id=?", Number(key)); if (!r) return `error: 没有 ${ref}`; if (String(r.src).startsWith("owner@")) ownerSaid = true; }

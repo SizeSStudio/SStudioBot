@@ -1183,7 +1183,7 @@ CREATE TABLE config_changes(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts INTEGER,
   file TEXT,
-  diff TEXT,                         -- secrets.env 只记 "added NAME" / "updated NAME"；self.yaml 只说改了（不进群）
+  diff TEXT,                         -- secrets.env 只记 "added NAME" / "updated NAME" / "cleared NAME"（W5 加清除）；self.yaml 只说改了（不进群）
   source TEXT,                       -- console|chat|card|command|upgrade|proposal|manual
   actor TEXT                         -- device:<id> | <渠道> | run:<id>
 ) STRICT;

@@ -16,7 +16,7 @@
 // Errors: 400 bad body, 403 role (a node can't call /api/v1 at all), 404, 409 version conflict or already decided
 // (body: Conflict, with the current entity), 410 expired / superseded / invalidated (same body).
 import { z } from "zod";
-import { Approval, Input, Run, Thread } from "./entities.ts";
+import { Approval, Input, Learned, MatterOp, Proposal, Run, SelfItem, Thread, Tidy } from "./entities.ts";
 
 const ms = z.number().int();
 const version = z.number().int().positive();
@@ -35,6 +35,14 @@ export const Conflict = z.object({
   thread: Thread.optional(),
   input: Input.optional(),
   run: Run.optional(),
+  // W5 (bodies in api/ledgers.ts, api/itself.ts; config writes answer ConfigRefused instead)
+  proposal: Proposal.optional(),
+  learned: Learned.optional(),
+  tidy: Tidy.optional(),
+  matter_op: MatterOp.optional(),
+  self_item: SelfItem.optional(),
+  /** a hash-locked page (PUT /api/v1/self/page): its hash now */
+  hash: z.string().optional(),
 });
 export type Conflict = z.infer<typeof Conflict>;
 
@@ -159,4 +167,59 @@ export const WRITES: Readonly<Record<string, { kind: WriteKind; locked?: true }>
   "POST /api/v1/tasks/:id/cancel": { kind: "confirmed" },
   "POST /api/v1/tasks/:id/move": { kind: "confirmed" },
   "POST /api/v1/nodes/:id/worktrees/cleanup": { kind: "confirmed" },
+  // W5 读参觉改 (bodies in api/ledgers.ts). Previews (imports/preview, config form/preview) write nothing: not here.
+  "PATCH /api/v1/events/:id": { kind: "optimistic" },
+  "POST /api/v1/matters/:id/regroup": { kind: "confirmed" },
+  "POST /api/v1/matter-ops/:id/undo": { kind: "confirmed" },
+  "POST /api/v1/topics/link": { kind: "confirmed" },
+  "POST /api/v1/tidy/:id": { kind: "confirmed" },
+  "POST /api/v1/tidy/:id/undo": { kind: "confirmed" },
+  "POST /api/v1/notes": { kind: "optimistic" },
+  "PATCH /api/v1/persons/:id": { kind: "optimistic" },
+  "POST /api/v1/persons/merge": { kind: "confirmed" },
+  "POST /api/v1/persons/:id/split": { kind: "confirmed" },
+  "POST /api/v1/relations": { kind: "confirmed" },
+  "POST /api/v1/relations/:id": { kind: "optimistic" },
+  "POST /api/v1/graph/rebuild": { kind: "confirmed" },
+  "POST /api/v1/imports": { kind: "confirmed" },
+  "POST /api/v1/imports/:id/undo": { kind: "confirmed" },
+  "POST /api/v1/body": { kind: "optimistic" },
+  "POST /api/v1/body/uploads": { kind: "confirmed" },
+  "POST /api/v1/body/:id/confirm": { kind: "confirmed" },
+  "DELETE /api/v1/body/:id": { kind: "confirmed" },
+  "PUT /api/v1/body/sync": { kind: "confirmed" },
+  "POST /api/v1/body/sync/days": { kind: "confirmed" },
+  "POST /api/v1/self/items": { kind: "optimistic" },
+  "PATCH /api/v1/self/items/:id": { kind: "optimistic" },
+  "POST /api/v1/self/items/:id/mark": { kind: "optimistic" },
+  "DELETE /api/v1/self/items/:id": { kind: "confirmed" },
+  "PUT /api/v1/self/page": { kind: "locked", locked: true },
+  "PUT /api/v1/self/profile": { kind: "locked", locked: true },
+  "POST /api/v1/self/profile/rollback": { kind: "confirmed" },
+  "POST /api/v1/readings": { kind: "confirmed" },
+  "POST /api/v1/readings/:id/revisits": { kind: "optimistic" },
+  "POST /api/v1/crosschecks/:id/revisit": { kind: "optimistic" },
+  "POST /api/v1/outlooks/:id/revisits": { kind: "optimistic" },
+  "POST /api/v1/suggestions/:id/act": { kind: "confirmed" },
+  "POST /api/v1/dismissals": { kind: "optimistic" },
+  "POST /api/v1/dismissals/:id/lift": { kind: "confirmed" },
+  // W5 它自己 (bodies in api/itself.ts)
+  "POST /api/v1/learned/:id/veto": { kind: "confirmed" },
+  "POST /api/v1/proposals/:id/decide": { kind: "confirmed" },
+  "PUT /api/v1/config/:file": { kind: "locked", locked: true },
+  "PUT /api/v1/config/:file/form": { kind: "locked", locked: true },
+  "POST /api/v1/config/:file/rollback": { kind: "confirmed" },
+  "PUT /api/v1/secrets/:name": { kind: "confirmed" },
+  "DELETE /api/v1/secrets/:name": { kind: "confirmed" },
+  "PUT /api/v1/models/:tier": { kind: "locked", locked: true },
+  "POST /api/v1/sources/:id/run": { kind: "confirmed" },
+  "POST /api/v1/jobs/:name/run": { kind: "confirmed" },
+  "POST /api/v1/groups/:id": { kind: "confirmed" },
+  "POST /api/v1/memory/rollback": { kind: "confirmed" },
 };
+
+/**
+ * Writes whose body must not reach client_ops.req, not even as a digest (a hash of a short secret can be guessed).
+ * Same key twice is still the same op; a different body under the same key isn't caught here (W5 ※). Only grows.
+ */
+export const NO_BODY_DIGEST: readonly string[] = ["PUT /api/v1/secrets/:name"];

@@ -1,6 +1,6 @@
 // Everything on the wire that must only grow, in one place for scripts/protocol-check.ts (docs/tech/01 CI, IZ-10).
 // Add a schema / route / entity here when you add it to the protocol; never remove one.
-import type { z } from "zod";
+import { z } from "zod";
 import * as F from "./frames.ts";
 import * as api from "./api/meta.ts";
 import * as form from "./api/config-form.ts";
@@ -15,6 +15,13 @@ import * as write from "./api/write.ts";
 import * as push from "./api/push.ts";
 import * as nv1 from "./node/v1.ts";
 import * as tasks from "./api/tasks.ts";
+import * as ledgers from "./api/ledgers.ts";
+import * as itself from "./api/itself.ts";
+
+/** Every exported zod schema of a W5+ route file, as `<prefix>.<ExportName>`: renaming an export counts as removing it. */
+function exported(prefix: string, mod: Record<string, unknown>): Record<string, z.ZodType> {
+  return Object.fromEntries(Object.entries(mod).filter(([, v]) => v instanceof z.ZodType).map(([k, v]) => [`${prefix}.${k}`, v as z.ZodType]));
+}
 
 export const SCHEMAS: Record<string, z.ZodType> = {
   "frame.req": F.Req, "frame.res": F.Res, "frame.cancel": F.Cancel, "frame.ev": F.Ev, "frame.delta": F.Delta,
@@ -63,6 +70,11 @@ export const SCHEMAS: Record<string, z.ZodType> = {
   "node.session.turn": nv1.TurnReq, "node.session.steer.res": nv1.SteerRes, "node.session.release.res": nv1.ReleaseRes,
   "node.git.checks": nv1.GitChecks, "node.git.checks.res": nv1.GitChecksRes,
   "node.worktrees.cleanup": nv1.WorktreeCleanup, "node.worktrees.cleanup.res": nv1.WorktreeCleanupRes,
+  // W5: 读参觉改、它自己. Entities not yet in ENTITY_DATA are registered here by the same key they'll keep.
+  ...Object.fromEntries(Object.entries(ent.W5_ENTITY_DATA).map(([k, s]) => [`entity.${k}`, s])),
+  "entity.revisit": ent.Revisit,
+  ...exported("api.ledgers", ledgers),
+  ...exported("api.itself", itself),
 };
 
 /** Routes implemented so far ("METHOD path"). 02's table is the plan; this is what exists. */

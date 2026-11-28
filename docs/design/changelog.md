@@ -2,6 +2,9 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### W4b 节点（2026-11-28）
+§办3.3 补一句：agent 给的「总是允许」类选项不转给我 ※（点了会让 agent 记下更宽的规则）。§办3.4 写清 ACP 的插话由主排到下一轮、界面照实说。其余设计正文不用改；施工定下的细节在 `tech/05-node.md`，※ 的等我过目：sbot MCP 四家一个 stdio 小程序（Claude 原写 in-process，`tech/02-protocol.md` 跟着改），session 句柄放 agent 的环境变量（不是密钥）；沙箱账号 `sbot-w` 连不上 0600 的 ctl socket；服务器上的节点是 `sbot-h` 的服务（6G），Claude 经 `worker-exec --host`，`deploy/worker` 不改（它的 `RuntimeMaxSec=5h` 照旧）；升级的标记是 `upgrade.json`，自检是 `selftest`，回退靠新版本的 `startup()` 跑得起来；未跟踪的文件在定稿 diff 里只列名字；`install.ps1` 没写，Windows 的 DPAPI 和切换没测。`deploy/node/` 写好没装。
+
 ### W4c 客户端的任务和节点（2026-11-28）
 §触6.3 一句改口：安卓的 diff 不是「文件列表或去 git 上看」，是两端同一份文件列表、点开一个看一个，安卓看原文块，超过 4 MiB 的才去 git 上看（`08-client.md`）。其余设计正文不用改；施工定下的细节在 `tech/07-clients.md`「diff」「任务和节点」，※ 的等我过目：diff 拉取上限 4 MiB；桌面 CSP 不加 `wasm-unsafe-eval`，Metro 把 `@pierre/diffs` 的 wasm 高亮和 wasm 逐词 diff 换掉（逐词换成它自带的退路 jsdiff）；插话只有主回 `applied: true` 才说「插进这一轮」；任务详情和 worktree 不在流里，seq 变了就重拉。§触6.5 任务 thread 顶上那排小条，W4 只有排着的插话：子 agent、后台任务主还没报。
 

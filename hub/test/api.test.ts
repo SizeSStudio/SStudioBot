@@ -289,7 +289,7 @@ test("one entity changed many times between reads is one ev at its last seq; fil
   const id = say(db, "console:main", "一");
   db.run("UPDATE inbox SET status = 'processing' WHERE id = ?", id);
   db.run("UPDATE inbox SET status = 'done' WHERE id = ?", id);
-  db.emit("learned", 9);
+  db.emit("not_streamed", 9);   // an entity no client view has
   api.pump.tick();
   const evs = conn.take().filter((f) => f.t === "ev");
   const inputs = evs.filter((f) => f.t === "ev" && f.entity === "input");
@@ -297,7 +297,7 @@ test("one entity changed many times between reads is one ev at its last seq; fil
   const last = Number(db.one<{ s: number }>("SELECT MAX(seq) AS s FROM change_log WHERE entity = 'input'")!.s);
   assert.equal(inputs[0]!.t === "ev" && inputs[0]!.seq, last);
   assert.equal((inputs[0] as { data: { status: string } }).data.status, "done");
-  assert.equal(evs.some((f) => f.t === "ev" && f.entity === "learned"), false);
+  assert.equal(evs.some((f) => f.t === "ev" && f.entity === "not_streamed"), false);
   const beat = conn.take().find((f) => f.t === "beat");
   api.pump.tick();
   const b = [...conn.take(), ...(beat ? [beat] : [])].find((f) => f.t === "beat");
@@ -312,14 +312,14 @@ test("a stream that ends on rows it doesn't get is told at once (a beat), not at
   await api.dispatch(req("POST", "/api/v1/stream", { body: { after: 0 } }), { ...CLIENT, conn });
   api.pump.tick();
   conn.take();
-  // as setEase: the ease row streams, the config_changes row after it doesn't; the write's res.seq is the latter
+  // as setEase: the ease row streams, a row no client view has after it doesn't; the write's res.seq is the latter
   db.emit("ease", "ease");
-  db.emit("config", 1);
+  db.emit("not_streamed", 1);
   const head = Number(db.one<{ s: number }>("SELECT MAX(seq) AS s FROM change_log")!.s);
   api.pump.tick();
   const fr = conn.take();
   assert.ok(fr.some((f) => f.t === "ev" && f.entity === "ease"));
-  assert.ok(fr.some((f) => f.t === "beat" && f.seq === head), "the beat carries the seq past the config row");
+  assert.ok(fr.some((f) => f.t === "beat" && f.seq === head), "the beat carries the seq past the unstreamed row");
   api.pump.tick();
   assert.equal(conn.take().length, 0, "nothing new: no beat until the 60 s");
   db.emit("ease", "ease");

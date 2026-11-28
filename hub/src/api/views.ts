@@ -4,7 +4,7 @@
 // Text goes out as data: nothing here renders HTML or follows a link.
 import { existsSync, openSync, readFileSync, readSync, closeSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { Approval, BlobRef, Device, DiffStat, EntityData, EntityName, Input, Item, Node, Run, Task, TaskPr, TaskSession, Thread, TimelineEntry, Worktree } from "../../../protocol/api/entities.ts";
+import type { Approval, BlobRef, ConfigChange, Device, DiffStat, EntityData, EntityName, Input, Item, Learned, Node, Proposal, Run, Task, TaskPr, TaskSession, Thread, TimelineEntry, Worktree } from "../../../protocol/api/entities.ts";
 import { measureConf } from "../config/load.ts";
 import type { Ease, Read } from "../../../protocol/api/push.ts";
 import type { Db, Row } from "../db/db.ts";
@@ -230,6 +230,34 @@ export function nodeView(db: Db, r: Row): Node {
   };
 }
 
+// ── W5b: 它自己 (learned_items, proposals, config_changes; 04 §9) ─────────────────────────────────────────────────
+
+const arr = (v: unknown): string[] => { const j = json(v); return Array.isArray(j) ? j.map(String) : []; };
+
+export const learnedView = (r: Row): Learned => ({
+  id: String(r.id), kind: String(r.kind), scope: str(r.scope), text: String(r.text), src: arr(r.src_json), ref: str(r.ref),
+  visibility: String(r.visibility), status: String(r.status), effective_at: Number(r.effective_at), vetoed_at: int(r.vetoed_at),
+  veto_ref: str(r.veto_ref), created_at: Number(r.created_at), updated_at: int(r.updated_at),
+});
+
+export function proposalView(blobs: string, r: Row): Proposal {
+  const held = json(r.held_json) as { said?: unknown; used?: unknown } | null;
+  return {
+    id: String(r.id), ts: int(r.ts), tier: String(r.tier), target: String(r.target), route: str(r.route),
+    problem: str(r.problem), hypothesis: str(r.hypothesis), change: str(r.change), evidence: arr(r.evidence_json),
+    held: held ? { said: Array.isArray(held.said) ? held.said.map(String) : [], used: Array.isArray(held.used) ? held.used.map(String) : [] } : null,
+    old_ref: blobRef(blobs, r.old_ref), new_ref: blobRef(blobs, r.new_ref), old_version: str(r.old_version), new_version: str(r.new_version),
+    replay: json(r.replay_json), status: String(r.status), approval_id: str(r.approval_id), decide_note: str(r.decide_note),
+    task_id: str(r.task_id), pr_url: str(r.pr_url), applied_at: int(r.applied_at), applied_sha: str(r.applied_sha),
+    review_due: int(r.review_due), review: json(r.review_json), rollback_approval_id: str(r.rollback_approval_id), rollback_of: int(r.rollback_of),
+  };
+}
+
+/** config_changes, entity `config`. Rows never hold a secret value (secrets-edit.ts writes only "added NAME" etc). */
+export const configChangeView = (r: Row): ConfigChange => ({
+  id: String(r.id), ts: int(r.ts), file: str(r.file), diff: str(r.diff), source: str(r.source), actor: str(r.actor),
+});
+
 /** The table and key behind each entity the stream carries. */
 const SOURCE: Record<EntityName, { sql: string; key: (ref: string) => string | number }> = {
   thread: { sql: "SELECT * FROM threads WHERE id = ?", key: (r) => r },
@@ -243,6 +271,9 @@ const SOURCE: Record<EntityName, { sql: string; key: (ref: string) => string | n
   // ease is always there (off when the kv row is missing): the LEFT JOIN gives one row either way
   ease: { sql: "SELECT kv.v FROM (SELECT ? AS id) one LEFT JOIN kv ON kv.k = 'ease' AND one.id = 'ease'", key: (r) => r },
   node: { sql: "SELECT * FROM nodes WHERE device_id = ?", key: (r) => r },
+  learned: { sql: "SELECT * FROM learned_items WHERE id = ?", key: Number },
+  proposal: { sql: "SELECT * FROM proposals WHERE id = ?", key: Number },
+  config: { sql: "SELECT * FROM config_changes WHERE id = ?", key: Number },
 };
 
 export const isEntity = (e: string): e is EntityName => Object.hasOwn(SOURCE, e);
@@ -259,6 +290,9 @@ export function fromRow<E extends EntityName>(db: Db, blobs: string, entity: E, 
     case "read": return readView(r) as EntityData[E];
     case "ease": return easeView(r) as EntityData[E];
     case "node": return nodeView(db, r) as EntityData[E];
+    case "learned": return learnedView(r) as EntityData[E];
+    case "proposal": return proposalView(blobs, r) as EntityData[E];
+    case "config": return configChangeView(r) as EntityData[E];
   }
   throw new Error(`no view for ${String(entity)}`);
 }

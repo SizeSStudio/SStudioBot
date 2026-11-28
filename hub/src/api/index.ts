@@ -29,6 +29,8 @@ import { taskWriteRoutes, type TaskWrites } from "./task-writes.ts";
 import type { Out } from "./ops.ts";
 import { approvalView, deviceView, easeView, headSeq, nodeView, readView, runView, taskView, threadView, timeline, worktreeView } from "./views.ts";
 import { pushRoutes } from "./push-routes.ts";
+import { itselfStatusRoutes, type StatusDeps } from "./itself-status.ts";
+import { itselfWriteRoutes, type ItselfWriteDeps } from "./itself-writes.ts";
 import { Push } from "../push/queue.ts";
 
 export type { Caller, Conn, Out };
@@ -59,6 +61,8 @@ export interface ApiDeps {
   tasks?: TaskWrites;
   /** push (W3b): presence, reads, FCM token, 省心; missing: one is made here and never started (tests) */
   push?: Push;
+  /** 它自己 (W5b): status reads always; the writes only when `writes` says where secrets.env and agent-home are */
+  itself?: { status?: Omit<StatusDeps, "db" | "blobs">; writes?: Omit<ItselfWriteDeps, "db" | "blobs"> };
 }
 
 const TIMELINE_BOOT = 20, PAGE = 50, PAGE_MAX = 200, LIST_MAX = 200;
@@ -103,6 +107,8 @@ export class Api {
       r("GET", "/api/v1/tasks/(t\\d{1,15})", (_q, _c, m) => this.#task(m[1]!)),
       r("GET", "/api/v1/nodes", () => this.#nodes()),
       ...pushRoutes(d.db, this.push).map((w) => r(w.method, w.path, w.fn)),
+      ...itselfStatusRoutes({ db: d.db, blobs: d.blobs, ...d.itself?.status }).map((w) => r(w.method, w.path, w.fn)),
+      ...(d.itself?.writes ? itselfWriteRoutes({ db: d.db, blobs: d.blobs, ...d.itself.writes }) : []).map((w) => r(w.method, w.path, w.fn)),
     ];
   }
 

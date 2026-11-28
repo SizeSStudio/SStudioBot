@@ -4,7 +4,7 @@
 // (route or body) is a client bug, not a retry: 409, nothing applied. Messages use the inbox key instead (source
 // device:<id>, source_msg_id = client_op_id; writes.ts).
 import { createHash } from "node:crypto";
-import { CLIENT_OP_ID } from "../../../protocol/api/write.ts";
+import { CLIENT_OP_ID, NO_BODY_DIGEST } from "../../../protocol/api/write.ts";
 import type { Req } from "../../../protocol/frames.ts";
 import type { Db } from "../db/db.ts";
 import type { Caller } from "./authz.ts";
@@ -26,9 +26,19 @@ function canonical(v: unknown): unknown {
   if (v && typeof v === "object") return Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical((v as Record<string, unknown>)[k])]));
   return v;
 }
-/** What a retry must match: method, path, body (absent = {}, as the client sends it). */
+/** NO_BODY_DIGEST routes as regexes (`:name` → one path segment). */
+const NO_DIGEST = NO_BODY_DIGEST.map((k) => {
+  const [method, path] = k.split(" ") as [string, string];
+  return { method, re: new RegExp(`^${path.replace(/:[a-z_]+/g, "[^/]+")}$`) };
+});
+/** A secret write: its body must not reach client_ops, not even hashed (a short secret's hash can be guessed). */
+export const noBodyDigest = (req: Pick<Req, "method" | "path">): boolean => {
+  const path = req.path.split("?")[0]!;
+  return NO_DIGEST.some((x) => x.method === req.method && x.re.test(path));
+};
+/** What a retry must match: method, path, body (absent = {}, as the client sends it; left out for NO_BODY_DIGEST). */
 export const reqHash = (req: Pick<Req, "method" | "path" | "body">): string =>
-  createHash("sha256").update(JSON.stringify([req.method, req.path.split("?")[0], canonical(req.body ?? {})])).digest("hex").slice(0, 32);
+  createHash("sha256").update(JSON.stringify([req.method, req.path.split("?")[0], noBodyDigest(req) ? null : canonical(req.body ?? {})])).digest("hex").slice(0, 32);
 
 /**
  * Run `fn` (synchronous; it may call other tx() functions, they nest) as the write for this op. A 5xx isn't stored

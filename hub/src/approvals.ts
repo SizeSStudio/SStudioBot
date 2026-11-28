@@ -5,7 +5,7 @@
 // session: durable, so an answer given while the node is away still arrives when it is back).
 import type { Db, Row } from "./db/db.ts";
 import { gateConf, jobsConf, peopleConf } from "./config/load.ts";
-import { enqueue, toOutlet } from "./outbox.ts";
+import { enqueue, toOutlet, type OutletGroup } from "./outbox.ts";
 import { enqueue as pushEnqueue } from "./push/queue.ts";
 import { ingest } from "./inbox.ts";
 import { localStamp, wallTime } from "./time.ts";
@@ -32,7 +32,16 @@ export interface ApprovalSpec {
   trigger?: { chat?: string; msg_id?: string; ts?: number };
   /** §底3.4 commitment check result, shown on the card */
   checks?: { hits: string[] };
+  /** which outlet group shows the card (default admin; improve sends review / outlook proposals to main, §进2.4) */
+  outlet?: OutletGroup;
 }
+
+/** What follows when a card of this kind leaves `pending` (decided, expired, superseded), inside the same tx. */
+export type CardClosed = (db: Db, a: Row, status: string) => void;
+const closedHooks = new Map<string, CardClosed>();
+/** improve/proposals.ts registers proposal and rollback here: approvals doesn't import improve. */
+export function onCardClosed(kind: ApprovalKind, fn: CardClosed) { closedHooks.set(kind, fn); }
+const closed = (db: Db, a: Row, status: string) => closedHooks.get(String(a.kind))?.(db, a, status);
 
 const HOUR = 3600_000;
 
@@ -92,7 +101,7 @@ export function submitApproval(db: Db, s: ApprovalSpec): number {
       s.context ? JSON.stringify(s.context) : null, s.checks ? JSON.stringify(s.checks) : null, s.trigger?.chat ?? null, s.trigger?.msg_id ?? null, s.trigger?.ts ?? null, expiresAt(s.kind, now), now,
     ).lastInsertRowid);
     const a = db.one("SELECT * FROM approvals WHERE id = ?", id)!;
-    toOutlet(db, "admin", JSON.stringify(cardOf(a)), { kind: "card", lane: s.origin_lane, run_id: s.run_id, idem: `approval:${id}:card`, cardsOnly: true, noClient: true });
+    toOutlet(db, s.outlet ?? "admin", JSON.stringify(cardOf(a)), { kind: "card", lane: s.origin_lane, run_id: s.run_id, idem: `approval:${id}:card`, cardsOnly: true, noClient: true });
     // the card goes to the admin outlet above; push tells me where I am (DM, phone) by the route table (§触1.1)
     pushEnqueue(db, {
       cat: s.kind === "ask" ? "ask" : "approval", ref: `approval:${id}`, lane: s.origin_lane ?? null, domain: approvalDomain(db, a),
@@ -242,7 +251,9 @@ export function decide(db: Db, id: number, d: Decision): DecideResult {
         payload: { approval_id: id, decision: status, ts: Date.now() },
       });
     }
-    refreshCards(db, db.one("SELECT * FROM approvals WHERE id = ?", id)!, status);
+    const after = db.one("SELECT * FROM approvals WHERE id = ?", id)!;
+    closed(db, after, status);
+    refreshCards(db, after, status);
     return { ok: true, status, ...(outbox_id ? { outbox_id } : {}) };
   });
   if (res.ok) log("approvals", "decided", { id, status: res.status });
@@ -408,6 +419,7 @@ export function snoozeApproval(
 function expire(db: Db, a: Row, now: number) {
   db.run("UPDATE approvals SET status = 'expired', decided_by = 'code:expired', decided_at = ? WHERE id = ? AND status = 'pending'", now, Number(a.id));
   closePush(db, Number(a.id), "void", now);
+  closed(db, a, "expired");
   refreshCards(db, a, "expired");
   const ctx = a.context_json ? (JSON.parse(String(a.context_json)) as { hold?: boolean }) : {};
   if (a.kind === "send" && ctx.hold && a.channel) {
@@ -436,6 +448,7 @@ export function supersede(db: Db, oldId: number, newId: number) {
     const now = Date.now();
     db.run("UPDATE approvals SET status = 'superseded', superseded_by = ?, decided_by = 'code:superseded', decided_at = ? WHERE id = ?", newId, now, oldId);
     closePush(db, oldId, "void", now);
+    closed(db, a, "superseded");
     refreshCards(db, a, "superseded");
   });
 }

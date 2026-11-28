@@ -2,6 +2,9 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### W5b 主这边的它自己（2026-11-29）
+设计正文不用改；施工定下的细节在 `tech/03-hub.md` improve 节「实现」，※ 的等我过目：B 级提案只查 `TUNABLE`、不查文字（C 级查）；互参提示词落成 `skills/crosscheck/SKILL.md` 进 `TUNABLE`；并卡是换一张新卡、旧卡作废，批一张卡 = 卡上每条都批；C 级的 PR 链接发成同一出口的新消息（不是卡片话题里的回复），回看按 PR 的 `head_sha`（squash 后 main 上的号不同），PR 没合就关算拒绝但不记 dismissal，任务没开出 PR 算过期，`repo` 取 `jobs.yaml` improve 行；`held` 在客户端批了就放行；`memory_edit` 被否把那页移进 `.archive/`；客户端的配置保存没确认的放宽一律 409 `need_ack`，`self.yaml` 不经配置接口读写；`RELAY_TOKEN` 只能在主机上改。dream 的移植没在 W5b 做（它写习气、节律候选，等 W5a 的 `ledgers/`）。
+
 ### W5 schema（2026-11-29）
 设计正文不用改。一处对不上修了：提案去重，`tech/03-hub.md` 照 §附2.18 写成「和待批卡同 `target` 内容不一样另开一张卡」，§进2.4 是「新发现并进待批卡、`target` 一样的不再提」；以 §进2.4 为准，改了 `tech/03-hub.md`，§附2.18 那条加注。W5 的协议在 `protocol/api/ledgers.ts`、`itself.ts`，细节在 `tech/02-protocol.md`「W5 定的」，§触6.9 P5 的功能对照清单在 `tech/07-clients.md`。※ 的等我过目：新实体先不进流（等主的视图）；密钥写不存请求摘要；dream 三个数在 `jobs.yaml` 表单里改；提案回滚我点了就算；删候选同时记不要了；Health Connect 开关存在主上、默认关；体检报告单份 32 MiB；时间线一次 93 天。
 

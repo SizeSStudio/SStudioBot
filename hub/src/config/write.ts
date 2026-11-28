@@ -27,6 +27,16 @@ export class ConfigError extends Error {
   constructor(msg: string, status = 400) { super(msg); this.status = status; }
 }
 
+/**
+ * 409 from a save that widens a limit not in `ack` (clients' editors, config/edit.ts). `need` is the whole list: the
+ * same strings go back as `ack` once I've confirmed them. Checked inside the write queue, so what I confirmed is
+ * compared with the file the save actually replaces.
+ */
+export class NeedAck extends ConfigError {
+  need: string[];
+  constructor(need: string[]) { super("这次改动放宽了限制，要先确认。", 409); this.need = need; }
+}
+
 export interface History { sha: string; at: number; subject: string }
 export interface ConfigFile { file: string; text: string; hash: string; exists: boolean }
 
@@ -57,6 +67,13 @@ export interface SaveOpts {
   what?: string;
   /** an extra check of the parsed value (throw ConfigError to refuse) */
   check?: (parsed: unknown) => void;
+  /**
+   * Given: every widening must be in this list or the save is refused (NeedAck). Clients' editors always pass it
+   * (config/edit.ts); cards and commands that already asked me in their own way don't.
+   */
+  ack?: readonly string[];
+  /** widenings only the caller can see (formWidening: group defaults that depend on chat facts) */
+  widenMore?: (before: unknown, after: unknown) => string[];
 }
 export interface SaveResult extends ConfigFile { changed: boolean; widened: string[]; sha: string | null; diff: string }
 
@@ -76,7 +93,9 @@ export async function saveConfigText(db: Db, file: string, text: string, hash: s
     o.check?.(parsed);
     let before: unknown = {};
     if (cur.exists) { try { before = parseText(file, cur.text); } catch { before = {}; } }
-    const widened = widening(file, before, parsed);
+    const base = widening(file, before, parsed);
+    const widened = [...base, ...(o.widenMore?.(before, parsed) ?? []).filter((w) => !base.includes(w))];
+    if (o.ack && widened.some((w) => !o.ack!.includes(w))) throw new NeedAck(widened);
     writeFileSync(join(wt, file), text);
     return { changed: true, widened };
   }, (r) => (r.changed ? `${file}: ${o.what ?? "edit"} (via ${o.source})` : null));

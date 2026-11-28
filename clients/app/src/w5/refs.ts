@@ -27,7 +27,7 @@ export function refRoute(ref: string): { pathname: string; params?: Record<strin
     case "proposal": return { pathname: "/self/proposal/[id]", params: { id } };
     case "run": return { pathname: "/self/run/[id]", params: { id } };
     case "config": return { pathname: "/self/config-changes" };
-    case "dismissal": return { pathname: "/self/dismissals" };
+    case "dismissal": return { pathname: "/self/proposals", params: { tab: "dismissed" } };
     default: return null;
   }
 }

@@ -2,6 +2,7 @@
 // the weekly 体检 numbers they work from, and 不再提的 — everything I said 不要了 to, each one I can lift.
 import { useMemo, useState } from 'react'
 import { View } from 'react-native'
+import { useLocalSearchParams } from 'expo-router'
 import { DismissalsRes } from '../../../../protocol/api/ledgers.ts'
 import { HealthRes, ProposalsRes } from '../../../../protocol/api/itself.ts'
 import { store, w5 } from '../../src/conn/client.ts'
@@ -16,8 +17,13 @@ import { useGet } from '../../src/w5/useGet.ts'
 const TABS = [{ v: 'open', label: '在等的' }, { v: 'all', label: '全部' }, { v: 'health', label: '体检' }, { v: 'dismissed', label: '不再提的' }] as const
 const OPEN = new Set(['proposed', 'held', 'approved', 'live'])
 
+type Tab = (typeof TABS)[number]['v']
+const isTab = (t: unknown): t is Tab => TABS.some((x) => x.v === t)
+
 export default function Proposals() {
-  const [tab, setTab] = useState<(typeof TABS)[number]['v']>('open')
+  // `?tab=dismissed` is where a dismissal:<id> ref opens (refs.ts)
+  const q = useLocalSearchParams<{ tab?: string }>()
+  const [tab, setTab] = useState<Tab>(isTab(q.tab) ? q.tab : 'open')
   return (
     <Page title="提案" back={{ href: '/self', label: '它自己' }} testID="proposals">
       <Chips options={TABS} value={tab} onChange={setTab} />

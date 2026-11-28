@@ -68,7 +68,11 @@ async function codex(m: any) {
       send({ method: "turn/started", params: { turn: { id: turn } } });
       const say = (id: string, t: string) => { send({ method: "item/agentMessage/delta", params: { itemId: id, delta: t } }); };
       const done = (status: string, error?: object) => send({ method: "turn/completed", params: { turn: { id: turn, status, ...(error ? { error } : {}) } } });
-      if (text.includes("EDIT")) edit(cx.cwd);
+      if (text.includes("EDIT")) {
+        edit(cx.cwd);
+        // the running diff Codex sends while it works (05 「运行中的 diff」); the final one is git's, at turn end
+        send({ method: "turn/diff/updated", params: { turnId: turn, diff: "--- a/README.md\n+++ b/README.md\n+第二段改成了三句短句。\n" } });
+      }
       if (text.includes("ASK")) {
         send({ method: "item/started", params: { item: { id: "c1", type: "commandExecution", command: "rm -rf build", cwd: cx.cwd } } });
         const r = await ask("item/commandExecution/requestApproval", { itemId: "c1", command: "rm -rf build", cwd: cx.cwd });

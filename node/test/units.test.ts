@@ -29,7 +29,14 @@ function fakeClaude() {
     const gen = (async function* () {
       for await (const u of prompt) {
         seen.inputs.push(u);
-        if (u.priority === "next") { yield { type: "assistant", message: { id: "m-steer", content: [{ type: "text", text: `steered:${u.message.content}` }] } }; continue; }
+        // like CLI 2.1.332: a "now" message cuts the running turn short (its result came first) and gets a turn and a
+        // result of its own, with my words in it
+        if (u.priority === "now") {
+          yield { type: "system", subtype: "init", pid: 4242 };
+          yield { type: "assistant", message: { id: "m-steer", content: [{ type: "text", text: `steered:${u.message.content}` }] } };
+          yield { type: "result", is_error: false, usage: { input_tokens: 1, output_tokens: 1 }, duration_ms: 3 };
+          continue;
+        }
         const text = String(u.message.content);
         yield { type: "system", subtype: "init", pid: 4242 };
         yield { type: "stream_event", event: { type: "message_start", message: { id: "m1" } } };
@@ -72,6 +79,7 @@ test("claude: permissionMode default, only our own tools pre-allowed, user/proje
   assert.deepEqual(o.settingSources, ["user", "project", "local"]);
   assert.equal(o.sessionId, ref);
   assert.deepEqual(o.mcpServers.sbot, { type: "stdio", command: "node", args: ["cli.ts", "mcp"], env: { SBOT_NODE_CTL: "/x" } });
+  assert.equal(o.mcpServersDelivery, "initialize", "the MCP's env (its key) over stdin, not on the command line");
   assert.equal("dangerouslySkipPermissions" in o || "allowDangerouslySkipPermissions" in o, false);
   assert.deepEqual(ev.map((e) => e.k), ["text", "usage", "turn_end"]);
   assert.equal(a.pid?.(ref), 4242);
@@ -110,7 +118,30 @@ test("claude: AskUserQuestion becomes an ask; my answers go back in updatedInput
   await a.release(ref);
 });
 
-test("claude: steer is a priority-next message in the running turn; interrupt goes to the query", async () => {
+test("claude: steer is a priority-now message; the turn ends at the result that answers it, not the one it cut short", async () => {
+  const { seen, a } = fakeClaude();
+  const ref = await a.createSession({ cwd: "/tmp", mcp, env: {}, prompt: "ASK" });
+  const got: AgentEvent[] = [];
+  let perm = "";
+  a.subscribe(ref, (e) => { got.push(e); if (e.k === "permission") perm = e.request.id; });
+  while (!perm) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(await a.steer(ref, "顺便改标题"), true);
+  assert.equal(seen.inputs.length, 1, "not read yet: the turn is still on the card");
+  await a.respondToPermission(ref, perm, { option_id: "allow_once" });
+  while (!got.some((e) => e.k === "turn_end")) await new Promise((r) => setTimeout(r, 5));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(seen.inputs[1].priority, "now");
+  const ends = got.filter((e) => e.k === "turn_end");
+  assert.equal(ends.length, 1, "one turn for the hub");
+  assert.equal((ends[0] as any).stop, "done");
+  const at = (k: (e: AgentEvent) => boolean) => got.findIndex(k);
+  assert.ok(at((e) => e.k === "message" && e.text === "steered:顺便改标题") < at((e) => e.k === "turn_end"), "my words came inside the turn");
+  assert.equal(got.filter((e) => e.k === "usage").length, 2, "both results' usage counted");
+  assert.equal(await a.steer(ref, "晚了"), false, "no turn running");
+  await a.release(ref);
+});
+
+test("claude: a steer then a stop: the turn ends interrupted, the queued words don't end it twice", async () => {
   const { seen, a } = fakeClaude();
   const ref = await a.createSession({ cwd: "/tmp", mcp, env: {}, prompt: "ASK" });
   const got: AgentEvent[] = [];
@@ -122,10 +153,10 @@ test("claude: steer is a priority-next message in the running turn; interrupt go
   assert.equal(seen.interrupted, 1);
   await a.respondToPermission(ref, perm, { option_id: "allow_once" });
   while (!got.some((e) => e.k === "turn_end")) await new Promise((r) => setTimeout(r, 5));
-  assert.equal(seen.inputs[1].priority, "next");
+  assert.equal(seen.inputs[1].priority, "now");
   assert.equal((got.find((e) => e.k === "turn_end") as any).stop, "interrupted");
   await new Promise((r) => setTimeout(r, 20));
-  assert.ok(got.some((e) => e.k === "message" && e.text === "steered:顺便"));
+  assert.equal(got.filter((e) => e.k === "turn_end").length, 1);
   assert.equal(await a.steer(ref, "晚了"), false, "no turn running");
   await a.release(ref);
 });

@@ -51,7 +51,9 @@ if [ ! -f "$rel/.ok" ]; then
   as touch "$rel/.ok"
 fi
 as ln -sfn "$rel" "$root/current.new"
-as mv -f "$root/current.new" "$root/current"   # mv -f over a symlink: an atomic swap on both systems
+# rename(2) swaps the link atomically (as upgrade.ts does); `mv -f` would follow a current that points at a directory
+# and drop the new link inside the old release on both GNU and BSD, so a re-install never switched (W4 验收)
+as "$node" -e 'require("node:fs").renameSync(process.argv[1], process.argv[2])' "$root/current.new" "$root/current"
 echo "sbot-node release $sha in $root/current"
 
 if [ "$mode" = server ]; then

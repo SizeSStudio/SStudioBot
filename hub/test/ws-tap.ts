@@ -10,6 +10,8 @@ export interface Tap {
   port: number;
   /** everything, in order: [side, bytes] */
   wire: [Side, Buffer][];
+  /** cut every connection on one side (the hub, or the devices) as a network drop would; they reconnect themselves */
+  drop(side: Side): void;
   close(): Promise<void>;
 }
 
@@ -17,8 +19,11 @@ export async function startTap(relayPort: () => number): Promise<Tap> {
   const wss = new WebSocketServer({ host: "127.0.0.1", port: 0, perMessageDeflate: false, maxPayload: 1 << 20 });
   await new Promise<void>((r) => wss.once("listening", () => r()));
   const wire: [Side, Buffer][] = [];
+  const sides = new Map<WebSocket, Side>();
   wss.on("connection", (down, req) => {
     const side: Side = (req.url ?? "").startsWith("/v1/hub") ? "hub" : "peer";
+    sides.set(down, side);
+    down.on("close", () => sides.delete(down));
     const headers: Record<string, string> = {};
     for (const k of ["authorization", "x-sbot-hub", "x-real-ip"]) if (typeof req.headers[k] === "string") headers[k] = req.headers[k] as string;
     const up = new WebSocket(`ws://127.0.0.1:${relayPort()}${req.url}`, { headers, perMessageDeflate: false });
@@ -36,6 +41,7 @@ export async function startTap(relayPort: () => number): Promise<Tap> {
   return {
     port: (wss.address() as { port: number }).port,
     wire,
+    drop: (side) => { for (const [c, s] of sides) if (s === side) c.terminate(); },
     close: async () => {
       for (const c of wss.clients) c.terminate();
       await new Promise<void>((r) => wss.close(() => r()));

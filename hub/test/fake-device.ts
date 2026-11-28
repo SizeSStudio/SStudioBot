@@ -1,6 +1,6 @@
 // A device for tests: what the App will do (docs/tech/06 「认证」「配对」), written against protocol/ only.
 // Ed25519 key via node:crypto, Noise initiator from protocol/noise, one WS per session to the relay's /v1/peer.
-import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
+import { createPublicKey, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { WebSocket } from "ws";
 import { finishInitiator, startInitiator, type HubHello, type Transport } from "../../protocol/noise/channel.ts";
 import { encodeFrame, parseFrame, type Frame } from "../../protocol/frames.ts";
@@ -12,10 +12,10 @@ export class DeviceKey {
   readonly priv: KeyObject;
   readonly pub: Uint8Array;
   readonly id: string;
-  constructor() {
-    const kp = generateKeyPairSync("ed25519");
-    this.priv = kp.privateKey;
-    this.pub = new Uint8Array(kp.publicKey.export({ format: "der", type: "spki" }).subarray(-32));
+  /** priv: an existing key (a smoke test speaking as a real node with its key file); absent = a fresh one */
+  constructor(priv?: KeyObject) {
+    this.priv = priv ?? generateKeyPairSync("ed25519").privateKey;
+    this.pub = new Uint8Array(createPublicKey(this.priv).export({ format: "der", type: "spki" }).subarray(-32));
     this.id = deviceIdOf(this.pub);
   }
   sign(msg: Uint8Array): string { return b64u(new Uint8Array(sign(null, msg, this.priv))); }

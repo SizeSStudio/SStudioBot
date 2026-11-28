@@ -77,6 +77,12 @@
   - 没修、要你定：到点的 follow-up（`Scheduler` 一次性定时）和 `quota: true` 的事件任务直接起 run、在私聊回，不进 `push_queue`。于是我定的 follow-up 没有 FCM（按 D1 该和飞书同发）、它自己的 follow-up 不占 `proactive_daily_cap`、落在夜里不挪到夜间结束，inbox 里的 `quota` 没人读。改的话要定 FCM 和 run 自己的那条回复怎么不说两遍。
   - `/job <名字>`（`runNow`）新主没接，seed 的 `jobs.yaml` 注释里还提着；冒烟里早报是把 `timers` 的 `due_at` 拨到现在触发的。
 
+- W5 验收的 ※（`smoke-w5`，这个 PR）：
+  - 修了：早报的事实读的是旧核心的 `tasks.question`，新主的 `tasks` 没有这一列，`morningText` 每次都抛错，早报任务一条都没进私聊。客户端「现在跑」也看不出来，因为 `POST /jobs/:name/run` 是 `void runNow().catch(() => {})`，错误被吞了（`main.ts`，没改，W5d 在动 `hub/src`）。改成不读这一列，任务在问的事本来就在上面的审批里列着，加了测试。
+  - 修了：「处理过的」读 `GET /approvals?status=decided`（02、07 #7 都这么写，客户端也这么调），主却按字面查 `status = 'decided'`，永远是空的；新配的设备上这一页一条都没有。现在 `decided` 是「不是 pending、两天内定的」，只做加法。
+  - 要你定（没改）：周复盘在我的私聊 lane 里跑。它跑着的时候我发一句，这句插进那一轮（03 插话），这一轮还算定时任务的：`self_page` 不给，`memory_read` 读 `self/` 被拒，连我这句要的也一样。R1 写的是「只在我亲手发消息的那一轮整份读」。要「我插进来的那句让这一轮变成我的」就说一声。冒烟里是等复盘跑完再发的。
+  - 定时任务的 run 根本拿不到 `self_page`（`cols.system: false`）；`memory_read` 拿得到，读 `self/` 时守卫回「只在我亲手发消息的那一轮整份读……」。两条路都试了，都读不到整份。
+
 ## 等你准备
 
 | 什么 | 卡住哪几项 | 没有时怎么走 |
@@ -142,3 +148,14 @@
 | W4b 节点 | `node/`、ACP、沙箱、`deploy/node/`（写好不装） | 子线程，我逐行审 | 已合 #64（服务器冒烟 `smoke-w4b` 33/33，7830）。`deploy/node/` 没装 |
 | W4 客户端 | 任务 thread、步骤、diff、节点页 | 子线程，我审 | 已合 #63 |
 | W4 验收 | 09 W4 验收清单：真节点 CLI + 假 Codex/pi/ACP + 假 `gh`，中继在服务器回环上；真 agent 是 Mac 上的 Claude Code | 子线程（Opus） | 已合 #66（`smoke-w4` 66/66，服务器 7829，home `hub-smoke-w4-1129040701`；`smoke-w4-live` 14/14，7831，home `hub-smoke-w4-live-1129040322`）。过：派活后步骤、运行中 diff、定稿 diff 实时到客户端（客户端经中继拉 blob）；权限 → 看一眼卡（只有「这次」）→ 我答「这次可以」生效、「不行」生效、卡开着只发一句话算拒（`code:owner_message`）且这句插进本轮；插话 Codex、pi 本轮生效，ACP 回 `{applied:false, queued:true}`、`queued_steers` 1、下一轮带上；杀节点（跑着、卡开着各一次）→ `waiting_node` → 重启 → `interrupted`「需要你处理」、卡作废 → 我说一句同一 session 续上；PR CI 换 3 个 head 连红 → 同一 session 醒 3 次、第 3 次进 push_queue 通知、同一 head 不再醒；额度 → 排到重置时刻、主自己的调度器到点续同一 session 并通知；主换 sha → 节点自己拉、验在 main 上、建、自检、换、过 30 s 试用期；起来就崩的版本 6 s 退回、连不上主的 30 s 试用期满退回（共 34 s）、管理通知、不再试；不在 main 上的拒升；节点钥匙打 `/api/v1` 6 条全 403、冒充 client 被拒（4401）；临时起的 sbot MCP 没钥匙 403；`usage.source = node`（11 行）；中继抓包 1132 条无明文。真 Claude Code（Mac，sonnet，临时目录和临时 `CLAUDE_CONFIG_DIR`，`ssh -L` 进 7831，没装服务、没碰本机 Claude 配置，完了停进程删钥匙）：派活、Read/Edit 步骤实时、两张 Edit 卡答「这次可以」、插话本轮生效（diff 里有插的那句）、定稿 diff +6 行、`usage.source = node`、收尾后没有悬着的卡和步骤。修了：Claude 插话（`"next"` 压到轮末、主收尾后自己再跑一轮、卡悬着 → `"now"` + 按欠的 `result` 收轮）；sbot MCP 的会话钥匙上了 Claude Code 命令行 → `mcpServersDelivery: "initialize"`；`deploy/node/install.sh` 重装不换版本（`mv -f` 跟进了目标链接）。待测（手机）：手机上派活、答卡、插话（没有 adb；同一套 `Connection`/`Store`/`makeActions` 在 Mac 上经真中继走过） |
+
+### W5 读参觉改、它自己
+
+| 块 | 内容 | 谁写 | 状态 |
+|---|---|---|---|
+| W5 schema | 读参觉改、它自己的 `/api/v1`，P5 功能对照清单，主模块表 | 我 | 已合 #69 |
+| W5a 主的读参觉改 | 账本路由、R1 守卫、身体三条输入、镜头和复盘的任务 | 子线程 | 已合 #72 |
+| W5b 主的它自己 | 学到的和否决、improve 提案、两周回看和回滚、状态和设置、配置和密钥编辑 | 子线程 | 已合 #70 |
+| W5c 客户端 | 读参觉改和它自己的页（P5 55 行） | 子线程 | 已合 #71 |
+| W5d | 镜头运行器、dream、体检报告解析 | 子线程 | 在做 |
+| W5 验收 | 09 W5 验收清单，中继在服务器回环上；飞书 `shadow`；假模型上游；客户端是 app 自己的 Connection、Store、Writes 和 `src/w5/`（`smoke-client.ts` 子进程，手机、桌面两台）经真中继 | 子线程（Opus） | 待合（这个 PR）。`smoke-w5` 50 步：过 46、等 W5d 3、待测（真机）1、✗ 0，服务器 7829，home `hub-smoke-w5-1129063514`，约 1 分钟；根 349/349（服务器上 348，`hub boots` 那条撞上已占的 7811，和本 PR 无关），clients 133/133 和 typecheck 在服务器 Node 24 上过。P5 55 行：50 行过，#28、#30、#33、#47 各有一部分等 W5d（问一卦出结果、排盘、dream 本身、今日一卦），#54 的解析等 W5d、安卓原生部分待测（真机），逐行见 07 表。P6：一句话立刻入账；PDF 1.2 MB 三片经中继上传，原件在 0700 的私有区，确认前不进 `self/body/`，确认后入账；Health Connect 默认关，关着 0 次要权限、0 次读、主拒 `sync/days`、0 行；开后 14 天、再同步不加行、关后不再读。R1：定时任务起的周复盘（src `job@review_week`），`memory_read self/practice.md` 被守卫拒，`self_page` 不给，请求里没有整份；我的飞书私聊、客户端线程同一个 `self_page` 读到整份。学到的：否决前在主对话提示里；手机否决，桌面跟上，写不回来；之后 3 个请求（线程两轮、私聊一轮）都没有，`learnedSection` 各组合都没有。提案：B 级卡到客户端，手机批，上线，agent-home 改了；时钟拨到 +14 天出复查卡（早一分钟不出），手机一键回滚，文件复原。密钥：客户端 PUT 后只在 `secrets.env`（0600，带引号写）；home 里其余每个文件（含 db、WAL、shm）、每张表、主和中继日志、管理通知（只有名字）、两台客户端的 store 和写层，都找不到那个虚构值；清掉生效。修了早报抛错、`status=decided` 两处（见 ※） |

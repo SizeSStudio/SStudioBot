@@ -11,7 +11,7 @@ import { createInterface } from "node:readline";
 import { generateKeyPairSync, sign as edSign } from "node:crypto";
 import { AUTH_PREFIX, PAIR_PREFIX, b64u, fromB64u, signedBytes } from "../../../protocol/pair.ts";
 import type { Approval, Thread } from "../../../protocol/api/entities.ts";
-import type { EntityName } from "../../../protocol/api/entities.ts";
+import { ENTITY_NAMES, type EntityName } from "../../../protocol/api/entities.ts";
 import { Connection, type Pairing, type Signer, type SocketLike } from "../src/conn/machine.ts";
 import { readPairCode } from "../src/conn/pairCode.ts";
 import { Writes, type WriteResult } from "../src/conn/writes.ts";
@@ -19,8 +19,27 @@ import { makeActions } from "../src/conn/actions.ts";
 import { Presence } from "../src/conn/presence.ts";
 import { PushRegistrar, presentation, type TokenSource } from "../src/push/push.ts";
 import { Store } from "../src/store/store.ts";
+// W5 (hub/test/smoke-w5.ts): the 读参觉改 / 它自己 modules the pages use
+import * as LedgerApi from "../../../protocol/api/ledgers.ts";
+import * as ItselfApi from "../../../protocol/api/itself.ts";
+import * as ReadApi from "../../../protocol/api/read.ts";
+import * as TaskApi from "../../../protocol/api/tasks.ts";
+import { StatusRes } from "../../../protocol/api/status.ts";
+import { makeW5Actions } from "../src/w5/actions.ts";
+import { getParsed, intoStore, postParsed } from "../src/w5/fetch.ts";
+import { b64Source, uploadReport } from "../src/w5/upload.ts";
+import { HealthSync, type DaySummary } from "../src/w5/healthSync.ts";
+import { BodyRes } from "../../../protocol/api/ledgers.ts";
+import { addDays, daysBetween, localDate } from "../src/w5/dates.ts";
+import { outcomeOf, ackFor } from "../src/w5/config.ts";
+import { pullBlob } from "../src/html/pull.ts";
+import type { z } from "zod";
 
-const out = (v: Record<string, unknown>) => process.stdout.write(JSON.stringify(v) + "\n");
+const SCHEMAS: Record<string, z.ZodType> = Object.fromEntries(
+  Object.entries({ ...LedgerApi, ...ItselfApi, ...ReadApi, ...TaskApi, StatusRes }).filter(([k, v]) => /Res$/.test(k) && typeof (v as { safeParse?: unknown })?.safeParse === "function"),
+) as Record<string, z.ZodType>;
+
+const out =(v: Record<string, unknown>) => process.stdout.write(JSON.stringify(v) + "\n");
 
 function nodeSigner(): Signer {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -69,6 +88,11 @@ class Dev {
   readonly actions: ReturnType<typeof makeActions>;
   readonly presence: Presence;
   readonly push: PushRegistrar;
+  readonly w5: ReturnType<typeof makeW5Actions>;
+  /** Health Connect: a stand-in for modules/body-input that counts every call (P6: none while the hub says off) */
+  readonly hcCalls = { permission: 0, readDays: 0 };
+  hubSync: z.infer<typeof LedgerApi.BodySync> | null = null;
+  readonly health: HealthSync;
   pairing: Pairing | null = null;
   sockets: Sock[] = [];
   sent = 0;
@@ -99,6 +123,28 @@ class Dev {
     this.writes = new Writes({ conn: this.conn, store: this.store });
     this.writes.subscribe(() => { for (const o of this.writes.ops()) this.tries.set(o.id, Math.max(o.tries, this.tries.get(o.id) ?? 0)); });
     this.actions = makeActions(this.writes, this.store, () => this.pairing?.device_id ?? null);
+    this.w5 = makeW5Actions(this.writes, this.store);
+    const calls = this.hcCalls;
+    this.health = new HealthSync({
+      reader: {
+        available: true,
+        permission: async () => { calls.permission++; return true; },
+        readDays: async (from, to): Promise<DaySummary[]> => {
+          calls.readDays++;
+          const days: DaySummary[] = [];
+          for (let d = from; daysBetween(d, to) >= 0; d = addDays(d, 1)) days.push({ date: d, metrics: { steps: 5000 + daysBetween(from, d) * 100, sleep_min: 420 } });
+          return days;
+        },
+      },
+      hubSync: () => this.hubSync,
+      setHub: async (on) => {
+        const r = await this.w5.setBodySync(on);
+        if (r.ok) { const p = LedgerApi.BodySyncRes.safeParse(r.body); if (p.success) this.hubSync = p.data.sync; }
+        return r;
+      },
+      sendDays: (days) => this.w5.bodySyncDays({ days }),
+      today: () => localDate(Date.now()),
+    });
     this.presence = new Presence({ send: (p) => { void this.actions.presence(p); } });
     // like Firebase: the same token every time until it rotates (`rotate`), then onToken tells the app
     const source: TokenSource = tokens
@@ -239,6 +285,73 @@ const CMDS: Record<string, (c: Cmd) => Promise<Record<string, unknown>> | Record
   },
   async push_sync(c) { const d = dev(c.dev); await d.push.sync(); return { push: d.push.state.s }; },
   stop(c) { dev(c.dev).conn.stop(); return {}; },
+
+  // ── W5 (hub/test/smoke-w5.ts) ──
+  /** one of makeW5Actions' writes, like `act` */
+  async w5(c) {
+    const d = dev(c.dev);
+    const fn = (d.w5 as Record<string, (...a: any[]) => Promise<WriteResult>>)[String(c.fn)];
+    if (!fn) throw new Error(`no W5 action ${String(c.fn)}`);
+    const h = track(d, fn(...(c.args ?? [])));
+    return c.wait ? { h, result: await awaitH(h, Number(c.wait)) } : { h };
+  },
+  /** a page's read (w5/fetch.ts getParsed: the contract's schema or a refusal); `into` puts its rows in the store */
+  async get5(c) {
+    const d = dev(c.dev);
+    const schema = SCHEMAS[String(c.schema)];
+    if (!schema) throw new Error(`no schema ${String(c.schema)}`);
+    const r = await getParsed(d.conn, String(c.path), schema, c.query);
+    if (r.ok) {
+      const data = r.data as Record<string, unknown>;
+      if (c.into) intoStore(d.store, c.into.entity as EntityName, (data[String(c.into.key)] as unknown[]) ?? [], typeof data.seq === "number" ? data.seq : undefined);
+      if (c.path === "/api/v1/body") d.hubSync = (data as z.infer<typeof BodyRes>).sync;
+    }
+    return { r };
+  },
+  /** a POST that writes nothing (imports/preview, config form/preview) */
+  async post5(c) {
+    const d = dev(c.dev);
+    const schema = SCHEMAS[String(c.schema)];
+    if (!schema) throw new Error(`no schema ${String(c.schema)}`);
+    return { r: await postParsed(d.conn, String(c.path), c.body, schema) };
+  },
+  /** a checkup report in chunks (w5/upload.ts), from a whole-file base64 like a camera photo */
+  async upload(c) {
+    const d = dev(c.dev);
+    let chunks = 0;
+    const r = await uploadReport(b64Source(String(c.name), String(c.mime), String(c.b64)), (req) => { chunks++; return d.w5.bodyUploadChunk(req); }, undefined, c.upload_id);
+    return { r, chunks };
+  },
+  /** Health Connect (w5/healthSync.ts) behind the counting reader: on | off | sync */
+  async hc(c) {
+    const d = dev(c.dev);
+    const r = c.do === "on" ? await d.health.turnOn() : c.do === "off" ? await d.health.turnOff() : await d.health.syncNow();
+    return { r, calls: { ...d.hcCalls } };
+  },
+  /** a config save as the editor does it (w5/config.ts): refused for widening → tick exactly those keys → resend */
+  async cfgsave(c) {
+    const d = dev(c.dev);
+    const send = (ack?: string[]) => c.form
+      ? d.w5.saveConfigForm(String(c.file), c.values, String(c.hash), ack)
+      : d.w5.saveConfigRaw(String(c.file), String(c.yaml), String(c.hash), ack);
+    const first = outcomeOf(await send());
+    if (first.kind !== "need_ack" || !c.tick) return { first };
+    const ack = ackFor(first.keys, first.keys);
+    return { first, second: outcomeOf(await send(ack ?? undefined)) };
+  },
+  /** a blob as the 链路 page pulls it (html/pull.ts) */
+  async blob(c) {
+    const d = dev(c.dev);
+    const r = await pullBlob(String(c.sha), Number(c.max ?? 4 * 1024 * 1024), { request: (m, p, o) => d.conn.request(m, p, o) });
+    return r.ok ? { ok_: true, text: new TextDecoder().decode(r.bytes) } : { ok_: false, error: r.error };
+  },
+  /** everything this device holds: every store row of every entity, every op in the write layer (bodies included) */
+  dump(c) {
+    const d = dev(c.dev);
+    const store: Record<string, unknown[]> = {};
+    for (const e of ENTITY_NAMES) store[e] = d.store.list(e as EntityName).map((r) => r.data);
+    return { text: JSON.stringify({ store, ops: d.writes.ops(), live: [...d.watch.keys()].map((l) => d.store.liveOn(l)) }) };
+  },
 };
 
 createInterface({ input: process.stdin }).on("line", async (line) => {

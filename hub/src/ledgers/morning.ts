@@ -23,7 +23,8 @@ const list = (xs: string[]) => (xs.length ? xs.map((x) => `- ${x}`).join("\n") :
 export function morningText(now = Date.now()): string {
   const sod = startOfDay(now);
   const appr = all("SELECT id, title, ts FROM approvals WHERE status='pending' ORDER BY id");
-  const tasks = all("SELECT id, status, goal, question FROM tasks WHERE status NOT IN ('done','failed','cancelled') ORDER BY ts");
+  // the hub's tasks have no `question` (core's did): a task's question is its open approval, listed above
+  const tasks = all("SELECT id, status, goal FROM tasks WHERE status NOT IN ('done','failed','cancelled') ORDER BY ts");
   const done = all("SELECT id, status, goal FROM tasks WHERE ended>=? AND status IN ('done','failed') ORDER BY ended", now - DAY);
   const fus = all("SELECT id, due_at, note FROM timers WHERE kind='followup' AND status='pending' AND due_at < ? ORDER BY due_at", sod + DAY);
   const matters = all(`SELECT id, title, status, (SELECT COUNT(*) FROM matters k WHERE k.parent_id=matters.id AND k.${OPEN_MATTER}) kids FROM matters WHERE ${MAIN_OPEN} ORDER BY id`);
@@ -34,7 +35,7 @@ export function morningText(now = Date.now()): string {
   return `## 等我批的审批（${appr.length}）
 ${list(appr.map((a) => `#${a.id} ${a.title ?? ""}（${localStamp(a.ts).slice(5)}）`))}
 ## 没结束的任务（${tasks.length}）
-${list(tasks.map((t) => `#${t.id} ${t.status}：${String(t.goal ?? "").slice(0, 60)}${t.question ? `；在问：${String(t.question).slice(0, 80)}` : ""}`))}
+${list(tasks.map((t) => `#${t.id} ${t.status}：${String(t.goal ?? "").slice(0, 60)}`))}
 ## 过去 24 小时结束的任务
 ${list(done.map((t) => `#${t.id} ${t.status === "done" ? "完成" : "失败"}：${String(t.goal ?? "").slice(0, 60)}`))}
 ## 今天到点的提醒

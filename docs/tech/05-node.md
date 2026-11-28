@@ -134,6 +134,14 @@ type AgentEvent =
 - 只有本机节点（`device_id = local`）收这几条；远端节点收到回 403 ※（主 agent 的 `bash` 设计上就是经本机节点，§办1.2）。
 - Linux 主机模式（W4b 施工 ※）：节点本身是 `sbot-h` 的 systemd 服务（`deploy/node/sbot-node.service`：`MemoryMax=6G`、`KillMode=control-group`、`Restart=always`、不设 `RuntimeMaxSec`）。Codex、pi、ACP 和 exec 是它的子进程，共用这 6G。Claude Code 在 `node.yaml` 设了 `linux.worker_exec` 时经 `sudo -n worker-exec --host` 起（`deploy/worker` 不改：它自己的 6G、`OOMScoreAdjust=-500`、`RuntimeMaxSec=5h` 照旧，要去掉得另开 PR 改 `deploy/worker`），cwd 得是 `/srv/data/sbot-h/tasks/` 下的目录；沙箱模式（`sbot-w`，1G）照旧可选。没设就是普通子进程。
 
+## 断网 session（镜头，DESIGN §参3；W5d）
+
+- 主开 session 时带 `offline: true` 和 `tools`：只有主给的工具，别的什么都没有。策略只在一个地方：`node/src/adapters/offline.ts`。
+- Claude Code（`CLAUDE_OFFLINE`，合在选项最后，盖过前面的）：`tools: []` 关掉全部内置工具，`disallowedTools` 再点名 Bash、读写文件、WebFetch、WebSearch 这些（双保险），`settingSources: []`（不读这台机器的用户、项目设置、CLAUDE.md、hooks、插件），`strictMcpConfig`（只用主给的 sbot MCP），`permissionMode: default`；`canUseTool` 一律拒，不出卡片。`allowedTools` 照旧只有 `mcp__sbot__*`。
+- 只有 `OFFLINE` 里的 agent 能开（现在只有 `claude`）：pi、Codex、ACP 说不准自己断不断网，开断网 session 回 422；没带 `tools` 也 422。断网 session 不续接（节点重启后不 revive），主那边会重排这次解读。
+- 这里没放宽任何东西：普通 session 的选项不变（测试 `node/test/offline.test.ts` 查）。
+- 没在真的 Claude Code 上跑过断网 session ※：测试和冒烟用的是假的 `query()`（`node/test/fakes/lens-node.ts`），查的是适配器交给 SDK 的选项。
+
 ## worktree 和 CI（§办3.4）
 
 - 派活带 `repo`：这台机器上同一仓库已有任务在跑 → `git worktree add <repo>/.sbot-wt/<task> -b sbot/<task>`；否则直接在原目录。路径报给主（`worktrees` 表）。

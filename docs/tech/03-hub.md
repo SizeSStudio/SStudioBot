@@ -335,12 +335,25 @@ W5a 施工（主这边的读参觉改，※ 的等我过目）：
 - R1：`memory/self-guard.ts` 一个地方定规矩：`console:*` 和我的私聊里我亲手发的那一轮整份；工作台、管理群里我发的，以及定时、审批、任务、系统起的 run（`job@`、`system@`）最多一两句（2 行、每行 120 字）；别的一律没有，认不出的来源也算没有（fail closed）。账本工具（`ledgers/tools.ts`：`self_page`、`self_profile`、`self_mark`、`body_note`、`review_submit`、各 `*_revisit` 只认整份；`readings_query`、`timeline_query` 在整份以外截成摘要）和复盘提示词（`reflect.ts` 带 `self/guidance-notes.md`、`lens-notes/` 只带摘要）都问它。只追加、不读回的照常能写：`outlook_submit`、`crosscheck_submit`、`self_candidate` ※（§读5.1 补了一句）。
 - 定时：`ledgers/jobs.ts` 给 Scheduler 文本、处理器和钩子，`main.ts` 只并进去。`review_day/week/month` 是事件任务、照旧代码不进默认任务 ※；`matter_review`（每日整理）；`lens_day/week/month` 只排解读；每天 03:00 后一次衰减 `self_items`、过期没理的建议；早报文本的账本那半是 `morningLedgerText`。互参没有单独的任务，复盘那一轮用 `crosscheck_submit` 写，不占主动消息额度 ※；对不上的条目我回看之前一直挂在「对不上」※。
 - 模型：每日整理、体检解析、导入走代理的 light 档，和分拣一样 ※。
-- 镜头：运行器是注入的（`setLensRunner`），W5a 还没接节点那边的断网 Claude Code ※：解读排在 `queued`，`GET /api/v1/lenses` 照实说「还没接上」。
+- 镜头：运行器是注入的（`setLensRunner`），W5a 还没接节点那边的断网 Claude Code ※：解读排在 `queued`，`GET /api/v1/lenses` 照实说「还没接上」。（W5d 接上了，见下）
 - 身体：原件在 `<home>/private/body/`，不在 agent-home 的 git 里，删就是真删 ※；PDF、照片主上还没有读法，先记文件名、我确认时补要点 ※。`self/body/` 只由确认写，`self_page` 拒 ※（§读5.1 补了一句）。
 - 事的「main」（`POST /api/v1/matters/:id/regroup`）：给了 `target` 就开一条新主线、把两件挂在下面；没给、自己有上级就脱离出来成为主线；本来就是主线回 409 ※。
 - `Tidy.text`：整理问题的一句人话，由 `tidy.ts` 生成，客户端照显示 ※。
 - 导入的提示词路径改到 `hub/import/`（移植时指错了目录，`GET /api/v1/imports` 一直 400）。
-- 没做：dream 的移植（W5b 留给 W5a 的；习气、节律候选眼下只从复盘、对话里的 `self_candidate` 来），dream 的三个数。
+- 没做：dream 的移植（W5b 留给 W5a 的；习气、节律候选眼下只从复盘、对话里的 `self_candidate` 来），dream 的三个数。（W5d 做了，见下）
+
+W5d 施工（W5 主这边剩下的三块，※ 的等我过目）：
+- 镜头运行器（`lens/runner.ts`）：一次解读 = 主自己节点（`local`）上的一个任务，走 W4 的 `tasks/engine.ts`，不另开通道。引擎加了「任务种类」（`TaskProfile`，`registerProfile`；哪个任务是哪种记在 kv `task.profile:<id>`，不加列 ※）：这种任务开 session 时带它自己的工具、`offline: true`，工具调用只到它自己（不经 sbot MCP，种类没注册就什么都没有），同一调用按 kv `task.tc:<id>:<attempt>:<call>` 幂等；它的文字和工具参数、结果不进 lane，只留步骤名；session 结束（`turn_end`、取消、开不起来）告诉种类。
+  - 两个工具都在主上答：`kb_read`（只读这次的材料：`job.md`、要生辰的方法才有的 `self.yaml` 切片、`lens-notes.md`、脚本排好的盘、skill 自己的说明）和 `submit_reading`（交回看法，只交一次；冻结的盘只取脚本排的，模型交的文件不认）。任务的 goal 是一句通用话，问题和出生信息只在 `kb_read` 后面，不进任务行。
+  - 只在 `local`、只用 Claude Code ※：材料可能带出生信息，不出主这台机器；节点对答应不了断网的 agent 回 422（05「断网 session」）。节点不在线、版本旧、没有 Claude Code 时解读排着，`GET /api/v1/lenses` 说原因；节点上线、每分钟的扫一遍会再踢队列。20 分钟没交回 → 失败并取消任务；主重启时上一个进程留下的镜头任务取消（它们的解读已经回到队列）。
+  - 排盘、起卦在 session 之前由主跑脚本（`lens/chart.ts`，插件 `SBOT_LENS_PLUGIN`，默认 `/opt/sbot/plugins/sbot-lens`）※：六爻 `qigua.mjs` 起卦 → `cast.txt`；紫占按此刻排事件盘 → `event/`（事件盘的性别参数固定 male ※）；要生辰的方法没有冻结的盘时按 `self.yaml` 的 `chart_input` 排 → `charts/`，交回时冻结进 `self/charts/<lens>/<版本>/`。脚本是子进程：参数从 stdin 进（出生信息不上命令行）、空环境、临时目录、60 秒。
+- dream（`memory/dream.ts`，job `dream` 03:00、`dream_diff` 08:25）：从 `core/src/dream.ts` 移植到 agent-home 写队列上。工具只有 `memory_read`、`memory_search`、`memory_patch`、`forget`、`dream_note`、`learned_note` 和注册好的 `self_candidate`（一晚最多 6 处）。
+  - R1：dream 是 `job@dream`，系统列，`touches` 给 agent-home 相对路径，由注册表的 selfGuard 拦 `self/`、身体、时间线；检索结果里这些的行也去掉；`index.md` 的「自我」一节不给它。core 里它能写 `self/guidance-notes`、`lens-notes`，这里不能了 ※（那两份在我的私聊里用 `self_page` 写）。
+  - 出处：USER.md、MEMORY.md、`style/` 只收我说的（`OWNER_SRC`：`owner@`、我主对话 lane 的收尾 `summary@feishu:dm:owner|console:main`、复盘 `review` ※）；镜头、前瞻、互参的行哪儿都不进；别人说的写成「X 说」；网页只进 `projects/` 并带链接。replace 吞掉的行放回去 ※；出处条数不能少；USER.md 的改动过 expert 档。
+  - 三个数（`jobs.yaml` dream 行）：`forget` 只删写了日期的行，一页一晚最多删 `floor(行数 × max_delete)` 行 ※（小页删不了），原文进 `.archive/<日>/`，`archive_days` 后清掉；每页一晚净增最多 `max_add` 行。
+  - 档位：work ※（`models.yaml` 的注释就写 dream 在 work；DESIGN 原写 chat）。上游失败又什么都没做 → 不挪 `dream.last_at`，job 重试。
+  - 记录：kv `dream.last`（`DreamRes.last` 的形状，多带 `candidates`、`paths` 给早上的 diff），没发出去的几晚累加；`GET /api/v1/dream` 读它。`dream_diff` 发管理出口：每处改动一小段 diff、候选只给条数、`self/` 什么都不贴，说怎么回滚（客户端「它自己 → 记忆」，没有聊天里的「回滚」命令 ※）；发了 `sent = true`。新建的页记一条 `memory_edit` 学到的（我否掉就移进 `.archive/`）※，改已有页的不记。
+- 体检解析（`ledgers/body.ts`）：看字节认格式（PDF、PNG、JPEG、GIF、WebP），照片当 image 块、PDF 当 document 块原样交给代理（照片 ≤ 5 MiB、PDF ≤ 20 MiB），文字照旧包在 `<untrusted>` 里；先 light 档，失败（读不了图、答得不对）再 work 档一次 ※。HEIC、别的格式、超大、没模型：记文件名，我确认时补要点。解析仍在最后一片上传里同步做 ※；结果 `confirmed = 0`，确认后才写 `self/body/`。代理这边：账本模型（`LedgerComplete`）和分拣的 `Complete` 的 `user` 可以是内容块数组，`model: sbot-<tier>` 照旧。
 
 ## backup（§底1.3 R4）
 

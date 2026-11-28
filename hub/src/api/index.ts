@@ -31,6 +31,7 @@ import { approvalView, deviceView, easeView, headSeq, nodeView, readView, runVie
 import { pushRoutes } from "./push-routes.ts";
 import { itselfStatusRoutes, type StatusDeps } from "./itself-status.ts";
 import { itselfWriteRoutes, type ItselfWriteDeps } from "./itself-writes.ts";
+import { ledgerRoutes } from "./ledger-routes.ts";
 import { Push } from "../push/queue.ts";
 
 export type { Caller, Conn, Out };
@@ -109,6 +110,8 @@ export class Api {
       ...pushRoutes(d.db, this.push).map((w) => r(w.method, w.path, w.fn)),
       ...itselfStatusRoutes({ db: d.db, blobs: d.blobs, ...d.itself?.status }).map((w) => r(w.method, w.path, w.fn)),
       ...(d.itself?.writes ? itselfWriteRoutes({ db: d.db, blobs: d.blobs, ...d.itself.writes }) : []).map((w) => r(w.method, w.path, w.fn)),
+      // 读参觉改 (W5a)
+      ...ledgerRoutes({ db: d.db, blobs: d.blobs }).map((w) => r(w.method, w.path, w.fn)),
     ];
   }
 

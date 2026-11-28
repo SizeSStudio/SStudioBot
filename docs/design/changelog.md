@@ -2,6 +2,9 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### W5a 主这边的读参觉改（2026-11-29）
+§读5.1 补两句：定时、审批、任务、系统起的 run 读到的最多一两句，只追加、不读回的（冻结的前瞻、互参，习气和节律的候选）照常能写 ※；`self_page` 也不写 `self/body/`，那里只由我确认身体记录时写 ※。其余设计正文不用改；施工定下的细节在 `tech/03-hub.md`「W5a 施工」，※ 的等我过目：R1 一个模块 `memory/self-guard.ts`，认不出的来源算看不到；复盘任务照旧代码不进默认任务；互参没有单独的任务、不占额度，对不上的我回看前一直挂着；账本的模型调用走 light 档；镜头运行器还没接，解读先排着；体检原件不进 agent-home 的 git，PDF、照片先不解析；事的「main」没给 `target` 时的处理；`Tidy.text`。dream 的移植还没做。
+
 ### W5b 主这边的它自己（2026-11-29）
 设计正文不用改；施工定下的细节在 `tech/03-hub.md` improve 节「实现」，※ 的等我过目：B 级提案只查 `TUNABLE`、不查文字（C 级查）；互参提示词落成 `skills/crosscheck/SKILL.md` 进 `TUNABLE`；并卡是换一张新卡、旧卡作废，批一张卡 = 卡上每条都批；C 级的 PR 链接发成同一出口的新消息（不是卡片话题里的回复），回看按 PR 的 `head_sha`（squash 后 main 上的号不同），PR 没合就关算拒绝但不记 dismissal，任务没开出 PR 算过期，`repo` 取 `jobs.yaml` improve 行；`held` 在客户端批了就放行；`memory_edit` 被否把那页移进 `.archive/`；客户端的配置保存没确认的放宽一律 409 `need_ack`，`self.yaml` 不经配置接口读写；`RELAY_TOKEN` 只能在主机上改。dream 的移植没在 W5b 做（它写习气、节律候选，等 W5a 的 `ledgers/`）。
 

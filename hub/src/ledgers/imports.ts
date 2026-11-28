@@ -32,8 +32,8 @@ import { KINDS, LEVELS, addMatterKeys, matterKeys, needsHim, recordEvent } from 
 
 export const FORMAT = "sbot-import/1";
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const promptText = () => readFileSync(join(HERE, "..", "import", "PROMPT.md"), "utf8");
-export const exampleText = () => readFileSync(join(HERE, "..", "import", "example.json"), "utf8");
+export const promptText = () => readFileSync(join(HERE, "..", "..", "import", "PROMPT.md"), "utf8");
+export const exampleText = () => readFileSync(join(HERE, "..", "..", "import", "example.json"), "utf8");
 const DIR = () => join(home().root, "imports");
 const PENDING = () => join(DIR(), "pending");
 const CHUNK = 40_000, MAX_CHUNKS = 6;

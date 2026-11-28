@@ -5,6 +5,7 @@
 import { existsSync, openSync, readFileSync, readSync, closeSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Approval, BlobRef, ConfigChange, Device, DiffStat, EntityData, EntityName, Input, Item, Learned, Node, Proposal, Run, Task, TaskPr, TaskSession, Thread, TimelineEntry, Worktree } from "../../../protocol/api/entities.ts";
+import { LEDGER_ENTITIES, LEDGER_SOURCE, W5_ENTITIES, ledgerFromRow, privacyOf, type LedgerEntityName } from "./ledger-views.ts";
 import { measureConf } from "../config/load.ts";
 import type { Ease, Read } from "../../../protocol/api/push.ts";
 import type { Db, Row } from "../db/db.ts";
@@ -258,8 +259,8 @@ export const configChangeView = (r: Row): ConfigChange => ({
   id: String(r.id), ts: int(r.ts), file: str(r.file), diff: str(r.diff), source: str(r.source), actor: str(r.actor),
 });
 
-/** The table and key behind each entity the stream carries. */
-const SOURCE: Record<EntityName, { sql: string; key: (ref: string) => string | number }> = {
+/** The table and key behind each entity the stream carries (the rest of W5 is LEDGER_SOURCE in ledger-views.ts). */
+const SOURCE: Record<Exclude<EntityName, LedgerEntityName>, { sql: string; key: (ref: string) => string | number }> = {
   thread: { sql: "SELECT * FROM threads WHERE id = ?", key: (r) => r },
   input: { sql: "SELECT * FROM inbox WHERE id = ?", key: Number },
   run: { sql: "SELECT * FROM runs WHERE id = ?", key: (r) => r },
@@ -276,7 +277,9 @@ const SOURCE: Record<EntityName, { sql: string; key: (ref: string) => string | n
   config: { sql: "SELECT * FROM config_changes WHERE id = ?", key: Number },
 };
 
-export const isEntity = (e: string): e is EntityName => Object.hasOwn(SOURCE, e);
+// LEDGER_SOURCE is only read inside functions: ledger-views.ts imports blobRef from here (a cycle at load time)
+export const isEntity = (e: string): e is EntityName => Object.hasOwn(SOURCE, e) || Object.hasOwn(LEDGER_SOURCE, e);
+const sourceOf = (e: EntityName) => (LEDGER_ENTITIES.has(e) ? LEDGER_SOURCE[e as LedgerEntityName] : SOURCE[e as Exclude<EntityName, LedgerEntityName>]);
 
 export function fromRow<E extends EntityName>(db: Db, blobs: string, entity: E, r: Row): EntityData[E] {
   switch (entity) {
@@ -293,6 +296,7 @@ export function fromRow<E extends EntityName>(db: Db, blobs: string, entity: E, 
     case "learned": return learnedView(r) as EntityData[E];
     case "proposal": return proposalView(blobs, r) as EntityData[E];
     case "config": return configChangeView(r) as EntityData[E];
+    default: return ledgerFromRow(db, blobs, entity as LedgerEntityName, r) as EntityData[E];
   }
   throw new Error(`no view for ${String(entity)}`);
 }
@@ -300,9 +304,9 @@ export function fromRow<E extends EntityName>(db: Db, blobs: string, entity: E, 
 /** The entity as it is now; undefined = gone (or not an entity we carry). */
 export function view(db: Db, blobs: string, entity: string, ref: string): unknown {
   if (!isEntity(entity)) return undefined;
-  const s = SOURCE[entity];
+  const s = sourceOf(entity);
   const r = db.one<Row>(s.sql, s.key(ref));
-  return r ? fromRow(db, blobs, entity, r) : undefined;
+  return r ? (fromRow(db, blobs, entity, r) ?? undefined) : undefined;
 }
 
 // ── visibility (§读5.1, 04 「可见」) ──────────────────────────────────────────────────────────────────────────
@@ -310,7 +314,12 @@ export function view(db: Db, blobs: string, entity: string, ref: string): unknow
 // content alike. A `node` never gets here (the dispatcher's authorize() 403s it) and never holds a stream; this check
 // is the second wall, so even a wiring mistake can't push personal content to a node.
 export type Role = "client" | "node";
-export const visibleTo = (role: Role, _entity: string, _data: unknown): boolean => role === "client";
+// W5 (§读5.1, PRIVACY in protocol/api/ledgers.ts): owner and personal entities go to client connections only, said
+// out loud here so loosening the role check above can't leak them; row-level ones are clients only too for now.
+export const visibleTo = (role: Role, entity: string, _data: unknown): boolean => {
+  if (W5_ENTITIES.has(entity) && privacyOf(entity) !== "row" && role !== "client") return false;
+  return role === "client";
+};
 
 // ── timelines (§触6.4 「时间线不重复存」) ───────────────────────────────────────────────────────────────────────
 // A thread's lane, merged from inbox, approvals, tasks and run_items by (ts, rank, key). The cursor is that triple,

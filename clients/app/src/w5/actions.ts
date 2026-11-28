@@ -151,8 +151,8 @@ export function makeW5Actions(w: Writes, _store: Store, now: () => number = Date
     saveProfile(values: unknown, hash: string, ack?: string[]): Promise<WriteResult> {
       return w.write({ method: "PUT", path: "/api/v1/self/profile", body: { values, hash, ...(ack ? { ack } : {}) }, target: "profile" });
     },
-    rollbackProfile(sha: string): Promise<WriteResult> {
-      return w.write({ method: "POST", path: "/api/v1/self/profile/rollback", body: { sha }, target: "profile" });
+    rollbackProfile(sha: string, ack?: string[]): Promise<WriteResult> {
+      return w.write({ method: "POST", path: "/api/v1/self/profile/rollback", body: { sha, ...(ack ? { ack } : {}) }, target: "profile" });
     },
 
     // ── 参: readings, crosschecks; 觉: outlooks ───────────────────────────────────────────────────────────────

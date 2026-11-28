@@ -3,9 +3,12 @@
 // phone reads nothing: no permission prompt, no query, not even "is Health Connect installed". Only daily summaries go
 // up, never raw tracks; at most 31 days per call. Plain TS behind HealthReader (the Android bridge is
 // modules/body-input), so the "reads nothing while off" rule is tested here.
-import { BodySyncDaysRes, BodySyncRes, type BodySync } from "../../../../protocol/api/ledgers.ts";
+import type { z } from "zod";
+import { BodySyncDaysRes, BodySyncRes, type BodySync as BodySyncSchema } from "../../../../protocol/api/ledgers.ts";
 import type { WriteResult } from "../conn/writes.ts";
 import { addDays, daysBetween } from "./dates.ts";
+
+type BodySync = z.infer<typeof BodySyncSchema>;
 
 export type DaySummary = { date: string; metrics: Record<string, number> };
 

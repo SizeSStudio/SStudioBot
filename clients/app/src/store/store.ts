@@ -189,6 +189,12 @@ export class Store {
     this.#flush();
   }
 
+  /** A confirmed delete the hub answered 2xx (W5 rows not in the stream yet): drop our copy now; a later `ev` delete is a no-op. */
+  forget(entity: EntityName, id: string): void {
+    this.#drop(entity, id);
+    this.#flush();
+  }
+
   // ── the optimistic layer (conn/writes.ts) ──────────────────────────────────────────────────────────────────
   /** Lay a write's patches over the store now. */
   overlay(op: string, patches: Patch[]): void {

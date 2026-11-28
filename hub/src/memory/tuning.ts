@@ -12,6 +12,8 @@ export const TUNABLE: Record<string, string> = {
   "tuning/main.md": "主 agent 的补充规则（追加在主对话 system prompt 最后）",
   "skills/review/SKILL.md": "复盘的方法（§觉4）",
   "skills/outlook/SKILL.md": "前瞻的方法（§觉2）",
+  // ※ W5b: §进2.4 routes 「互参方法」 proposals to me like reviews and outlooks; this is the file they change
+  "skills/crosscheck/SKILL.md": "互参的方法（§参）",
 };
 
 const body = (t: string) => t.replace(/^---\n[\s\S]*?\n---\n?/, "").trim();

@@ -1,0 +1,194 @@
+// The 它自己 routes that change something (W5b; protocol/api/itself.ts, 02 写操作 table): what it learned and vetoing
+// it, proposals and deciding them, config files (raw and forms), secrets (write-only), a tier's model, a group's mode.
+// The read-only ones are itself-status.ts. The caller is already a client device or the CLI, i.e. me (authz.ts).
+//
+// Security notes, so this file can be reviewed on its own:
+//   - config: every write is config/edit.ts → write.ts saveConfigText with `ack` from the request body only; a write
+//     that widens anything not acknowledged answers 409 need_ack and changes nothing
+//   - secrets: secrets-edit.ts writeSecret; the route is in NO_BODY_DIGEST (client_ops keeps neither the value nor a
+//     hash of it), the answer is { name, set, replaced }, and nothing here logs a body
+//   - proposals: approve / reject go through approvals.decide (the card's own path); rollback is improve/proposals.ts
+import type { z } from "zod";
+import {
+  ConfigChangesQuery, ConfigPutReq, ConfigRollbackReq, FormPreviewReq, FormSaveReq, GroupModeReq, LearnedQuery,
+  ProposalDecideReq, ProposalsQuery, SecretPutReq, TierModelReq, VetoReq,
+} from "../../../protocol/api/itself.ts";
+import type { Req } from "../../../protocol/frames.ts";
+import { decide, type Refused } from "../approvals.ts";
+import { ConfigError } from "../config/write.ts";
+import { configChanges, formPayload, listConfig, previewForm, putRaw, readRaw, rollbackTo, saveForm, setGroupMode, setTierModel, type EditCtx, type Saved } from "../config/edit.ts";
+import type { Db, Row } from "../db/db.ts";
+import { dismissalView } from "../improve/dismiss.ts";
+import { listLearned, veto } from "../improve/learned.ts";
+import { decideHeldOrRollback } from "../improve/proposals.ts";
+import { listSecrets, SecretRefused, writeSecret } from "../secrets-edit.ts";
+import type { Caller } from "./authz.ts";
+import { activationIn } from "./itself-status.ts";
+import { withOp, withOpAsync, type Out } from "./ops.ts";
+import { headSeq, learnedView, proposalView } from "./views.ts";
+
+type H = (req: Req, c: Caller, m: RegExpExecArray) => Out | Promise<Out>;
+const bad = (error: string, status = 400): Out => ({ status, body: { error } });
+function parse<T extends z.ZodType>(s: T, v: unknown): z.infer<T> | undefined {
+  const r = s.safeParse(v ?? {});
+  return r.success ? r.data : undefined;
+}
+const via = (c: Caller) => (c.device_id === "cli" ? "cli" : `device:${c.device_id}`);
+const STATUS: Record<Refused["code"], number> = { not_me: 403, missing: 404, bad: 400, decided: 409, stale: 409, gone: 410 };
+
+export interface ItselfWriteDeps {
+  db: Db;
+  blobs: string;
+  agentHome: string;
+  /** secrets.env and keys/ (home()); the value goes there and to secrets.ts memory only */
+  secretsFile: string;
+  keysDir: string;
+}
+
+const CONFIG_FILE = "([a-z][a-z0-9_-]{0,40}\\.yaml)";
+
+export function itselfWriteRoutes(d: ItselfWriteDeps): { method: Req["method"]; path: string; fn: H }[] {
+  const { db, blobs } = d;
+  const ctx = (c: Caller): EditCtx => ({
+    actor: via(c),
+    form: {
+      // the groups form's widening check needs the effective activation, defaults included (form.ts formWidening)
+      activation: (chat, conf) => activationIn(db, chat, conf as Parameters<typeof activationIn>[2]),
+      chatName: (id) => db.one<{ name: string | null }>("SELECT name FROM chats WHERE chat_id = ?", id)?.name ?? undefined,
+    },
+  });
+  const proposalOut = (id: number) => proposalView(blobs, db.one<Row>("SELECT * FROM proposals WHERE id = ?", id)!);
+  const saved = <T>(r: Saved<T>, body: (b: T) => unknown): Out => (r.ok ? { status: 200, body: body(r.body) } : { status: r.refused.status, body: r.refused.body });
+  /** ConfigError thrown before a save (unknown file, self.yaml, no form) → its status */
+  const cfg = async (f: () => Promise<Out>): Promise<Out> => {
+    try { return await f(); } catch (e) { if (e instanceof ConfigError) return bad(e.message, e.status); throw e; }
+  };
+
+  return [
+    // ── 学到的 (§进3.2) ──
+    { method: "GET", path: "/api/v1/learned", fn: (req) => {
+      const q = parse(LearnedQuery, req.query);
+      if (!q) return bad("query: kind?, status?");
+      const r = listLearned(db, q);
+      return { status: 200, body: { seq: headSeq(db), items: r.items.map(learnedView), live: r.live.map((p) => proposalView(blobs, p)) } };
+    } },
+
+    { method: "POST", path: "/api/v1/learned/(\\d{1,15})/veto", fn: (req, c, m) => withOp(db, c, req, "learned.veto", () => {
+      const b = parse(VetoReq, req.body);
+      if (!b) return bad("body: { reason? }");
+      const r = veto(db, Number(m[1]), { reason: b.reason, by: via(c), agentHome: d.agentHome });
+      if (!r.ok) return { status: r.status, body: { error: r.error, ...(r.learned ? { learned: learnedView(r.learned) } : {}) } };
+      return { status: 200, body: { learned: learnedView(r.learned), dismissal: dismissalView(r.dismissal) }, after: r.after };
+    }) },
+
+    // ── proposals (§进2.4) ──
+    { method: "GET", path: "/api/v1/proposals", fn: (req) => {
+      const q = parse(ProposalsQuery, req.query);
+      if (!q) return bad("query: status?");
+      const st = q.status ?? "open";
+      const rows = st === "all" ? db.all<Row>("SELECT * FROM proposals ORDER BY id DESC LIMIT 500")
+        : st === "open" ? db.all<Row>("SELECT * FROM proposals WHERE status IN ('proposed','held','approved','live') ORDER BY id DESC")
+        : db.all<Row>("SELECT * FROM proposals WHERE status = ? ORDER BY id DESC LIMIT 500", st);
+      return { status: 200, body: { seq: headSeq(db), proposals: rows.map((r) => proposalView(blobs, r)) } };
+    } },
+
+    { method: "GET", path: "/api/v1/proposals/(\\d{1,15})", fn: (_req, _c, m) => {
+      const r = db.one<Row>("SELECT * FROM proposals WHERE id = ?", Number(m[1]));
+      return r ? { status: 200, body: { seq: headSeq(db), proposal: proposalView(blobs, r) } } : bad("没有这条提案", 404);
+    } },
+
+    { method: "POST", path: "/api/v1/proposals/(\\d{1,15})/decide", fn: (req, c, m) => withOp(db, c, req, "proposal.decide", () => {
+      const b = parse(ProposalDecideReq, req.body);
+      if (!b) return bad("body: { action: approve|reject|rollback, note? }");
+      const id = Number(m[1]);
+      const p = db.one<Row>("SELECT * FROM proposals WHERE id = ?", id);
+      if (!p) return bad("没有这条提案", 404);
+      // on a card: the card's own decide (first answer from any end wins; the close hook moves the proposals)
+      if (b.action !== "rollback" && p.status === "proposed" && p.approval_id != null) {
+        const aid = Number(p.approval_id);
+        const res = decide(db, aid, { decision: b.action, by: { kind: "device", device_id: c.device_id, role: c.role }, ...(b.note ? { note: b.note } : {}) });
+        if (!res.ok) return { status: STATUS[res.code], body: { error: res.error, proposal: proposalOut(id) } };
+        const dis = b.action === "reject" ? db.one<Row>("SELECT * FROM dismissals WHERE kind = 'proposal' AND ref = ?", `proposal:${id}`) : undefined;
+        return { status: 200, body: { proposal: proposalOut(id), ...(dis ? { dismissal: dismissalView(dis) } : {}) } };
+      }
+      const r = decideHeldOrRollback(db, id, b.action, b.note, via(c));
+      if (!r.ok) return { status: r.status, body: { error: r.error, proposal: proposalOut(id) } };
+      return { status: 200, body: { proposal: proposalView(blobs, r.proposal), ...(r.dismissal ? { dismissal: dismissalView(r.dismissal) } : {}) } };
+    }) },
+
+    // ── config (§触6.6) ──
+    { method: "GET", path: "/api/v1/config", fn: () => ({ status: 200, body: { files: listConfig() } }) },
+
+    { method: "GET", path: "/api/v1/config/changes", fn: (req) => {
+      const q = parse(ConfigChangesQuery, req.query);
+      if (!q) return bad("query: file?, before?");
+      return { status: 200, body: { seq: headSeq(db), ...configChanges(db, { ...(q.file ? { file: q.file } : {}), ...(q.before ? { before: Number(q.before) } : {}) }) } };
+    } },
+
+    { method: "GET", path: `/api/v1/config/${CONFIG_FILE}`, fn: (_req, _c, m) => cfg(async () => ({ status: 200, body: await readRaw(m[1]!) })) },
+
+    { method: "PUT", path: `/api/v1/config/${CONFIG_FILE}`, fn: (req, c, m) => withOpAsync(db, c, req, "config.put", () => cfg(async () => {
+      const b = parse(ConfigPutReq, req.body);
+      if (!b) return bad("body: { yaml, hash, ack? }");
+      return saved(await putRaw(db, m[1]!, b, ctx(c)), (x) => x);
+    })) },
+
+    { method: "GET", path: `/api/v1/config/${CONFIG_FILE}/form`, fn: (_req, c, m) => cfg(async () => ({ status: 200, body: await formPayload(m[1]!, ctx(c)) })) },
+
+    { method: "POST", path: `/api/v1/config/${CONFIG_FILE}/form/preview`, fn: (req, c, m) => cfg(async () => {
+      const b = parse(FormPreviewReq, req.body);
+      if (!b) return bad("body: { values, hash }");
+      return { status: 200, body: previewForm(m[1]!, b, ctx(c)) };
+    }) },
+
+    { method: "PUT", path: `/api/v1/config/${CONFIG_FILE}/form`, fn: (req, c, m) => withOpAsync(db, c, req, "config.form", () => cfg(async () => {
+      const b = parse(FormSaveReq, req.body);
+      if (!b) return bad("body: { values, hash, ack? }");
+      return saved(await saveForm(db, m[1]!, b, ctx(c)), (x) => x);
+    })) },
+
+    { method: "POST", path: `/api/v1/config/${CONFIG_FILE}/rollback`, fn: (req, c, m) => withOpAsync(db, c, req, "config.rollback", () => cfg(async () => {
+      const b = parse(ConfigRollbackReq, req.body);
+      if (!b) return bad("body: { sha, ack? }");
+      return saved(await rollbackTo(db, m[1]!, b, ctx(c)), (x) => x);
+    })) },
+
+    // ── secrets: write-only (CLAUDE.md 底线) ──
+    { method: "GET", path: "/api/v1/secrets", fn: () => ({ status: 200, body: { secrets: listSecrets(d.secretsFile) } }) },
+
+    { method: "PUT", path: "/api/v1/secrets/([A-Za-z0-9_]{1,64})", fn: (req, c, m) => withOp(db, c, req, "secret.put", () => {
+      const b = parse(SecretPutReq, req.body);
+      // never echo the body back: the reason is about its shape only
+      if (!b) return bad("body: { value }（一行，1–8192 个字符）");
+      try {
+        const r = writeSecret(db, { file: d.secretsFile, keysDir: d.keysDir, name: m[1]!, value: b.value, actor: via(c) });
+        return { status: 200, body: r.res, after: r.after };
+      } catch (e) { if (e instanceof SecretRefused) return bad(e.message, e.status); throw e; }
+    }) },
+
+    { method: "DELETE", path: "/api/v1/secrets/([A-Za-z0-9_]{1,64})", fn: (req, c, m) => withOp(db, c, req, "secret.delete", () => {
+      try {
+        const r = writeSecret(db, { file: d.secretsFile, keysDir: d.keysDir, name: m[1]!, value: null, actor: via(c) });
+        return { status: 200, body: r.res, after: r.after };
+      } catch (e) { if (e instanceof SecretRefused) return bad(e.message, e.status); throw e; }
+    }) },
+
+    // ── models, groups ──
+    { method: "PUT", path: "/api/v1/models/([a-z]{1,20})", fn: (req, c, m) => withOpAsync(db, c, req, "models.tier", () => cfg(async () => {
+      const b = parse(TierModelReq, req.body);
+      if (!b) return bad("body: { model, hash }");
+      const r = await setTierModel(db, m[1]!, b, ctx(c));
+      return saved(r, (x) => ({ file: x.file, hash: x.hash, changed: x.changed, widened: x.widened }));
+    })) },
+
+    { method: "POST", path: "/api/v1/groups/([^/]{1,120})", fn: (req, c, m) => withOpAsync(db, c, req, "group.mode", () => cfg(async () => {
+      const b = parse(GroupModeReq, req.body);
+      if (!b) return bad("body: { mode: off|mention|always, ack? }");
+      const id = decodeURIComponent(m[1]!);
+      const name = db.one<{ name: string | null }>("SELECT name FROM chats WHERE chat_id = ?", id)?.name ?? null;
+      const r = await setGroupMode(db, id, b, name, ctx(c));
+      if (!r.ok) return { status: r.refused.status, body: r.refused.body };
+      return { status: 200, body: { id, mode: b.mode, widened: r.widened.length > 0 } };
+    })) },
+  ];
+}

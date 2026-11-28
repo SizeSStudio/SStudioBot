@@ -322,16 +322,13 @@ export const Device = z.object({
 });
 export type Device = z.infer<typeof Device>;
 
-/** `ev.entity` → the shape of `ev.data` on upsert. A delete carries no data. Only grows. */
-export const ENTITY_DATA = {
+/** W1–W4 entities; ENTITY_DATA (end of file) adds the W5 ones whose hub views exist. */
+const BASE_ENTITY_DATA = {
   thread: Thread, input: Input, run: Run, item: Item, approval: Approval, task: Task, device: Device,
   // W3: `read` id = its ref; `ease` has the one id "ease"
   read: Read, ease: Ease,
   node: Node,
 } as const;
-export type EntityName = keyof typeof ENTITY_DATA;
-export const ENTITY_NAMES = Object.keys(ENTITY_DATA) as EntityName[];
-export type EntityData = { [K in EntityName]: z.infer<(typeof ENTITY_DATA)[K]> };
 
 /** One line of a thread's timeline: inputs, run items, approvals and tasks of that lane, merged by time (§触6.4). */
 export const TimelineEntry = z.object({
@@ -752,3 +749,16 @@ export const W5_ENTITY_DATA = {
 } as const;
 export type W5EntityName = keyof typeof W5_ENTITY_DATA;
 export const W5_ENTITY_NAMES = Object.keys(W5_ENTITY_DATA) as W5EntityName[];
+
+/**
+ * `ev.entity` → the shape of `ev.data` on upsert. A delete carries no data. Only grows. Declared last because the W5
+ * schemas it takes from W5_ENTITY_DATA are defined above it; each W5 entity joins when its hub view does (W5b:
+ * learned, proposal, config).
+ */
+export const ENTITY_DATA = {
+  ...BASE_ENTITY_DATA,
+  learned: Learned, proposal: Proposal, config: ConfigChange,
+} as const;
+export type EntityName = keyof typeof ENTITY_DATA;
+export const ENTITY_NAMES = Object.keys(ENTITY_DATA) as EntityName[];
+export type EntityData = { [K in EntityName]: z.infer<(typeof ENTITY_DATA)[K]> };

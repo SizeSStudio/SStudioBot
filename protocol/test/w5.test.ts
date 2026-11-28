@@ -31,7 +31,9 @@ test("W5 entities are registered for protocol-check, and kept apart from the str
   // 04 §10.1 names
   assert.deepEqual([...W5_ENTITY_NAMES].sort(), ["body", "config", "crosscheck", "event", "learned", "matter", "matter_op", "note",
     "outlook", "proposal", "reading", "review", "self_item", "suggestion", "tidy", "timer"]);
-  for (const e of W5_ENTITY_NAMES) assert.equal((ENTITY_NAMES as string[]).includes(e), false, `${e} waits for its hub view`);
+  // W5b moved these three in with their hub views; the rest wait for theirs
+  const moved = ["config", "learned", "proposal"];
+  for (const e of W5_ENTITY_NAMES) assert.equal((ENTITY_NAMES as string[]).includes(e), moved.includes(e), `${e} waits for its hub view`);
 });
 
 test("every exported W5 schema is registered", () => {

@@ -27,6 +27,7 @@ import { itemStart } from "./items.ts";
 import { touchThread } from "./api/threads.ts";
 import { mainlineOf } from "./api/views.ts";
 import { promptFiles, systemPrompt } from "./runner/prompt.ts";
+import { learnedSection } from "./improve/learned.ts";
 import { submitApproval, invalidateForOwnerMessage } from "./approvals.ts";
 import { putBlob } from "./blobs.ts";
 import { localStamp } from "./time.ts";
@@ -409,7 +410,8 @@ export class Dispatcher {
     try {
       res = await runner.run({
         lane, role: p.role, tier: p.tier, session_ref: p.session_ref,
-        system: systemPrompt({ files: promptFiles(h.agentHome, col, lane), turn, src: p.src, col, lane, matter: matterContext(db, h.agentHome, lane) }),
+        system: systemPrompt({ files: promptFiles(h.agentHome, col, lane), turn, src: p.src, col, lane, matter: matterContext(db, h.agentHome, lane),
+          learned: learnedSection(db, { mine: col !== "others", personal: col === "typed" && seesPersonal(lane) }) }),
         input: turnText(p.rows), tools: toolsFor(col), ctx, token, signal: a.ac.signal,
         onItem: (e) => {
           if (e.k === "message") itemStart(db, h.blobs, { lane, run_id: p.run_id, kind: "assistant", body: { text: e.text }, status: "done" });

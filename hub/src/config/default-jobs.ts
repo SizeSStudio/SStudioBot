@@ -27,6 +27,15 @@ export const DEFAULT_JOBS: { mark: string; why: string; jobs: Record<string, Spe
     mark: "upgrade.backup_job", why: "每晚备份",
     jobs: { backup: { every: "day", at: "03:30", do: "backup" } },
   },
+  {
+    // §进2 (W5b): improve looks daily but only runs past max_days or with min_signals new signals; improve_review is
+    // the two-week look-back on what went live
+    mark: "upgrade.improve_jobs", why: "自我改进和两周复查",
+    jobs: {
+      improve: { every: "day", at: "04:30", do: "improve", max_days: 7, min_signals: 5 },
+      improve_review: { every: "day", at: "09:10", do: "improve_review" },
+    },
+  },
 ];
 
 export async function addDefaultJobs(db: Db, configDir: string, groups = DEFAULT_JOBS): Promise<string[]> {

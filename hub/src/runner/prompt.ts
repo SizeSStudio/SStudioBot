@@ -33,7 +33,7 @@ export function promptFiles(agentHome: string, col: Col, lane?: string): PromptF
 /** How the prompt names me: the name in people.yaml, else 「TA」. Never a title. */
 export const ownerName = () => peopleConf().owner?.name?.trim() || "TA";
 
-export function systemPrompt(o: { files: PromptFile[]; turn: TurnContext; src: string; col: Col; now?: Date; lane?: string; matter?: string }): string {
+export function systemPrompt(o: { files: PromptFile[]; turn: TurnContext; src: string; col: Col; now?: Date; lane?: string; matter?: string; learned?: string }): string {
   const get = (n: string) => {
     const f = o.files.find((x) => x.name === n);
     if (!f) return undefined;
@@ -49,6 +49,7 @@ export function systemPrompt(o: { files: PromptFile[]; turn: TurnContext; src: s
     mine && get("VOICE.md") && `# 说话的方式（VOICE.md）\n${get("VOICE.md")}`,
     mine && get("self/practice.md") && `# 本月在修的（self/practice.md）\n${get("self/practice.md")}`,
     o.matter,
+    o.learned,
     [
       "# 这一轮",
       `- 来源：${o.src}（渠道 ${o.turn.channel}，${o.turn.surface}）。${mine ? `是 ${who} 亲手发的。` : o.col === "system" ? "不是人打的字，是定时任务、审批、任务或系统事件，按内容处理，必要时告诉 " + who + "。" : `这是别人的对话，不是 ${who} 本人。`}`,

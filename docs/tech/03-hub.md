@@ -297,6 +297,17 @@ interface OutboxRow { id; approval_id; run_id; lane; channel; kind: "text" | "ca
 - 卡发到哪：目标是 `skills/review/`、`skills/outlook/`、互参提示词的发主对话出口，其余发管理通知出口。
 - C 级：批了 → `task_start` 派到默认节点 → PR 链接回卡片话题 → 按主的提交号两周回看。
 - 对不上：体检标出的进 `proposals.status = 'held'`，周、月复盘带上（§进3.1）。
+- 实现（W5b，`hub/src/improve/`）：
+  - 目标闸（`targets.ts`，D 级，fail closed）：B 只认 `TUNABLE` 的键；C 只认相对路径，先过 DENY（`improve/`、`config/`、`approvals.ts`、`proxy.ts`、`api/`、`db/`、`deploy/`、`scripts/`、`protocol/`、`.github`、名字带 gate/auto/budget/perm/authz/pair/sandbox/secret/guard/redact 的……），再要在 ALLOW_C 前缀里，提案文字碰到权限、审批、预算这类也拒。B 不查文字：`tuning/draft.md` 的提案本来就会说到审批 ※。`TUNABLE` 加 `skills/crosscheck/SKILL.md`（互参提示词，发主对话）※。
+  - 去重、并卡：同 `target` 在 `proposed`/`held` 里就丢；同去向有待批卡时开一张新卡装下全部，旧卡 `superseded`（卡不改写，换一张）※。批一张卡 = 卡上每条都批；从客户端对其中一条 approve/reject 就是决定整张卡 ※。
+  - 被拒（`dismiss.ts`，`dismissals` kind `proposal`）：指纹 = `target` + 问题；同 `target`、问题加改动的二元组相似度 > 0.5 也算同一条。`active` 有比拒绝更新的案例才放行一次（卡上写上次理由，状态 `reraised`）；再拒 `final`；重提的卡过期或被替换回到 `active`。
+  - B 批了：tick 在提交后经 agent-home 写队列套上，版本对不上（等批时被改过）→ `conflict`，不覆盖。回滚同样只在文件还是新版时写回，否则 `review_json.rollback_failed`，我手动改。
+  - C 批了：`task_start` 到默认节点，`repo` 取 `jobs.yaml` improve 行的 `repo` ※；上下文带 D 级规则。PR 链接作为一条新消息发回同一出口，不是卡片话题里的回复 ※。合了 → `live`，`applied_sha` = PR 的 `head_sha`（squash 后 main 上的提交号不同，回看按它找 PR）※；PR 没合就关 → `rejected`，不记 dismissal ※；任务结束没开出 PR → `expired` ※。C 的回滚 = 一条 `rollback_of` 的 C 行，照样任务 → revert PR → 我合。
+  - 两周回看：job `improve_review`（默认每天 09:10）对 `review_due` 到了的 `live` 出一张 `rollback` 卡，前后各 14 天的数，带 `applied_sha`；不理或「不回滚」→ `kept`。一键回滚：卡上批，或客户端 `decide {action: rollback}`。
+  - `held`：没有卡；客户端 approve 放行（再查一次目标）、reject 记 dismissal ※。
+  - 学到的（`learned.ts`）：否决写 dismissal（kind `learned`），之后 `learnedSection` 不再放进任何 prompt，dream / improve 再写同一条被拒；`example` 被否的审批不再当范例（`voiceFor`）；`memory_edit` 被否把那页移进 `.archive/` ※。
+  - 默认 job（kv `upgrade.improve_jobs`，只加一次）：`improve` 每天 04:30（`max_days: 7`、`min_signals: 5` 自己判），`improve_review` 每天 09:10。
+  - dream 的移植不在 W5b：它写习气、节律候选（W5a 的 `ledgers/`），等那边合了再接；状态页读 kv `dream.last` ※。
 
 ## W5：读参觉改、它自己（09 W5）
 

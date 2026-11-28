@@ -66,6 +66,11 @@ import { NodeRegistry } from "./tasks/nodes.ts";
 import { TaskEngine } from "./tasks/engine.ts";
 import { nodeRoutes } from "./tasks/node-api.ts";
 import { nodeTools } from "./tasks/tools.ts";
+import { runSourceNow } from "./sources/index.ts";
+import { initProposals, review as improveReview, tick as improveTick } from "./improve/proposals.ts";
+import { runImprove, type ImproveJob } from "./improve/run.ts";
+import { proxyLlm } from "./improve/llm.ts";
+import { jobsConf } from "./config/load.ts";
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -110,7 +115,7 @@ export const sentinelAlert = (db: Db) => (cat: "alert_ops" | "alert_security", t
  * The channel side (03 「channels」「timers 和 Sentinel」): Feishu when channels.yaml has it, then timers, Sentinel,
  * sources and triage. Every wake-up goes to the dispatcher (kickInbox). Returns the stop, in reverse order.
  */
-async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: Dispatcher, node: NodeLink, side: { triage?: Triage }): Promise<() => Promise<void>> {
+async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: Dispatcher, node: NodeLink, side: { triage?: Triage; scheduler?: Scheduler }): Promise<() => Promise<void>> {
   // the morning report's facts from push (夜里来的, 省心中 · 第 N 天); what it took is marked once its input is written ※
   // (the rest of the facts — tasks, matters, lens — come with the ledgers' morningText port)
   let tookNight: (() => void) | undefined;
@@ -134,8 +139,14 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
     texts: { morning },
     hooks: { opened: (_n, j) => { if (j.do === "morning") { tookNight?.(); tookNight = undefined; } return undefined; } },
     // the nightly backup (default job `backup`); a thrown error is the job's `failed`, which Sentinel reports
-    handlers: { backup: async () => { await runBackup(db, h, backupConf()); } },
+    handlers: {
+      backup: async () => { await runBackup(db, h, backupConf()); },
+      // §进2 (W5b): the run checks max_days / min_signals itself; review is the two-week look-back, then apply what's approved
+      improve: async (_n, j) => { await runImprove({ db, blobs: h.blobs, llm: proxyLlm(db, proxyBase) }, j as ImproveJob); },
+      improve_review: async () => { improveReview(db); await improveTick(); },
+    },
   });
+  side.scheduler = scheduler;
   // alerts go through push (03 Sentinel, §触1.1 D1): the route table decides night, FCM and the admin outlet
   const sentinel = new Sentinel({ userReady: f ? () => userIdentityReady(f.lark) : undefined, alert: sentinelAlert(db) });
   const sources = new Sources();
@@ -147,7 +158,7 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
   side.triage = triage;
   scheduler.start(); sentinel.start(); sources.start(); triage.start();
   return async () => {
-    side.triage = undefined;
+    side.triage = undefined; side.scheduler = undefined;
     triage.stop(); sources.stop(); sentinel.stop(); scheduler.stop();
     await stopChannels();
     observerHooks.ownerMessage = () => {};
@@ -212,7 +223,11 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     const tasks = new TaskEngine({ db, h, nodes, onItem: (run, lane, e) => pumpItem?.(run, lane, e) });
     // the one role check (link/roles.ts) at the dispatcher's entry, for every transport
     // triage is started with the channels below; a redraft for one of its cards goes to it (approvals.requestRedraft)
-    const side: { triage?: Triage } = {};
+    const side: { triage?: Triage; scheduler?: Scheduler } = {};
+    // improve's proposals (W5b): C goes to the default node as a task in the improve job's repo ※
+    initProposals({ db, blobs: h.blobs, agentHome: h.agentHome,
+      startTask: (o) => tasks.start({ goal: o.goal, ...(o.context ? { context: o.context } : {}), ...(o.repo ? { repo: o.repo } : {}) }),
+      repo: () => { const j = Object.values(jobsConf()).find((x) => x.do === "improve"); return typeof j?.repo === "string" ? j.repo : undefined; } });
     const redraftTriage = (id: number) => { void side.triage?.redraft(id); };
     const late: { d?: Dispatcher } = {};   // the api is made first (the dispatcher streams into its pump)
     // FCM stays off unless console.yaml fcm.enabled and the service account is in secrets.env (Push.fcmEnabled)
@@ -222,6 +237,13 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
       runs: { activeRun: (l) => late.d?.activeRun(l), stopLane: (l) => late.d?.stopLane(l) ?? false },
       devices: link, redraftTriage, tasks,
       node: nodeRoutes({ blobs: h.blobs, nodes, engine: tasks }),
+      itself: {
+        status: {
+          runSource: (id) => { void runSourceNow(id).catch(() => {}); return true; },
+          runJob: (name) => { const s = side.scheduler; if (!s) return false; void s.runNow(name).catch(() => {}); return true; },
+        },
+        writes: { agentHome: h.agentHome, secretsFile: h.secrets, keysDir: h.keys },
+      },
     });
     ensureMainThread(db);
     pumpItem = (run, lane, e) => api.pump.onItem(run, lane, e);
@@ -248,7 +270,11 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     outbox.start();
     opened.push({ close: () => outbox.stop() });
     sweepApprovals(db);
-    const sweeper = setInterval(() => { try { sweepApprovals(db); } catch (e) { log("main", "approval sweep failed", { err: String((e as Error).message).slice(0, 200) }); } }, 60_000);
+    // the minute sweep also follows improve's C tasks and their PRs (improve/proposals.ts tick)
+    const sweeper = setInterval(() => {
+      try { sweepApprovals(db); } catch (e) { log("main", "approval sweep failed", { err: String((e as Error).message).slice(0, 200) }); }
+      improveTick().catch((e) => log("main", "improve tick failed", { err: String((e as Error)?.message ?? e).slice(0, 200) }));
+    }, 60_000);
     sweeper.unref();
     dispatcher.start();
     tasks.startLoop();
@@ -264,6 +290,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
         await link.relay?.close();
         tasks.stopLoop();
         clearInterval(sweeper);
+        initProposals(undefined);
         push.stop();
         api.stop();
         await dispatcher.stop();

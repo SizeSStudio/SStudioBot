@@ -12,6 +12,10 @@
 #                      the Sunday review and the month review bring them out. 六爻 needs no birth data; 紫微流月 joins in once it is filled.
 #                      lens_week on Sunday looks at the coming week. Turn one off with enabled: false on its line.
 #       backup       → the nightly encrypted backup (§底1.3 R4) to backup.yaml's recipient; no recipient = no backup and one notice.
+#       improve      → self-improvement (§进2): runs once max_days have passed since the last run, or sooner with min_signals new
+#                      signals; proposals go out as cards (skills/review, outlook, crosscheck to me, the rest to the admin group).
+#                      repo: the repo C-tier proposals are worked on in (a task on the default node, PR back to the card).
+#       improve_review → the two-week look-back on proposals that went live; each gets a one-click rollback card.
 # A run that fails on the upstream (429, 5xx, network) is retried for 2 hours, never into the job's next firing; retry_hours: N changes that (§底4.3).
 # A job more than 15 minutes late (the hub was down) is recorded as missed, not run. /job in the DM lists them; /job <name> runs one now.
 
@@ -23,3 +27,5 @@ morning:    { every: day, at: "08:30", do: morning }
 lens_day:   { every: day, at: "07:50", do: lens_day }
 lens_week:  { every: week, weekday: 0, at: "19:30", do: lens_week }
 lens_month: { every: month, day: 1, at: "06:00", do: lens_month }
+improve:    { every: day, at: "04:30", do: improve, max_days: 7, min_signals: 5 }
+improve_review: { every: day, at: "09:10", do: improve_review }

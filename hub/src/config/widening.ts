@@ -1,5 +1,6 @@
 // Changes that loosen what the agent may do, read, spend or send where (§触5.3; the list in docs/tech/03 「配置键变化」).
-// They never block a save: the write goes through and the admin outlet gets a separate, loud notice. `before` / `after`
+// A save that widens goes through with a separate, loud admin notice; a client's editor (config/edit.ts) must first
+// list each widening in `ack`, or the save is 409 need_ack and changes nothing (write.ts). `before` / `after`
 // are the parsed files. Each check reads the value the code would actually use (defaults and legacy keys applied), so
 // adding a key that equals its default is not a widening and deleting one that was tighter than its default is.
 import { DEFAULTS, DEFAULT_SENSITIVE_WORDS } from "./schemas.ts";

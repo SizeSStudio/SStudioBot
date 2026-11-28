@@ -107,7 +107,9 @@ export function voiceFor(chatId: string, chatName: string): { text: string; exam
     if (f === "general.md" || (chatName && base.length >= 2 && (chatName.includes(base) || base.includes(chatName)))) style.push(`style/${f}`);
   }
   const notes = style.slice(0, 3).map((rel) => `（${rel}）\n${readFileSync(join(home().agentHome, rel), "utf8").replace(/^---\n[\s\S]*?\n---\n?/, "").trim().slice(0, 1500)}`);
-  const approved = all("SELECT id, final_text FROM approvals WHERE kind='send' AND status='approved' AND trigger_chat=? AND final_text IS NOT NULL ORDER BY id DESC LIMIT 3", chatId);
+  // an example I vetoed (learned_items kind example, ref approval:<id>) is off the list (§进3.2)
+  const approved = all(`SELECT id, final_text FROM approvals WHERE kind='send' AND status='approved' AND trigger_chat=? AND final_text IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM learned_items l WHERE l.kind='example' AND l.status='vetoed' AND l.ref = 'approval:' || approvals.id) ORDER BY id DESC LIMIT 3`, chatId);
   const own = all("SELECT text FROM messages WHERE chat_id=? AND sender_kind='owner' AND length(text) BETWEEN 4 AND 400 ORDER BY ts DESC LIMIT 5", chatId);
   const parts: string[] = [];
   if (notes.length) parts.push(`【他的风格笔记】\n${notes.join("\n\n")}`);

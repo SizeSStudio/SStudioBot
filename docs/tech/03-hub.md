@@ -187,6 +187,7 @@ interface OutboxRow { id; approval_id; run_id; lane; channel; kind: "text" | "ca
   - 不设时长和输出上限。
   - check 命令和 `bash` 过同一个命令守卫 ※（命令是我写在 `jobs.yaml` 里的，但它在 bash 那儿跑）；被拒算「脚本坏了」。W1d 给出 `runCheck()`，到点调用是 timers（W1e）的事。
 - 上游错误重试照 §底4.3，照搬旧 `retry.ts` 的分类和退避表。
+- **job 失败看得见**：上次结果记在 kv `job.<name>.last`（`outcome`，失败带一行打过码的 `err`），定时页读它。事件 job 拼正文时抛错也记 `failed`，不出定时器。「现在跑」（`POST /api/v1/jobs/:name/run` 先答 `queued`）和到点一样记；手动跑失败另发一条管理出口通知，不带错误原文（§读5.1），Sentinel 把它算作已经告过一次 ※。
 - Sentinel 每 5 分钟，纯代码，告警经 `push`（`alert_security` / `alert_ops`）。W1e 里 `Sentinel({ alert })` 注入出口；W3 验收起主传 `main.ts` 的 `sentinelAlert`：每条告警 `enqueue` 一行（`ref` 每次新的，不重复由 Sentinel 自己管），夜间、FCM、出口都按 `table.ts`（之前一直走 `notify.admin`，安全告警没有 FCM、运维告警夜里照发）；每类一次一条，同一项在 `again` 窗口内不重复，恢复了清掉，再坏再报；状态在 kv `sentinel.state/findings/last`。查：审批挂 2 小时、非任务 run 跑 20 分钟、任务 20 分钟没动静、24 小时内 outbox 失败或不确定、代理错误率、预算到八成、飞书 user 授权（security）、夜间备份超 30 小时、job 上次失败。异地备份那项等备份同步到节点再加 ※。
 - 搁着（§寸5）：`ledgers/matters.ts` 的 `OPEN`（含 paused）、`NAGGING`（不含）、`RESURFACED`（paused 且 `last_activity_at > paused_at`）三个 SQL 片段；`pauseMatter`/`resumeMatter` 连同子事一起改，撤销能还原 `paused_at`、`last_activity_at`。
 - `check` 的执行者是注入的 `CheckRunner`（W1d 接本机节点）；没接上算脚本坏了（退出码 −1），照常跑 run 并告警，不换别的办法跑。

@@ -296,8 +296,9 @@ function jobs(db: Db): JobsRes {
     jobs: Object.entries(allJobs()).map(([name, j]) => {
       const enabled = j.enabled !== false;
       const t = db.one<{ due_at: number }>("SELECT due_at FROM timers WHERE kind = 'schedule' AND job = ? AND status = 'pending' ORDER BY due_at LIMIT 1", name);
-      const l = json(db.kvGet(`job.${name}.last`)) as { at?: number; outcome?: string } | null;
-      const last = l && typeof l.at === "number" ? { at: l.at, outcome: String(l.outcome ?? "?") } : null;
+      const l = json(db.kvGet(`job.${name}.last`)) as { at?: number; outcome?: string; err?: unknown } | null;
+      const last = l && typeof l.at === "number"
+        ? { at: l.at, outcome: String(l.outcome ?? "?"), ...(l.err ? { err: redact(String(l.err)) } : {}) } : null;
       return { name, when: whenOf(j), enabled, next: enabled && t ? Number(t.due_at) : null, last, failing: !!last && FAILING.has(last.outcome) };
     }),
   };

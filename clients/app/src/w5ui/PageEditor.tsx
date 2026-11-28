@@ -43,7 +43,8 @@ export function PageEditor({ path, editable, empty }: { path: string; editable: 
       {page && text === null ? (
         <Section right={editable ? <Btn small label="改" testID="page-edit" onPress={() => { setText(page.text); setHash(page.hash) }} /> : null}>
           {page.mtime ? <Muted>改于 {when(page.mtime)}</Muted> : null}
-          {page.text.trim() ? <Md text={page.text} /> : <Muted>{empty ?? '还是空的'}</Muted>}
+          {/* chart files that aren't markdown show as they are */}
+          {!page.text.trim() ? <Muted>{empty ?? '还是空的'}</Muted> : path.endsWith('.md') ? <Md text={page.text} /> : <Txt>{page.text}</Txt>}
         </Section>
       ) : null}
       {text !== null ? (

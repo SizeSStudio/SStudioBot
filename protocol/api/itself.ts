@@ -238,7 +238,8 @@ export const RunNowRes = z.object({ queued: z.boolean(), at: ms });
 export const JobsRes = z.object({
   jobs: z.array(z.object({
     name: z.string(), when: z.string().nullable(), enabled: z.boolean(), next: ms.nullable(),
-    last: z.object({ at: ms, outcome: z.string() }).nullable(),
+    /** err: why it failed (one line, redacted) */
+    last: z.object({ at: ms, outcome: z.string(), err: text.optional() }).nullable(),
     /** the last run failed or the check skipped it */
     failing: z.boolean(),
   })),

@@ -10,7 +10,7 @@ export default function SelfPageScreen() {
   const list = useGet('/api/v1/self/pages', SelfPagesRes)
   const info = list.data?.pages.find((p) => p.path === path)
   return (
-    <Page title={info?.title ?? path ?? '页'} back={{ href: '/du/pages', label: '我的页' }} testID="self-page">
+    <Page title={info?.title ?? path ?? '页'} back={path?.startsWith('self/charts/') ? { href: '/du/chart', label: '命盘' } : { href: '/du/pages', label: '我的页' }} testID="self-page">
       {path ? <PageEditor key={path} path={path} editable={!!info?.editable} /> : null}
     </Page>
   )

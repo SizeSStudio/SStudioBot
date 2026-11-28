@@ -22,6 +22,7 @@ import { layout, segment } from "../src/w5/graph.ts";
 import { describe } from "../src/w5/describe.ts";
 import { refRoute } from "../src/w5/refs.ts";
 import { gunzipText } from "../src/w5/gunzip.ts";
+import { chartPages } from "../src/w5/charts.ts";
 
 type SentReq = { method: Req["method"]; path: string; body?: unknown; client_op_id?: string; resolve: (r: Res) => void; reject: (e: Error) => void };
 
@@ -324,6 +325,12 @@ test("refRoute: every W5 ref has a page", () => {
   assert.deepEqual(refRoute("dismissal:2"), { pathname: "/self/proposals", params: { tab: "dismissed" } });
   assert.equal(refRoute("nope:1"), null);
   assert.equal(refRoute("reading:"), null);
+});
+
+test("chartPages: the files under that chart only, its README first", () => {
+  const dir = "self/charts/ziwei/v1";
+  const pages = [`${dir}/charts/chart.txt`, "self/charts/ziwei/v10/README.md", `${dir}/README.md`, "self/practice.md", `${dir}/birth.json`].map((path) => ({ path }));
+  assert.deepEqual(chartPages(pages, dir).map((p) => p.path), [`${dir}/README.md`, `${dir}/birth.json`, `${dir}/charts/chart.txt`]);
 });
 
 test("gunzipText: a gzipped request comes back as pretty JSON text", async () => {

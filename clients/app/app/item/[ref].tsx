@@ -11,6 +11,7 @@ import { ApprovalCard } from '../../src/chat/ApprovalCard.tsx'
 import { useConn } from '../../src/conn/client.ts'
 import { useEntity } from '../../src/store/hooks.ts'
 import { useViewing } from '../../src/ui/presence.tsx'
+import { refRoute } from '../../src/w5/refs.ts'
 
 export default function ItemPage() {
   const { ref: raw } = useLocalSearchParams<{ ref: string }>()
@@ -21,6 +22,9 @@ export default function ItemPage() {
   if (entity === 'thread') return <Redirect href={{ pathname: '/thread/[id]', params: { id } }} />
   if (entity === 'approval') return <ApprovalItem id={id} />
   if (entity === 'task') return <Redirect href={{ pathname: '/task/[id]', params: { id } }} />
+  // W5 refs (matter, reading, proposal…) open their own page; the notification only ever carried the ref
+  const w5 = refRoute(ref)
+  if (w5 && w5.pathname !== '/item/[ref]') return <Redirect href={w5} />
   return <Other entity={entity} id={id} />
 }
 

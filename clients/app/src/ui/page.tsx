@@ -54,7 +54,7 @@ export function Field({ value, onChange, placeholder, multiline, testID, secure,
     <TextInput testID={testID} value={value} onChangeText={onChange} placeholder={placeholder} multiline={multiline} secureTextEntry={secure}
       maxLength={max} editable={editable} autoCapitalize="none" autoCorrect={!secure && !mono}
       // a secret field: no autofill, no suggestions, nothing the keyboard may keep
-      {...(secure ? { autoComplete: 'off' as const, importantForAutofill: 'no' as const, textContentType: 'none' as const, contextMenuHidden: false } : {})}
+      {...(secure ? { autoComplete: 'off' as const, importantForAutofill: 'no' as const, textContentType: 'none' as const } : {})}
       style={mono ? { fontFamily: 'Menlo, Consolas, monospace', fontSize: 12 } : undefined}
       className={`border border-border rounded-lg p-2 text-foreground ${multiline ? 'min-h-24' : ''}`} />
   )

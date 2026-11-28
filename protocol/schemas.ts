@@ -70,7 +70,7 @@ export const SCHEMAS: Record<string, z.ZodType> = {
   "node.session.turn": nv1.TurnReq, "node.session.steer.res": nv1.SteerRes, "node.session.release.res": nv1.ReleaseRes,
   "node.git.checks": nv1.GitChecks, "node.git.checks.res": nv1.GitChecksRes,
   "node.worktrees.cleanup": nv1.WorktreeCleanup, "node.worktrees.cleanup.res": nv1.WorktreeCleanupRes,
-  // W5: 读参觉改、它自己. Entities not yet in ENTITY_DATA are registered here by the same key they'll keep.
+  // W5: 读参觉改、它自己. The entities are in ENTITY_DATA since W5a (same keys; registering twice is harmless).
   ...Object.fromEntries(Object.entries(ent.W5_ENTITY_DATA).map(([k, s]) => [`entity.${k}`, s])),
   "entity.revisit": ent.Revisit,
   ...exported("api.ledgers", ledgers),

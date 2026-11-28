@@ -168,6 +168,11 @@ export function measureConf() {
     stuck_minutes: num(m.stuck_minutes, d.stuck_minutes), tidy_wait_minutes: num(m.tidy_wait_minutes, d.tidy_wait_minutes),
   };
 }
+/** self.yaml's birth block and lens switches (lens/lens.ts); raw: birthIssues / birthReady check them */
+export const selfLensConf = (): { birth: unknown; lenses: Record<string, { enabled?: boolean; profile?: { cast?: string; notes?: string } }> } => {
+  const s = obj("self.yaml");
+  return { birth: s.birth ?? null, lenses: isObj(s.lenses) ? (s.lenses as Record<string, { enabled?: boolean }>) : {} };
+};
 export const selfMonth = (): "gregorian" | "solar_term" => (obj("self.yaml").month === "solar_term" ? "solar_term" : "gregorian");
 
 export function consoleConf() {

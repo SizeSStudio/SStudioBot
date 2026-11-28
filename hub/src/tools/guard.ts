@@ -1,39 +1,9 @@
-// Two guards, each in exactly one place (03 tools). selfGuard: who may read self/ whole (R1, §读5.1). commandGuard:
-// where bash and file tools may not go (soft boundary, §底3.8) — it looks at where, never at what is written.
+// Two guards, each in exactly one place (03 tools). selfGuard: who may read self/ whole (R1, §读5.1) — it lives in
+// memory/self-guard.ts with the rest of R1 and is re-exported here. commandGuard: where bash and file tools may not
+// go (soft boundary, §底3.8) — it looks at where, never at what is written.
 import { homedir } from "node:os";
-import { posix } from "node:path";
-import type { Col } from "../turn.ts";
 
-/** Paths are judged relative to agent-home; absolute paths into agent-home are folded to that form first. */
-export function relToAgentHome(path: string, agentHome?: string): string {
-  let p = path.replace(/\\/g, "/").trim();
-  if (agentHome) {
-    const ah = agentHome.replace(/\\/g, "/").replace(/\/$/, "");
-    if (p === ah) return ".";
-    if (p.startsWith(ah + "/")) p = p.slice(ah.length + 1);
-  }
-  return posix.normalize(p).replace(/^\.\//, "");
-}
-
-// §读5.1: what only I may read whole. self/ (habits, rhythms, charts, practice, timeline, notes…), body records,
-// the timeline, birth data (it lives in config/self.yaml, which commandGuard keeps out of reach anyway).
-const PRIVATE: RegExp[] = [/^self(\/|$)/, /^body(\/|$)/, /(^|\/)timeline(\.md)?(\/|$)/, /(^|\/)self\.ya?ml$/, /(^|\/)birth[^/]*$/];
-
-/**
- * undefined = allowed; otherwise the reason, which is returned to the model as-is.
- * typed: everything whole. system (timers, approvals, tasks, system events): no whole files under self/, body, timeline
- * or birth data — item level only, through self_list. others: none of it at all. `shared`: a turn I typed in a shared
- * place (turn.ts privacyCol passes "system" for it), so the reason says where, not who.
- */
-export function selfGuard(path: string, col: Col, agentHome?: string, shared = false): string | undefined {
-  if (col === "typed") return undefined;
-  const rel = relToAgentHome(path, agentHome);
-  if (!PRIVATE.some((re) => re.test(rel))) return undefined;
-  if (shared) return `这里是工作台或管理群，不是私聊也不是客户端：${rel} 在这里读不了整份；用 self_list 看具体条目，最多提一两句。`;
-  return col === "system"
-    ? `这个文件（${rel}）只在我亲手发消息的那一轮整份读。定时任务、审批、任务和系统事件触发的这一轮读不了整份；用 self_list 看具体条目，只引用相关的一两条。`
-    : `这里不是我的对话，self/、身体记录和时间线都读不到（${rel}）。`;
-}
+export { relToAgentHome, selfGuard } from "../memory/self-guard.ts";
 
 export interface GuardEnv { sbotHome: string; extraDenied?: string[] }
 

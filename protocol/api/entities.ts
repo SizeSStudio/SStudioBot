@@ -343,9 +343,8 @@ export type TimelineEntry = z.infer<typeof TimelineEntry>;
 // ── W5: 读参觉改、它自己 (04 §7–§9, §10.1; DESIGN §读 §参 §觉 §改 §进) ────────────────────────────────────────────────
 //
 // The hub already writes change_log rows for these (04 §10.1); the pump skips them until they are in ENTITY_DATA.
-// They live in W5_ENTITY_DATA for now ※: putting them into ENTITY_DATA would make the hub owe a view for each
-// (hub/src/api/views.ts SOURCE) in this contract-only PR. The W5 hub chunk spreads W5_ENTITY_DATA into ENTITY_DATA
-// together with the views; this map stays (protocol-check registers its schemas as entity.<name> already).
+// W5a spread W5_ENTITY_DATA into ENTITY_DATA (below) together with the hub's views (hub/src/api/ledger-views.ts);
+// this map stays (protocol-check registers its schemas as entity.<name> already).
 // Who may see what: PRIVACY in api/ledgers.ts (§读5.1). Every id is a string like the other entities' (`ev.id`);
 // foreign keys stay numbers like Thread.matter_id. JSON columns arrive parsed (no *_json on the wire).
 
@@ -497,6 +496,8 @@ export const Tidy = z.object({
   op_id: int.nullable(),
   /** what I can answer: `a` goes into POST /api/v1/tidy/:id */
   options: z.array(z.object({ a: z.string(), label: text })),
+  /** the question in words (W5a: the client had nothing to show but `data`) */
+  text: text.nullable().optional(),
 });
 export type Tidy = z.infer<typeof Tidy>;
 
@@ -741,7 +742,7 @@ export const Note = z.object({
 });
 export type Note = z.infer<typeof Note>;
 
-/** W5 entities (04 §10.1 names). Moves into ENTITY_DATA with the W5 hub views ※; only grows. */
+/** W5 entities (04 §10.1 names), all in ENTITY_DATA since W5a; only grows. */
 export const W5_ENTITY_DATA = {
   event: Event, matter: Matter, matter_op: MatterOp, timer: Timer, config: ConfigChange,
   suggestion: Suggestion, tidy: Tidy, learned: Learned, proposal: Proposal,
@@ -752,12 +753,12 @@ export const W5_ENTITY_NAMES = Object.keys(W5_ENTITY_DATA) as W5EntityName[];
 
 /**
  * `ev.entity` → the shape of `ev.data` on upsert. A delete carries no data. Only grows. Declared last because the W5
- * schemas it takes from W5_ENTITY_DATA are defined above it; each W5 entity joins when its hub view does (W5b:
- * learned, proposal, config).
+ * schemas are defined above it. W5b brought learned, proposal and config with their views (views.ts); W5a the rest
+ * (ledger-views.ts). Who may see them is PRIVACY in api/ledgers.ts.
  */
 export const ENTITY_DATA = {
   ...BASE_ENTITY_DATA,
-  learned: Learned, proposal: Proposal, config: ConfigChange,
+  ...W5_ENTITY_DATA,
 } as const;
 export type EntityName = keyof typeof ENTITY_DATA;
 export const ENTITY_NAMES = Object.keys(ENTITY_DATA) as EntityName[];

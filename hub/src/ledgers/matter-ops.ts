@@ -9,7 +9,7 @@
 // Undo restores the rows it recorded and leaves alone whatever has happened to them since. Ops that touched the same
 // matters come back newest first, so a merge can't be pulled out from under a later change.
 
-import { all, one, run, tx } from "../db/ambient.ts";
+import { all, emit, one, run, tx } from "../db/ambient.ts";
 type Row = Record<string, any>;
 import { log } from "../log.ts";
 import { OPEN_MATTER, deleteMatter, familyIds, inList, liveId, matterInUse, noteMatter, openMatter, rootId, stripMatterLines } from "./matters.ts";
@@ -340,6 +340,8 @@ export function undoOp(id: number, by: string, o: { force?: boolean } = {}) {
     const p = reverse(op);
     run("UPDATE matter_ops SET undone_at=?, undone_by=? WHERE id=?", Date.now(), by, id);
     // changed his mind about this one: it goes back in the queue, but not straight back in front of him
+    // matter_reviews has no trigger (04 §10.1 explicit): the stream hears of it here
+    for (const r of all("SELECT id FROM matter_reviews WHERE op_id=?", id)) emit("tidy", Number(r.id));
     run("UPDATE matter_reviews SET status='pending', action=NULL, op_id=NULL, decided_at=NULL, decided_by=NULL, snooze_until=? WHERE op_id=?", Date.now() + 30 * 86400_000, id);
     return p;
   });

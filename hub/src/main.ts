@@ -71,6 +71,11 @@ import { initProposals, review as improveReview, tick as improveTick } from "./i
 import { runImprove, type ImproveJob } from "./improve/run.ts";
 import { proxyLlm } from "./improve/llm.ts";
 import { jobsConf } from "./config/load.ts";
+import { ledgerHandlers, ledgerHooks, ledgerTexts, morningLedgerText } from "./ledgers/jobs.ts";
+import { registerLedgerTools } from "./ledgers/tools.ts";
+import { setLedgerComplete } from "./ledgers/model.ts";
+import { setImportComplete } from "./ledgers/imports.ts";
+import { kickLens, recoverLens } from "./lens/lens.ts";
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -117,13 +122,12 @@ export const sentinelAlert = (db: Db) => (cat: "alert_ops" | "alert_security", t
  */
 async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: Dispatcher, node: NodeLink, side: { triage?: Triage; scheduler?: Scheduler }): Promise<() => Promise<void>> {
   // the morning report's facts from push (夜里来的, 省心中 · 第 N 天); what it took is marked once its input is written ※
-  // (the rest of the facts — tasks, matters, lens — come with the ledgers' morningText port)
+  // (approvals, tasks, matters, lens, tidy, outlook: the ledgers' half, ledgers/morning.ts)
   let tookNight: (() => void) | undefined;
   const morning = (_name: string, j: { lane?: string; text?: string }) => {
     const f = morningFacts(db, Date.now(), j.lane ?? OWNER_LANE);
     tookNight = f.commit;
-    const pending = Number(db.one<{ n: number }>("SELECT COUNT(*) AS n FROM approvals WHERE status = 'pending'")?.n ?? 0);
-    return ["【早报：定时任务。下面是代码整理的事实，请据此给我发今天的早报】", j.text, `等我批的审批：${pending} 张`, f.text].filter(Boolean).join("\n\n");
+    return ["【早报：定时任务。下面是代码整理的事实，请据此给我发今天的早报】", j.text, morningLedgerText(), f.text].filter(Boolean).join("\n\n");
   };
   const ours = feishuConfigured() && !channel("feishu");
   if (ours) registerChannel(new FeishuChannel());
@@ -136,14 +140,18 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
   configureSources({ lark: f?.lark, runner: process.platform === "linux" ? undefined : localPluginRunner });
   const scheduler = new Scheduler({
     onFire: kickInbox, check: nodeCheck(node, h.root),
-    texts: { morning },
-    hooks: { opened: (_n, j) => { if (j.do === "morning") { tookNight?.(); tookNight = undefined; } return undefined; } },
+    texts: { morning, ...ledgerTexts },
+    hooks: {
+      ...ledgerHooks,
+      opened: (n, j, key) => { if (j.do === "morning") { tookNight?.(); tookNight = undefined; } return ledgerHooks.opened(n, j, key); },
+    },
     // the nightly backup (default job `backup`); a thrown error is the job's `failed`, which Sentinel reports
     handlers: {
       backup: async () => { await runBackup(db, h, backupConf()); },
       // §进2 (W5b): the run checks max_days / min_signals itself; review is the two-week look-back, then apply what's approved
       improve: async (_n, j) => { await runImprove({ db, blobs: h.blobs, llm: proxyLlm(db, proxyBase) }, j as ImproveJob); },
       improve_review: async () => { improveReview(db); await improveTick(); },
+      ...ledgerHandlers,
     },
   });
   side.scheduler = scheduler;
@@ -209,6 +217,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     refreshKnown();
     setRedactor(redact);
     if (!allTools().length) registerBuiltinTools();
+    registerLedgerTools();
 
     const outbox = new Outbox(db);
     notify.setAdminSink((text) => { toOutlet(db, "admin", text, { lane: "outlet:admin" }); outbox.kick(); });
@@ -265,6 +274,14 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     // channels before the outbox drains: a row for a channel that isn't registered yet would be marked unrouted
     setDb(db);   // the ported ledger/timer modules use the ambient db (db/ambient.ts)
     opened.push({ close: () => setDb(undefined) });
+    // the ledgers' model calls (tidy, body extract, imports) go through the proxy's light tier like triage's ※
+    const ledgerModel = proxyComplete(db, proxyBase);
+    setLedgerComplete((c) => ledgerModel({ ...c, tier: "light" }));
+    setImportComplete((c) => ledgerModel({ tier: "light", system: c.system, user: c.user, maxTokens: c.maxTokens ?? 4000, json: true, requester: c.requester ?? "import" }));
+    opened.push({ close: () => setLedgerComplete(undefined) });
+    // readings a crash left running go back to the queue; the queue runs once a runner is set (lens/lens.ts ※)
+    recoverLens();
+    void kickLens();
     const stopSide = await startChannelSide(db, h, proxyBase, dispatcher, node, side);
     opened.push({ close: stopSide });
     outbox.start();

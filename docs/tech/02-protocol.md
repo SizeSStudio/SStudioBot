@@ -119,7 +119,7 @@ W3 定的（`protocol/api/write.ts`、`push.ts`）：
 - FCM 消息的 `data` 是 `PushData`（`ref`、`cat`、`channel`、`personal`、`push_id`）；`personal` 的标题和正文只说「有一条私人的」。
 
 W5 定的（`protocol/api/ledgers.ts`、`itself.ts`；※ 的等我过目）：
-- 新实体（04 §10.1 的名字）先放在 `entities.ts` 的 `W5_ENTITY_DATA`，schema 已按 `entity.<名>` 登记，`ENTITY_DATA` 不动 ※：并进去主就欠每个实体一个视图（`views.ts` 的 `SOURCE`），等 W5 主那一块和视图一起并。在那之前这些行 pump 照旧跳过。
+- 新实体（04 §10.1 的名字）放在 `entities.ts` 的 `W5_ENTITY_DATA`，schema 按 `entity.<名>` 登记。W5b、W5a 带着主的视图把十六个都并进了 `ENTITY_DATA`（只做加法），pump 照发（只发 `client`，`PRIVACY`）。
 - 每个 W5 实体和私人视图标 §读5.1 的级别（`PRIVACY`）：`owner`（`self/`、命盘、出生信息、解读、互参、前瞻、复盘、`self_items`、身体）、`personal`（时间线、随手记、导入）、`row`（按行的 `domain`、`visibility`、`route`、`kind`、`circle`）。客户端和我同权，全都整份给；级别管的是流只发 `client`、推送只说「有一条私人的」、飞书那边怎么说。
 - 密钥只写不读：`GET /api/v1/secrets` 只有名字、`set`、`used_by`、`settable`；`PUT` 回 `{ name, set, replaced }`；新加 `DELETE /api/v1/secrets/:name` 清掉。任何响应都没有值的字段（测试按 schema 走一遍查）。`client_ops` 不存这条写的请求摘要 ※（短密钥的 sha256 能猜；`NO_BODY_DIGEST`），代价是同一个 `client_op_id` 换了值不会 409，按第一次的结果回。
 - 配置写的 409 / 422 用 `ConfigRefused { error, hash?, need_ack?, errors? }`：过期（`hash` 是现在的）、放宽没确认（`need_ack`，带 `ack` 重发）、校验不过（422，`errors`）。原文、表单、回滚、换模型同一套。`self.yaml`（出生信息）走 `/api/v1/self/profile`，形状同表单 ※。

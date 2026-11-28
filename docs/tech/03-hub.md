@@ -324,11 +324,23 @@ interface OutboxRow { id; approval_id; run_id; lane; channel; kind: "text" | "ca
 | `api/` | W5 的读写路由和视图；`W5_ENTITY_DATA` 并进 `ENTITY_DATA`，`views.ts` 的 `SOURCE` 每个实体一条 | 旧控制台剩下的页：`console.ts`、`console-data.ts` 的视图和写入口（`console-passwd.ts` 随公网密码入口 W7 撤） |
 
 - 对照：07「P5 功能对照清单」每行一个路由，全打勾才删 `core/console`。
-- 实体进流：04 §10.1 已经写 `change_log` 的十六个实体（`event`、`matter`、`matter_op`、`timer`、`config`、`suggestion`、`tidy`、`learned`、`proposal`、`reading`、`crosscheck`、`outlook`、`review`、`self_item`、`body`、`note`），视图写好后从 `W5_ENTITY_DATA` 并进 `ENTITY_DATA`，pump 才发；`owner`、`personal` 级（`PRIVACY`）只发 `client` 连接 ※。
+- 实体进流：04 §10.1 的十六个实体都已并进 `ENTITY_DATA`（W5b 带 `learned`、`proposal`、`config`，视图在 `views.ts`；W5a 带其余十三个，视图在 `api/ledger-views.ts`）；`owner`、`personal` 级（`PRIVACY`）只发 `client` 连接，`visibleTo` 对所有 W5 实体名照查 ※。
 - 私人的（§读5.1，R1）：`self/`、命盘、出生信息、身体、看法全文在客户端整份给；工具层的守卫照旧拦定时、审批、任务、系统事件触发的 run 整份读写（`self_profile`、`self_page`）。客户端的写算我亲手（`ownerDirect`，`src = owner@client`）。
 - 密钥：`PUT/DELETE /api/v1/secrets/:name` 走 `writeSecret`，只写不读；`client_ops` 存结果（名字和 `set`），`req` 不存值的摘要（`NO_BODY_DIGEST`）；`config_changes` 记 `added NAME` / `updated NAME` / `cleared NAME`；管理通知只带名字。客户端设不了的（连接本身靠的那几个）`settable: false`，只能在主上用 CLI。
 - 配置写：原文和表单两条路都比 hash、zod、`widening()`；放宽没确认回 409 `need_ack`，确认后带 `ack` 重发（`ConfigRefused`）。`self.yaml` 也走这条（`/api/v1/self/profile`），提交说明和通知不带内容。
 - 身体：Health Connect 的开关存在主上（kv `body_sync`，默认关 ※）；关着时 `POST /api/v1/body/sync/days` 回 409，手机端也一条不读。体检报告分片传，原件进只有我能看的附件区，解析出来 `confirmed = 0`，我确认后才写进 `self/body/`。
+
+W5a 施工（主这边的读参觉改，※ 的等我过目）：
+- 路由：`api/ledger-routes.ts` 一个模块把 `ledgers.ts` 的路由全接上，`api/index.ts` 只插一行。写都在 `client_ops` 里（`withOp`；要等模型或 git 的用 `withOpAsync`，重跑安全）。`Db.tx` 嵌套是平的、没有 savepoint：业务写包在 `SAVEPOINT ledger_write` 里，被拒（4xx）就退回已写的一半再回答，不会留半截。旧代码抛的普通 `Error` 按文字分 404 / 409 / 400；带 `code` 的系统错误（文件、库）和 TypeError 之类照旧 500。
+- R1：`memory/self-guard.ts` 一个地方定规矩：`console:*` 和我的私聊里我亲手发的那一轮整份；工作台、管理群里我发的，以及定时、审批、任务、系统起的 run（`job@`、`system@`）最多一两句（2 行、每行 120 字）；别的一律没有，认不出的来源也算没有（fail closed）。账本工具（`ledgers/tools.ts`：`self_page`、`self_profile`、`self_mark`、`body_note`、`review_submit`、各 `*_revisit` 只认整份；`readings_query`、`timeline_query` 在整份以外截成摘要）和复盘提示词（`reflect.ts` 带 `self/guidance-notes.md`、`lens-notes/` 只带摘要）都问它。只追加、不读回的照常能写：`outlook_submit`、`crosscheck_submit`、`self_candidate` ※（§读5.1 补了一句）。
+- 定时：`ledgers/jobs.ts` 给 Scheduler 文本、处理器和钩子，`main.ts` 只并进去。`review_day/week/month` 是事件任务、照旧代码不进默认任务 ※；`matter_review`（每日整理）；`lens_day/week/month` 只排解读；每天 03:00 后一次衰减 `self_items`、过期没理的建议；早报文本的账本那半是 `morningLedgerText`。互参没有单独的任务，复盘那一轮用 `crosscheck_submit` 写，不占主动消息额度 ※；对不上的条目我回看之前一直挂在「对不上」※。
+- 模型：每日整理、体检解析、导入走代理的 light 档，和分拣一样 ※。
+- 镜头：运行器是注入的（`setLensRunner`），W5a 还没接节点那边的断网 Claude Code ※：解读排在 `queued`，`GET /api/v1/lenses` 照实说「还没接上」。
+- 身体：原件在 `<home>/private/body/`，不在 agent-home 的 git 里，删就是真删 ※；PDF、照片主上还没有读法，先记文件名、我确认时补要点 ※。`self/body/` 只由确认写，`self_page` 拒 ※（§读5.1 补了一句）。
+- 事的「main」（`POST /api/v1/matters/:id/regroup`）：给了 `target` 就开一条新主线、把两件挂在下面；没给、自己有上级就脱离出来成为主线；本来就是主线回 409 ※。
+- `Tidy.text`：整理问题的一句人话，由 `tidy.ts` 生成，客户端照显示 ※。
+- 导入的提示词路径改到 `hub/import/`（移植时指错了目录，`GET /api/v1/imports` 一直 400）。
+- 没做：dream 的移植（W5b 留给 W5a 的；习气、节律候选眼下只从复盘、对话里的 `self_candidate` 来），dream 的三个数。
 
 ## backup（§底1.3 R4）
 

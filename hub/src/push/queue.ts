@@ -13,6 +13,7 @@ import { consoleConf, gateConf, jobsConf } from "../config/load.ts";
 import { toOutlet } from "../outbox.ts";
 import { localMidnight, localStamp, wallTime } from "../time.ts";
 import { log } from "../log.ts";
+import { assertLoud } from "../import/quiet.ts";
 import { PRIVATE_CHANNEL, PRIVATE_FCM, ruleOf } from "./table.ts";
 import { Presence } from "./presence.ts";
 import type { FcmResult, FcmSender } from "./fcm.ts";
@@ -42,6 +43,7 @@ export function setPushKick(fn: () => void) { kickPush = fn; }
  * the first row stands (§触1.1: 同一件事同一状态一天只判一次). Call inside the caller's transaction; returns the row id.
  */
 export function enqueue(db: Db, it: PushItem, now = Date.now()): number {
+  assertLoud("push", it.ref, it.lane);   // `sbot import` never enqueues (import/quiet.ts)
   const r = ruleOf(it.cat), g = gateConf().push;
   queueMicrotask(() => { try { kickPush(); } catch { /* the tick picks it up */ } });
   return db.tx(() => {

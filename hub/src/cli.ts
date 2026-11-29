@@ -11,6 +11,7 @@ import { renderUnicodeCompact } from "uqr";
 import { shortFingerprint } from "./link/keys.ts";
 import type { InviteRes } from "../../protocol/api/devices.ts";
 import type { Device } from "../../protocol/api/entities.ts";
+import { importCmd, parseImport, type ImportCmd, type ImportIo } from "./import/cli.ts";
 
 export type Cmd =
   | { cmd: "status" }
@@ -19,6 +20,7 @@ export type Cmd =
   | { cmd: "devices" }
   | { cmd: "devices-rm"; id: string }
   | { cmd: "later"; name: string; wave: string }
+  | ImportCmd
   | { cmd: "help" };
 
 export class Usage extends Error {}
@@ -30,9 +32,14 @@ const USAGE = `sbot <命令>
   devices [rm <id>]                         列出设备；删一台（id 前 6 位以上）
   chat                                      W3
   upgrade --ref <sha>                       W4
-  import ...                                W6`;
+  import config --pick --old-home <目录>     逐个文件看旧 config 和这里的差异，带、不带、改了再带
+  import plan --old-db <副本> [--old-home <目录>] [--days N]   只数条数，估成本和时长
+  import run --old-db <副本> --old-home <目录> [--days N] [--accept-cost <美元>] [--no-wait]
+                                            重建（要先 plan；超过 import.max_usd 要 --accept-cost）
+  import status                             导入进度
+  import verify --old-db <副本> [--old-home <目录>]   对账表，只出数字`;
 
-const LATER: Record<string, string> = { chat: "W3", upgrade: "W4", import: "W6" };
+const LATER: Record<string, string> = { chat: "W3", upgrade: "W4" };
 
 export function parseArgs(argv: string[]): Cmd {
   const [cmd, ...rest] = argv;
@@ -64,11 +71,12 @@ export function parseArgs(argv: string[]): Cmd {
     if (rest[0] === "rm" && rest.length === 2) return { cmd: "devices-rm", id: rest[1]! };
     throw new Usage("devices 或 devices rm <id>");
   }
+  if (cmd === "import") return parseImport(rest, (m) => new Usage(m));
   if (cmd === "upgrade") {
     if (rest[0] !== "--ref" || !rest[1] || rest.length !== 2) throw new Usage("upgrade --ref <sha>");
   } else if (cmd === "chat") {
     if (rest.length) throw new Usage("chat 不带参数");
-  } else if (cmd !== "import") throw new Usage(`不认识的命令 ${cmd}`);
+  } else throw new Usage(`不认识的命令 ${cmd}`);
   return { cmd: "later", name: cmd, wave: LATER[cmd]! };
 }
 
@@ -87,7 +95,7 @@ async function admin(err: Print, method: "GET" | "POST" | "DELETE", path: string
   } catch (e) { err(String((e as Error).message)); }
   return undefined;
 }
-export async function run(argv: string[], out: Print = (s) => process.stdout.write(s + "\n"), err: Print = (s) => process.stderr.write(s + "\n")): Promise<number> {
+export async function run(argv: string[], out: Print = (s) => process.stdout.write(s + "\n"), err: Print = (s) => process.stderr.write(s + "\n"), io?: ImportIo): Promise<number> {
   let c: Cmd;
   try { c = parseArgs(argv); } catch (e) {
     if (!(e instanceof Usage)) throw e;
@@ -97,6 +105,7 @@ export async function run(argv: string[], out: Print = (s) => process.stdout.wri
   switch (c.cmd) {
     case "help": out(USAGE); return 0;
     case "later": err(`sbot ${c.name}: not yet (${c.wave})`); return 3;
+    case "import": return importCmd(c, { out, err, admin: (m, p, b) => admin(err, m, p, b), io });
     case "status": {
       try {
         const r = await adminRequest(home().run, "GET", "/api/v1/status");

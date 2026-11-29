@@ -6,6 +6,7 @@
 //   - finish() turns streaming off with one full-card update; closeOrphanCards() closes what a crash left open
 import { all, run, tx } from "../../db/ambient.ts";
 import { log } from "../../log.ts";
+import { assertLoud } from "../../import/quiet.ts";
 import type { StreamHandle, TurnContext } from "../types.ts";
 import type { Backend } from "./backend.ts";
 import { describeError } from "./logger.ts";
@@ -101,6 +102,7 @@ export class CardStream implements StreamHandle {
   async #start() {
     clearTimeout(this.#timer);
     const { runId, lane, turn } = this.#ctx;
+    assertLoud("stream card", runId);   // a streamed card is an outbox row (import/quiet.ts)
     const idem = `sbot-card-${runId}`.slice(0, 50);
     this.#rowId = tx(() => {
       const r = run(`INSERT INTO outbox(run_id, lane, channel, target_json, payload, status, idem_key, ts, kind) VALUES(?,?,?,?,?,?,?,?,?)`,

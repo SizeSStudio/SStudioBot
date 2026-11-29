@@ -19,6 +19,7 @@ import { CardStream, closeOrphanCards } from "./stream.ts";
 import { larkCli, sendAsUser, type Lark } from "./user.ts";
 import { Observer } from "./observer.ts";
 import { OWNER_DM_KEY, OWNER_DM_LANE, ownerDmChat } from "./state.ts";
+import { isQuiet, QuietViolation } from "../../import/quiet.ts";
 
 export { OWNER_DM_KEY, OWNER_DM_LANE, ownerDmChat };
 
@@ -164,6 +165,7 @@ export class FeishuChannel implements ChannelPlugin {
 
   /** bot-identity REST; throws when the bot is off (shadow, or no credentials) */
   readonly api = (method: string, path: string, data?: unknown, params?: Record<string, string>): Promise<any> => {
+    if (method !== "GET" && isQuiet()) return Promise.reject(new QuietViolation(`${method} ${path.slice(0, 60)}: 导入时只许读`));
     if (!this.#backend) return Promise.reject(new Error(this.#mode === "shadow" ? "feishu is in shadow mode" : "feishu bot identity is not configured"));
     return this.#backend.api(method, path, data, params);
   };

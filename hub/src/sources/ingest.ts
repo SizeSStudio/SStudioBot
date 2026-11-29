@@ -19,8 +19,11 @@ export function excluded(s: SourceSpec, it: SourceItem, ex = sourcesConf().exclu
   return !!it.parties?.some((p) => mails.has(String(p).trim().toLowerCase()) || ex.persons.includes(String(p)));
 }
 
-/** returns how many were new. `from_me`: my own words there close the asks waiting on me in that place. */
-export function ingestItems(s: SourceSpec, items: SourceItem[]): number {
+/**
+ * returns how many were new. `from_me`: my own words there close the asks waiting on me in that place.
+ * `o.status`: what a new item not from me starts as (`sbot import` writes `import`, which live triage passes over).
+ */
+export function ingestItems(s: SourceSpec, items: SourceItem[], o: { status?: string } = {}): number {
   let n = 0;
   const ex = sourcesConf().exclude;
   for (const it of items) {
@@ -44,7 +47,7 @@ export function ingestItems(s: SourceSpec, items: SourceItem[]): number {
       null, fromMe ? "owner" : "other", ts, cut(it.text, 8000),
       JSON.stringify({ chat_name: it.where_name ? cut(it.where_name, 60) : where === s.id ? s.id : `${s.id} · ${where}`, sender_name: author ? cut(author, 60) : undefined,
         link: safeLink(it.link), source: s.id, to_me: it.to_me === true, reply_to: replyTo, raw_ref }),
-      s.domain === "personal" ? "personal" : "work", fromMe ? "done" : "pending");
+      s.domain === "personal" ? "personal" : "work", fromMe ? "done" : o.status ?? "pending");
     if (!r.changes) continue;
     n++;
     if (fromMe) markReplied(place, ts, replyTo, { id, thread: it.thread ? cut(it.thread, 200) : null });

@@ -4,6 +4,7 @@
 import type { Db } from "./db/db.ts";
 import type { TurnContext } from "./turn.ts";
 import { touchThread } from "./api/threads.ts";
+import { assertLoud } from "./import/quiet.ts";
 
 export type InboxKind = "user" | "command" | "card" | "timer" | "system" | "approval" | "task";
 
@@ -30,6 +31,7 @@ export function kickInbox() { try { kick(); } catch { /* the dispatcher's tick p
  * so. `payload.owner = true` is the channel's statement that the sender is my id (people.yaml) — set it only then.
  */
 export function ingest(db: Db, o: Ingest): { id: number; dup: boolean } {
+  assertLoud("inbox", o.source);   // a row here starts a run that can answer; history never does (import/quiet.ts)
   const ts = o.ts ?? Date.now();
   // the lane's thread (a client sees the conversation) in the same tx as the row
   const r = db.tx(() => {

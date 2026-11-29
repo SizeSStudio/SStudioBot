@@ -11,6 +11,7 @@ import { ingest } from "./inbox.ts";
 import { localStamp, wallTime } from "./time.ts";
 import { redact, redactDeep } from "./tools/redact.ts";
 import { log } from "./log.ts";
+import { assertLoud } from "./import/quiet.ts";
 
 export type ApprovalKind = "send" | "plan" | "glance" | "ask" | "proposal" | "rollback";
 
@@ -89,6 +90,7 @@ export function cardOf(a: Row): Card {
  * leaving the process is redacted).
  */
 export function submitApproval(db: Db, s: ApprovalSpec): number {
+  assertLoud("approval", s.run_id, s.requester, s.origin_lane);   // no cards from `sbot import` (import/quiet.ts)
   const now = Date.now();
   const id = db.tx(() => {
     const id = Number(db.run(
@@ -394,6 +396,7 @@ export function snoozeApproval(
     if (a.expires_at != null && until_ts > Number(a.expires_at)) {
       return no("bad", "暂缓的时间晚于这张卡的过期时间");
     }
+    assertLoud("push");
     const cat = String(a.kind) === "ask" ? "ask" : "approval";
     const state = s.until === "tonight" ? "wait" : "night";
     const quota = s.until === "tonight" ? 1 : 0;

@@ -79,6 +79,8 @@ import { kickLens, recoverLens, setLensRunner } from "./lens/lens.ts";
 import { chartFiles, pluginVersion } from "./lens/chart.ts";
 import { LENS_NODE, nodeLensRunner } from "./lens/runner.ts";
 import { dreamExpert, postDreamDiff, runDream } from "./memory/dream.ts";
+import { importRoutes } from "./import/routes.ts";
+import { liveImportDeps } from "./import/wire.ts";
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -106,6 +108,8 @@ export interface BootOpts {
   fcmFetch?: typeof fetch;
   /** tests stand in for the lens plugin's chart scripts (lens/chart.ts); the hub itself always runs them */
   lensCharts?: typeof chartFiles;
+  /** tests hand `sbot import` fake Feishu readers and a fake model; the hub builds them from lark-cli, secrets and the proxy */
+  importDeps?: (proxyBase: string) => import("./import/routes.ts").ImportCtx["deps"];
 }
 
 /** A triage draft (triage.ts) filed as W1d's send approval: the only way it leaves, and only as me after I approve. */
@@ -195,9 +199,12 @@ export function statusOf(hub: Pick<Hub, "db" | "startedAt" | "hubKey" | "link">)
  * hub-admin.sock: the CLI is the client device `cli` (03 link). Everything goes through the one api dispatcher, writes
  * included (W3: the device writes moved there, inside client_ops; adminRequest gives each write its own op id).
  */
-export function router(hub: Pick<Hub, "api">): Handler {
+export function router(hub: Pick<Hub, "api">, adminOnly?: (req: Req) => Promise<{ status: number; body?: unknown } | undefined>): Handler {
   const cli = { device_id: "cli", role: "client" } as const;
   return async (req: Req) => {
+    // `sbot import` (import/routes.ts): answered here, so only hub-admin.sock reaches it, never the relay
+    const own = await adminOnly?.(req);
+    if (own) return own;
     const out = await hub.api.dispatch(req, cli);
     return { status: out.status, body: out.body, ...(out.seq != null ? { seq: out.seq } : {}) };
   };
@@ -339,7 +346,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
         db.close();
       },
     };
-    hub.admin = await startAdminSocket(h.run, router(hub));
+    hub.admin = await startAdminSocket(h.run, router(hub, importRoutes({ db, h, deps: o.importDeps?.(proxyBase) ?? liveImportDeps(db, proxyBase) })));
     startRelayLink(hub);
     log("main", "hub up", { db_version: db.userVersion(), seeded_config: seeded.length });
     const seedText = seedNotice(rep);

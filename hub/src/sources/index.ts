@@ -14,6 +14,7 @@ import { gitPoll } from "./git.ts";
 import { ingestItems } from "./ingest.ts";
 import { feishuMail } from "./mail.ts";
 import type { SourcePlugin } from "./types.ts";
+import { importActive } from "../import/quiet.ts";
 
 const TICK_MS = 60_000;
 const OVERLAP_MS = 5 * 60_000;
@@ -93,6 +94,8 @@ export class Sources {
   stop() { clearInterval(this.#timer); }
   async tick() {
     if (this.#busy) return;
+    if (importActive()) return;   // `sbot import` is reading these sources' history right now
+
     this.#busy = true;
     try {
       for (const s of sourcesConf().sources) {

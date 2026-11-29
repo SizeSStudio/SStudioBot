@@ -129,11 +129,12 @@ test('cleanupHtmlCache: deletes only cached .html/.tmp files older than 24 h; le
   assert.equal(await cleanupHtmlCache(sym), 0)
 })
 
-test('preload.cjs keeps the bridge narrow (device, pair, link, html only)', () => {
+test('preload.cjs keeps the bridge narrow (device, pair, link, html and bootstrap only)', () => {
   const here = path.dirname(fileURLToPath(import.meta.url))
   const src = readFileSync(path.join(here, '../preload.cjs'), 'utf8')
   const channels = [...src.matchAll(/ipcRenderer\.invoke\(\s*'([^']+)'/g)].map((m) => m[1])
   assert.deepEqual(channels.sort(), [
+    'bootstrap.initialize', 'bootstrap.preflight',
     'device.publicKey', 'device.sign',
     'html.open',
     'link.open',

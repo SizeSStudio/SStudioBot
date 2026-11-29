@@ -501,6 +501,8 @@ async function reapply(d: ImportDeps, old: OldDb, s: RunState) {
 // ───────── verify ─────────
 
 export interface Verify {
+  /** the run's window: with `--days N` the old side is counted from `from` too (messages, open asks) */
+  window: { days: number | null; from: number };
   conversations: { chat_id: string; surface: string; old: number; now: number }[];
   totals: { old: number; now: number; fewer: number };
   /** the old originals (imports/*.txt, and raw/ if the old home has one) against raw/ here: every old one must be here */
@@ -527,10 +529,11 @@ const shaList = (shas: string[]) => createHash("sha256").update([...shas].sort()
 export function verify(d: ImportDeps): Verify {
   const db = d.db, old = new OldDb(d.oldDb);
   try {
-    const now = new Map(db.all<{ chat_id: string; n: number }>("SELECT chat_id, COUNT(*) n FROM messages WHERE surface LIKE 'feishu:%' OR surface LIKE 'source:%' GROUP BY chat_id").map((r) => [r.chat_id, Number(r.n)]));
-    const conversations = old.conversations().filter((c) => c.surface.startsWith("feishu:") || c.surface.startsWith("source:"))
-      .map((c) => ({ chat_id: c.chat_id, surface: c.surface, old: c.n, now: now.get(c.chat_id) ?? 0 }));
     const s = runState(db);
+    const from = s?.days ? s.from : 0;
+    const now = new Map(db.all<{ chat_id: string; n: number }>("SELECT chat_id, COUNT(*) n FROM messages WHERE surface LIKE 'feishu:%' OR surface LIKE 'source:%' GROUP BY chat_id").map((r) => [r.chat_id, Number(r.n)]));
+    const conversations = old.conversations(from).filter((c) => c.surface.startsWith("feishu:") || c.surface.startsWith("source:"))
+      .map((c) => ({ chat_id: c.chat_id, surface: c.surface, old: c.n, now: now.get(c.chat_id) ?? 0 }));
     // the old originals (imports/<id>.txt; raw/ too if the old home has one, 04 §14) vs what raw/ holds now
     const oldShas = d.oldHome ? [...filesUnder(join(d.oldHome, "imports"), (f) => f.endsWith(".txt")), ...filesUnder(join(d.oldHome, "raw"))]
       .map((f) => createHash("sha256").update(readFileSync(f)).digest("hex")) : [];
@@ -538,7 +541,7 @@ export function verify(d: ImportDeps): Verify {
     const have = new Set(files);
     const reapplied: { old_id: number; new_id: number }[] = JSON.parse(db.kvGet("import.reapplied") ?? "[]");
     // each old open ask: is there an open event here with one of its messages (or, for an imported one, its ref)?
-    const asks = old.openAsks();
+    const asks = old.openAsks(from);
     let found_open = 0, found_closed = 0;
     const missing: number[] = [];
     const refMap = new Map(reapplied.map((x) => [String(x.old_id), String(x.new_id)]));
@@ -566,6 +569,7 @@ export function verify(d: ImportDeps): Verify {
     const oc = old.counts();
     const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
     return {
+      window: { days: s?.days ?? null, from },
       conversations,
       totals: { old: sum(conversations.map((c) => c.old)), now: sum(conversations.map((c) => c.now)), fewer: conversations.filter((c) => c.now < c.old).length },
       raw: { old_files: oldShas.length, old_sha: shaList(oldShas), files: files.length, sha: shaList(files), missing: oldShas.filter((x) => !have.has(x)).length },

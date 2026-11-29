@@ -1,73 +1,106 @@
 # SStudioBot
 
-> A self-hosted, always-on personal agent built as a companion for one person's inner growth: it gets work done, learns
-> who its owner is from that work, daily life and other lenses, cross-checks those views, and helps the owner notice and change.
-> Reached through Feishu (and later WeChat), with background workers for heavy jobs, a permission gate in front of every
-> outward action, and an owner-only web console. Run on one Linux VPS. The docs are in Chinese.
+SStudioBot is a self-hosted personal agent for one user. It combines practical work, memory, reflection, and optional lenses into a single-user system: it can help with work, learn from that work and daily life, cross-check different views, and support deliberate change. It is designed for a private deployment, not as a turnkey multi-tenant product.
 
-一个常驻的个人 agent，陪主人修自己、离苦得乐的伙伴。它替主人办事，也借办事、日常和镜头读懂主人，把几种看法放在一起互相参照，帮主人补齐视角、先看见问题，再陪着一点点改。飞书管工作和审批；重活交给后台 worker；记忆打通；所有对外出口都要主人批准。设计的出发点见 [DESIGN §0](docs/design/00-why.md)。
+SStudioBot 是一个面向单个使用者的自托管个人 agent：把办事、记录、回看和可选的镜头放在一起，帮助整理信息、完成工作、互相参照不同视角，再由使用者决定是否行动。它不是开箱即用的多租户产品，仓库公开主要是为了记录设计和实现。
 
-**状态**：作者自己的实例已经在跑（M0–M7），处于打磨期，改动频繁。这是一个**单用户**项目，没有做成可以直接拿来给别人用的产品；代码和设计公开，欢迎参考。
+> **Status — 2026-11-30:** W0–W6 are merged. W7 cutover has not happened. The previous live VPS instance was intentionally cleared and is awaiting a new setup; this repository makes no claim that an instance is running.
 
-## 它怎么运转
+## Current architecture
 
-always-on 不等于一直在跑。agent 平时睡着，被事件叫醒后跑一个 **run**，跑完存好状态退出（[DESIGN §底1](docs/design/09-base.md)）：
+The post-rebuild system is split into five new top-level areas:
 
-| 件 | 是什么 |
+| Area | Role |
 |---|---|
-| 收件箱 | 渠道消息、定时器、任务完成、审批结果都先落库，是唯一的真相源；每条 lane 同一时刻只有一个 run |
-| 定时器 | 周期任务和 agent 给自己设的 follow-up，到点往收件箱投事件，不直接跑 |
-| 记忆 | `agent-home` git 仓库（llm-wiki 三层，FTS5 检索，不上向量库） |
-| 权限 | 每个工具调用：直接执行 / 拦截 / 提交审批；凭证永远在 agent 环境之外 |
-| 发件箱 | 所有对外消息先落库再投递，出口幂等 |
+| [`protocol/`](protocol/) | Shared erasable TypeScript: schemas, versions, frames, Noise-related protocol pieces, and envelopes. It has no runtime state. |
+| [`hub/`](hub/) | The single hub process: storage, runs, model proxy, tools and gates, approvals, channels, outbox, tasks, configuration, and the API inside the encrypted connection. |
+| [`node/`](node/) | A node daemon that connects to the hub and runs existing agents such as Claude Code, Codex, pi, or ACP through adapters. It also handles task sessions, permissions, worktrees, CI, and local execution where enabled. |
+| [`relay/`](relay/) | An optional ciphertext-only WebSocket relay. It forwards encrypted traffic and records metadata only; it is not the trust boundary. |
+| [`clients/`](clients/) | The Expo-based Android app and Electron desktop client, sharing one client design and using paired device keys. |
 
-几条底线：
+`core/` is frozen legacy code during migration. It is retained for the W7 transition and historical reference, is not the setup path, and is planned for removal only after the cutover and its stability period. The canonical dependency direction is that `hub/`, `node/`, `relay/`, and `clients/` depend on `protocol/`, not on one another; see [`docs/tech/README.md`](docs/tech/README.md).
 
-- **key 不进 agent**：所有模型调用都走核心里的 LLM 代理，每个 run 只拿一个临时令牌；用量计量和预算上限也在代理里。
-- **worker 两种模式**：默认 host：独立用户 `sbot-h` 直接在宿主机上跑，网络、tailnet、sudo、skill 都有，ssh 主机和 skill 在 `config/worker.yaml` 里配；sandbox：独立用户 `sbot-w`，bubblewrap 沙箱 + iptables 限制出口，用来处理不可信内容。两种模式都没有凭证，推送都要主人在管理群批准后由核心来推。
-- **审批非阻塞**：对外发言、推代码、在群里说话都会生成审批卡片，只认主人本人点击；批准后由发件箱按原稿发出。
-- **越用越会办事，但不会越来越大**：agent 能改自己的记忆和风格笔记；skill、prompt、模型档位要提案 + 回放评测 + 主人批；代码走 PR；权限、预算、auto 规则和这套机制本身永远不由 agent 提（[§进2](docs/design/10-improve.md)）。
+The hub is the single-user control plane. Nodes are execution endpoints, not additional users. The relay is optional, and the client connects through the paired, end-to-end encrypted protocol rather than through the old console or a required Tailscale setup.
 
-模型分四档（chat / work / light / expert），按角色路由，不绑厂商：对话角色在核心进程里用 pi（`@earendil-works/pi-coding-agent`），worker 和镜头用 Claude Agent SDK（`@anthropic-ai/claude-agent-sdk`）。
+## Safety defaults
 
-## 目录
+The initial configuration is intentionally conservative:
 
+- Feishu starts in **shadow** mode; it does not send live messages.
+- `relay.enabled`, `fcm.enabled`, and `mcp_open` are **off** by default.
+- Secrets are write-only from configuration flows: their values are not returned, logged, committed, or put into event data.
+- The public repository contains no live instance data, deployment identifiers, hostnames, keys, email addresses, or personal records.
+- Every external outbound action, including actions on behalf of the user, requires approval before delivery.
+- Client-rendered agent output, messages, mail, diffs, and tool results are treated as untrusted content: raw HTML is not rendered and remote resources are not loaded.
+
+### Model tiers
+
+The optional `bulk` tier is intended for import and other cost-sensitive batch work. W6 measured a low-cost route using **Qwen 3.8 Flash Next** and `thinking_budget`; gateway Qwen pricing remains uncertain (※). This is a measured design option, not a claim about a live setup: the cleared instance has not been initialized with it.
+
+## Planned setup flow
+
+The Mac SSH bootstrap is **planned/in progress**, not a shipped one-command installer. The intended flow starts from the Mac client:
+
+1. The client uses the Mac user's existing SSH agent/key through the system SSH client to reach the VPS. It does not collect passwords or private keys, and it does not enable insecure SSH options.
+2. It performs a read-only preflight: connectivity, platform and Node requirements, expected directories, service prerequisites, and whether the target instance is empty.
+3. Only after an explicit confirmation does it initialize an empty instance and install the selected hub/node/relay pieces.
+4. The Mac client is paired using the normal one-time pairing flow; the device private key stays in the device's system storage.
+5. Configuration is then completed through the existing client UI. Optional Feishu, relay, FCM, and MCP capabilities remain disabled until explicitly enabled.
+
+This flow is preparation for W7, not a description of a completed deployment. Deployment scripts in [`deploy/`](deploy/) are implementation pieces and are not a substitute for the planned preflight-and-confirmation flow.
+
+## Development
+
+Requirements:
+
+- Node.js **>= 24**; the clients CI uses Node 24 (the clients workspace currently declares `>=24 <25`).
+- Node's type stripping: TypeScript is written in erasable syntax only; there is no server build step.
+- SQLite through Node's built-in `node:sqlite`.
+
+Install and check the server-side workspaces from the repository root:
+
+```sh
+npm ci --ignore-scripts
+npm run typecheck
+npm test
+npm run import-check
+npm run protocol-check
+bash scripts/leak-guard.sh
 ```
-core/
-  src/          核心进程：收件箱、调度、LLM 代理、飞书、发件箱、闸门与审批、任务引擎、记忆、定时器、控制台 API
-  console/      控制台前端（原生 ES modules，无构建）
-  seed/         首次启动时写入的 agent-home 和配置模板
-  test/         冒烟测试（在服务器上用一次性的 home 跑）
-deploy/
-  core/         systemd：核心服务、每晚备份
-  worker/       worker 沙箱：bwrap、AppArmor、iptables、sudoers
-  lens/         只读的“镜头”插件（紫微、六爻）打包与安装
-  backup-mac/   把每晚备份拉回本地 Mac 的 launchd 任务
-docs/DESIGN.md  设计文档索引和术语表；正文按章节拆在 docs/design/，变更记录在 docs/design/changelog.md
+
+The CI syntax check also runs `node --check` over tracked TypeScript and JavaScript files, and `bash -n` over shell scripts. For client changes, run the commands defined by [`clients/package.json`](clients/package.json):
+
+```sh
+cd clients
+npm ci --ignore-scripts
+npm run lock-check
+npm run typecheck
+npm test
+npm run web
+npm run bundle-report app/dist
+bash ../scripts/leak-guard.sh --dir app/dist
+npm run desktop:web
+npm run selftest
 ```
 
-## 运行要求
+The desktop self-test needs a graphical test environment; CI runs it under `xvfb-run`. Build client artifacts only on a development machine or in CI, not on the server.
 
-- Linux + systemd，Node ≥ 24（直接跑 TypeScript，靠 Node 的 type stripping，没有构建步骤）
-- 一个 Anthropic 协议的模型上游
-- 飞书自建应用 + lark-cli（bot 收发消息、审批卡片）
-- Tailscale（控制台只在 tailnet 内可达，用 `tailscale serve` 转到核心的 unix socket）
-- bubblewrap（worker 沙箱）
+All changes go through a branch and pull request. Use fictional data in tests and documentation; keep instance configuration and secrets outside the repository.
 
-## 安装
+## Status and roadmap
 
-还没有一键安装。大致顺序（细节见 DESIGN [§底1.3](docs/design/09-base.md)、[§底3](docs/design/09-base.md)、[§触5](docs/design/07-touch.md)）：
+| Wave | Status | Scope |
+|---|---|---|
+| W0 | Done | Foundations, probes, protocol and deployment checks. |
+| W1 | Done | Hub foundation, storage, runs, tools, approvals, channels, and Feishu shadow mode. |
+| W2 | Done | Relay, pairing and devices, encrypted connections, read API, and the first client. |
+| W3 | Done | Writes, approvals and questions, threads, push/read state, FCM integration, and client writes. |
+| W4 | Done | Nodes, agent adapters, task dispatch, permissions, worktrees, CI, upgrades, and task UI. |
+| W5 | Done | Reading, cross-checking, reflection/change surfaces, and the self-improvement path. |
+| W6 | Done | Import and rebuild rehearsal, including cost measurement and verification. |
+| W7 | Preparation | Explicitly confirmed cutover of the intentionally empty VPS instance, Mac SSH bootstrap, pairing, configuration, and post-cutover stability period. No cutover has occurred. |
 
-1. 建用户 `sbot`、`sbot-w`（`sbot-h` 由 `deploy/worker/install.sh` 建），数据目录 `/srv/sbot`（→ `/srv/data/sbot`），装好 `/opt/node`。
-2. 在 `/srv/sbot/config/` 建配置仓库，模板在 `core/seed/config/`：`people.yaml` 填主人的飞书 open_id，`models.yaml` 填各档上游。密钥写进 `secrets.env`（只写不读，不进备份）。
-3. `sudo bash deploy/core/install.sh`：装 systemd unit 和 `sbot-deploy`，从 GitHub 拉 `main` 部署、启动核心，并打开自动部署（每 3 分钟跟一次 `main`，起不来自动回滚）。再按需装 `deploy/worker/`（后台任务）、`deploy/lens/`（镜头）。
-4. `tailscale serve --bg --https=8444 unix:/run/sbot/console.sock`，在 `config/console.yaml` 里列出能进控制台的 tailnet 账号。
-
-自己 fork 的话，在 `/etc/sbot/deploy.env` 里设 `SBOT_DEPLOY_REPO` 指向你的仓库。
-
-## 参与
-
-所有改动都走 PR，`main` 受保护。PR 里写清楚动了什么、怎么验证的。动到权限、闸门、沙箱、LLM 代理的改动会被单独仔细看。仓库里不放任何实例数据：ID、主机名、密钥、个人资料都留在部署机的 `/srv/sbot/config` 和 `secrets.env` 里。
+The wave plan, migration rules, and cutover procedure are in [`docs/tech/09-waves.md`](docs/tech/09-waves.md). For the rationale, terminology, and product design, start with [`docs/DESIGN.md`](docs/DESIGN.md); for implementation contracts and package boundaries, use [`docs/tech/README.md`](docs/tech/README.md).
 
 ## License
 

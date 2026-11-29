@@ -79,7 +79,8 @@ const obj = (file: string): Obj => { const v = cached(file); return isObj(v) ? v
 
 // ───────── typed accessors ─────────
 
-export type Tier = "chat" | "work" | "light" | "expert";
+// bulk: optional, only `sbot import` sorting asks for it; unset, it is light (09 W6b). TIERS stays the live four.
+export type Tier = "chat" | "work" | "light" | "expert" | "bulk";
 export const TIERS: Tier[] = ["chat", "work", "light", "expert"];
 
 export function gateConf() {
@@ -110,7 +111,7 @@ export function gateConf() {
   };
 }
 
-export interface TierConf { endpoint: string; model: string; price?: { in: number; out: number; cache_read?: number; cache_write?: number }; context?: number; max_tokens?: number; daily_alert?: number; fallback?: Obj }
+export interface TierConf { endpoint: string; model: string; price?: { in: number; out: number; cache_read?: number; cache_write?: number }; context?: number; max_tokens?: number; thinking_budget?: number; daily_alert?: number; fallback?: Obj }
 export interface ModelsConf { endpoints: Record<string, { base_url: string; auth: "bearer" | "x-api-key"; key_ref: string }>; tiers: Partial<Record<Tier, TierConf>>; budgets?: { run_output_tokens?: number; daily_cost?: number } }
 export function modelsConf(): ModelsConf {
   const m = cached("models.yaml");
@@ -118,7 +119,8 @@ export function modelsConf(): ModelsConf {
   return m as ModelsConf;
 }
 export function tierConf(t: Tier): TierConf {
-  const c = modelsConf().tiers[t];
+  const tiers = modelsConf().tiers;
+  const c = tiers[t] ?? (t === "bulk" ? tiers.light : undefined);
   if (!c) throw new Error(`tier ${t} not configured in models.yaml`);
   return c;
 }
@@ -130,7 +132,7 @@ export function alertLines() {
   // Y11: daily_budget_usd folds into budgets.daily_cost; when both are set the smaller line wins
   const costs = [m?.budgets?.daily_cost, g.daily_budget_usd].filter((x): x is number => typeof x === "number" && x > 0);
   const perTier: Partial<Record<Tier, number>> = {};
-  for (const t of TIERS) {
+  for (const t of [...TIERS, "bulk" as const]) {
     const v = m?.tiers?.[t]?.daily_alert;
     if (typeof v === "number") perTier[t] = v;
   }

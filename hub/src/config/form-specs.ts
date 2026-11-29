@@ -95,6 +95,7 @@ const tier = (key: string, label: string, help: string, alert?: number): FormFie
   ]),
   num("context", "上下文窗口", "这个模型一次能读多少 token，决定对话什么时候压缩。默认 200000。填得比实际大会报错，填小会更早压缩。", { default: 200000, unit: "token", advanced: true }),
   num("max_tokens", "单次输出上限", "一次回复最多多少 token。默认 16000。", { default: 16000, unit: "token", advanced: true }),
+  num("thinking_budget", "思考预算", "先想再答的模型不限着想，可能把整次输出都花在思考上、一个字答不出。填了，这一档的请求由代理打开思考并限在这么多 token，输出上限跟着加这么多。不填就原样转发。", { unit: "token", advanced: true }),
   num("daily_alert", "每天提醒线", `这一档一天调用到这么多次就提醒你，照样能用。${alert ? `默认 ${alert}。` : "不填就不提醒。"}`, {
     ...(alert ? { default: alert } : {}), unit: "次/天", usage: `calls_today_${key}`, advanced: true, widen: { when: "up", clearing: true, note: "这一档要用得更多才会提醒你。" } }),
   group("fallback", "备用模型", "这一档报「用量到上限」时，这一次请求改走它，别的错误不切。默认不配。它可能走另一个计费端点，花费照常记账。", [
@@ -350,6 +351,7 @@ export const FORM_SPECS: Record<string, FormSpec> = {
         tier("work", "执行", "任务、起草、解读、夜间整理。"),
         tier("light", "读取", "分拣、摘要、检查、搜索。调用最多，选便宜快的。"),
         tier("expert", "专家", "第二意见：把关、提案、评审。可以不配。", DEFAULTS.models.expert_daily_alert),
+        tier("bulk", "批量", "只有导入旧记录时的分拣用，量大，可以换便宜的模型。可以不配，不配就用读取档。"),
       ])] },
       { title: "端点", advanced: true, help: "模型请求发到哪里、用哪个密钥。改这里影响所有用它的档位。", fields: [{
         key: "endpoints", type: "map", label: "端点", removable: true,

@@ -34,7 +34,7 @@ const MAX_DRAFTS_PER_PASS = 3;   // drafts held by the window can come due toget
 type Msg = Record<string, any>;
 
 /** user: text, or content blocks (a checkup's image / PDF, ledgers/body.ts) passed through to the model as they are */
-export type Complete = (o: { tier: "light" | "work" | "expert"; system: string; user: string | unknown[]; maxTokens: number; json: true; requester: string }) => Promise<any>;
+export type Complete = (o: { tier: "light" | "work" | "expert" | "bulk"; system: string; user: string | unknown[]; maxTokens: number; json: true; requester: string }) => Promise<any>;
 export interface DraftJob {
   runId: string; lane: string; system: string; text: string;
   /** the trigger, for the run's turn context and the tool scope (principal `other`, src group:<chat>) */

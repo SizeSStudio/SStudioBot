@@ -18,7 +18,8 @@ import { fakeChannel, until, w1dHome } from "./w1d-helpers.ts";
 import { fakeLlm, fakeModelsYaml, type FakeLlm, type Step } from "./fake-llm.ts";
 import { ambientHome } from "./helpers.ts";
 import type { Home } from "../src/home.ts";
-import { boot, type Hub } from "../src/main.ts";
+import { boot, sentinelAlert, type Hub } from "../src/main.ts";
+import { Sentinel } from "../src/timers/sentinel.ts";
 import { adminRequest } from "../src/admin-socket.ts";
 import { registerChannel, unregisterChannel } from "../src/channels/registry.ts";
 import { enqueue as outboxEnqueue, Outbox } from "../src/outbox.ts";
@@ -28,9 +29,9 @@ import { ingest } from "../src/inbox.ts";
 import * as notify from "../src/notify.ts";
 import { proxyCall } from "../src/triage/complete.ts";
 import { run as cli } from "../src/cli.ts";
-import { IMPORT_RUN, IMPORT_SRC, QuietViolation, assertLarkAllowed, importActive, isQuiet, readOnlyBot, readOnlyLark, runQuiet } from "../src/import/quiet.ts";
+import { IMPORT_RUN, IMPORT_SRC, QuietViolation, heldNotices, assertLarkAllowed, importActive, isQuiet, readOnlyBot, readOnlyLark, runQuiet } from "../src/import/quiet.ts";
 import { OldDb } from "../src/import/old-db.ts";
-import { currentRun, type Plan, type RunState, type Verify } from "../src/import/run.ts";
+import { currentRun, TOKENS_PER_MESSAGE, type Plan, type RunState, type Verify } from "../src/import/run.ts";
 import type { ImportIo } from "../src/import/cli.ts";
 import { ADMIN, BOTDM, CONF, DAY, GROUP, P2P, QUIET, T0, botChats, fakeMail, fakeReader, oldFixture, sortingAnswer, userChats, userOf, type FakeFeishu } from "./import-fixture.ts";
 
@@ -251,11 +252,11 @@ test("plan → run → verify: history with asks, replies and approval cards; no
     // the old import again, its original in raw/
     assert.deepEqual(snap.imports, [{ origin: "示例：旧助手", status: "applied" }]);
     assert.ok(existsSync(join(r.h.raw, "sha256", sha(join(r.old.oldHome, "imports", "1.txt")).slice(0, 2), sha(join(r.old.oldHome, "imports", "1.txt")))), "original under raw/");
-    // the model went through the proxy as system@import, on the light tier
+    // the model went through the proxy as system@import, on the bulk tier, which without tiers.bulk is light's model
     assert.ok(r.llm.seen.length >= 3);
     assert.ok(r.llm.seen.every((x) => x.body.model === "claude-fake-light"));
-    const usage = q("SELECT requester_id, run_id FROM usage");
-    assert.ok(usage.length >= 3 && usage.every((u) => u.requester_id === IMPORT_SRC && String(u.run_id).startsWith(IMPORT_RUN)), JSON.stringify(usage));
+    const usage = q("SELECT requester_id, run_id, tier FROM usage");
+    assert.ok(usage.length >= 3 && usage.every((u) => u.requester_id === IMPORT_SRC && String(u.run_id).startsWith(IMPORT_RUN) && u.tier === "bulk"), JSON.stringify(usage));
 
     // verify: numbers only
     const vr = await api(r.h, "POST", "/verify", body(r));
@@ -412,6 +413,50 @@ test("cost cap: over import.max_usd run refuses unless --accept-cost covers the 
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
     const s = await currentRun();
     assert.equal(s!.state, "done", s!.error);
+    assert.equal(r.fake.sent.length, 0);
+  } finally { await r.close(); }
+});
+test("tiers.bulk: sorting history goes to its model, plan prices a message from its price; live triage stays on light", async () => {
+  const bulk = "  bulk: { endpoint: fake, model: qwen-fake-bulk, price: { in: 0.2, out: 0.8 } }\n";
+  const r = await rig("imp-bulk", { models: (port) => fakeModelsYaml(port, bulk) });
+  try {
+    const p = await api(r.h, "POST", "/plan", body(r));
+    const each = +((TOKENS_PER_MESSAGE.input * 0.2 + TOKENS_PER_MESSAGE.output * 0.8) / 1e6).toFixed(8);
+    assert.ok(each > 0, "a priced bulk tier never makes the estimate (and with it the cap) zero");
+    assert.equal((p.body as Plan).cost.per_message, each);
+    const s = await planAndRun(r);
+    assert.equal(s.state, "done", s.error);
+    assert.ok(r.llm.seen.length >= 3);
+    assert.ok(r.llm.seen.every((x) => x.body.model === "qwen-fake-bulk"), JSON.stringify(r.llm.seen.map((x) => x.body.model)));
+    const usage = r.hub.db.all<{ tier: string; model: string }>("SELECT tier, model FROM usage");
+    assert.ok(usage.every((u) => u.tier === "bulk" && u.model === "qwen-fake-bulk"), JSON.stringify(usage));
+    // a token for light can't ask for bulk (nor the other way round past light, as for every tier)
+    const n = r.llm.seen.length;
+    const live = proxyCall(r.hub.db, `http://127.0.0.1:${(r.hub.proxy.address() as { port: number }).port}/llm`, 30_000, "triage:");
+    await live({ tier: "light", system: "s", user: "u", maxTokens: 10, json: true, requester: "triage" }).catch(() => {});
+    assert.equal(r.llm.seen[n]?.body.model, "claude-fake-light", "live triage's light call is untouched");
+    assert.equal(r.fake.sent.length, 0);
+  } finally { await r.close(); }
+});
+test("upstream down: sorting falls back to rules; neither the sentinel nor the proxy's alert lines say a word, they are held", async () => {
+  // W6b run A: the gateway answered 502 to nearly every call; the sentinel's proxy.errors alert went to push_queue and outbox
+  const down = { status: 502, body: JSON.stringify({ type: "error", error: { type: "api_error", message: "upstream down" } }) };
+  const r = await rig("imp-down", { respond: () => down, models: (port) => fakeModelsYaml(port, "budgets:\n  run_output_tokens: 1\n") });
+  try {
+    const s = await planAndRun(r);
+    assert.equal(s.state, "done", s.error);
+    assert.ok(s.progress.rules_only! > 0 && s.progress.rules_only === s.progress.sorted, JSON.stringify(s.progress));
+    const sentinel = new Sentinel({ alert: sentinelAlert(r.hub.db) });
+    await sentinel.tick();   // after the run: the import's own failures aren't the live error rate
+    assert.equal(JSON.parse(r.hub.db.kvGet("sentinel.findings")!).some((f: { key: string }) => f.key === "proxy.errors"), false);
+    // during a run: anything the sentinel finds is held, not pushed
+    const n0 = heldNotices().n;
+    for (let i = 0; i < 6; i++) r.hub.db.run("INSERT INTO usage(ts, source, tier, requester_id, status) VALUES (?, 'proxy', 'light', 'triage', 502)", Date.now());
+    await runQuiet(() => sentinel.tick());
+    assert.equal(heldNotices().n, n0 + 1);
+    assert.match(heldNotices().items.at(-1)!.text, /最近 30 分钟模型调用 6 次，失败 6 次/);
+    assert.equal(r.hub.db.one<{ n: number }>("SELECT COUNT(*) n FROM outbox")!.n, 0);
+    assert.equal(r.hub.db.one<{ n: number }>("SELECT COUNT(*) n FROM push_queue")!.n, 0);
     assert.equal(r.fake.sent.length, 0);
   } finally { await r.close(); }
 });

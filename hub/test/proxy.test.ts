@@ -65,6 +65,40 @@ test("403: another tier is refused; the run's own tier and light pass", async ()
   await s.done();
 });
 
+test("bulk: optional; unset it is light's model, set its own; a light token can't ask for it", async () => {
+  const s = await setup();
+  const bulkTok = run(s.db, "r_pb1", { tier: "bulk" });
+  for (const m of ["sbot-bulk", "sbot-light"]) { const r = await ask(s.base, bulkTok, { model: m }); assert.equal(r.status, 200, m); await r.text(); }
+  assert.deepEqual(s.llm.seen.map((x) => x.body.model), ["claude-fake-light", "claude-fake-light"]);
+  const light = await ask(s.base, run(s.db, "r_pb2", { tier: "light" }), { model: "sbot-bulk" });
+  assert.equal(light.status, 403);
+  await light.text();
+  assert.deepEqual(s.db.all<{ tier: string }>("SELECT tier FROM usage ORDER BY id").map((u) => u.tier), ["bulk", "light"]);
+  await s.done();
+  const t = await setup((port) => fakeModelsYaml(port, "  bulk: { endpoint: fake, model: qwen-fake-bulk, price: { in: 0.2, out: 0.8 } }"));
+  const r = await ask(t.base, run(t.db, "r_pb3", { tier: "bulk" }), { model: "sbot-bulk" });
+  assert.equal(r.status, 200);
+  await r.text();
+  assert.equal(t.llm.seen[0]!.body.model, "qwen-fake-bulk");
+  await t.done();
+});
+
+test("thinking_budget: set on a tier, its requests get thinking on and that much more room; unset or caller-set, untouched", async () => {
+  const s = await setup((port) => fakeModelsYaml(port, "  bulk: { endpoint: fake, model: qwen-fake-bulk, thinking_budget: 1024 }"));
+  const tok = run(s.db, "r_pt1", { tier: "bulk" });
+  for (const b of [{ model: "sbot-bulk" }, { model: "sbot-bulk", thinking: { type: "disabled" } }, { model: "sbot-light" }]) {
+    const r = await ask(s.base, tok, b); assert.equal(r.status, 200); await r.text();
+  }
+  const [budgeted, callerSet, light] = s.llm.seen.map((x) => x.body as { max_tokens: number; thinking?: unknown });
+  assert.deepEqual(budgeted!.thinking, { type: "enabled", budget_tokens: 1024 });
+  assert.equal(budgeted!.max_tokens, 64 + 1024);
+  assert.deepEqual(callerSet!.thinking, { type: "disabled" }, "a caller's own setting wins");
+  assert.equal(callerSet!.max_tokens, 64);
+  assert.equal(light!.thinking, undefined, "the light tier has no budget, so its request goes as sent");
+  assert.equal(light!.max_tokens, 64);
+  await s.done();
+});
+
 test("over budget: alerts once per line and keeps answering", async () => {
   // each fake answer spends 7 output tokens: the run line (10) is crossed on the 2nd call, the tier line (2 calls) too
   const s = await setup((port) => fakeModelsYaml(port, "budgets: { run_output_tokens: 10, daily_cost: 0.00001 }")

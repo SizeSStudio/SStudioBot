@@ -18,6 +18,7 @@ import { secret } from "./secrets.ts";
 import { putBlob } from "./blobs.ts";
 import { classifyUpstream } from "./retry.ts";
 import * as notify from "./notify.ts";
+import { holdNotice, IMPORT_SRC } from "./import/quiet.ts";
 import { log } from "./log.ts";
 import { TZ } from "./home.ts";
 
@@ -117,7 +118,7 @@ const startOfDay = (now = Date.now()) => {
 };
 
 /** R7: each line alerts once (per token, per day), through the admin outlet. Never refuses. */
-async function checkLines(db: Db, t: { hash: string; run_id: string; tier: string; budget_output: number }, spent: number) {
+async function checkLines(db: Db, t: { hash: string; run_id: string; tier: string; budget_output: number; requester_id?: string | null }, spent: number) {
   const lines = alertLines(), day = dayKey(), once = (k: string) => {
     if (db.kvGet(k)) return false;
     db.kvSet(k, String(Date.now()));
@@ -135,7 +136,8 @@ async function checkLines(db: Db, t: { hash: string; run_id: string; tier: strin
     const n = db.one<{ n: number }>("SELECT COUNT(*) AS n FROM usage WHERE tier = ? AND ts >= ? AND source = 'proxy'", t.tier, startOfDay())!.n;
     if (n >= tl && once(`proxy.alert.tier:${t.tier}:${day}`)) say.push(`今天 ${t.tier} 档已调用 ${n} 次，过了告警线 ${tl}。照常跑，没拦。`);
   }
-  for (const s of say) { log("proxy", "alert line reached", { run: t.run_id }); await notify.admin(s); }
+  // a request from `sbot import` arrives outside its quiet context; its lines wait in `sbot import status` like the rest
+  for (const s of say) { log("proxy", "alert line reached", { run: t.run_id }); if (t.requester_id === IMPORT_SRC) holdNotice(s); else await notify.admin(s); }
 }
 
 // ───────── the server ─────────
@@ -195,7 +197,7 @@ export function proxyHandler(db: Db, blobs: string) {
     if (raw.length && req.method === "POST") {
       try { j = JSON.parse(raw.toString("utf8")); } catch { return deny(res, 400, "invalid_request_error", "body is not JSON"); }
       const asked = typeof j!.model === "string" ? j!.model : "";
-      const m = /^sbot-(chat|work|light|expert)$/.exec(asked);
+      const m = /^sbot-(chat|work|light|expert|bulk)$/.exec(asked);
       if (m) {
         if (m[1] !== t.tier && m[1] !== "light") return deny(res, 403, "permission_error", `run token is for tier ${t.tier}, not ${m[1]}`);
         tier = m[1] as Tier;
@@ -208,6 +210,12 @@ export function proxyHandler(db: Db, blobs: string) {
       j!.model = tc.model;
       const prev = run?.lane ? db.one<{ model: string | null }>("SELECT model FROM sessions WHERE key = ?", run.lane)?.model ?? undefined : undefined;
       shapeForModel(j!, tc.model, prev);
+      // the caller doesn't know the tier's model; a reasoning model without a budget can think the whole max_tokens
+      // away and answer nothing (08 「W6 导入演练」), so the tier's budget goes on and the output room grows by it
+      if (tc.thinking_budget && j!.thinking === undefined) {
+        j!.thinking = { type: "enabled", budget_tokens: tc.thinking_budget };
+        j!.max_tokens = (typeof j!.max_tokens === "number" ? j!.max_tokens : 4000) + tc.thinking_budget;
+      }
       body = Buffer.from(JSON.stringify(j));
     }
     let tc: TierConf;
@@ -309,7 +317,7 @@ export function startProxy(db: Db, blobs: string, port = proxyPort()): Promise<h
     server.listen(port, "127.0.0.1", () => {
       server.off("error", bad);
       let tiers: string[] = [];
-      try { tiers = TIERS.filter((x) => modelsConf().tiers[x]); } catch { /* models.yaml not filled in yet */ }
+      try { tiers = [...TIERS, "bulk" as const].filter((x) => modelsConf().tiers[x]); } catch { /* models.yaml not filled in yet */ }
       log("proxy", "listening", { port: (server.address() as { port: number }).port, tiers });
       ok(server);
     });

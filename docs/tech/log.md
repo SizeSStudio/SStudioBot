@@ -7,7 +7,9 @@
 - 当前：W0 ② 探针除 P2、P4 安卓真机项外都已合。W1 完成（#35、#39、#43、#45、#46、#47）。W2 完成（#49–#52，验收 #56），只剩要公网中继、手机、飞书测试应用的三项。W3 完成（#55、#58、#60、#62，验收 #67）。W4 完成（#54、#61、#63、#64，验收 #66），只剩手机上的几项。W5 完成（#69–#73，验收 #74，收尾 #75），只剩 #54 安卓原生部分的真机项。
 - 11-27 21:20 前后所有子线程同时死于「Claude API server error」（额度）。11-28 按你说的换 Gemini 4 Neon（magpie-us）续：W3c 做完合了；W3a、W4a 半路被 403 停掉（Google 停了那个账号的 Antigravity），这条路不能再用。半成品都存成本地 ref（没推）：`refs/wip/w3a-writes`、`refs/wip/w4a-hub`（换 Neon 前），`refs/wip/w3a-writes-neon`、`refs/wip/w4a-hub-neon`（Neon 做到的，含前者，基于 08985c2）。
 - W6：`sbot import` 已合（W6a #76）；W6b 近 7 天演练跑完（见「各波」W6 和 08「W6 导入演练」），PR 等你合。
-- 下一步：网关的 Claude 重新登录后，用 light 复查一次 Qwen 起的事件（见「等你过目」W6b），定全量用哪个模型；再备好 W7 停下等你点头。
+- W6b 已合 #77：Qwen bulk 路线和成本测量已落库。green VPS 的 SStudioBot 实例、快照、testhomes 和部署目录已按确认全部清空，SSH/系统保留；当前没有 live hub。
+- W7：Mac SSH 首装的安全边界已加到桌面主进程（只读 preflight、严格 known_hosts、空实例 typed confirmation、已有目录拒绝），完整 hub unit/客户端入口仍在准备；真正切换和外发开关仍等你点头。
+- 下一步：完成 Mac 客户端的 setup UI 与新 hub/relay 部署单元，再准备 W7，停下等你点头。
 - 被打断时：`git ls-remote --heads origin 'probe/*' 'w0-probe-*' 'w1*' 'w2*' 'w3*' 'w4*' 'w5*'` 看哪些交了；子线程死了先看它的 worktree（`git worktree list`）里有没有半成品，有就在原线程里续，没有才按本表重开。
 
 ## 等你过目

@@ -16,6 +16,7 @@ import { classifyLink } from '../app/src/render/links.ts'
 import { cleanupHtmlCache, HTML_DIR_NAME, openHtmlFile } from './html.ts'
 import { backendOf, BackendRefused, canHoldKeys, DeviceKeys } from './keys.ts'
 import { buildCsp, makeHandler, ORIGIN, SCHEME } from './protocol.ts'
+import { initializeEmpty, preflight, type BootstrapTarget } from './bootstrap.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const WEB = path.join(here, 'web')
@@ -142,6 +143,10 @@ function registerBridge() {
   handle('html.open', (sha: unknown, bytes: unknown) =>
     openHtmlFile(sha, bytes, { dir: htmlDir(), openPath: SELFTEST ? async () => '' : (file) => shell.openPath(file) }),
   )
+
+  // SSH setup stays in the main process. The renderer receives only a redacted result and never command output.
+  handle('bootstrap.preflight', (target: unknown) => preflight(target as BootstrapTarget))
+  handle('bootstrap.initialize', (target: unknown, confirmation: unknown) => initializeEmpty(target as BootstrapTarget, String(confirmation)))
 }
 
 // ── start ─────────────────────────────────────────────────────────────────────────────────────────────────────

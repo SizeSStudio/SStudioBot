@@ -24,4 +24,8 @@ contextBridge.exposeInMainWorld('sbot', {
   },
   link: { open: (url) => ipcRenderer.invoke('link.open', String(url)) },
   html: { open: (sha, bytes) => ipcRenderer.invoke('html.open', String(sha), bytes) },
+  bootstrap: {
+    preflight: (target) => ipcRenderer.invoke('bootstrap.preflight', { host: String(target.host) }),
+    initialize: (target, confirmation) => ipcRenderer.invoke('bootstrap.initialize', { host: String(target.host) }, String(confirmation)),
+  },
 })

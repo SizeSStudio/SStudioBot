@@ -19,6 +19,11 @@ export type SbotBridge = {
   /** W3: agent HTML → main checks sha256(bytes) = sha, writes <temp>/sbot-html/<sha>.html, opens it in the system
    * browser; false = refused. Older desktop builds don't have it. */
   html?: { open(sha: string, bytes: Uint8Array): Promise<boolean> }
+  /** Mac-only SSH setup; the main process returns redacted, structured results. */
+  bootstrap?: {
+    preflight(target: { host: string }): Promise<unknown>
+    initialize(target: { host: string }, confirmation: string): Promise<unknown>
+  }
 }
 
 export const bridge: SbotBridge | undefined =

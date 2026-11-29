@@ -14,7 +14,7 @@ test('host input cannot become an ssh option or shell syntax', () => {
   for (const host of ['-oProxyCommand=bad', 'green;touch /tmp/x', 'green\ncat ~/.ssh/id_ed25519', 'green secret']) {
     assert.throws(() => validateTarget({ host }), /主机名不合法/)
   }
-  assert.doesNotThrow(() => validateTarget({ host: 'user@green.example' }))
+  assert.doesNotThrow(() => validateTarget({ host: 'setup-host' }))
 })
 
 test('remote scripts contain fixed paths and no UI value interpolation', () => {

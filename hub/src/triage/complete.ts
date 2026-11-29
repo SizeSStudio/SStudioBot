@@ -18,15 +18,20 @@ export function jsonOf(text: string): unknown {
   return JSON.parse(t.slice(i, t.lastIndexOf(close) + 1));
 }
 
-export function proxyComplete(db: Db, proxyBase: string, timeoutMs = 120_000): Complete {
+/** one JSON-answering model call on a tier, through the proxy (triage: light; ledgers and dream: expert; `sbot import`
+ *  re-normalizing old material: work). `user` may be content blocks (ledgers/body.ts), passed through as they are. */
+export type TierCall = (o: { tier: "light" | "work" | "expert"; system: string; user: string | unknown[]; maxTokens?: number; json?: boolean; requester?: string }) => Promise<any>;
+
+/** `label` starts the token's run_id (`triage:…`; `sbot import` passes its own, so its spend is findable in `usage`) */
+export function proxyCall(db: Db, proxyBase: string, timeoutMs = 120_000, label = "triage:"): TierCall {
   return async (o) => {
-    const run_id = `triage:${Date.now().toString(36)}_${randomBytes(3).toString("hex")}`;
+    const run_id = `${label}${Date.now().toString(36)}_${randomBytes(3).toString("hex")}`;
     const token = issueToken(db, { run_id, tier: o.tier, requester: o.requester });
     try {
       const res = await fetch(`${proxyBase}/v1/messages`, {
         method: "POST", signal: AbortSignal.timeout(timeoutMs),
         headers: { "x-api-key": token, "content-type": "application/json", "anthropic-version": "2023-06-01" },
-        body: JSON.stringify({ model: `sbot-${o.tier}`, max_tokens: o.maxTokens, stream: true, system: o.system, messages: [{ role: "user", content: o.user }] }),
+        body: JSON.stringify({ model: `sbot-${o.tier}`, max_tokens: o.maxTokens ?? 4000, stream: true, system: o.system, messages: [{ role: "user", content: o.user }] }),
       });
       const raw = await res.text();
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -36,3 +41,5 @@ export function proxyComplete(db: Db, proxyBase: string, timeoutMs = 120_000): C
     }
   };
 }
+
+export const proxyComplete = (db: Db, proxyBase: string, timeoutMs = 120_000, label = "triage:"): Complete => proxyCall(db, proxyBase, timeoutMs, label);

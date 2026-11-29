@@ -7,6 +7,7 @@ import { redact } from "./tools/redact.ts";
 import { log } from "./log.ts";
 import { channel as channelOf } from "./channels/registry.ts";
 import type { OutboxRow, RegisteredChannel, SendResult } from "./channels/types.ts";
+import { assertLoud, isImportRow, outsideQuiet } from "./import/quiet.ts";
 
 // One shape for rows and results, one registry (03 「channels」): both live with the channel contract.
 export type { ChannelCaps, OutboxRow, SendResult } from "./channels/types.ts";
@@ -49,6 +50,7 @@ export function setOutboxKick(fn: () => void) { kickOutbox = fn; }
 
 /** One row. A given idem_key is written at most once: the second call returns the first row's id. */
 export function enqueue(db: Db, o: Enqueue): number {
+  assertLoud("outbox", o.run_id, o.lane, o.idem_key);   // `sbot import` never writes a row (import/quiet.ts)
   // after the caller's transaction commits (a microtask runs once the synchronous tx is over)
   queueMicrotask(() => { try { kickOutbox(); } catch { /* the interval picks it up */ } });
   return db.tx(() => {
@@ -146,7 +148,7 @@ export class Outbox {
     if (this.#stopped) return;
     if (this.#busy) { this.#again = true; return; }
     this.#busy = true;
-    this.drain().catch((e) => log("outbox", "drain error", { err: String((e as Error)?.message ?? e).slice(0, 200) })).finally(() => {
+    outsideQuiet(() => this.drain()).catch((e) => log("outbox", "drain error", { err: String((e as Error)?.message ?? e).slice(0, 200) })).finally(() => {
       this.#busy = false;
       if (this.#again) { this.#again = false; this.kick(); }
     });
@@ -171,6 +173,12 @@ export class Outbox {
       db.run("UPDATE outbox SET status = 'expired' WHERE id = ?", row.id);
       log("outbox", "expired before sending", { id: row.id });
       return this.#settle(row, "expired");
+    }
+    // the channel-send choke point: a row carrying the import's label is failed, never sent (import/quiet.ts)
+    if (isImportRow(row.run_id, row.lane, row.idem_key)) {
+      db.run("UPDATE outbox SET status = 'failed', error = 'system@import never sends' WHERE id = ?", row.id);
+      log("outbox", "row from system@import failed, not sent", { id: row.id });
+      return this.#settle(row, "failed", "system@import never sends");
     }
     const ch = row.channel === "client" ? this.#client : channelOf(row.channel);
     if (!ch) {

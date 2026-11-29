@@ -361,6 +361,12 @@ export const FORM_SPECS: Record<string, FormSpec> = {
           { key: "key_ref", type: "picker", label: "密钥", help: "用哪个密钥。只选名字，值在「模型与密钥」页填，这里看不到。", optionsFrom: "secrets", open: true, patternHint: "大写字母开头，只用大写字母、数字和下划线", widen: { when: "change", note: "这个端点会改用另一个密钥。" } },
         ],
       }] },
+      { title: "重建导入", advanced: true, help: "sbot import 用：plan 按这些估成本，估算超过上限 run 就不跑，除非加 --accept-cost。", fields: [group("import", "导入", "", [
+        num("max_usd", "花费上限", "plan 的估算超过这个数，run 要你明说 --accept-cost 才跑。默认 30。", { default: 30, unit: "美元", widen: { when: "up", note: "导入估得更贵也不拦。" } }),
+        num("per_message_usd", "每条分拣花费", "估算用；W0 实测的数。默认 0.0018。", { default: 0.0018, unit: "美元/条", widen: { when: "down", note: "估得更少，上限就松了。" } }),
+        num("per_event_usd", "每件归事花费", "估算用。默认 0（归事和分拣同一次调用）。", { default: 0, unit: "美元/件" }),
+        num("per_raw_import_usd", "每个旧 import 重新整理", "原件不是 JSON 时要用执行档重新整理一遍。默认 0.3。", { default: 0.3, unit: "美元/个" }),
+      ])] },
     ],
   },
 };

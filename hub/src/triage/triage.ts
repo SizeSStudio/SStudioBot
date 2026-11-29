@@ -23,6 +23,7 @@ import { ownerFeishu, ownerName, quietConf, waitMinutes } from "../ledgers/conf.
 import { closeAnswered, isOpenAsk, maxLevel, needsHim, recordEvent, requeueVoidedDrafts, resolveEventMatter, responseTo, settleFromApprovals, triageMatterContext, type EventIn } from "../ledgers/events.ts";
 import { ownerTurn, OWNER_LANE } from "../timers/schedule.ts";
 import { tuningVersion } from "../memory/tuning.ts";
+import { importActive } from "../import/quiet.ts";
 import {
   ACTIONS, RAISED, RULES_WHY, TRIAGED, atMeOf, capAction, capOf, checkSystem, domainOf, draftSystem, fenced, noticeText, placeLabel,
   rawOf, sha8, triageContext, triageSystem, triageUserText, voiceFor,
@@ -59,6 +60,12 @@ export interface TriageDeps {
   readIds?: (ids: string[]) => Promise<Set<string>>;
   /** wake the inbox after an escalation */
   kick?: () => void;
+  /**
+   * `sbot import` replaying history (09 step 3): the same sorting and events, but nothing is released — no window,
+   * no escalation, no draft, no notice. A raised message ends `answered` if I responded, else `import` (its open
+   * event carries it). A failed model call fails the batch, so a re-run does it again instead of settling by rules.
+   */
+  historical?: boolean;
 }
 
 /** which of these Feishu messages I've read (user identity, 50 ids a call) */
@@ -86,6 +93,8 @@ export class Triage {
 
   async tick() {
     if (this.#busy) return;
+    // while an import replays history in this process, live sorting waits: their events must come in time order
+    if (importActive() && !this.#d.historical) return;
     this.#busy = true;
     try {
       const rows = all(`SELECT * FROM messages WHERE ${TRIAGED} AND triage_status='pending' ORDER BY ts, id LIMIT 300`);
@@ -119,7 +128,10 @@ export class Triage {
     let out: any = null;
     if (this.#d.complete) {
       try { out = await this.#d.complete({ tier: "light", system: triageSystem(), user, maxTokens: Math.min(6000, 800 + todo.length * 90), json: true, requester: "triage" }); }
-      catch (e) { log("triage", "model failed, rules only", { chat, err: String((e as Error)?.message ?? e).slice(0, 200) }); }
+      catch (e) {
+        if (this.#d.historical) throw e;
+        log("triage", "model failed, rules only", { chat, err: String((e as Error)?.message ?? e).slice(0, 200) });
+      }
     }
     // the old prompt answered a bare array; a tuned prompt might still: accept both
     const items: any[] = Array.isArray(out) ? out : Array.isArray(out?.items) ? out.items : [];
@@ -152,6 +164,11 @@ export class Triage {
     closeAnswered(chat, ids);
     // the window runs from when it was said (the event's last message, so one event comes due together), not from now
     const finalActions = todo.map((r) => String(one("SELECT triage_action a FROM messages WHERE id=?", r.id)?.a));
+    if (this.#d.historical) {
+      todo.forEach((r, i) => { if (RAISED.includes(finalActions[i]!)) run("UPDATE messages SET attn=? WHERE id=?", responseTo(r) ? "answered" : "import", r.id); });
+      log("triage", "classified (import)", { n: todo.length, events: evs.length });
+      return;
+    }
     todo.forEach((r, i) => {
       if (RAISED.includes(finalActions[i]!)) run("UPDATE messages SET attn='waiting', wait_until=? WHERE id=?", (eventTs.get(r.id) ?? Number(r.ts)) + waitMinutes(chat, surface, finalActions[i]!) * 60_000, r.id);
     });

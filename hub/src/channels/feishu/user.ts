@@ -6,6 +6,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { home } from "../../home.ts";
+import { assertLarkAllowed } from "../../import/quiet.ts";
 
 /** runs `lark-cli <args>` and returns stdout; rejects with a message that has no stdin and at most 400 chars of stderr */
 export type Lark = (args: string[], stdin?: string, timeoutMs?: number) => Promise<string>;
@@ -15,6 +16,7 @@ export function larkCli(bin = process.env.SBOT_LARK_CLI ?? "lark-cli"): Lark {
   // a minimal env: lark-cli must not inherit anything secret from the hub's process
   const env = () => ({ PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: larkHome, LANG: "en_US.UTF-8" });
   return (args, stdin, timeoutMs = 60_000) => new Promise((ok, bad) => {
+    assertLarkAllowed(args);   // during `sbot import` only reads run (import/quiet.ts)
     mkdirSync(larkHome, { recursive: true });
     const p = execFile(bin, args, { env: env(), timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) bad(new Error(`lark-cli ${args.slice(0, 2).join(" ")} failed: ${String(stderr || err.message).slice(0, 400)}`));

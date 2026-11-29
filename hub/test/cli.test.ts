@@ -19,7 +19,12 @@ test("parseArgs: the commands 03 lists", () => {
   assert.deepEqual(parseArgs(["devices", "rm", "d1"]), { cmd: "devices-rm", id: "d1" });
   assert.equal((parseArgs(["chat"]) as { wave: string }).wave, "W3");
   assert.equal((parseArgs(["upgrade", "--ref", "abc"]) as { wave: string }).wave, "W4");
-  assert.equal((parseArgs(["import", "anything"]) as { wave: string }).wave, "W6");
+  // W6a: import is built; relative paths become absolute before they reach the hub
+  assert.deepEqual(parseArgs(["import", "plan", "--old-db", "/x/old.db", "--days", "30"]), { cmd: "import", sub: "plan", oldDb: "/x/old.db", oldHome: undefined, days: 30 });
+  assert.equal((parseArgs(["import", "verify", "--old-db", "rel.db"]) as { oldDb: string }).oldDb.startsWith("/"), true);
+  assert.deepEqual(parseArgs(["import", "config", "--pick", "--old-home", "/x/home"]), { cmd: "import", sub: "config", oldHome: "/x/home" });
+  assert.deepEqual(parseArgs(["import", "status"]), { cmd: "import", sub: "status" });
+  for (const bad of [["import"], ["import", "anything"], ["import", "config"], ["import", "plan"], ["import", "run", "--old-db", "/x"], ["import", "plan", "--old-db", "/x", "--days", "0"], ["import", "plan", "--old-db", "/x", "--bogus"]]) assert.throws(() => parseArgs(bad), Usage, bad.join(" "));
   for (const bad of [["restore", "f"], ["restore"], ["upgrade"], ["devices", "x"], ["pair", "-x"], ["pair", "--node", "--node"], ["devices", "rm"], ["nope"], ["status", "x"]]) assert.throws(() => parseArgs(bad), Usage, bad.join(" "));
   assert.deepEqual(parseArgs([]), { cmd: "help" });
 });

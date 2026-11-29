@@ -80,6 +80,11 @@ export const SCHEMAS: Record<string, z.ZodType> = {
     tiers: z.object({ chat: tier, work: tier, light: tier, expert: tier.optional() }).passthrough(),
     // R7: both are alert lines now; nothing is refused when they are reached
     budgets: z.object({ run_output_tokens: z.number().int().positive().optional(), daily_cost: z.number().positive().optional() }).passthrough().optional(),
+    // 09 `sbot import`: run refuses when plan's estimate is over max_usd (unless --accept-cost); the rates make the estimate
+    import: z.object({
+      max_usd: z.number().min(0).optional(), per_message_usd: z.number().min(0).optional(),
+      per_event_usd: z.number().min(0).optional(), per_raw_import_usd: z.number().min(0).optional(),
+    }).passthrough().optional(),
   }).passthrough().superRefine((m, ctx) => {
     for (const [name, t] of Object.entries(m.tiers ?? {}) as [string, { endpoint?: string } | undefined][])
       if (t?.endpoint && !m.endpoints?.[t.endpoint]) ctx.addIssue({ code: "custom", path: ["tiers", name, "endpoint"], message: `no endpoint named ${t.endpoint}` });

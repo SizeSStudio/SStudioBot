@@ -219,7 +219,7 @@ function build() {
     .filter((r) => !skipName(r.name) && byName(r.name) === r.id);
   for (const rel of walk(home().agentHome)) {
     let text: string, mt: number;
-    try { const f = join(home().agentHome, rel); if (statSync(f).size > 400_000) continue; text = readFileSync(f, "utf8"); mt = statSync(f).mtimeMs; } catch { continue; }
+    try { const f = join(home().agentHome, rel); if (statSync(f).size > 400_000) continue; text = readFileSync(f, "utf8"); mt = Math.floor(statSync(f).mtimeMs); } catch { continue; }   // *Ms has a fraction; the columns are STRICT INTEGER
     const links = new Set<string>();
     for (const x of text.matchAll(/\[\[([^\]|#\n]+)(?:[|#][^\]\n]*)?\]\]/g)) links.add(posix.normalize(x[1]!.trim().replace(/\.md$/, "") + ".md"));
     for (const x of text.matchAll(/\]\(([^)\s#]+\.md)(?:#[^)]*)?\)/g)) if (!/^[a-z]+:/i.test(x[1]!)) links.add(posix.normalize(posix.join(posix.dirname(rel), x[1]!)));
@@ -252,7 +252,7 @@ function build() {
     add(`p:${a}`, `p:${b}`, "rel", r.conf, r.ts, r.rel);
   }
   // first sight for people only known from pages
-  for (const [slug, p] of slugMap) if (!first.has(p)) { try { seen(p, statSync(join(home().agentHome, "people", `${slug}.md`)).birthtimeMs || 0, { kind: "page", label: `people/${slug}.md` }); } catch { /* */ } }
+  for (const [slug, p] of slugMap) if (!first.has(p)) { try { seen(p, Math.floor(statSync(join(home().agentHome, "people", `${slug}.md`)).birthtimeMs) || 0, { kind: "page", label: `people/${slug}.md` }); } catch { /* */ } }
   // only nodes that carry an edge (plus me and every matter) are worth drawing
   const used = new Set<string>(["me"]);
   for (const e of edges.values()) { used.add(e.a); used.add(e.b); }

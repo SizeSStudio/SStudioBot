@@ -367,6 +367,7 @@ CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT) STRICT, WITHOUT ROWID;
 ```
 - 照旧用的键：`job.<name>.last`、`job.<name>.retry`、`dream.*`、`quiet.held`、`matter_review.*`、`self.changes`、`seed.state`、`observer.*`、`sentinel.*`、`improve.last_run`、`source.<id>.*`、`task.seq`、`triage.notified_at`、`release.*`、`graph.built`、`upgrade.lens_jobs`、`groupcard:<msgid>`。
 - W5d 加：`task.profile:<id>` = 任务种类（`lens`；没有这个键就是普通任务，不加列 ※）；`task.tc:<id>:<attempt>:<call>` = 种类任务一次工具调用的回答（节点重发时照回，不再跑）；`dream.last` = 上一晚（几晚没发出去就累加）的 `DreamRes.last` 形状，多带 `candidates`、`paths`；`dream.last_at` = 读 journal 读到哪儿（ms）。
+- W6a 加（`sbot import`，09）：`import.plan`（最近一次 plan，run 照它的窗口和估算）、`import.run`（run 的状态和进度）、`import.carry.done`、`import.reapplied`（`[{old_id, new_id}]`）、`import.mail.<源>.<文件夹>`、`import.source.<源>.*`（各自的续跑游标）。
 - W3 加：`ease` = `{on, since}`（省心，§寸6；只有 push 写，同事务显式发 `ease` 实体 ※；切换另记 `config_changes`，`file = ease`）；`ease.asked` = 第 3 天问过的那次省心的 `since` ※（一次省心只问一次）。
 - 挪走或不用的：
   - `feishu.owner_dm_chat` → `channel.feishu.owner_dm_chat`（channels/feishu 自己的状态）；
@@ -612,11 +613,11 @@ CREATE TABLE messages(
   raw_json TEXT,                     -- 渠道附加字段 {message_type, root_id, …}，不是原始包
   domain TEXT,                       -- work|personal：写入时按 lane 对应的 thread 定，群和工作台恒为 work；§读5.1 过滤用
   lane TEXT,
-  triage_status TEXT,                -- pending|done|skipped
+  triage_status TEXT,                -- pending|done|skipped|digest|import（import = `sbot import` 拉回来、等它第 3 步按时间顺序分拣的；实时分拣不碰，09）
   triage_action TEXT,                -- ignore|archive|notify|draft|escalate
   triage_note TEXT,
   event_id INTEGER,
-  attn TEXT,                         -- waiting|answered|read|held；NULL = 不在等（§读2.4）
+  attn TEXT,                         -- waiting|answered|read|held|import；NULL = 不在等（§读2.4）。import = 重建时分拣出来要我看、我没回的：不进窗口、不放行，开着的事件带着它
   wait_until INTEGER
 ) STRICT;
 CREATE INDEX messages_lane_ts ON messages(lane, ts);
@@ -645,6 +646,7 @@ CREATE TABLE chat_cursors(
   PRIMARY KEY(chat_id, surface)
 ) STRICT, WITHOUT ROWID;
 ```
+- `surface = 'import'`：`sbot import` 每个会话读到哪（含这一条重读，`INSERT OR IGNORE` 去重），和实时的游标分开。
 
 **chats**　旧 chats · 重读 · 无 · work · 不删
 ```sql

@@ -64,6 +64,10 @@ export function widening(file: string, before: unknown, after: unknown): string[
   if (file === "models.yaml") {
     const bb: Obj = b.budgets ?? {}, ab: Obj = a.budgets ?? {};
     if (num(ab.daily_cost, Infinity) > num(bb.daily_cost, Infinity)) out.push(`每日花费提醒线 $${bb.daily_cost ?? "不提醒"} → $${ab.daily_cost ?? "不提醒"}`);
+    // `sbot import`'s cost cap: a higher cap, or a lower rate (a smaller estimate under the same cap), lets more through
+    const bi: Obj = b.import ?? {}, ai: Obj = a.import ?? {};
+    if (num(ai.max_usd, 30) > num(bi.max_usd, 30)) out.push(`导入花费上限 $${num(bi.max_usd, 30)} → $${num(ai.max_usd, 30)}`);
+    if (num(ai.per_message_usd, 0.0018) < num(bi.per_message_usd, 0.0018)) out.push(`导入估算每条 $${num(bi.per_message_usd, 0.0018)} → $${num(ai.per_message_usd, 0.0018)}（估得少，上限就松了）`);
     const rt = DEFAULTS.models.run_output_tokens;
     if (num(ab.run_output_tokens, rt) > num(bb.run_output_tokens, rt)) out.push(`每轮输出提醒线 ${num(bb.run_output_tokens, rt)} → ${ab.run_output_tokens}`);
     for (const [k, e] of Object.entries(isObj(a.endpoints) ? a.endpoints : {}) as [string, Obj][]) {

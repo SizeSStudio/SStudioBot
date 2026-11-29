@@ -120,33 +120,34 @@ W0 预备 ─► W1 主 + 飞书 ─► W2 连接、设备、只读客户端 ─
 | 人、关系、图谱 | `people.yaml` + 重读时推出来；图谱重算 |
 | 解读账本、互参、`self_items`、身体条目、复盘和前瞻、`dismissals`、`eval_cases`、proposals、matter_reviews、noticings | 清零 |
 | `life_notes`、没到点的 follow-up | 带过去 ※（04 §14） |
-| imports | 旧库 `applied` 的按 `raw/` 原件重新应用 |
+| imports | 旧库 `applied` 的按原件重新应用。旧系统没有 `raw/`（04 §14 末），原件在 `<旧 home>/imports/<id>.txt`（旧 `raw_path`）；重新应用时原件进新的 `raw/` |
 | raw_sources、pages | 从 `raw/` 重算 |
 | 运行记录（inbox、runs、sessions、usage、signals、requests）、config_changes、kv | 不搬（kv 只带 `task.seq`，新 task id 接着往上编） |
 | `secrets.env`、主私钥、`raw/` 原件、体检原件 | 原样带过去 |
 
 ### `sbot import`
 
-经 `hub-admin.sock`，每步幂等、可中断续跑（游标在 `chat_cursors` 和 `imports`）。
+经 `hub-admin.sock`（`/api/v1/admin/import/*`，只在 socket 上，中继到不了），每步幂等、可中断续跑（游标在 `chat_cursors(…, 'import')`、`imports` 和 kv `import.*`，04）。代码在 `hub/src/import/`。
 
-- `import config --pick`：上表 config 一行。
-- `import plan`：只读飞书和本地的**条数**，不拉正文；按 W0-5 实测的「每条消息分拣花费」算：`估算 = 消息数 × 每条分拣花费 + 预计事件数 × 每件归事花费`，连同条数、预计时长打出来。不设回看窗口：飞书 API 给多少读多少；嫌贵我在这一步说「只读近 N 天」再出一次 plan。
-- `import run`：
-  1. 带过去的几样先写。
-  2. 按群、私聊、邮件、信息源拉消息写 `messages`，`ts` 用原始时间。
-  3. 按时间顺序重跑分拣、归事，事件带原来的 `ts`（04 §10.3 的动静触发器因此算得对）。历史里我已经回了的，按原规则自动关。
-  4. 重新应用 imports、重算 pages 和图谱。
-  - **整个 run 是 `system@import`**：出口全关（`outbox` 不写）、`push_queue` 不入队、不发管理通知以外的任何消息、不建审批卡。有测试。
-- `import verify`：出对账表（下面），只出数字。
+- 输入：`--old-db <旧库副本>`，`--old-home <旧 home 或副本>`（`config/`、`imports/` 从这里读）。都只读：旧库用 `node:sqlite` readOnly 打开；副本必须是 `sqlite3 <旧库> "VACUUM INTO '<副本>'"` 做的——WAL 模式的库只读打开也会在旁边建 `-wal`/`-shm`，所以 WAL 副本直接拒。不能指向这个主自己的库或 home。
+- `import config --pick`：上表 config 一行。逐个文件给差异（没有的跟 seed 模板比），`t` 带 / `s` 不带 / `e` 改了再带；带走 `saveConfigText`（hash、schema、放宽提示、提交）。`feishu.yaml` → `channels.yaml`（`admin_chat`、`workbench_chat`；没有出口组就写默认的；没写 `mode` 就写 `shadow`，W7 再切 live ※）。`worker.yaml` → 打印一段 `node.yaml`，主不写（它在节点机器上）。不认识的文件列出来、不带。
+- `import plan [--days N]`：只读飞书和本地的**条数**，不拉正文；按 W0-5 实测的「每条消息分拣花费」算：`估算 = 消息数 × 每条分拣花费 + 预计事件数 × 每件归事花费`（+ 不是 JSON 的旧 import 每个重新整理一次），连同条数、预计时长打出来。数的是分拣的那部分：群、单聊、邮件；机器人私聊、管理群、工作台只写不分拣。费率在 `models.yaml` 的 `import:`（`per_message_usd` 默认 0.0018、`per_event_usd` 默认 0、`per_raw_import_usd` 默认 0.3）。不设回看窗口：飞书 API 给多少读多少；嫌贵我在这一步说「只读近 N 天」（`--days N`）再出一次 plan。
+- `import run [--days N] [--accept-cost <美元>]`：要先有同一窗口的 plan；估算超过 `import.max_usd`（默认 30，调高算放宽）就拒，除非 `--accept-cost` ≥ 估算。在主里后台跑，CLI 跟进度，断开不影响；`import status` 看。
+  1. 带过去的几样先写（04 §14）：`life_notes`（`people` 拆成 `people_json`，`matter_id` 不带 ※：事会重新推出来，旧号对不上）、没到点的 follow-up（旧 `turn_json` 转成新的 TurnContext，旧 `created_by` 里的 run id 进 `run_id`）、`task.seq`、`approvals` 和 `outbox` 的 id 底数。
+  2. 按群、私聊、邮件、信息源拉消息写 `messages`，`ts` 用原始时间。身份：机器人私聊、管理群、工作台、我不在的群用 bot（SDK 的 REST，只许两个 GET）；我在的群和单聊、邮件用 user（lark-cli，只许读命令）。每个会话一个游标，读失败的那个记下来，别的照读，再跑一次补上。撤回的、排除名单里的人不写；我说的 `done`，机器人的 `skipped`，免打扰和外部群 `digest`，其余 `import`。
+  3. 按时间顺序重跑分拣、归事（`Triage` 的 historical 模式：同样的分拣和事件，但不进等待窗口、不放行、不起草、不通知），事件带原来的 `ts`（04 §10.3 的动静触发器因此算得对）。历史里我已经回了的，按原规则自动关；最后对所有开着的事件再按我的话过一遍，续跑或晚读到的回复也能关上。模型调用走主的代理，`requester = system@import`，花费照常进 `usage` 和预算。一批两次都没拿到能用的答案就按规则分，计数 ※。
+  4. 重新应用旧库 `applied` 的 imports（同一份材料只应用一次）、重算 pages 和图谱。
+  - **整个 run 是 `system@import`**：出口全关（`outbox` 不写）、`push_queue` 不入队、不建审批卡、不进 inbox、不发任何消息，管理通知也不发（进度看 `import status` ※）。代理自己的每日提醒线照常（那是代理的事，不在导入的上下文里）。规则只在 `hub/src/import/quiet.ts`，各出口出错即拒；测试：历史里有问我的、我回了的、机器人的审批卡，整个导入完 `outbox`、`push_queue` 0 行，假渠道一次 send 都没有。
+- `import verify`：出对账表（下面），只出数字；有一项 ✗ 退出码 1。`raw/` 一项比的是旧原件（`<旧 home>/imports/*.txt`，旧 home 有 `raw/` 也算）在新 `raw/` 里都有（缺 0）；新 `raw/` 可以更多 ※。
 
 ### 演练和对账
 
-在服务器上拷两份旧库 + `raw/`（同一个时刻的快照），各开一个测试 home，各跑一遍 `import`。
+在服务器上拷两份旧库（`VACUUM INTO`）+ 旧 home 的 `imports/`、`config/`（同一个时刻的快照），各开一个测试 home，各跑一遍 `import`。
 
 | 项 | 要求 |
 |---|---|
 | 每个群、私聊的消息数 | 两次相等；和 W0 清点比，只多不少（多的是之后的新消息） |
-| `raw/` 文件数、总 sha | 两次相等，等于旧的 |
+| `raw/` 文件数、总 sha | 两次相等；旧原件（`imports/`）一个不缺 |
 | `life_notes`、follow-up 条数 | 两次相等，等于旧的 |
 | imports 重新应用的条数 | 两次相等 |
 | 事件、事的条数（模型推出来的） | 两次相差 ≤ 10% ※ |

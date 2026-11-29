@@ -2,6 +2,9 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### W6a 导入（2026-11-29）
+设计正文不用改；`sbot import` 施工定下的细节在 `tech/09-waves.md`「sbot import」，键和取值在 `tech/04-schema.md`，CLI 和出口规则在 `tech/03-hub.md`。和 09 原文对不上、照实改了的：旧系统没有 `raw/`，旧 import 的原件在旧 home 的 `imports/`，对账的 `raw/` 一项改成「旧原件一个不缺」；旧库副本要 `VACUUM INTO` 做（WAL 副本只读打开也会写旁边的文件，直接拒）；09 写的「管理通知以外」导入时连管理通知也不发 ※，进度看 `import status`。※ 的等我过目：`feishu.yaml` 转出来的 `channels.yaml` 没写 `mode` 就写 `shadow`；`life_notes` 的 `matter_id` 不带；一批分拣两次没拿到能用的答案就按规则分并计数；新 `raw/` 可以比旧原件多；拉取每次间隔 250 ms。顺带修了图谱重算把小数毫秒写进整数列（`ledgers/graph.ts`，有页面就会失败）。
+
 ### W5d 主这边剩下的：镜头运行器、dream、体检解析（2026-11-29）
 §参3（和 §办 的角色表）改口：镜头不是 pi 解读，是主自己节点上的断网 Claude Code session ※（走任务机制；只在主自己的节点，材料不出这台机器；答应不了断网的 agent 不接），排盘、起卦由主在开 session 前跑脚本 ※，`kb_read` 读这次的材料。§读1.3 改口：dream 走 work 档 ※（`models.yaml` 的注释本来就这么写）；dream 是定时起的，§读5.1 优先，`self/` 里只能用 `self_candidate` 加候选，`lens-notes` 这几份不再由它写 ※；早上的 diff 候选只给条数，回滚在客户端点 ※。施工定下的细节在 `tech/03-hub.md`「W5d 施工」、`tech/05-node.md`「断网 session」，※ 的等我过目：紫占事件盘性别固定；`OWNER_SRC` 认哪些行；replace 吞掉的行放回去；`forget` 上限向下取整（小页删不了）；只有新建的页记 `memory_edit`；体检解析先 light 再 work、仍在上传里同步做；任务种类记在 kv 不加列。没在真的 Claude Code 上跑过断网 session（测试和冒烟用假的 `query()`）。
 

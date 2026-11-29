@@ -121,7 +121,9 @@ export class Observer {
   async #postReview() {
     const admin = channelsConf().feishu.admin_chat;
     if (!admin || kvGet("observer.review_card")) return;
-    await refreshChats(this.#lark);
+    // shadow sends nothing, so this comes back every tick until the review is done: re-reading the whole chat list each
+    // time was two full pulls on the user identity every 30 s (W6b rehearsal homes); once a day is enough, like #newGroups
+    if (Date.now() - Number(kvGet("observer.chats_at") ?? 0) > 24 * 3600_000) await refreshChats(this.#lark);
     const id = await this.#plugin.sendCardTo(admin, reviewCard());
     if (id) kvSet("observer.review_card", id);
   }

@@ -26,10 +26,13 @@ export class OldDb {
   #one(sql: string, ...a: (string | number)[]): OldRow | undefined { return this.#db.prepare(sql).get(...a) as OldRow | undefined; }
   #n(table: string, where = "1"): number { return this.#has(table) ? Number(this.#one(`SELECT COUNT(*) n FROM ${table} WHERE ${where}`)?.n ?? 0) : 0; }
 
-  /** every conversation the old system kept, with its count: the plan's hints and verify's baseline */
-  conversations(): { chat_id: string; surface: string; n: number }[] {
+  /**
+   * every conversation the old system kept, with its count: the plan's hints and verify's baseline. `from` (ms) counts
+   * only messages from then on: a `--days N` run is compared with the same window of the old db.
+   */
+  conversations(from = 0): { chat_id: string; surface: string; n: number }[] {
     return this.#all(`SELECT chat_id, surface, COUNT(*) n FROM messages WHERE chat_id IS NOT NULL AND surface IS NOT NULL
-      AND surface NOT IN ('console', 'client') GROUP BY chat_id, surface ORDER BY chat_id`) as any;
+      AND surface NOT IN ('console', 'client') AND COALESCE(ts, 0) >= ? GROUP BY chat_id, surface ORDER BY chat_id`, from) as any;
   }
   chatName(chatId: string): string | undefined { return this.#has("chats") ? this.#one("SELECT name FROM chats WHERE chat_id=?", chatId)?.name ?? undefined : undefined; }
   /** the bot↔me DM, as the old plugin learned it */
@@ -45,10 +48,10 @@ export class OldDb {
   kv(k: string): string | undefined { return this.#one("SELECT v FROM kv WHERE k=?", k)?.v; }
   maxId(table: "approvals" | "outbox"): number { return this.#has(table) ? Number(this.#one(`SELECT MAX(id) m FROM ${table}`)?.m ?? 0) : 0; }
 
-  /** open asks waiting on me (reply / decide), each with the chat and the first message it came from */
-  openAsks(): { id: number; source: string; ref: string; place_id: string | null; level: string; msg_ids: string[] }[] {
+  /** open asks waiting on me (reply / decide), each with the chat and the first message it came from; `from` as above (the event's ts) */
+  openAsks(from = 0): { id: number; source: string; ref: string; place_id: string | null; level: string; msg_ids: string[] }[] {
     if (!this.#has("events")) return [];
-    return this.#all("SELECT id, source, ref, place_id, level, msg_ids FROM events WHERE state='open' AND level IN ('reply','decide') ORDER BY id")
+    return this.#all("SELECT id, source, ref, place_id, level, msg_ids FROM events WHERE state='open' AND level IN ('reply','decide') AND COALESCE(ts, 0) >= ? ORDER BY id", from)
       .map((e) => ({ id: Number(e.id), source: String(e.source ?? ""), ref: String(e.ref ?? ""), place_id: e.place_id ?? null, level: String(e.level), msg_ids: parseIds(e.msg_ids) }));
   }
 

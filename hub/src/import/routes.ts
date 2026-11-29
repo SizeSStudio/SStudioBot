@@ -9,6 +9,7 @@ import type { Home } from "../home.ts";
 import { ConfigError, saveConfigText } from "../config/write.ts";
 import { log } from "../log.ts";
 import { scanConfig } from "./config-pick.ts";
+import { heldNotices, runQuiet } from "./quiet.ts";
 import { ImportRefused, plan, runInProgress, runState, startRun, verify, type ImportDeps } from "./run.ts";
 
 export const IMPORT_PREFIX = "/api/v1/admin/import";
@@ -62,11 +63,14 @@ export function importRoutes(ctx: ImportCtx): (req: Req) => Promise<Out | undefi
       if (req.method === "POST" && sub === "/config/take") {
         if (typeof b.file !== "string" || typeof b.text !== "string" || typeof b.hash !== "string") return bad("要 file、text、hash");
         if (b.file === "node.yaml") return bad("node.yaml 在节点机器上，hub 不写");
-        const r = await saveConfigText(ctx.db, b.file, b.text, b.hash, { source: "manual", actor: "cli", what: "sbot import config --pick" });
-        return { status: 200, body: { file: b.file, changed: r.changed, widened: r.widened } };
+        // part of the import: the change and widening notices are held (quiet.ts holdNotice), not sent. A rehearsal
+        // home's --pick sent 10 of them to the admin outlet before the run had even started (W6b). The widening is
+        // still detected and shown: in the CLI's answer below, in config_changes, and in `import status`.
+        const r = await runQuiet(() => saveConfigText(ctx.db, b.file as string, b.text as string, b.hash as string, { source: "manual", actor: "cli", what: "sbot import config --pick" }));
+        return { status: 200, body: { file: b.file, changed: r.changed, widened: r.widened, held: heldNotices().n } };
       }
       if (req.method === "GET" && sub === "/status") {
-        return { status: 200, body: { running: runInProgress(), run: runState(ctx.db), plan: !!ctx.db.kvGet("import.plan") } };
+        return { status: 200, body: { running: runInProgress(), run: runState(ctx.db), plan: !!ctx.db.kvGet("import.plan"), held: heldNotices() } };
       }
       if (req.method === "POST" && (sub === "/plan" || sub === "/run" || sub === "/verify")) {
         const p = paths(ctx, b);

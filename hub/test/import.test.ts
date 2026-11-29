@@ -18,7 +18,8 @@ import { fakeChannel, until, w1dHome } from "./w1d-helpers.ts";
 import { fakeLlm, fakeModelsYaml, type FakeLlm, type Step } from "./fake-llm.ts";
 import { ambientHome } from "./helpers.ts";
 import type { Home } from "../src/home.ts";
-import { boot, type Hub } from "../src/main.ts";
+import { boot, sentinelAlert, type Hub } from "../src/main.ts";
+import { Sentinel } from "../src/timers/sentinel.ts";
 import { adminRequest } from "../src/admin-socket.ts";
 import { registerChannel, unregisterChannel } from "../src/channels/registry.ts";
 import { enqueue as outboxEnqueue, Outbox } from "../src/outbox.ts";
@@ -28,11 +29,11 @@ import { ingest } from "../src/inbox.ts";
 import * as notify from "../src/notify.ts";
 import { proxyCall } from "../src/triage/complete.ts";
 import { run as cli } from "../src/cli.ts";
-import { IMPORT_RUN, IMPORT_SRC, QuietViolation, assertLarkAllowed, importActive, isQuiet, readOnlyBot, readOnlyLark, runQuiet } from "../src/import/quiet.ts";
+import { IMPORT_RUN, IMPORT_SRC, QuietViolation, heldNotices, assertLarkAllowed, importActive, isQuiet, readOnlyBot, readOnlyLark, runQuiet } from "../src/import/quiet.ts";
 import { OldDb } from "../src/import/old-db.ts";
-import { currentRun, type Plan, type RunState, type Verify } from "../src/import/run.ts";
+import { currentRun, TOKENS_PER_MESSAGE, type Plan, type RunState, type Verify } from "../src/import/run.ts";
 import type { ImportIo } from "../src/import/cli.ts";
-import { ADMIN, BOTDM, CONF, GROUP, P2P, QUIET, T0, botChats, fakeMail, fakeReader, oldFixture, sortingAnswer, userChats, userOf, type FakeFeishu } from "./import-fixture.ts";
+import { ADMIN, BOTDM, CONF, DAY, GROUP, P2P, QUIET, T0, botChats, fakeMail, fakeReader, oldFixture, sortingAnswer, userChats, userOf, type FakeFeishu } from "./import-fixture.ts";
 
 process.env.SBOT_LARK_CLI = "/nonexistent/sbot-test-lark-cli";   // never the real lark-cli, whatever the machine has
 
@@ -172,6 +173,9 @@ test("old db: a WAL copy is refused (reading it would write -wal/-shm); a VACUUM
   assert.deepEqual(old.counts(), { messages: 11, life_notes: 2, followups: 1, imports_applied: 1, events: 2, matters: 2, open_asks: 1 });
   assert.equal(old.ownerDm(), BOTDM);
   assert.deepEqual(old.openAsks().map((a) => a.msg_ids), [["om_imp_g5"]]);
+  // a --days window: only what's from then on, so a short rehearsal is compared with the same stretch of the old db
+  assert.deepEqual(old.conversations(T0 + 2 * DAY).map((c) => [c.chat_id, c.n]), [[BOTDM, 2], [GROUP, 1]]);
+  assert.deepEqual(old.openAsks(T0 + DAY + 1), []);
   old.close();
   assert.equal(sha(o.oldDb), before);
   assert.equal(statSync(o.oldDb).mtimeMs, mtime);
@@ -248,11 +252,11 @@ test("plan → run → verify: history with asks, replies and approval cards; no
     // the old import again, its original in raw/
     assert.deepEqual(snap.imports, [{ origin: "示例：旧助手", status: "applied" }]);
     assert.ok(existsSync(join(r.h.raw, "sha256", sha(join(r.old.oldHome, "imports", "1.txt")).slice(0, 2), sha(join(r.old.oldHome, "imports", "1.txt")))), "original under raw/");
-    // the model went through the proxy as system@import, on the light tier
+    // the model went through the proxy as system@import, on the bulk tier, which without tiers.bulk is light's model
     assert.ok(r.llm.seen.length >= 3);
     assert.ok(r.llm.seen.every((x) => x.body.model === "claude-fake-light"));
-    const usage = q("SELECT requester_id, run_id FROM usage");
-    assert.ok(usage.length >= 3 && usage.every((u) => u.requester_id === IMPORT_SRC && String(u.run_id).startsWith(IMPORT_RUN)), JSON.stringify(usage));
+    const usage = q("SELECT requester_id, run_id, tier FROM usage");
+    assert.ok(usage.length >= 3 && usage.every((u) => u.requester_id === IMPORT_SRC && String(u.run_id).startsWith(IMPORT_RUN) && u.tier === "bulk"), JSON.stringify(usage));
 
     // verify: numbers only
     const vr = await api(r.h, "POST", "/verify", body(r));
@@ -289,6 +293,16 @@ test("plan → run → verify: history with asks, replies and approval cards; no
     assert.equal(readFileSync(join(r.old.oldHome, "imports", "1.txt"), "utf8"), r.old.importText);
     cleanSnap = snap;
     cleanCore = snapshot(q, false);
+
+    // the same data read as a --days run from T0 + 2 days: the old side is counted over the same window
+    const st = JSON.parse(db.kvGet("import.run")!) as RunState;
+    db.kvSet("import.run", JSON.stringify({ ...st, days: 1, from: T0 + 2 * DAY }));
+    const w = (await api(r.h, "POST", "/verify", body(r))).body as Verify;
+    assert.deepEqual(w.window, { days: 1, from: T0 + 2 * DAY });
+    assert.deepEqual(w.conversations.map((c) => [c.chat_id, c.old]), [[BOTDM, 2], [GROUP, 1]]);
+    assert.equal(w.totals.fewer, 0);
+    assert.equal(w.old_open_asks.total, 0, "the open ask is older than the window");
+    db.kvSet("import.run", JSON.stringify(st));
   } finally { await r.close(); }
 });
 
@@ -402,6 +416,50 @@ test("cost cap: over import.max_usd run refuses unless --accept-cost covers the 
     assert.equal(r.fake.sent.length, 0);
   } finally { await r.close(); }
 });
+test("tiers.bulk: sorting history goes to its model, plan prices a message from its price; live triage stays on light", async () => {
+  const bulk = "  bulk: { endpoint: fake, model: qwen-fake-bulk, price: { in: 0.2, out: 0.8 } }\n";
+  const r = await rig("imp-bulk", { models: (port) => fakeModelsYaml(port, bulk) });
+  try {
+    const p = await api(r.h, "POST", "/plan", body(r));
+    const each = +((TOKENS_PER_MESSAGE.input * 0.2 + TOKENS_PER_MESSAGE.output * 0.8) / 1e6).toFixed(8);
+    assert.ok(each > 0, "a priced bulk tier never makes the estimate (and with it the cap) zero");
+    assert.equal((p.body as Plan).cost.per_message, each);
+    const s = await planAndRun(r);
+    assert.equal(s.state, "done", s.error);
+    assert.ok(r.llm.seen.length >= 3);
+    assert.ok(r.llm.seen.every((x) => x.body.model === "qwen-fake-bulk"), JSON.stringify(r.llm.seen.map((x) => x.body.model)));
+    const usage = r.hub.db.all<{ tier: string; model: string }>("SELECT tier, model FROM usage");
+    assert.ok(usage.every((u) => u.tier === "bulk" && u.model === "qwen-fake-bulk"), JSON.stringify(usage));
+    // a token for light can't ask for bulk (nor the other way round past light, as for every tier)
+    const n = r.llm.seen.length;
+    const live = proxyCall(r.hub.db, `http://127.0.0.1:${(r.hub.proxy.address() as { port: number }).port}/llm`, 30_000, "triage:");
+    await live({ tier: "light", system: "s", user: "u", maxTokens: 10, json: true, requester: "triage" }).catch(() => {});
+    assert.equal(r.llm.seen[n]?.body.model, "claude-fake-light", "live triage's light call is untouched");
+    assert.equal(r.fake.sent.length, 0);
+  } finally { await r.close(); }
+});
+test("upstream down: sorting falls back to rules; neither the sentinel nor the proxy's alert lines say a word, they are held", async () => {
+  // W6b run A: the gateway answered 502 to nearly every call; the sentinel's proxy.errors alert went to push_queue and outbox
+  const down = { status: 502, body: JSON.stringify({ type: "error", error: { type: "api_error", message: "upstream down" } }) };
+  const r = await rig("imp-down", { respond: () => down, models: (port) => fakeModelsYaml(port, "budgets:\n  run_output_tokens: 1\n") });
+  try {
+    const s = await planAndRun(r);
+    assert.equal(s.state, "done", s.error);
+    assert.ok(s.progress.rules_only! > 0 && s.progress.rules_only === s.progress.sorted, JSON.stringify(s.progress));
+    const sentinel = new Sentinel({ alert: sentinelAlert(r.hub.db) });
+    await sentinel.tick();   // after the run: the import's own failures aren't the live error rate
+    assert.equal(JSON.parse(r.hub.db.kvGet("sentinel.findings")!).some((f: { key: string }) => f.key === "proxy.errors"), false);
+    // during a run: anything the sentinel finds is held, not pushed
+    const n0 = heldNotices().n;
+    for (let i = 0; i < 6; i++) r.hub.db.run("INSERT INTO usage(ts, source, tier, requester_id, status) VALUES (?, 'proxy', 'light', 'triage', 502)", Date.now());
+    await runQuiet(() => sentinel.tick());
+    assert.equal(heldNotices().n, n0 + 1);
+    assert.match(heldNotices().items.at(-1)!.text, /最近 30 分钟模型调用 6 次，失败 6 次/);
+    assert.equal(r.hub.db.one<{ n: number }>("SELECT COUNT(*) n FROM outbox")!.n, 0);
+    assert.equal(r.hub.db.one<{ n: number }>("SELECT COUNT(*) n FROM push_queue")!.n, 0);
+    assert.equal(r.fake.sent.length, 0);
+  } finally { await r.close(); }
+});
 const stateOfDb = (r: Rig): RunState | null => JSON.parse(r.hub.db.kvGet("import.run") ?? "null");
 
 // ───────── config --pick ─────────
@@ -429,5 +487,28 @@ test("config --pick: feishu.yaml becomes channels.yaml, a file can be edited bef
     assert.ok(!existsSync(join(r.h.config, "node.yaml")) && !existsSync(join(r.h.config, "legacy.yaml")));
     // the old home is only read
     assert.match(readFileSync(join(r.old.oldHome, "config", "gate.yaml"), "utf8"), /proactive_daily_cap: 5/);
+
+    // nothing said to anyone (W6b: a rehearsal home's --pick sent 10 notices before): the change and widening notices
+    // are held where `import status` shows them, and config_changes still has both files
+    await new Promise((res) => setTimeout(res, 200));
+    const db = r.hub.db, n = (sql: string) => Number(db.one<{ n: number }>(sql)!.n);
+    assert.equal(n("SELECT COUNT(*) n FROM outbox"), 0);
+    assert.equal(n("SELECT COUNT(*) n FROM push_queue"), 0);
+    assert.equal(r.fake.sent.length, 0);
+    assert.match(text, /管理通知压下了 3 条/);
+    assert.deepEqual(db.all<{ file: string }>("SELECT file FROM config_changes ORDER BY id").map((x) => x.file), ["channels.yaml", "gate.yaml"]);
+    const held = JSON.parse(db.kvGet("import.held")!) as { n: number; items: { text: string }[] };
+    assert.equal(held.n, 3);
+    assert.deepEqual(held.items.map((x) => x.text.split("\n")[0]), ["⚙️ **手动改了 channels.yaml**", "⚠️ **放宽了限制**（手动，channels.yaml）", "⚙️ **手动改了 gate.yaml**"]);
+    out.length = 0;
+    assert.equal(await cli(["import", "status"], (s) => out.push(s), (s) => out.push(s)), 0);
+    assert.match(out.join("\n"), /管理通知压下了 3 条[^]*放宽了限制[^]*工作台换了/);
+
+    // outside the import the same save still tells the admin outlet: only --pick is quiet
+    const { saveConfigText, readConfigFile } = await import("../src/config/write.ts");
+    const g = readConfigFile("gate.yaml");
+    await saveConfigText(db, "gate.yaml", g.text.replace("proactive_daily_cap: 4", "proactive_daily_cap: 3"), g.hash, { source: "manual" });
+    await until(() => n("SELECT COUNT(*) n FROM outbox") > 0, 5_000, "a live save notifies");
+    assert.equal(JSON.parse(db.kvGet("import.held")!).n, 3);
   } finally { await r.close(); }
 });

@@ -12,6 +12,7 @@
 //   live loops importActive(): live triage and source polls wait while an import runs in this process, so an
 //              escalation or a draft can't be cut from history while it is being replayed.
 import { AsyncLocalStorage } from "node:async_hooks";
+import { kvGet, kvSet } from "../db/ambient.ts";
 import { log } from "../log.ts";
 
 export const IMPORT_SRC = "system@import";
@@ -44,6 +45,31 @@ export function assertLoud(what: string, ...labels: unknown[]): void {
   if (!isQuiet() && !labelled(labels)) return;
   log("import", "send refused: system@import never sends", { what });
   throw new QuietViolation(`${what}: system@import 不发任何东西`);
+}
+
+// ───────── admin notices, held ─────────
+
+/** kv key of the notices an import held back (notify.admin inside runQuiet); `sbot import status` shows them */
+export const HELD_KEY = "import.held";
+const HELD_KEEP = 100, HELD_CHARS = 1000;
+export interface Held { n: number; items: { at: number; text: string }[] }
+
+export const heldNotices = (): Held => {
+  try { return JSON.parse(kvGet(HELD_KEY) ?? "null") ?? { n: 0, items: [] }; } catch { return { n: 0, items: [] }; }
+};
+
+/**
+ * A notice notify.admin would have sent while an import runs (a config file taken by `config --pick` and what it
+ * widened, mostly). Nothing goes out, but it isn't lost either: it's kept in this hub's own kv, next to
+ * config_changes, for `sbot import status`. Never throws.
+ */
+export function holdNotice(text: string): void {
+  try {
+    const h = heldNotices();
+    h.n += 1;
+    h.items = [...h.items, { at: Date.now(), text: text.slice(0, HELD_CHARS) }].slice(-HELD_KEEP);
+    kvSet(HELD_KEY, JSON.stringify(h));
+  } catch (e) { log("import", "held notice not kept", { err: String((e as Error)?.message ?? e).slice(0, 120) }); }
 }
 
 // ───────── Feishu, read only ─────────

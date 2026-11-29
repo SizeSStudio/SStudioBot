@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import type { PickEntry } from "./config-pick.ts";
 import type { Plan, RunState, Verify } from "./run.ts";
+import type { Held } from "./quiet.ts";
 
 const P = "/api/v1/admin/import";
 
@@ -80,7 +81,7 @@ export async function importCmd(c: ImportCmd, x: { out: Print; err: Print; admin
   if (c.sub === "config") {
     const r = await admin("POST", `${P}/config`, { old_home: c.oldHome }) as { entries: PickEntry[] } | undefined;
     if (!r) return 1;
-    let taken = 0;
+    let taken = 0, held = 0;
     for (const e of r.entries) {
       out(`\n━━ ${e.from}${e.file && e.file !== e.from ? ` → ${e.file}` : ""}${e.note ? `（${e.note}）` : ""}`);
       if (!e.file) { if (e.text) out(e.text); continue; }
@@ -94,19 +95,21 @@ export async function importCmd(c: ImportCmd, x: { out: Print; err: Print; admin
         if (a === "t") break;
       }
       if (!text) { out("不带。"); continue; }
-      const w = await admin("POST", `${P}/config/take`, { file: e.file, text, hash: e.current?.hash ?? "" }) as { changed: boolean; widened: string[] } | undefined;
+      const w = await admin("POST", `${P}/config/take`, { file: e.file, text, hash: e.current?.hash ?? "" }) as { changed: boolean; widened: string[]; held?: number } | undefined;
       if (!w) continue;
+      held = w.held ?? held;
       taken += w.changed ? 1 : 0;
       out(w.changed ? `带了 ${e.file}。` : "内容一样，没改。");
       if (w.widened.length) out(`注意，放宽了：\n${w.widened.map((l) => `  - ${l}`).join("\n")}`);
     }
-    out(`\n带了 ${taken} 个文件。`);
+    out(`\n带了 ${taken} 个文件。${held ? `管理通知压下了 ${held} 条，没发（sbot import status 看）。` : ""}`);
     return 0;
   }
   if (c.sub === "status") {
-    const r = await admin("GET", `${P}/status`) as { running: boolean; run: RunState | null; plan: boolean } | undefined;
+    const r = await admin("GET", `${P}/status`) as { running: boolean; run: RunState | null; plan: boolean; held?: Held } | undefined;
     if (!r) return 1;
     out(r.run ? stateLine(r.run) : r.plan ? "还没跑过 run（有 plan）。" : "还没跑过 plan。");
+    if (r.held?.n) out(heldText(r.held));
     return 0;
   }
   if (c.sub === "plan") {
@@ -138,6 +141,15 @@ export async function importCmd(c: ImportCmd, x: { out: Print; err: Print; admin
     if (r.run.state === "done") return 0;
     if (r.run.state === "failed") return 1;
   }
+}
+
+/** what the import held back instead of telling the admin outlet: each notice's first line, the widening ones whole */
+export function heldText(h: Held): string {
+  const lines = h.items.map((x) => {
+    const [head = "", ...rest] = x.text.split("\n");
+    return /放宽/.test(head) ? [head, ...rest.map((l) => `    ${l}`)].join("\n") : head;
+  });
+  return [`管理通知压下了 ${h.n} 条，没发${h.n > h.items.length ? `（只留了最近 ${h.items.length} 条）` : ""}：`, ...lines.map((l) => `  ${l}`)].join("\n");
 }
 
 const STEP: Record<string, string> = { carry: "1 带过去", pull: "2 拉消息", triage: "3 分拣归事", reapply: "4 重新应用 imports", rebuild: "4 重算 pages 和图谱" };
@@ -178,6 +190,7 @@ export function planText(p: Plan): string {
 export function verifyText(v: Verify): { text: string; ok: boolean } {
   const rows: [string, string, boolean][] = [];
   const add = (k: string, val: string, good: boolean) => rows.push([k, val, good]);
+  if (v.window?.days) add("窗口", `近 ${v.window.days} 天：旧库也只数这之后的消息和要我回的`, true);
   add("消息（旧会话合计）", `旧 ${v.totals.old}，现在 ${v.totals.now}；比旧少的会话 ${v.totals.fewer} 个`, v.totals.fewer === 0);
   add("原件", `旧 ${v.raw.old_files} 个（${v.raw.old_sha}），raw/ ${v.raw.files} 个（${v.raw.sha}）；旧的缺 ${v.raw.missing}`, v.raw.missing === 0);
   add("life_notes", `旧 ${v.carried.life_notes[0]}，现在 ${v.carried.life_notes[1]}`, v.carried.life_notes[0] === v.carried.life_notes[1]);

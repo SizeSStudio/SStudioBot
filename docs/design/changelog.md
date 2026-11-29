@@ -2,6 +2,9 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### W6b 导入演练（2026-11-29）
+设计正文只加了一条：§办2.1 档位表下可选的 **bulk** 档（只有导入的历史分拣用，没配就是 light）和档上可选的 `thinking_budget` ※。细节在 `tech/09-waves.md`「sbot import」「演练和对账」、`tech/03-hub.md`（proxy、Sentinel）、`tech/04-schema.md`（`import.held`、`usage.tier`），实测在 `tech/08-probes.md`「W6 导入演练」。导入期间 Sentinel 和代理告警线也压进 `import.held`，Sentinel 的错误率不算导入的调用（09 原来写的「代理自己的每日提醒线照常」改了）※。`plan` 有带价的 `tiers.bulk` 时按它的价 × 实测每条 token 数估 ※。群开关的「先过一遍」卡在 `shadow` 里每 30 s 重拉整个群列表，改成一天一次。第一次演练两个测试 home 各在 `outbox` 里留了 20 行：`config --pick` 每带一个文件发一条「改了」、放宽的再一条，进管理出口组的两个出口（shadow，飞书一条没真发）。改成 `--pick` 也在 `system@import` 里：通知压下来记进 `import.held`，`import status` 列出来 ※；放宽照算。`import verify` 对 `--days` 的 run 只比旧库窗口里的消息和要我回的 ※。
+
 ### W6a 导入（2026-11-29）
 设计正文不用改；`sbot import` 施工定下的细节在 `tech/09-waves.md`「sbot import」，键和取值在 `tech/04-schema.md`，CLI 和出口规则在 `tech/03-hub.md`。和 09 原文对不上、照实改了的：旧系统没有 `raw/`，旧 import 的原件在旧 home 的 `imports/`，对账的 `raw/` 一项改成「旧原件一个不缺」；旧库副本要 `VACUUM INTO` 做（WAL 副本只读打开也会写旁边的文件，直接拒）；09 写的「管理通知以外」导入时连管理通知也不发 ※，进度看 `import status`。※ 的等我过目：`feishu.yaml` 转出来的 `channels.yaml` 没写 `mode` 就写 `shadow`；`life_notes` 的 `matter_id` 不带；一批分拣两次没拿到能用的答案就按规则分并计数；新 `raw/` 可以比旧原件多；拉取每次间隔 250 ms。顺带修了图谱重算把小数毫秒写进整数列（`ledgers/graph.ts`，有页面就会失败）。
 

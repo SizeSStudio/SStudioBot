@@ -57,7 +57,19 @@ export function costsConf(): Costs {
   let c: Record<string, unknown> = {};
   try { c = ((modelsConf() as unknown as { import?: Record<string, unknown> }).import ?? {}); } catch { /* no models.yaml: defaults */ }
   const n = (v: unknown, d: number) => (typeof v === "number" && v >= 0 ? v : d);
-  return { max_usd: n(c.max_usd, 30), per_message_usd: n(c.per_message_usd, 0.0018), per_event_usd: n(c.per_event_usd, 0), per_raw_import_usd: n(c.per_raw_import_usd, 0.3) };
+  return { max_usd: n(c.max_usd, 30), per_message_usd: n(c.per_message_usd, bulkPerMessage() ?? 0.0018), per_event_usd: n(c.per_event_usd, 0), per_raw_import_usd: n(c.per_raw_import_usd, 0.3) };
+}
+
+/** tokens per message the plan counts, times tiers.bulk's price when that tier is set ※. Measured in the W6b 7-day
+ *  rehearsal on Qwen 3.8 Flash Next with thinking_budget 2048 (421,825 in / 247,138 out over 6,528 counted messages;
+ *  08 「W6 导入演练」). Output includes the thinking; another model or budget wants its own measure. */
+export const TOKENS_PER_MESSAGE = { input: 65, output: 38 };
+function bulkPerMessage(): number | undefined {
+  let p: { in: number; out: number } | undefined;
+  try { p = modelsConf().tiers.bulk?.price; } catch { return undefined; }
+  if (!p) return undefined;
+  // 8 places: a cheap model's per-message cost is around 2e-5, and 6 would round a few percent off it
+  return +((TOKENS_PER_MESSAGE.input * p.in + TOKENS_PER_MESSAGE.output * p.out) / 1e6).toFixed(8);
 }
 
 // ───────── conversations ─────────
@@ -441,7 +453,8 @@ const WINDOW = 300, PER_CALL = 50;
 async function sortHistory(d: ImportDeps, s: RunState) {
   if (!d.call) throw new Error("没接模型（proxy）");
   const call = d.call;
-  const t = new Triage({ historical: true, complete: (o) => call({ ...o, requester: IMPORT_SRC }) });
+  // history goes to tiers.bulk (a cheaper model can take the volume; unset it is light); live triage stays on light
+  const t = new Triage({ historical: true, complete: (o) => call({ ...o, tier: o.tier === "light" ? "bulk" : o.tier, requester: IMPORT_SRC }) });
   const rulesOnly = new Triage({ historical: true });
   s.progress.sorted ??= 0; s.progress.rules_only ??= 0;
   for (;;) {
@@ -501,6 +514,8 @@ async function reapply(d: ImportDeps, old: OldDb, s: RunState) {
 // ───────── verify ─────────
 
 export interface Verify {
+  /** the run's window: with `--days N` the old side is counted from `from` too (messages, open asks) */
+  window: { days: number | null; from: number };
   conversations: { chat_id: string; surface: string; old: number; now: number }[];
   totals: { old: number; now: number; fewer: number };
   /** the old originals (imports/*.txt, and raw/ if the old home has one) against raw/ here: every old one must be here */
@@ -527,10 +542,11 @@ const shaList = (shas: string[]) => createHash("sha256").update([...shas].sort()
 export function verify(d: ImportDeps): Verify {
   const db = d.db, old = new OldDb(d.oldDb);
   try {
-    const now = new Map(db.all<{ chat_id: string; n: number }>("SELECT chat_id, COUNT(*) n FROM messages WHERE surface LIKE 'feishu:%' OR surface LIKE 'source:%' GROUP BY chat_id").map((r) => [r.chat_id, Number(r.n)]));
-    const conversations = old.conversations().filter((c) => c.surface.startsWith("feishu:") || c.surface.startsWith("source:"))
-      .map((c) => ({ chat_id: c.chat_id, surface: c.surface, old: c.n, now: now.get(c.chat_id) ?? 0 }));
     const s = runState(db);
+    const from = s?.days ? s.from : 0;
+    const now = new Map(db.all<{ chat_id: string; n: number }>("SELECT chat_id, COUNT(*) n FROM messages WHERE surface LIKE 'feishu:%' OR surface LIKE 'source:%' GROUP BY chat_id").map((r) => [r.chat_id, Number(r.n)]));
+    const conversations = old.conversations(from).filter((c) => c.surface.startsWith("feishu:") || c.surface.startsWith("source:"))
+      .map((c) => ({ chat_id: c.chat_id, surface: c.surface, old: c.n, now: now.get(c.chat_id) ?? 0 }));
     // the old originals (imports/<id>.txt; raw/ too if the old home has one, 04 §14) vs what raw/ holds now
     const oldShas = d.oldHome ? [...filesUnder(join(d.oldHome, "imports"), (f) => f.endsWith(".txt")), ...filesUnder(join(d.oldHome, "raw"))]
       .map((f) => createHash("sha256").update(readFileSync(f)).digest("hex")) : [];
@@ -538,7 +554,7 @@ export function verify(d: ImportDeps): Verify {
     const have = new Set(files);
     const reapplied: { old_id: number; new_id: number }[] = JSON.parse(db.kvGet("import.reapplied") ?? "[]");
     // each old open ask: is there an open event here with one of its messages (or, for an imported one, its ref)?
-    const asks = old.openAsks();
+    const asks = old.openAsks(from);
     let found_open = 0, found_closed = 0;
     const missing: number[] = [];
     const refMap = new Map(reapplied.map((x) => [String(x.old_id), String(x.new_id)]));
@@ -566,6 +582,7 @@ export function verify(d: ImportDeps): Verify {
     const oc = old.counts();
     const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
     return {
+      window: { days: s?.days ?? null, from },
       conversations,
       totals: { old: sum(conversations.map((c) => c.old)), now: sum(conversations.map((c) => c.now)), fewer: conversations.filter((c) => c.now < c.old).length },
       raw: { old_files: oldShas.length, old_sha: shaList(oldShas), files: files.length, sha: shaList(files), missing: oldShas.filter((x) => !have.has(x)).length },

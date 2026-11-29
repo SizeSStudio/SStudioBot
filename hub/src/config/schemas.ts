@@ -9,6 +9,8 @@ const price = z.object({ in: z.number().min(0), out: z.number().min(0), cache_re
 const tier = z.object({
   endpoint: z.string().min(1), model: z.string().min(1), price: price.optional(),
   context: z.number().int().positive().optional(), max_tokens: z.number().int().positive().optional(),
+  // a reasoning model left unbounded can spend the whole output thinking (08 「W6 导入演练」); set, the proxy caps it
+  thinking_budget: z.number().int().positive().optional(),
   // R7: a per-day alert line in calls; reaching it alerts and the tier keeps working (03 proxy 「预算只告警」)
   daily_alert: z.number().int().min(0).optional(),
 }).passthrough();
@@ -77,7 +79,7 @@ const outlet = z.string().regex(/^(client|[a-z][a-z0-9_-]*(:[A-Za-z0-9_:.-]+)?)$
 export const SCHEMAS: Record<string, z.ZodType> = {
   "models.yaml": z.object({
     endpoints: z.record(z.string(), z.object({ base_url: z.string().min(1), auth: z.enum(["bearer", "x-api-key"]), key_ref: secretName }).passthrough()),
-    tiers: z.object({ chat: tier, work: tier, light: tier, expert: tier.optional() }).passthrough(),
+    tiers: z.object({ chat: tier, work: tier, light: tier, expert: tier.optional(), bulk: tier.optional() }).passthrough(),
     // R7: both are alert lines now; nothing is refused when they are reached
     budgets: z.object({ run_output_tokens: z.number().int().positive().optional(), daily_cost: z.number().positive().optional() }).passthrough().optional(),
     // 09 `sbot import`: run refuses when plan's estimate is over max_usd (unless --accept-cost); the rates make the estimate

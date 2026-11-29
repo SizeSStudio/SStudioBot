@@ -188,7 +188,7 @@ interface OutboxRow { id; approval_id; run_id; lane; channel; kind: "text" | "ca
   - check 命令和 `bash` 过同一个命令守卫 ※（命令是我写在 `jobs.yaml` 里的，但它在 bash 那儿跑）；被拒算「脚本坏了」。W1d 给出 `runCheck()`，到点调用是 timers（W1e）的事。
 - 上游错误重试照 §底4.3，照搬旧 `retry.ts` 的分类和退避表。
 - **job 失败看得见**：上次结果记在 kv `job.<name>.last`（`outcome`，失败带一行打过码的 `err`），定时页读它。事件 job 拼正文时抛错也记 `failed`，不出定时器。「现在跑」（`POST /api/v1/jobs/:name/run` 先答 `queued`）和到点一样记；手动跑失败另发一条管理出口通知，不带错误原文（§读5.1），Sentinel 把它算作已经告过一次 ※。
-- Sentinel 每 5 分钟，纯代码，告警经 `push`（`alert_security` / `alert_ops`）。W1e 里 `Sentinel({ alert })` 注入出口；W3 验收起主传 `main.ts` 的 `sentinelAlert`：每条告警 `enqueue` 一行（`ref` 每次新的，不重复由 Sentinel 自己管），夜间、FCM、出口都按 `table.ts`（之前一直走 `notify.admin`，安全告警没有 FCM、运维告警夜里照发）；每类一次一条，同一项在 `again` 窗口内不重复，恢复了清掉，再坏再报；状态在 kv `sentinel.state/findings/last`。查：审批挂 2 小时、非任务 run 跑 20 分钟、任务 20 分钟没动静、24 小时内 outbox 失败或不确定、代理错误率、预算到八成、飞书 user 授权（security）、夜间备份超 30 小时、job 上次失败。异地备份那项等备份同步到节点再加 ※。
+- Sentinel 每 5 分钟，纯代码，告警经 `push`（`alert_security` / `alert_ops`）。W1e 里 `Sentinel({ alert })` 注入出口；W3 验收起主传 `main.ts` 的 `sentinelAlert`：每条告警 `enqueue` 一行（`ref` 每次新的，不重复由 Sentinel 自己管），夜间、FCM、出口都按 `table.ts`（之前一直走 `notify.admin`，安全告警没有 FCM、运维告警夜里照发）；每类一次一条，同一项在 `again` 窗口内不重复，恢复了清掉，再坏再报；状态在 kv `sentinel.state/findings/last`。查：审批挂 2 小时、非任务 run 跑 20 分钟、任务 20 分钟没动静、24 小时内 outbox 失败或不确定、代理错误率、预算到八成、飞书 user 授权（security）、夜间备份超 30 小时、job 上次失败。异地备份那项等备份同步到节点再加 ※。代理错误率不算 `requester = system@import` 的调用；`sbot import` 跑着的时候查到的告警压进 `import.held`、不入队（09 W6b ※）。
 - 搁着（§寸5）：`ledgers/matters.ts` 的 `OPEN`（含 paused）、`NAGGING`（不含）、`RESURFACED`（paused 且 `last_activity_at > paused_at`）三个 SQL 片段；`pauseMatter`/`resumeMatter` 连同子事一起改，撤销能还原 `paused_at`、`last_activity_at`。
 - `check` 的执行者是注入的 `CheckRunner`（W1d 接本机节点）；没接上算脚本坏了（退出码 −1），照常跑 run 并告警，不换别的办法跑。
 
@@ -223,6 +223,7 @@ interface OutboxRow { id; approval_id; run_id; lane; channel; kind: "text" | "ca
 - 端口：`SBOT_PROXY_PORT`，没有就 `SBOT_PORT`，再没有 7811 ※（测试 home 用 `SBOT_PORT` 的 7829–7831）。
 - 令牌：每个 run 一个，绑 `{ run_id, tier, requester, device_id? }`，库里只存 sha256，run 结束作废；不再有 30 分钟 TTL ※（run 不设时长，令牌跟着 run 走；只有主进程里的 run 拿得到，节点链路没有令牌，旧的「长跑 agent 中途 401」不会发生）。
 - 状态码：令牌无效、过期 → 401；越档 → 403 `permission_error`；预算从不拒绝。
+- 档名 `sbot-<chat|work|light|expert|bulk>`。`bulk` 可选（W6b ※）：只有 `sbot import` 的历史分拣发它的令牌；没配就用 light 那档的端点、模型和价，`usage.tier` 照记 `bulk`；不在 `TIERS` 里（run、任务选不到），light 令牌要它也是 403。档上可选 `thinking_budget`（W6b ※）：请求自己没带 `thinking` 时，代理替它开思考、限到这么多 token，`max_tokens` 加上同样多；先想再答的模型（演练里的 Qwen）不限着想会把输出全花在思考上、答不出（08「W6 导入演练」）。没配原样转发。`requester = system@import` 的令牌到了告警线不发管理通知，压进 `import.held`（09 W6b）※。
 - **预算只告警**（限5）。键：
   | 键 | 新含义 | 旧键 |
   |---|---|---|
@@ -335,7 +336,7 @@ W5a 施工（主这边的读参觉改，※ 的等我过目）：
 - 路由：`api/ledger-routes.ts` 一个模块把 `ledgers.ts` 的路由全接上，`api/index.ts` 只插一行。写都在 `client_ops` 里（`withOp`；要等模型或 git 的用 `withOpAsync`，重跑安全）。`Db.tx` 嵌套是平的、没有 savepoint：业务写包在 `SAVEPOINT ledger_write` 里，被拒（4xx）就退回已写的一半再回答，不会留半截。旧代码抛的普通 `Error` 按文字分 404 / 409 / 400；带 `code` 的系统错误（文件、库）和 TypeError 之类照旧 500。
 - R1：`memory/self-guard.ts` 一个地方定规矩：`console:*` 和我的私聊里我亲手发的那一轮整份；工作台、管理群里我发的，以及定时、审批、任务、系统起的 run（`job@`、`system@`）最多一两句（2 行、每行 120 字）；别的一律没有，认不出的来源也算没有（fail closed）。账本工具（`ledgers/tools.ts`：`self_page`、`self_profile`、`self_mark`、`body_note`、`review_submit`、各 `*_revisit` 只认整份；`readings_query`、`timeline_query` 在整份以外截成摘要）和复盘提示词（`reflect.ts` 带 `self/guidance-notes.md`、`lens-notes/` 只带摘要）都问它。只追加、不读回的照常能写：`outlook_submit`、`crosscheck_submit`、`self_candidate` ※（§读5.1 补了一句）。
 - 定时：`ledgers/jobs.ts` 给 Scheduler 文本、处理器和钩子，`main.ts` 只并进去。`review_day/week/month` 是事件任务、照旧代码不进默认任务 ※；`matter_review`（每日整理）；`lens_day/week/month` 只排解读；每天 03:00 后一次衰减 `self_items`、过期没理的建议；早报文本的账本那半是 `morningLedgerText`。互参没有单独的任务，复盘那一轮用 `crosscheck_submit` 写，不占主动消息额度 ※；对不上的条目我回看之前一直挂在「对不上」※。
-- 模型：每日整理、体检解析、导入走代理的 light 档，和分拣一样 ※。
+- 模型：每日整理、体检解析走代理的 light 档，和分拣一样 ※；`sbot import` 的历史分拣走 `bulk` 档（可选，没配就是 light，09 W6b ※）。
 - 镜头：运行器是注入的（`setLensRunner`），W5a 还没接节点那边的断网 Claude Code ※：解读排在 `queued`，`GET /api/v1/lenses` 照实说「还没接上」。（W5d 接上了，见下）
 - 身体：原件在 `<home>/private/body/`，不在 agent-home 的 git 里，删就是真删 ※；PDF、照片主上还没有读法，先记文件名、我确认时补要点 ※。`self/body/` 只由确认写，`self_page` 拒 ※（§读5.1 补了一句）。
 - 事的「main」（`POST /api/v1/matters/:id/regroup`）：给了 `target` 就开一条新主线、把两件挂在下面；没给、自己有上级就脱离出来成为主线；本来就是主线回 409 ※。
@@ -379,7 +380,7 @@ W5d 施工（W5 主这边剩下的三块，※ 的等我过目）：
 - `status` 走 `GET /api/v1/status`（`protocol/api/status.ts`）：版本、提交号、协议版本、主公钥指纹（W2 前是 `null`）、启动时间、库版本；中继、节点、可选件跟着各自的波次加字段。W2a 加 `relay { enabled, connected }` 和 `hub_pk`（公钥原文，抄进 `relay.yaml` 用）※。
 - `sbot pair` 打二维码（`uqr`，终端 Unicode 半格）和链接，提醒这是 10 分钟的一次性密码；中继没开时照出码并说现在连不上。
 - 退出码：0 成功、1 失败（`import verify` 有一项 ✗ 也是 1）、2 参数不对、3 还没做（报是哪一波：`chat` W3，`upgrade` W4）。
-- `sbot import config --pick | plan | run | status | verify`（W6a，09 「sbot import」）：socket 上的 `/api/v1/admin/import/*`，`router()` 在 api 分发之前接，中继到不了，也不在协议里。不出声的规则只在 `hub/src/import/quiet.ts` 一处：`runQuiet()` 的上下文（AsyncLocalStorage）加 `system@import` / `import:` 标签，在各出口卡住、出错即拒：outbox 写入和发送、push 入队、审批（含暂缓）、流式卡片、inbox、管理通知（导入时也不发，进度看 `import status` ※）、lark-cli（只放读命令）、飞书插件的非 GET。导入在跑时，本进程的实时分拣和信息源轮询等着。
+- `sbot import config --pick | plan | run | status | verify`（W6a，09 「sbot import」）：socket 上的 `/api/v1/admin/import/*`，`router()` 在 api 分发之前接，中继到不了，也不在协议里。不出声的规则只在 `hub/src/import/quiet.ts` 一处：`runQuiet()` 的上下文（AsyncLocalStorage）加 `system@import` / `import:` 标签，在各出口卡住、出错即拒：outbox 写入和发送、push 入队、审批（含暂缓）、流式卡片、inbox、管理通知（导入时也不发，进度看 `import status` ※；`config --pick` 带文件也在这个上下文里，改了、放宽了的通知压下来记进 kv `import.held`，`import status` 列出来 ※）、lark-cli（只放读命令）、飞书插件的非 GET。导入在跑时，本进程的实时分拣和信息源轮询等着。
 
 ## 配置键变化（Y11）
 

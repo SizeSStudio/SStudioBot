@@ -13,6 +13,7 @@ import { home } from "../home.ts";
 import { quietConf } from "../ledgers/conf.ts";
 import { log } from "../log.ts";
 import * as notify from "../notify.ts";
+import { holdNotice, IMPORT_SRC, importActive } from "../import/quiet.ts";
 import { localMidnight, localStamp } from "../time.ts";
 
 const EVERY_MS = 5 * 60_000;
@@ -46,7 +47,8 @@ export async function checks(o: SentinelOpts = {}): Promise<Finding[]> {
   const bad = Number(one("SELECT COUNT(*) n FROM outbox WHERE status IN ('failed','unknown') AND ts > ?", now - 24 * H)?.n ?? 0);
   if (bad) out.push({ key: "outbox.failed", again: 12 * H, text: `过去 24 小时有 ${bad} 条消息没发出去（failed / unknown）。` });
   // LLM proxy error rate over 30 minutes
-  const u = one("SELECT COUNT(*) n, SUM(CASE WHEN status>=400 THEN 1 ELSE 0 END) bad FROM usage WHERE source='proxy' AND ts > ?", now - 30 * 60_000)!;
+  // `sbot import`'s own calls don't count: it reports its failures in `sbot import status` (rules_only) ※
+  const u = one("SELECT COUNT(*) n, SUM(CASE WHEN status>=400 THEN 1 ELSE 0 END) bad FROM usage WHERE source='proxy' AND ts > ? AND COALESCE(requester_id,'') <> ?", now - 30 * 60_000, IMPORT_SRC)!;
   if (u.n >= 5 && u.bad / u.n > 0.3) out.push({ key: "proxy.errors", again: 2 * H, text: `最近 30 分钟模型调用 ${u.n} 次，失败 ${u.bad} 次（上游或者额度有问题）。` });
   // budget: alert only, never refuse (限5)
   const cost = Number(one("SELECT COALESCE(SUM(cost),0) c FROM usage WHERE ts >= ?", localMidnight(now))?.c ?? 0);
@@ -92,7 +94,9 @@ export class Sentinel {
         const these = fresh.filter((f) => (f.cat ?? "alert_ops") === cat);
         if (!these.length) continue;
         const text = `**🔔 巡检**\n${these.map((f) => `- ${f.text}`).join("\n")}`;
-        try { await (this.#o.alert ? this.#o.alert(cat, text) : notify.admin(text)); }
+        // while `sbot import` runs nothing goes out (09); the alert waits in `sbot import status` ※
+        if (importActive()) holdNotice(text);
+        else try { await (this.#o.alert ? this.#o.alert(cat, text) : notify.admin(text)); }
         catch (e) { log("sentinel", "alert failed", { err: String((e as Error)?.message ?? e).slice(0, 200) }); continue; }
         for (const f of these) state[f.key] = now;
       }

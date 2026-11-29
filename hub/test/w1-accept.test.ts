@@ -62,10 +62,10 @@ class StreamRunner implements Runner {
   async steer() { return false; }
 }
 
-async function setup(o: { mode?: "live" | "shadow"; out?: string; lark?: Lark } = {}) {
+async function setup(o: { mode?: "live" | "shadow"; out?: string; lark?: Lark; groups?: string } = {}) {
   const h = await w1dHome("w1-accept", { files: {
     "channels.yaml": `feishu:\n  admin_chat: ${ADMIN}\n  mode: ${o.mode ?? "live"}\n`,
-    "groups.yaml": "reviewed: true\n",
+    "groups.yaml": o.groups ?? "reviewed: true\n",
     "gate.yaml": "attention:\n  wait_minutes: 0\n  escalate_wait_minutes: 0\n",
   } });
   const prevHome = process.env.SBOT_HOME;
@@ -142,6 +142,23 @@ test("(e) shadow: no card, the plain reply goes through the plugin; someone else
     assert.equal(l.runner.calls[0]!.ctx.col, "others");
     assert.ok(!l.b.calls.some((c) => c.path.startsWith("/open-apis/cardkit")), "no card in someone else's conversation");
   } finally { await l.done(); }
+});
+
+test("shadow, groups not reviewed yet: the review card is retried every tick, the chat list is read once, nothing is sent", async () => {
+  const lists: string[][] = [];
+  const lark: Lark = async (args) => {
+    if (args[0] === "auth") return JSON.stringify({ identities: { user: { status: "ready" } } });
+    if (args[1] === "+chat-list") { lists.push(args); return JSON.stringify({ data: { chats: [{ chat_id: GROUP_A, name: "甲群" }] } }); }
+    return JSON.stringify({ data: {} });
+  };
+  const s = await setup({ mode: "shadow", lark, groups: "groups: {}\n" });
+  try {
+    const obs = new Observer({ lark, plugin: s.p });
+    for (let i = 0; i < 4; i++) await obs.tick();
+    assert.equal(lists.length, 2, "one refresh (all chats + the unmuted ones), not one per tick");
+    assert.equal(s.db.kvGet("observer.review_card"), undefined, "shadow never posted it, so live mode still will");
+    assert.equal(s.b.calls.length, 0, "shadow called nothing");
+  } finally { await s.done(); }
 });
 
 test("(f) group @me → draft run → commitment check → send approval as me → approved → sent; my own reply voids the other card", async () => {

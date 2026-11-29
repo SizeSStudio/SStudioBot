@@ -11,7 +11,7 @@ import type { Conv, FMsg, MailReader, Page, Reader } from "../src/import/feishu-
 
 export const OWNER = "ou_impowner0001", OTHER = "ou_impother0002", THIRD = "ou_impthird0003", BOT = "cli_impbot00001";
 export const GROUP = "oc_impgroup0001", P2P = "oc_impp2p00001", BOTDM = "oc_impbotdm0001", ADMIN = "oc_impadmin0001", QUIET = "oc_impquiet0001";
-const DAY = 86400_000;
+export const DAY = 86400_000;
 export const T0 = Date.UTC(2026, 9, 1, 2, 0, 0);   // 2026-10-01, fictional history starts here
 
 const OLD_DDL = `

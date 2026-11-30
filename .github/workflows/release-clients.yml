@@ -64,6 +64,19 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.value }}
         run: npm -w desktop run package:mac -- --app-version="$VERSION"
+      - name: ad-hoc sign arm64 app bundle
+        run: |
+          set -euo pipefail
+          app_dir=$(find clients/desktop/release -maxdepth 1 -type d -name 'SStudioBot-darwin-*' -print -quit)
+          test -d "$app_dir/SStudioBot.app"
+          # Re-sign ad-hoc after electron-packager modifies Info.plist/Resources so Apple Silicon macOS doesn't reject the bundle as damaged.
+          codesign --force --deep --sign - "$app_dir/SStudioBot.app"
+          codesign --verify --deep --strict "$app_dir/SStudioBot.app"
+      - name: smoke-test packaged macOS app (--selftest)
+        run: |
+          set -euo pipefail
+          app_dir=$(find clients/desktop/release -maxdepth 1 -type d -name 'SStudioBot-darwin-*' -print -quit)
+          "$app_dir/SStudioBot.app/Contents/MacOS/SStudioBot" --selftest
       - name: create unsigned DMG
         env:
           VERSION: ${{ steps.version.outputs.value }}

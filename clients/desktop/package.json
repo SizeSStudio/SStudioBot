@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "install-electron": "node ../node_modules/electron/install.js",
-    "package:mac": "electron-packager . SStudioBot --platform=darwin --arch=arm64 --out=release --overwrite --prune=true --no-osx-sign",
+    "package:mac": "node ../scripts/stage-desktop.ts && electron-packager stage SStudioBot --platform=darwin --arch=arm64 --out=release --overwrite --prune=false --no-osx-sign",
     "start": "electron .",
     "selftest": "electron . --selftest"
   },

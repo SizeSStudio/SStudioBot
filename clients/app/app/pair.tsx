@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { Pressable, Text, TextInput, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { defaultName, pair, useConn, usePairing } from '../src/conn/client.ts'
+import { bridge } from '../src/bridge.ts'
 import { device } from '../src/device/device'
 import { onIncomingLink, takeIncomingLink } from '../src/pair/incoming.ts'
 import { Scanner } from '../src/pair/Scanner'
@@ -34,7 +35,18 @@ export default function Pair() {
   return (
     <View testID="screen" className="flex-1 bg-background p-6 gap-3">
       <Text className="text-foreground text-lg font-semibold">配对</Text>
-      <Text className="text-muted-foreground text-xs">在主上跑 sbot pair（或在私聊里发 /pair）拿码，10 分钟内有效，只能用一次。</Text>
+      {bridge?.bootstrap ? (
+        <View className="p-3 rounded-lg border border-border gap-2">
+          <Text className="text-foreground text-sm font-medium">新 VPS 还没装好？</Text>
+          <Text className="text-muted-foreground text-xs">
+            直接用这台 Mac 的 SSH 图形化一键装起 Beta（自动建隧道并配对，不用开终端）。
+          </Text>
+          <Pressable testID="pair-to-setup" onPress={() => router.push('/setup')} className="self-start px-3 py-2 rounded-lg bg-primary">
+            <Text className="text-primary-foreground">图形化首装 VPS（SSH）→</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      <Text className="text-muted-foreground text-xs">已有运行中的主：在主上跑 sbot pair（或在私聊里发 /pair）拿码，10 分钟内有效，只能用一次。</Text>
       <TextInput testID="pair-input" value={code} onChangeText={setCode} placeholder="粘贴 sstudiobot://pair#v1… 或 v1.…" autoCapitalize="none" autoCorrect={false} secureTextEntry={false}
         className="border border-border rounded-lg p-2 text-foreground" />
       <TextInput testID="pair-name" value={name} onChangeText={setName} maxLength={100} placeholder="这台设备叫什么" className="border border-border rounded-lg p-2 text-foreground" />

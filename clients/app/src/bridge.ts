@@ -3,6 +3,27 @@
 import type { PairCode } from '../../../protocol/pair.ts'
 import type { Pairing, SigPurpose } from './conn/machine.ts'
 
+export type BootstrapPreflight = {
+  ok: boolean
+  os: string
+  node: string | null
+  nodeMajor: number | null
+  git: boolean
+  curl: boolean
+  openssl: boolean
+  sudo: boolean
+  systemd: boolean
+  sbotUser: boolean
+  sbotHGroup: boolean
+  hubActive: boolean
+  relayActive: boolean
+  data: 'absent' | 'hub_only' | 'present'
+}
+
+export type BootstrapResult = BootstrapPreflight | { ok: false; error: string }
+export type BootstrapActionResult = { ok: true } | { ok: false; error: string }
+export type TunnelStatus = { state: 'off' | 'starting' | 'up' | 'reconnecting' | 'error'; host: string | null; localPort: number; error?: string }
+
 export type SbotBridge = {
   device: { publicKey(): Promise<string>; sign(handshakeHash: string, challenge: string, purpose: SigPurpose): Promise<string> }
   pair: {
@@ -19,6 +40,15 @@ export type SbotBridge = {
   /** W3: agent HTML → main checks sha256(bytes) = sha, writes <temp>/sbot-html/<sha>.html, opens it in the system
    * browser; false = refused. Older desktop builds don't have it. */
   html?: { open(sha: string, bytes: Uint8Array): Promise<boolean> }
+  /** W7 Mac-only SSH setup & managed loopback tunnel; main process returns redacted, structured results only. */
+  bootstrap?: {
+    preflight(target: { host: string }): Promise<BootstrapResult>
+    initialize(target: { host: string }, confirmation: string): Promise<BootstrapResult>
+    provision(target: { host: string }, confirmation: string): Promise<BootstrapActionResult>
+    connectExisting(target: { host: string }): Promise<BootstrapActionResult>
+    tunnelStatus(): Promise<TunnelStatus>
+    onProgress(cb: (step: string) => void): () => void
+  }
 }
 
 export const bridge: SbotBridge | undefined =

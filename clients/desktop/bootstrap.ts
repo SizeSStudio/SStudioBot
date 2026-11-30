@@ -1,0 +1,317 @@
+// Mac setup bootstrap (W7): SSH is started only by Electron's main process.
+// The renderer receives aggregate, structured results and coarse progress milestones;
+// it never sees raw command output, credentials, RELAY_TOKEN or private keys.
+import { spawn } from 'node:child_process'
+
+export const EMPTY_CONFIRMATION = 'INITIALIZE EMPTY SSBOT INSTANCE'
+export const HUB_DATA_ROOT = '/srv/data/sbot-hub'
+const LEGACY_DATA_ROOT = '/srv/data/sbot'
+const LEGACY_LINK_ROOT = '/srv/sbot'
+const REPO_URL = 'https://github.com/SizeSStudio/SStudioBot.git'
+const HOST_RE = /^(?!-)(?:[A-Za-z0-9._:@[\]-]+)$/
+
+export type Operation = 'preflight' | 'initialize' | 'provision' | 'pair'
+export type ProgressStep = 'clone' | 'hub' | 'relay' | 'link' | 'pair' | 'tunnel' | 'connecting'
+
+export type BootstrapTarget = { host: string }
+export type Preflight = {
+  ok: boolean
+  os: string
+  node: string | null
+  nodeMajor: number | null
+  git: boolean
+  curl: boolean
+  openssl: boolean
+  sudo: boolean
+  systemd: boolean
+  sbotUser: boolean
+  sbotHGroup: boolean
+  hubActive: boolean
+  relayActive: boolean
+  data: 'absent' | 'hub_only' | 'present'
+}
+export type BootstrapError = { ok: false; error: string }
+export type BootstrapResult = Preflight | BootstrapError
+export type ProvisionInternalResult = { ok: true; pairLink: string } | BootstrapError
+
+type RemoteResult = { code: number | null; stdout: string; stderr: string }
+
+/** Host aliases only: SSH config does the address/key lookup. Never accept an option or shell syntax here. */
+export function validateTarget(target: BootstrapTarget): void {
+  if (!target || typeof target.host !== 'string' || !HOST_RE.test(target.host) || target.host.length > 253) {
+    throw new Error('SSH 主机名不合法：请填 SSH config 里的主机别名或 user@host')
+  }
+}
+
+/** No -i, password, agent forwarding, or insecure host-key option: use the user's normal ssh-agent/config. */
+export function sshArgs(target: BootstrapTarget, op: Operation): string[] {
+  validateTarget(target)
+  return [
+    '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=15',
+    '-o', 'LogLevel=ERROR', target.host, 'sh', '-s', '--', op,
+  ]
+}
+
+/** Static stdin script. Values from the UI are never interpolated into it or into a shell command. */
+export function remoteScript(op: Operation): string {
+  if (op === 'preflight') return `#!/bin/sh
+set -u
+json_escape() { printf '%s' "$1" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g; s/[[:cntrl:]]/ /g'; }
+os=$(uname -s 2>/dev/null || printf unknown)
+node_bin=''
+for p in /opt/node/bin/node /usr/local/bin/node /usr/bin/node; do
+  if [ -x "$p" ]; then node_bin=$p; break; fi
+done
+node_version=''
+node_major=''
+if [ -n "$node_bin" ]; then
+  node_version=$($node_bin --version 2>/dev/null || true)
+  node_major=$(printf '%s' "$node_version" | sed -n 's/^v\\([0-9][0-9]*\\).*$/\\1/p')
+fi
+if [ -n "$node_version" ]; then
+  node_json="\\"$(json_escape "$node_version")\\""
+else
+  node_json=null
+fi
+git_ok=false; command -v git >/dev/null 2>&1 && git_ok=true
+curl_ok=false; command -v curl >/dev/null 2>&1 && curl_ok=true
+ssl_ok=false; command -v openssl >/dev/null 2>&1 && ssl_ok=true
+sudo_ok=false; sudo -n true >/dev/null 2>&1 && sudo_ok=true
+systemd=false; command -v systemctl >/dev/null 2>&1 && systemd=true
+sbot_user=false; id sbot >/dev/null 2>&1 && sbot_user=true
+sbot_h_group=false; getent group sbot-h >/dev/null 2>&1 && sbot_h_group=true
+hub_active=false; systemctl is-active -q sbot-hub.service >/dev/null 2>&1 && hub_active=true
+relay_active=false; systemctl is-active -q sbot-relay.service >/dev/null 2>&1 && relay_active=true
+has_hub=0; [ -e '${HUB_DATA_ROOT}' ] && has_hub=1
+has_legacy=0; if [ -e '${LEGACY_DATA_ROOT}' ] || [ -L '${LEGACY_LINK_ROOT}' ]; then has_legacy=1; fi
+data=absent
+if [ "$has_legacy" = 1 ]; then data=present
+elif [ "$has_hub" = 1 ]; then data=hub_only
+fi
+printf '{"kind":"preflight","os":"%s","node":%s,"nodeMajor":%s,"git":%s,"curl":%s,"openssl":%s,"sudo":%s,"systemd":%s,"sbotUser":%s,"sbotHGroup":%s,"hubActive":%s,"relayActive":%s,"data":"%s"}\\n' \\
+  "$(json_escape "$os")" "$node_json" "\${node_major:-null}" "$git_ok" "$curl_ok" "$ssl_ok" "$sudo_ok" "$systemd" "$sbot_user" "$sbot_h_group" "$hub_active" "$relay_active" "$data"
+`
+
+  if (op === 'initialize') return `#!/bin/sh
+set -eu
+[ "\${1:-}" = initialize ] || { echo denied >&2; exit 64; }
+# Refuse rather than delete, replace, or follow any pre-existing hub or legacy core instance.
+if [ -e '${HUB_DATA_ROOT}' ] || [ -e '${LEGACY_DATA_ROOT}' ] || [ -L '${LEGACY_LINK_ROOT}' ]; then echo existing-instance >&2; exit 73; fi
+sudo -n sh -eu -c 'getent group sbot >/dev/null || groupadd --system sbot; id sbot >/dev/null 2>&1 || useradd --system --gid sbot --home-dir ${HUB_DATA_ROOT} --no-create-home --shell /usr/sbin/nologin sbot; getent group sbot-h >/dev/null || groupadd --system sbot-h'
+sudo -n install -d -o sbot -g sbot-h -m 0710 '${HUB_DATA_ROOT}'
+sudo -n install -d -o sbot -g sbot-h -m 0750 '${HUB_DATA_ROOT}/node'
+sudo -n install -d -o sbot -g sbot -m 0700 '${HUB_DATA_ROOT}/config' '${HUB_DATA_ROOT}/agent-home' '${HUB_DATA_ROOT}/db' '${HUB_DATA_ROOT}/keys' '${HUB_DATA_ROOT}/run' '${HUB_DATA_ROOT}/pi' '${HUB_DATA_ROOT}/backup-staging' '${HUB_DATA_ROOT}/logs' '${HUB_DATA_ROOT}/raw' '${HUB_DATA_ROOT}/blobs' '${HUB_DATA_ROOT}/lark'
+printf '%s\\n' initialized
+`
+
+  if (op === 'pair') return `#!/bin/sh
+set -eu
+[ "\${1:-}" = pair ] || { echo denied >&2; exit 64; }
+printf 'STEP:pair\\n'
+pair_link=$(sudo -n sbot pair | grep -Eo 'sstudiobot://pair#v1\\.[A-Za-z0-9_-]+' | head -n 1)
+[ -n "$pair_link" ] || { echo no-pair-link >&2; exit 76; }
+printf '{"kind":"provisioned","pairLink":"%s"}\\n' "$pair_link"
+`
+
+  // Full zero-to-beta provisioning on an empty Linux VPS:
+  // 1) clone public main (hooks off) into a temporary directory
+  // 2) install and start sbot-hub quietly (Feishu shadow, jobs off, fcm/mcp off)
+  // 3) install and start sbot-relay on loopback 127.0.0.1:7840 only
+  // 4) generate RELAY_TOKEN on the VPS directly into 0600 secrets.env (never printed) and wire relay.yaml + loopback console.yaml
+  // 5) print ONLY the single-use pairing link JSON for Electron's main process
+  return `#!/bin/sh
+set -eu
+[ "\${1:-}" = provision ] || { echo denied >&2; exit 64; }
+if [ -e '${HUB_DATA_ROOT}' ] || [ -e '${LEGACY_DATA_ROOT}' ] || [ -L '${LEGACY_LINK_ROOT}' ]; then echo existing-instance >&2; exit 73; fi
+
+tmp=$(mktemp -d /tmp/sbot-bootstrap.XXXXXX)
+cleanup() { rm -rf "$tmp"; }
+trap cleanup EXIT
+
+printf 'STEP:clone\\n'
+git -c core.hooksPath=/dev/null clone -q --depth=1 --branch main '${REPO_URL}' "$tmp/repo"
+[ -f "$tmp/repo/deploy/hub/install.sh" ] || { echo missing-hub-installer >&2; exit 74; }
+
+printf 'STEP:hub\\n'
+sudo -n bash "$tmp/repo/deploy/hub/install.sh" --fresh >/dev/null
+hub_pk=$(sudo -n sbot status | sed -n 's/.*hub_pk: \\([A-Za-z0-9_-][A-Za-z0-9_-]*\\).*/\\1/p' | head -n 1)
+[ -n "$hub_pk" ] || { echo no-hub-pk >&2; exit 75; }
+
+printf 'STEP:relay\\n'
+sudo -n bash "$tmp/repo/deploy/relay/install.sh" >/dev/null
+
+printf 'STEP:link\\n'
+# Generate RELAY_TOKEN strictly on the VPS; append straight into 0600 secrets.env without ever printing it.
+token_hash=$(sudo -n sh -eu -c '
+  umask 077
+  t=$(openssl rand -base64 32 | tr -d "\\n=")
+  grep -v "^RELAY_TOKEN=" ${HUB_DATA_ROOT}/secrets.env > ${HUB_DATA_ROOT}/secrets.env.tmp 2>/dev/null || true
+  printf "RELAY_TOKEN=\\"%s\\"\\n" "$t" >> ${HUB_DATA_ROOT}/secrets.env.tmp
+  chown sbot:sbot ${HUB_DATA_ROOT}/secrets.env.tmp
+  chmod 0600 ${HUB_DATA_ROOT}/secrets.env.tmp
+  mv -f ${HUB_DATA_ROOT}/secrets.env.tmp ${HUB_DATA_ROOT}/secrets.env
+  printf "%s" "$t" | sha256sum | cut -d" " -f1
+  unset t
+')
+[ -n "$token_hash" ] || { echo no-relay-token >&2; exit 75; }
+
+sudo -n sh -eu -c '
+  cat > /etc/sbot-relay/relay.yaml <<YAML
+listen: { host: 127.0.0.1, port: 7840 }
+hubs:
+  - { hub_pk: "'"$1"'", token_hash: "'"$2"'" }
+YAML
+  chown root:sbot-relay /etc/sbot-relay/relay.yaml
+  chmod 0640 /etc/sbot-relay/relay.yaml
+  systemctl reload sbot-relay.service
+' -- "$hub_pk" "$token_hash"
+
+# Enable loopback-only relay in console.yaml (Feishu stays shadow; jobs, fcm, mcp_open stay off).
+sudo -n -u sbot sh -eu -c '
+  printf "relay:\\n  enabled: true\\n  url: ws://127.0.0.1:7840/v1/hub\\nmcp_open: false\\nfcm:\\n  enabled: false\\n" > ${HUB_DATA_ROOT}/config/console.yaml
+  chmod 0600 ${HUB_DATA_ROOT}/config/console.yaml
+  git -C ${HUB_DATA_ROOT}/config -c user.name=sbot -c user.email=sbot@localhost add console.yaml
+  git -C ${HUB_DATA_ROOT}/config -c user.name=sbot -c user.email=sbot@localhost commit -q -m "setup: enable loopback relay" || true
+'
+sudo -n systemctl restart sbot-hub.service
+
+ok_link=0
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+  if sudo -n sbot status 2>/dev/null | grep -q '已连上'; then ok_link=1; break; fi
+  sleep 1
+done
+[ "$ok_link" = 1 ] || { echo relay-not-connected >&2; exit 77; }
+
+printf 'STEP:pair\\n'
+pair_link=$(sudo -n sbot pair | grep -Eo 'sstudiobot://pair#v1\\.[A-Za-z0-9_-]+' | head -n 1)
+[ -n "$pair_link" ] || { echo no-pair-link >&2; exit 76; }
+printf '{"kind":"provisioned","pairLink":"%s"}\\n' "$pair_link"
+`
+}
+
+/** Keep diagnostics generic: stderr can contain paths, host details or helper output. */
+export function safeError(code: number | null, stderr: string): string {
+  if (code === 255) return 'SSH 连接失败：请检查主机别名、网络和 known_hosts'
+  if (code === 73 || /existing-instance/.test(stderr)) return '目标 VPS 已有 SStudioBot 实例，未做任何改动'
+  if (code === 74 || /missing-hub-installer/.test(stderr)) return '远端主分支缺少 deploy/hub/install.sh（请先合并 w7-hub-deploy）'
+  if (code === 76 || /no-pair-link/.test(stderr)) return '未能从 sbot pair 拿到配对码，请检查 VPS 上 sbot-hub 状态'
+  if (code === 77 || /relay-not-connected/.test(stderr)) return 'sbot-hub 已启动但未能连上本机中继（127.0.0.1:7840）'
+  if (/denied/.test(stderr)) return '远端拒绝了 setup 操作'
+  return code == null ? 'SSH 进程未正常结束' : `远端 setup 失败（退出码 ${code}）`
+}
+
+const VALID_STEPS = new Set<ProgressStep>(['clone', 'hub', 'relay', 'link', 'pair', 'tunnel', 'connecting'])
+
+export function parsePreflight(stdout: string): Preflight {
+  const line = stdout.split(/\r?\n/).map((x) => x.trim()).find((x) => x.startsWith('{'))
+  if (!line) throw new Error('远端没有返回预检结果')
+  const v = JSON.parse(line) as Record<string, unknown>
+  if (v.kind !== 'preflight' || typeof v.os !== 'string' || typeof v.data !== 'string') throw new Error('预检结果格式不正确')
+  const nodeMajor = typeof v.nodeMajor === 'number' ? v.nodeMajor : null
+  const git = v.git === true
+  const curl = v.curl === true
+  const openssl = v.openssl === true
+  const sudo = v.sudo === true
+  const systemd = v.systemd === true
+  const data = v.data === 'present' ? 'present' : v.data === 'hub_only' ? 'hub_only' : 'absent'
+  return {
+    ok: v.os === 'Linux' && data === 'absent' && sudo && systemd && git && curl && openssl && (nodeMajor ?? 0) >= 24,
+    os: v.os,
+    node: typeof v.node === 'string' ? v.node : null,
+    nodeMajor,
+    git,
+    curl,
+    openssl,
+    sudo,
+    systemd,
+    sbotUser: v.sbotUser === true,
+    sbotHGroup: v.sbotHGroup === true,
+    hubActive: v.hubActive === true,
+    relayActive: v.relayActive === true,
+    data,
+  }
+}
+
+export function parseProvisioned(stdout: string): string {
+  const line = stdout.split(/\r?\n/).map((x) => x.trim()).find((x) => x.startsWith('{"kind":"provisioned"'))
+  if (!line) throw new Error('no provisioned payload')
+  const v = JSON.parse(line) as Record<string, unknown>
+  if (typeof v.pairLink !== 'string' || !/^sstudiobot:\/\/pair#v1\.[A-Za-z0-9_-]+$/.test(v.pairLink)) {
+    throw new Error('bad pairLink')
+  }
+  return v.pairLink
+}
+
+function runSsh(target: BootstrapTarget, op: Operation, onStep?: (step: ProgressStep) => void): Promise<RemoteResult> {
+  return new Promise((resolve, reject) => {
+    let child
+    try { child = spawn('ssh', sshArgs(target, op), { stdio: ['pipe', 'pipe', 'pipe'] }) } catch (e) { reject(e); return }
+    const out: Buffer[] = [], err: Buffer[] = []
+    let lineBuf = ''
+    child.stdout.on('data', (b: Buffer) => {
+      out.push(b)
+      if (!onStep) return
+      lineBuf += b.toString('utf8')
+      const parts = lineBuf.split(/\r?\n/)
+      lineBuf = parts.pop() ?? ''
+      for (const line of parts) {
+        const m = /^STEP:([a-z]+)$/.exec(line.trim())
+        if (m && VALID_STEPS.has(m[1] as ProgressStep)) onStep(m[1] as ProgressStep)
+      }
+    })
+    child.stderr.on('data', (b: Buffer) => err.push(b))
+    child.once('error', reject)
+    child.once('close', (code) => resolve({ code, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') }))
+    child.stdin.end(remoteScript(op))
+  })
+}
+
+export async function preflight(target: BootstrapTarget): Promise<BootstrapResult> {
+  try {
+    const r = await runSsh(target, 'preflight')
+    if (r.code !== 0) return { ok: false, error: safeError(r.code, r.stderr) }
+    return parsePreflight(r.stdout)
+  } catch { return { ok: false, error: 'SSH 进程无法启动或预检输出无法解析' } }
+}
+
+export async function initializeEmpty(target: BootstrapTarget, confirmation: string): Promise<BootstrapResult> {
+  try {
+    validateTarget(target)
+    if (confirmation !== EMPTY_CONFIRMATION) return { ok: false, error: `请输入完全一致的确认文字：${EMPTY_CONFIRMATION}` }
+    const check = await preflight(target)
+    if (!('data' in check) || !check.ok) return { ok: false, error: '预检未通过：目标不是可初始化的空 Linux VPS' }
+    const r = await runSsh(target, 'initialize')
+    if (r.code !== 0) return { ok: false, error: safeError(r.code, r.stderr) }
+    return { ...check, ok: true, sbotUser: true, sbotHGroup: true, data: 'hub_only' }
+  } catch { return { ok: false, error: 'SSH 进程无法启动' } }
+}
+
+/** One-click empty VPS install (hub + loopback relay + pairing link). Returns pairLink to main process only. */
+export async function provisionEmpty(
+  target: BootstrapTarget,
+  confirmation: string,
+  onStep?: (step: ProgressStep) => void,
+): Promise<ProvisionInternalResult> {
+  try {
+    validateTarget(target)
+    if (confirmation !== EMPTY_CONFIRMATION) return { ok: false, error: `请输入完全一致的确认文字：${EMPTY_CONFIRMATION}` }
+    const check = await preflight(target)
+    if (!('data' in check) || !check.ok) return { ok: false, error: '预检未通过：目标不是可一键安装的空 Linux VPS' }
+    const r = await runSsh(target, 'provision', onStep)
+    if (r.code !== 0) return { ok: false, error: safeError(r.code, r.stderr) }
+    return { ok: true, pairLink: parseProvisioned(r.stdout) }
+  } catch { return { ok: false, error: 'SSH 安装流程异常中断，请检查目标机器状态' } }
+}
+
+/** Request a fresh single-use pairing link from an already-running sbot-hub on the VPS. */
+export async function pairExisting(
+  target: BootstrapTarget,
+  onStep?: (step: ProgressStep) => void,
+): Promise<ProvisionInternalResult> {
+  try {
+    validateTarget(target)
+    const r = await runSsh(target, 'pair', onStep)
+    if (r.code !== 0) return { ok: false, error: safeError(r.code, r.stderr) }
+    return { ok: true, pairLink: parseProvisioned(r.stdout) }
+  } catch { return { ok: false, error: 'SSH 配对流程异常中断' } }
+}

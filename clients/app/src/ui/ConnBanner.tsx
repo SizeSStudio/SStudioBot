@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { conn, unpair, useConn, usePairing } from '../conn/client.ts'
+import { bridge } from '../bridge.ts'
 
 export function ConnBanner() {
   const s = useConn()
@@ -37,6 +38,11 @@ export function ConnBanner() {
   return (
     <View testID="conn-banner" className="flex-row items-center gap-2 px-3 py-1 bg-muted border-b border-border">
       <Text className="text-foreground text-xs flex-1">{text}</Text>
+      {!paired && bridge?.bootstrap && (s.s === 'idle' || s.s === 'stopped') ? (
+        <Pressable onPress={() => router.push('/setup')} className="px-2 py-0.5 rounded bg-primary">
+          <Text className="text-primary-foreground text-xs">首装 VPS</Text>
+        </Pressable>
+      ) : null}
       {action ? <Pressable onPress={action.run} className="px-2 py-0.5 rounded border border-border"><Text className="text-foreground text-xs">{action.label}</Text></Pressable> : null}
     </View>
   )

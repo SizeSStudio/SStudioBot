@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { buildCsp, makeHandler } from '../protocol.ts'
+import { buildCsp, makeHandler, relayOrigin } from '../protocol.ts'
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'p11-web-'))
 const web = path.join(root, 'web')
@@ -37,8 +37,14 @@ test('path escapes are 404', async () => {
   assert.equal((await h(new Request('sbot-app://other/index.html'))).status, 404)
 })
 
-test('CSP: connect-src gets the relay only after pairing', () => {
+test('CSP: connect-src gets the relay only after pairing (wss anywhere, ws loopback only)', () => {
   assert.match(buildCsp({ unsafeInlineStyle: true }), /connect-src 'self';/)
   assert.match(buildCsp({ relayHost: 'relay.example', unsafeInlineStyle: true }), /connect-src 'self' wss:\/\/relay\.example/)
+  assert.match(buildCsp({ relayUrl: 'wss://relay.example/v1/peer', unsafeInlineStyle: true }), /connect-src 'self' wss:\/\/relay\.example/)
+  assert.match(buildCsp({ relayUrl: 'ws://127.0.0.1:7840/v1/peer', unsafeInlineStyle: true }), /connect-src 'self' ws:\/\/127\.0\.0\.1:7840/)
+  assert.match(buildCsp({ relayUrl: 'ws://localhost:7840/v1/peer', unsafeInlineStyle: true }), /connect-src 'self' ws:\/\/localhost:7840/)
+  // Non-loopback plaintext ws:// is refused and never added to connect-src
+  assert.equal(relayOrigin('ws://relay.example/v1/peer'), null)
+  assert.match(buildCsp({ relayUrl: 'ws://relay.example/v1/peer', unsafeInlineStyle: true }), /connect-src 'self';/)
   assert.doesNotMatch(buildCsp({ unsafeInlineStyle: false }), /unsafe-inline/)
 })

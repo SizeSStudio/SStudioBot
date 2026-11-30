@@ -11,7 +11,8 @@
     "plugins": [
       ["expo-router", { "asyncRoutes": { "web": false, "default": false } }],
       ["expo-camera", { "cameraPermission": "扫配对码", "microphonePermission": false, "recordAudioAndroid": false }],
-      "react-native-quick-crypto"
+      "react-native-quick-crypto",
+      "./plugins/with-min-sdk"
     ],
     "experiments": { "typedRoutes": false }
   }

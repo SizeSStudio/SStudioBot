@@ -89,7 +89,7 @@ docs/tech/           这套文件
 - 单元在 `/etc/sbot/deploy.env` 里配：
   - 切换前：`core` = 路径 `core`。
   - W2 起加：`relay` = `relay protocol/envelope.ts`（中继只认信封，协议别处改了不重启它）※，跑 `deploy/relay/install.sh`。
-  - 切换（W7）后：`core` 换成 `hub` = `hub protocol`，跑 `deploy/hub/install.sh`（09）。
+  - 切换（W7）后：`core` 换成 `hub` = `hub protocol`，跑 `deploy/hub/install.sh`（09，步骤在 11）。W7 准备落地：`sbot-deploy` 多一种 workspace 布局（`SBOT_DEPLOY_LAYOUT=workspace`、`SBOT_DEPLOY_WORKSPACES`、健康判据 `SBOT_DEPLOY_UP`），release 根放根清单、lock、每个 workspace 的 `package.json` 和 `SBOT_DEPLOY_PATHS`，`REVISION`、`HISTORY`、`ROLLBACK_FROM`、`node_modules` 都在 release 根；没设时和原来一样部署旧核心，树 hash 也不变。主的设置在 `deploy/hub/deploy-hub.env.in`，安装/切换时装到 `/etc/sbot/deploy.env`。主自己的 home 是 `/srv/data/sbot-hub`，代码在 `/srv/data/sbot-hub-app`，空 VPS 直接跑 `deploy/hub/install.sh --fresh` 即可。
 - 节点不归 `sbot-deploy` 管：主在节点 hello 时给目标 sha，节点自己 fetch、校验、排空、重启（05）。主所在那台的本机节点也一样。
 - `clients/` 不随主上线（07）。
 - 健康检查、自动退回、管理通知照 §底1.3，判据改成新进程打出 `hub up`、15 秒后还是同一个进程。

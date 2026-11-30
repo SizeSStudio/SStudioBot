@@ -93,6 +93,8 @@ always-on agent 并不是一直在跑。它大部分时间在睡觉，被事件�
 | rustfs `sbot-backup` 桶 | 每晚的 SQLite 快照（`.backup`）+ `config`、`agent-home` 的 git bundle，都是加密后的（见「备份」） | 核心 |
 | `backup-staging/cas/<sha>` | 原始资料、体检原件、导入原件的加密副本，内容寻址，只增不删（见「备份」） | `sbot` |
 
+※ W7 切换后（`tech/11-cutover.md`）：新主的 home 是 `/srv/data/sbot-hub`（`sbot:sbot-h` 0710，里面的布局见 `tech/03-hub.md`），代码在 `/srv/data/sbot-hub-app`（`releases/<sha>/` 是仓库根的样子：`hub/`、`protocol/`、根清单），单元是 `sbot-hub.service`。主的 `db/`、`config/`、`agent-home/` 和旧 home 同名，所以不放进 `/srv/sbot`；旧 home、旧代码原地留着，退回就是把旧单元开回来，到删 `core/` 的 PR 再撤。lark-cli 的登录（`/srv/data/sbot/lark`）两边共用一份。
+
 - **数据盘的 SQLite 延迟够用**（实测）：
   - WAL + `synchronous=NORMAL` 时，单次提交 0.01 ms。
   - `FULL` 时 p50 0.7 ms、p95 2.8 ms。

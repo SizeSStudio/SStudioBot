@@ -8,6 +8,10 @@
 //           3 triage + matters in time order, historical (no release)            messages.triage_status = 'import'
 //           4 re-apply the old `applied` imports from their originals            imports.sha
 //           then pages and the graph. Each step resumes where it stopped; the run's `until` is fixed on its first start.
+//           A run started after a finished one is a delta (11 「先导后补」): the full history goes in while the old core
+//           still runs, and at the cutover a second plan + run from a fresh snapshot only adds what came since: chats
+//           from their cursors, mail down to the first page it already has, sources from their own state, life_notes
+//           and follow-ups the old core made since, and follow-ups it fired or cancelled since are cancelled here.
 //   verify  the 对账 table, numbers only.
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -160,7 +164,9 @@ export async function plan(d: ImportDeps, o: { days?: number | null } = {}): Pro
       for (const c of convs) {
         if (c.skip) { rows.push({ chat_id: c.chat_id, surface: c.surface, via: c.via, n: 0, old: c.old, skip: c.skip }); continue; }
         const r = c.via === "bot" ? d.bot! : d.user!;
-        try { rows.push({ chat_id: c.chat_id, surface: c.surface, via: c.via, n: await r.count(c.chat_id, from, until), old: c.old }); }
+        // from where run would read it: a chat already pulled (a delta, or a run that stopped) counts only what's left
+        const cur = Number(d.db.one<{ t: number }>("SELECT last_msg_ts t FROM chat_cursors WHERE chat_id=? AND surface='import'", c.chat_id)?.t ?? 0);
+        try { rows.push({ chat_id: c.chat_id, surface: c.surface, via: c.via, n: await r.count(c.chat_id, Math.max(from, cur), until), old: c.old }); }
         catch (e) { errors.push(`数 ${c.chat_id.slice(0, 10)} 失败：${String((e as Error).message).slice(0, 120)}`); rows.push({ chat_id: c.chat_id, surface: c.surface, via: c.via, n: 0, old: c.old, skip: "数不出来" }); }
       }
       const mail: Plan["mail"] = [];
@@ -223,6 +229,8 @@ async function countMail(m: MailReader, folder: string, from: number): Promise<n
 export interface RunState {
   state: "running" | "done" | "failed"; step: Step | null; started_at: number; until: number; from: number; days: number | null;
   ended_at?: number; error?: string;
+  /** started after a finished run: only what came since (header) */
+  delta?: boolean;
   progress: { carried?: Record<string, number>; read?: number; chats_done?: number; chats?: number; mail?: number; sources?: number;
     sorted?: number; rules_only?: number; reapplied?: number; read_errors?: string[] };
 }
@@ -250,8 +258,14 @@ export function startRun(d: ImportDeps, o: { days?: number | null; acceptCost?: 
     throw new ImportRefused(`估算 ${p.cost.total} 美元，超过 import.max_usd（${max}）。确认就加 --accept-cost ${Math.ceil(p.cost.total)}`, 402);
   }
   const resume = prev && prev.state !== "done" && (prev.days ?? null) === days;
+  const delta = resume ? !!prev!.delta : prev?.state === "done";
   const s: RunState = resume ? { ...prev!, state: "running", error: undefined, ended_at: undefined }
-    : { state: "running", step: null, started_at: (d.now ?? Date.now)(), until: p.until, from: p.from, days, progress: {} };
+    : { state: "running", step: null, started_at: (d.now ?? Date.now)(), until: p.until, from: p.from, days, progress: {}, ...(delta ? { delta } : {}) };
+  // a delta walks mail and the local sources again (their "done" was for the last run's `until`); what's there is skipped
+  if (delta && !resume) d.db.tx(() => {
+    for (const k of d.db.all<{ k: string }>("SELECT k FROM kv WHERE k LIKE 'import.mail.%'")) d.db.kvSet(k.k, "{}");
+    d.db.run("DELETE FROM kv WHERE k LIKE 'import.source.%.done'");
+  });
   saveState(d.db, s);
   running = runQuiet(() => steps(d, s)).finally(() => { running = undefined; });
   running.catch(() => { /* recorded in the state */ });
@@ -273,6 +287,9 @@ async function steps(d: ImportDeps, s: RunState): Promise<RunState> {
       if (step === "rebuild") { syncPages(); rebuildIndex(); rebuildGraph(); }
       saveState(d.db, s);
     }
+    // groups are read up to `until`: the observer (idle until groups.yaml is reviewed, 11 C7) goes on from there, not
+    // from "now" when it first polls, so the minutes between the delta and going live aren't lost (it looks back ≤ 6 h) ※
+    if (s.until > Number(d.db.kvGet("observer.cursor") ?? 0)) d.db.kvSet("observer.cursor", String(s.until));
     s.state = "done"; s.step = null; s.ended_at = (d.now ?? Date.now)();
     log("import", "run done", { read: s.progress.read ?? 0, sorted: s.progress.sorted ?? 0 });
   } catch (e) {
@@ -290,18 +307,34 @@ async function steps(d: ImportDeps, s: RunState): Promise<RunState> {
 const turnOf = (j: unknown): Record<string, unknown> => { try { const v = JSON.parse(String(j ?? "{}")); return v && typeof v === "object" ? v : {}; } catch { return {}; } };
 
 export function carry(db: Db, old: OldDb, now: number): Record<string, number> {
-  const done = db.kvGet("import.carry.done");
-  if (done) return JSON.parse(done);
+  const done = db.kvGet("import.carry.done"), fmapRaw = db.kvGet("import.carry.followups");
+  // a home carried before deltas existed has no map: as before, carried once
+  if (done && fmapRaw === undefined) return JSON.parse(done);
+  // what came over before, by old id: a later run (the delta at the cutover) adds only what the old core made since
+  const notesMax = Number(db.kvGet("import.carry.notes_max") ?? 0);
+  const fmap: Record<string, number> = JSON.parse(fmapRaw ?? "{}");
   return db.tx(() => {
-    let notes = 0, followups = 0;
+    let notes = 0, followups = 0, cancelled = 0, maxNote = notesMax;
     for (const n of old.lifeNotes()) {
+      const oid = Number(n.id);
+      if (oid <= notesMax) continue;
+      maxNote = Math.max(maxNote, oid);
       const people = String(n.people ?? "").split(/[,，、]/).map((x) => x.trim()).filter(Boolean);
       // matter ids don't carry: matters are re-made by sorting, so the old number would point at something else ※
       db.run("INSERT INTO life_notes(ts, text, domain, matter_id, people_json, src) VALUES(?,?,?,NULL,?,?)",
         n.ts ?? null, String(n.text ?? ""), n.domain ?? null, people.length ? JSON.stringify(people) : null, n.src ?? null);
       notes++;
     }
-    for (const t of old.followups()) {
+    const pending = old.followups();
+    // fired or cancelled by the old core since it was carried: it mustn't fire a second time here
+    const still = new Set(pending.map((t) => String(t.id)));
+    for (const [oid, nid] of Object.entries(fmap)) {
+      if (still.has(oid)) continue;
+      cancelled += Number(db.run("UPDATE timers SET status='cancelled' WHERE id=? AND status='pending'", nid).changes ?? 0);
+      delete fmap[oid];
+    }
+    for (const t of pending) {
+      if (fmap[String(t.id)] !== undefined) continue;
       const o = turnOf(t.turn_json);
       // the old turn: {chat_id, thread_id, surface, lane, in_thread}; the new one is TurnContext
       const surface = String(o.surface ?? "feishu:dm");
@@ -309,8 +342,9 @@ export function carry(db: Db, old: OldDb, now: number): Record<string, number> {
         chat: (o.chat_id ?? o.chat) as string | undefined, thread: (o.thread_id ?? o.thread) as string | undefined };
       const by = t.created_by === "owner" || t.created_by === "agent" ? t.created_by : "agent";
       const runId = by === "agent" && t.created_by && t.created_by !== "agent" ? String(t.created_by) : null;   // the old code kept the run id here
-      db.run("INSERT INTO timers(kind, lane, turn_json, due_at, note, status, created_by, run_id, matter_id, ts) VALUES('followup',?,?,?,?,'pending',?,?,NULL,?)",
+      const r = db.run("INSERT INTO timers(kind, lane, turn_json, due_at, note, status, created_by, run_id, matter_id, ts) VALUES('followup',?,?,?,?,'pending',?,?,NULL,?)",
         turn.lane ?? null, JSON.stringify(turn), Number(t.due_at), t.note ?? null, by, runId, t.ts ?? now);
+      fmap[String(t.id)] = Number(r.lastInsertRowid);
       followups++;
     }
     // task ids and approval / outbox ids go on upward from the old db (04 §14)
@@ -322,8 +356,13 @@ export function carry(db: Db, old: OldDb, now: number): Record<string, number> {
       if (db.one("SELECT 1 FROM sqlite_sequence WHERE name=?", t)) db.run("UPDATE sqlite_sequence SET seq=MAX(seq, ?) WHERE name=?", floor, t);
       else db.run("INSERT INTO sqlite_sequence(name, seq) VALUES(?, ?)", t, floor);
     }
-    const out = { life_notes: notes, followups, task_seq: seq };
+    // the totals so far (a delta adds to them); `cancelled` only when a delta cancelled any
+    const before: Record<string, number> = done ? JSON.parse(done) : {};
+    const out: Record<string, number> = { life_notes: (before.life_notes ?? 0) + notes, followups: (before.followups ?? 0) + followups, task_seq: seq };
+    if (cancelled || before.cancelled) out.cancelled = (before.cancelled ?? 0) + cancelled;
     db.kvSet("import.carry.done", JSON.stringify(out));
+    db.kvSet("import.carry.notes_max", String(maxNote));
+    db.kvSet("import.carry.followups", JSON.stringify(fmap));
     return out;
   });
 }
@@ -373,9 +412,13 @@ async function pull(d: ImportDeps, old: OldDb, s: RunState) {
         d.db.tx(() => {
           s.progress.read! += writeMessages(d.db, c, page.items, owner, ex);
           const last = page.items.reduce<FMsg | undefined>((a, m) => (!a || m.ts >= a.ts ? m : a), undefined);
-          if (last) d.db.run(`INSERT INTO chat_cursors(chat_id, surface, last_msg_ts, last_msg_id, updated_at) VALUES(?, 'import', ?, ?, ?)
-            ON CONFLICT(chat_id, surface) DO UPDATE SET last_msg_ts=MAX(last_msg_ts, excluded.last_msg_ts), last_msg_id=excluded.last_msg_id, updated_at=excluded.updated_at`,
-            c.chat_id, last.ts, last.message_id, Date.now());
+          // my DM with the bot also moves its live cursor: going live, catch-up (plugin.ts) starts from the last DM read
+          // here, not "an hour ago", so DMs between the import and the switch to live are answered and none is lost ※
+          for (const surface of c.surface === "feishu:dm" ? ["import", "feishu:dm"] : ["import"]) {
+            if (last) d.db.run(`INSERT INTO chat_cursors(chat_id, surface, last_msg_ts, last_msg_id, updated_at) VALUES(?, ?, ?, ?, ?)
+              ON CONFLICT(chat_id, surface) DO UPDATE SET last_msg_ts=MAX(last_msg_ts, excluded.last_msg_ts), last_msg_id=excluded.last_msg_id, updated_at=excluded.updated_at`,
+              c.chat_id, surface, last.ts, last.message_id, Date.now());
+          }
         });
         saveState(d.db, s);
         if (!page.next) break;
@@ -416,9 +459,11 @@ async function pullMail(d: ImportDeps, s: RunState) {
           if (sensitive.some((w) => String(m.subject ?? "").includes(w))) continue;   // as the live source: never read on
           items.push(mailItem(m, folder, mine, src.id));
         }
+        // newest first: in a delta, a page with nothing new means the rest came over last time
+        const caughtUp = !!s.delta && page.ids.length > 0 && fresh.length === 0;
         d.db.tx(() => {
           s.progress.mail! += ingestItems(src, items, { status: "import" });
-          st.token = page.next; st.done = reachedOld || !page.next;
+          st.token = page.next; st.done = reachedOld || caughtUp || !page.next;
           d.db.kvSet(key, JSON.stringify(st));
         });
         saveState(d.db, s);

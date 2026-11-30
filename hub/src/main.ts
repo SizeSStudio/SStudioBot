@@ -81,6 +81,7 @@ import { LENS_NODE, nodeLensRunner } from "./lens/runner.ts";
 import { dreamExpert, postDreamDiff, runDream } from "./memory/dream.ts";
 import { importRoutes } from "./import/routes.ts";
 import { liveImportDeps } from "./import/wire.ts";
+import { releaseNotice } from "./release.ts";
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -349,8 +350,9 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     hub.admin = await startAdminSocket(h.run, router(hub, importRoutes({ db, h, deps: o.importDeps?.(proxyBase) ?? liveImportDeps(db, proxyBase) })));
     startRelayLink(hub);
     log("main", "hub up", { db_version: db.userVersion(), seeded_config: seeded.length });
-    const seedText = seedNotice(rep);
-    if (seedText) await notify.admin(seedText);
+    // one start, one notice: what was deployed (or rolled back to) and what the seed changed (10 「release.ts」)
+    const startText = [releaseNotice(db, APP), seedNotice(rep)].filter(Boolean).join("\n\n");
+    if (startText) await notify.admin(startText);
     return hub;
   } catch (e) {
     for (const x of opened.reverse()) { try { await x.close(); } catch { /* best effort */ } }

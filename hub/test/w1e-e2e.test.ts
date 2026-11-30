@@ -43,7 +43,7 @@ class FakeBackend implements Backend {
   handler?: Handler;
   #n = 0;
   async start(h: Handler) { this.handler = h; }
-  async api(method: string, path: string, data?: unknown, params?: Record<string, string>) {
+  async api(method: string, path: string, data?: unknown, params?: Record<string, string>): Promise<any> {
     this.calls.push({ method, path, data, params });
     return { message_id: `om_fakesent${String(++this.#n).padStart(4, "0")}`, items: [] };
   }
@@ -221,4 +221,30 @@ test("boot: Feishu (shadow) registered and started, owner-message hook voids dra
   }
   assert.equal(channel("feishu"), undefined, "unregistered on close");
   observerHooks.ownerMessage("oc_x", Date.now(), "om_x");   // reset to a no-op: must not touch the closed db
+});
+
+// W7 (11 「先导后补」): going live after `sbot import`, catch-up must not answer my DMs the old core already answered
+test("(i) catch-up after an import: imported DMs are skipped, the cursor the import left is where it starts, a newer DM runs", async () => {
+  const s = await setup();
+  try {
+    const t = Date.now() - 10 * 60_000;
+    s.db.run("INSERT INTO kv(k, v) VALUES('channels.feishu.owner_dm_chat', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", DM);
+    s.db.run(`INSERT INTO messages(id, surface, chat_id, sender_id, sender_kind, ts, text, raw_json, lane, triage_status)
+      VALUES('om_fakeimp0001', 'feishu:dm', ?, ?, 'owner', ?, '记一下：周五交周报', '{"via":"import"}', NULL, 'done')`, DM, OWNER_FEISHU, t);
+    s.db.run("INSERT INTO chat_cursors(chat_id, surface, last_msg_ts, last_msg_id, updated_at) VALUES(?, 'feishu:dm', ?, 'om_fakeimp0001', ?)", DM, t, t);
+    const asked: Record<string, string>[] = [];
+    const item = (id: string, at: number, text: string) => ({ message_id: id, chat_id: DM, sender: { id: OWNER_FEISHU, sender_type: "user" }, msg_type: "text", body: { content: JSON.stringify({ text }) }, create_time: String(at) });
+    s.b.api = async (method: string, path: string, data?: unknown, params?: Record<string, string>) => {
+      s.b.calls.push({ method, path, data, params });
+      if (method === "GET") { asked.push(params ?? {}); return { items: [item("om_fakeimp0001", t, "记一下：周五交周报"), item("om_fakedm0009", t + 60_000, "明天提醒我开会")], has_more: false }; }
+      return { message_id: "om_fakesent9001" };
+    };
+    await s.p.catchUp();
+    await s.d.idle();
+    // from the import's cursor less the 2-minute overlap, not from an hour ago
+    assert.equal(Number(asked[0]!.start_time), Math.floor((t - 120_000) / 1000));
+    assert.equal(s.runner.calls.length, 1, "only the DM the import didn't read");
+    assert.equal(s.db.one("SELECT 1 FROM inbox WHERE source_msg_id = 'om_fakeimp0001'"), undefined);
+    assert.ok(s.db.one("SELECT 1 FROM inbox WHERE source_msg_id = 'om_fakedm0009'"));
+  } finally { await s.done(); }
 });

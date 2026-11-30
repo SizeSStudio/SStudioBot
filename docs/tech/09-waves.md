@@ -97,14 +97,16 @@ W0 预备 ─► W1 主 + 飞书 ─► W2 连接、设备、只读客户端 ─
 
 ## W7 切换（等我点头）
 
+步骤、命令和每步的退回在 [11-cutover.md](11-cutover.md)；下面是要点。全量导入要一天多 ※，所以先在旧核心照跑时导全量，切换停机时只补后来的（11「先导后补」）。
+
 1. 我说可以，定一个时间。之前把旧系统里的待批卡、在跑的任务、`outbox` 里 `sending` 的收尾（04 §14：这三样不搬）。
 2. 停旧核心（`systemctl stop`），**旧库、旧 `agent-home`、旧 config 原地不动**。
 3. 带过去的原样拷：`secrets.env`、`raw/`、`private/body/`。主私钥：旧系统没有，新主第一次启动时生成（测试 home 的那把不沿用，设备表也是新的）。
 4. `sbot import config --pick` → `sbot import plan` → 我看成本 → `sbot import run` → `sbot import verify`（同演练）。
-5. `deploy.env` 的单元从 `core` 换成 `hub`、`relay`；跑 `deploy/hub/install.sh`；服务器本机节点 unit 指新路径。飞书插件切 `mode: live`。
+5. `deploy.env` 的单元从 `core` 换成 `hub`、`relay`；跑 `deploy/hub/install.sh`（`--switch`）；服务器本机节点 unit 指新路径。飞书插件切 `mode: live`（`sbot config edit channels.yaml`，再重启主）。
 6. `relay.yaml` 换成正式主的公钥；手机、Mac 客户端和 Mac 节点各配一次（`sbot pair [--node]`）。
 7. 验收（30 分钟内）：私聊能聊；管理群收到上线通知；客户端经中继连上；Mac 节点连上；一条要我回的群消息进早报。
-8. **退回**：任何一条不过 → 单元换回 `core`、启旧核心；旧核心靠 `catchUp()` 补读这段时间的消息。新库留着查原因。
+8. **退回**：任何一条不过 → `deploy/hub/install.sh --rollback`：单元换回 `core`、启旧核心；旧核心靠 `catchUp()` 补读这段时间的消息。新库留着查原因。
 9. 稳定 7 天 ※（没有退回、没有手动修库）后开一个 PR：删 `core/`、`deploy/core`、`deploy/console-web`、`deploy/lens`，撤 tailscale serve 和公网密码入口，仓库 `CLAUDE.md` 里 `core/` 相关的句子改掉。这个 PR 也等我点头。
 
 ## 重建数据（round-1 第 4 题、前端第 11 题）
@@ -132,6 +134,7 @@ W0 预备 ─► W1 主 + 飞书 ─► W2 连接、设备、只读客户端 ─
 - 输入：`--old-db <旧库副本>`，`--old-home <旧 home 或副本>`（`config/`、`imports/` 从这里读）。都只读：旧库用 `node:sqlite` readOnly 打开；副本必须是 `sqlite3 <旧库> "VACUUM INTO '<副本>'"` 做的——WAL 模式的库只读打开也会在旁边建 `-wal`/`-shm`，所以 WAL 副本直接拒。不能指向这个主自己的库或 home。
 - `import config --pick`：上表 config 一行。逐个文件给差异（没有的跟 seed 模板比），`t` 带 / `s` 不带 / `e` 改了再带；带走 `saveConfigText`（hash、schema、放宽提示、提交），但和 run 一样在 `system@import` 里：改了、放宽了的管理通知不发，压下来记进 kv `import.held`，`import status` 列出来（第一行；放宽的整条）※；放宽照样算、照样在终端和 `config_changes` 里。测试 home 起主 + `--pick` 之后 `outbox`、`push_queue` 都是 0 行。`feishu.yaml` → `channels.yaml`（`admin_chat`、`workbench_chat`；没有出口组就写默认的；没写 `mode` 就写 `shadow`，W7 再切 live ※）。`worker.yaml` → 打印一段 `node.yaml`，主不写（它在节点机器上）。不认识的文件列出来、不带。
 - `import plan [--days N]`：只读飞书和本地的**条数**，不拉正文；按 W0-5 实测的「每条消息分拣花费」算：`估算 = 消息数 × 每条分拣花费 + 预计事件数 × 每件归事花费`（+ 不是 JSON 的旧 import 每个重新整理一次），连同条数、预计时长打出来。数的是分拣的那部分：群、单聊、邮件；机器人私聊、管理群、工作台只写不分拣。费率在 `models.yaml` 的 `import:`（`per_message_usd` 没写时：配了带价的 `tiers.bulk` 就按它的价 × W6b 实测的每条 token 数算 ※，否则 0.0018；`per_event_usd` 默认 0、`per_raw_import_usd` 默认 0.3）。不设回看窗口：飞书 API 给多少读多少；嫌贵我在这一步说「只读近 N 天」（`--days N`）再出一次 plan。
+- 跑完一次以后再 `plan` + `run` 是增量（W7 的「先导后补」，11）：plan 对已读过的会话从游标数起；run 每个会话从游标读、邮件读到第一页已有的就停、信息源接着自己的状态；life_notes 按旧 id 只带新的，follow-up 按旧 id 记下对应关系，旧核心这期间发掉或取消的这边跟着取消（kv `import.carry.notes_max`、`import.carry.followups`；W6 之前导过、没有这两项的 home 照旧只带一次）。跑完把我和机器人私聊的 `feishu:dm` 游标、`observer.cursor` 设到读到的位置，切到 live 后补读和观察者都从那里接着读；补读跳过导入读过的私聊（`raw_json.via = import`），不会再回一遍 ※。
 - `import run [--days N] [--accept-cost <美元>]`：要先有同一窗口的 plan；估算超过 `import.max_usd`（默认 30，调高算放宽）就拒，除非 `--accept-cost` ≥ 估算。在主里后台跑，CLI 跟进度，断开不影响；`import status` 看。
   1. 带过去的几样先写（04 §14）：`life_notes`（`people` 拆成 `people_json`，`matter_id` 不带 ※：事会重新推出来，旧号对不上）、没到点的 follow-up（旧 `turn_json` 转成新的 TurnContext，旧 `created_by` 里的 run id 进 `run_id`）、`task.seq`、`approvals` 和 `outbox` 的 id 底数。
   2. 按群、私聊、邮件、信息源拉消息写 `messages`，`ts` 用原始时间。身份：机器人私聊、管理群、工作台、我不在的群用 bot（SDK 的 REST，只许两个 GET）；我在的群和单聊、邮件用 user（lark-cli，只许读命令）。每个会话一个游标，读失败的那个记下来，别的照读，再跑一次补上。撤回的、排除名单里的人不写；我说的 `done`，机器人的 `skipped`，免打扰和外部群 `digest`，其余 `import`。

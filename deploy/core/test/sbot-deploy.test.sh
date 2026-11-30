@@ -14,7 +14,10 @@ cat > "$S/systemctl" <<'EOF'
 #!/bin/bash
 case "$1" in
   restart) echo x >> "$STUB/restarts"; : > "$STUB/journal"; rm -f "$STUB/failed"
-           if [ -e "$SBOT_DEPLOY_APP/current/core/BROKEN" ]; then touch "$STUB/failed"; else echo "[main] core up" > "$STUB/journal"; fi ;;
+           c="$SBOT_DEPLOY_APP/current"
+           if [ -e "$c/core/BROKEN" ] || [ -e "$c/hub/BROKEN" ]; then touch "$STUB/failed"
+           elif [ -d "$c/hub" ]; then echo '{"t":"x","mod":"main","msg":"hub up"}' > "$STUB/journal"
+           else echo "[main] core up" > "$STUB/journal"; fi ;;
   show) echo 4242 ;;
   is-active) echo active ;;
   is-failed) if [ -e "$STUB/failed" ]; then echo failed; else echo active; fi ;;
@@ -84,5 +87,32 @@ rm "$T/repo/core/BROKEN"; echo c > "$T/repo/core/main.ts"; c8=$(commit fixed)
 deploy --if-new >/dev/null
 check "fixed core goes live" "$(live)" "$c8"
 
-[ "$fail" = 0 ] || { cat "$T/out"; cat "$T/app/deploys.log"; }
+# the workspace layout (the new hub, W7): its own app dir, unit and paths; the root manifests come along for npm ci -w
+export SBOT_DEPLOY_APP="$T/happ" SBOT_DEPLOY_LAYOUT=workspace SBOT_DEPLOY_PATHS="hub protocol" SBOT_DEPLOY_WORKSPACES="hub protocol" SBOT_DEPLOY_UP='"msg":"hub up"'
+printf '#!/bin/bash\necho "$*" > "$STUB/npm-args"; mkdir -p node_modules\n' > "$S/npm"
+hlive() { readlink "$T/happ/current" | sed 's#^releases/##'; }
+mkdir -p "$T/repo/protocol" "$T/repo/node"
+echo '{"name":"root","workspaces":["protocol","hub","node"]}' > "$T/repo/package.json"
+echo '{"name":"root","lockfileVersion":3,"packages":{}}' > "$T/repo/package-lock.json"
+for d in hub protocol node; do echo "{\"name\":\"@t/$d\"}" > "$T/repo/$d/package.json"; done
+echo x > "$T/repo/protocol/p.ts"; echo x > "$T/repo/node/n.ts"; h1=$(commit workspace)
+r=$(restarts)
+deploy --if-new >/dev/null
+check "workspace: first deploy switches and restarts" "$(hlive) $(($(restarts) - r))" "$h1 1"
+rd="$T/happ/releases/$h1"
+check "workspace: root manifests, unit paths and every workspace's package.json; no other code" \
+  "$(cd "$rd" && ls -d package.json package-lock.json hub/a.ts protocol/p.ts node/package.json REVISION HISTORY node_modules 2>&1 | wc -l | tr -d ' ') $([ -e "$rd/node/n.ts" ] || [ -e "$rd/core" ] || [ -e "$rd/docs" ] || [ -e "$rd/clients" ] && echo leak || echo clean)" "8 clean"
+check "workspace: npm ci -w for the unit's workspaces" "$(grep -c -- '-w hub -w protocol' "$STUB/npm-args")" 1
+check "workspace: node_modules at the release root" "$(readlink "$rd/node_modules" | cut -d/ -f1-3)" "../../deps"
+echo y > "$T/repo/node/n.ts"; echo e > "$T/repo/docs/x.md"; h2=$(commit node-and-docs)
+r=$(restarts); deploy --if-new >/dev/null
+check "workspace: node/ and docs/ change: no restart of the hub" "$(hlive) $(($(restarts) - r))" "$h1 0"
+echo y > "$T/repo/protocol/p.ts"; h3=$(commit protocol-change)
+deploy --if-new >/dev/null
+check "workspace: protocol/ change goes live" "$(hlive)" "$h3"
+touch "$T/repo/hub/BROKEN"; h4=$(commit hub-broken)
+deploy --if-new >/dev/null 2>&1 || true
+check "workspace: broken hub rolls back, ROLLBACK_FROM at the release root" "$(hlive) $(cat "$T/happ/releases/$h3/ROLLBACK_FROM" 2>/dev/null)" "$h3 $h4"
+
+[ "$fail" = 0 ] || { cat "$T/out"; cat "$T/app/deploys.log"; cat "$T/happ/deploys.log" 2>/dev/null || true; }
 exit $fail

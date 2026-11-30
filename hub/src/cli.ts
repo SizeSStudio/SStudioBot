@@ -12,6 +12,7 @@ import { shortFingerprint } from "./link/keys.ts";
 import type { InviteRes } from "../../protocol/api/devices.ts";
 import type { Device } from "../../protocol/api/entities.ts";
 import { importCmd, parseImport, type ImportCmd, type ImportIo } from "./import/cli.ts";
+import { configCmd, parseConfig, type ConfigCmd } from "./config/cli.ts";
 
 export type Cmd =
   | { cmd: "status" }
@@ -21,6 +22,7 @@ export type Cmd =
   | { cmd: "devices-rm"; id: string }
   | { cmd: "later"; name: string; wave: string }
   | ImportCmd
+  | ConfigCmd
   | { cmd: "help" };
 
 export class Usage extends Error {}
@@ -37,7 +39,9 @@ const USAGE = `sbot <命令>
   import run --old-db <副本> --old-home <目录> [--days N] [--accept-cost <美元>] [--no-wait]
                                             重建（要先 plan；超过 import.max_usd 要 --accept-cost）
   import status                             导入进度
-  import verify --old-db <副本> [--old-home <目录>]   对账表，只出数字`;
+  import verify --old-db <副本> [--old-home <目录>]   对账表，只出数字
+  config show <文件>                         看 config/ 里的一个文件
+  config edit <文件>                         用 $EDITOR 改，和客户端的编辑器同一条存法；放宽的要确认`;
 
 const LATER: Record<string, string> = { chat: "W3", upgrade: "W4" };
 
@@ -72,6 +76,7 @@ export function parseArgs(argv: string[]): Cmd {
     throw new Usage("devices 或 devices rm <id>");
   }
   if (cmd === "import") return parseImport(rest, (m) => new Usage(m));
+  if (cmd === "config") return parseConfig(rest, (m) => new Usage(m));
   if (cmd === "upgrade") {
     if (rest[0] !== "--ref" || !rest[1] || rest.length !== 2) throw new Usage("upgrade --ref <sha>");
   } else if (cmd === "chat") {
@@ -106,6 +111,7 @@ export async function run(argv: string[], out: Print = (s) => process.stdout.wri
     case "help": out(USAGE); return 0;
     case "later": err(`sbot ${c.name}: not yet (${c.wave})`); return 3;
     case "import": return importCmd(c, { out, err, admin: (m, p, b) => admin(err, m, p, b), io });
+    case "config": return configCmd(c, { out, err, ...(io ? { io } : {}) });
     case "status": {
       try {
         const r = await adminRequest(home().run, "GET", "/api/v1/status");

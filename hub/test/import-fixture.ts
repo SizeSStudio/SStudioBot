@@ -151,7 +151,7 @@ export const botChats: Conv[] = [
 ];
 
 /** mail: two in INBOX (one asks me), one I sent; ids newest first, metadata or bodies by id */
-export function fakeMail(): MailReader & { calls: string[] } {
+export function fakeMail(): MailReader & { calls: string[]; box: Record<string, any[]> } {
   const calls: string[] = [];
   const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64url");
   // Built at runtime so leak-guard's email rule doesn't flag fictional addresses (same as sources.test.ts).
@@ -163,9 +163,10 @@ export function fakeMail(): MailReader & { calls: string[] } {
     ],
     SENT: [{ message_id: "mail_imp_3", internal_date: String(T0 + DAY), subject: "回复：周报", head_from: { mail_address: at("me"), name: "小测" }, to: [{ mail_address: at("yi") }], thread_id: "th_imp_0", body_plain_text: b64("收到") }],
   };
-  const all = Object.values(box).flat();
+  // looked up per call: a test can put new mail at the front of a folder (the delta at the cutover)
+  const all = () => Object.values(box).flat();
   return {
-    calls,
+    calls, box,
     async mine() { calls.push("mine"); return new Set([at("me")]); },
     async ids(folder, token) {
       calls.push(`ids ${folder} ${token ?? ""}`);
@@ -174,7 +175,7 @@ export function fakeMail(): MailReader & { calls: string[] } {
     },
     async get(ids, format) {
       calls.push(`get ${format} ${ids.length}`);
-      return ids.map((id) => all.find((m) => m.message_id === id)).filter(Boolean).map((m) => (format === "metadata" ? { ...m, body_plain_text: undefined } : m));
+      return ids.map((id) => all().find((m) => m.message_id === id)).filter(Boolean).map((m) => (format === "metadata" ? { ...m, body_plain_text: undefined } : m));
     },
   };
 }

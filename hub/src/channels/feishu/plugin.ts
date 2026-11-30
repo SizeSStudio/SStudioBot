@@ -271,6 +271,8 @@ export class FeishuChannel implements ChannelPlugin {
           end_time: String(Math.floor(Date.now() / 1000) + 60), sort_type: "ByCreateTimeAsc", page_size: "50", ...(page ? { page_token: page } : {}),
         });
         for (const it of (d.items ?? []) as any[]) {
+          // read by `sbot import` (the old core already answered it): the inbox has never seen it, so it would look new
+          if (one("SELECT 1 FROM messages WHERE id=? AND json_extract(raw_json, '$.via')='import'", it.message_id)) continue;
           if (this.onMessage({ kind: "message", eventId: "", messageId: it.message_id, chatId: it.chat_id ?? chat, chatType: "p2p",
             operatorId: it.sender?.id, senderType: it.sender?.sender_type, messageType: it.msg_type, content: it.body?.content,
             threadId: it.thread_id, rootId: it.root_id, createTime: Number(it.create_time) || undefined }, "catchup")) n++;

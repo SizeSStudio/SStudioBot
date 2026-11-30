@@ -21,7 +21,13 @@
 #   /srv/data/sbot-app/deploys.log           one line per deploy
 # After the switch the core is restarted and must log "core up" and stay up; otherwise the previous release comes back
 # and gets a ROLLBACK_FROM file, so it can tell the admin group what happened.
-# Only core/ is deployed. Units, this script and the worker sandbox (deploy/) are root-level: install those by hand.
+# Only the unit's code is deployed. Units, this script and the worker sandbox (deploy/) are root-level: install by hand.
+#
+# Two layouts (docs/tech/01 「部署」, 11 cutover). core (default): releases/<sha>/core as above, health "[main] core up".
+# workspace (the new hub, W7): SBOT_DEPLOY_LAYOUT=workspace, the release root holds the repo's package.json, lock and
+# every workspace's package.json plus $SBOT_DEPLOY_PATHS; deps are `npm ci -w` for $SBOT_DEPLOY_WORKSPACES at the release
+# root; REVISION, HISTORY, ROLLBACK_FROM and node_modules sit at the root; health is $SBOT_DEPLOY_UP in the unit's
+# journal. deploy/hub/deploy-hub.env.in has the hub's settings; with no /etc/sbot/deploy.env this deploys the old core as before.
 set -euo pipefail
 ENVF="${SBOT_DEPLOY_ENV:-/etc/sbot/deploy.env}"   # overridable for tests only
 # shellcheck disable=SC1090
@@ -32,6 +38,11 @@ APP="${SBOT_DEPLOY_APP:-/srv/data/sbot-app}"   # overridable for tests only
 UNIT="${SBOT_DEPLOY_UNIT:-sbot-core.service}"
 PATHS="${SBOT_DEPLOY_PATHS:-core}"              # the unit's paths; a change in any of them is a change of the unit
 TREEF="$APP/current.tree"                       # trees of the live release, written after a good deploy
+LAYOUT="${SBOT_DEPLOY_LAYOUT:-core}"
+WS="${SBOT_DEPLOY_WORKSPACES:-}"                 # workspace layout: the npm workspaces to install deps for
+UP="${SBOT_DEPLOY_UP:-\[main\] core up}"         # grep pattern the new process logs once it is up
+case "$LAYOUT" in core|workspace) ;; *) echo "sbot-deploy: SBOT_DEPLOY_LAYOUT is core or workspace" >&2; exit 2 ;; esac
+[ "$LAYOUT" = core ] || [ -n "$WS" ] || { echo "sbot-deploy: workspace layout needs SBOT_DEPLOY_WORKSPACES" >&2; exit 2; }
 export PATH="${SBOT_DEPLOY_TEST_PATH:+$SBOT_DEPLOY_TEST_PATH:}/opt/node/bin:/usr/local/bin:/usr/bin:/bin"
 umask 027
 
@@ -88,38 +99,56 @@ if [ "$if_new" = 1 ] && grep " FAILED.* $want\$" "$APP/deploys.log" >/dev/null 2
 fi
 say "deploying ${sha:0:7} (live: ${prev:0:7})"
 
-# 2. release dir: core/ at that commit, plus what the core reports about itself
+# 2. release dir: the unit's code at that commit, plus what it reports about itself. $base is where package.json,
+# REVISION and node_modules go: releases/<sha>/core for the old core, releases/<sha> for a workspace unit.
 rel="$APP/releases/$sha"
+if [ "$LAYOUT" = core ]; then base="$rel/core"; up="../../.."; else base="$rel"; up="../.."; fi
+manifests() {   # workspace layout: every workspace's package.json (root package.json at that commit), for `npm ci -w`
+  local d; for d in $("${G[@]}" show "$sha:package.json" | node -e 'for (const w of JSON.parse(require("fs").readFileSync(0, "utf8")).workspaces ?? []) console.log(w)'); do
+    "${G[@]}" cat-file -e "$sha:$d/package.json" 2>/dev/null && echo "$d/package.json"
+  done; true
+}
 if [ ! -d "$rel" ]; then
   tmp=$(mktemp -d "$APP/releases/.new-XXXXXX")
-  "${G[@]}" archive "$sha" core | tar -x --no-same-owner -C "$tmp"
-  if [ -n "$(find "$tmp" -type l -print -quit)" ]; then say "core/ at $sha contains symlinks; refusing"; exit 1; fi
-  [ -f "$tmp/core/package-lock.json" ] || { say "core/package-lock.json missing at $sha"; exit 1; }
-  "${G[@]}" log -1 --format='%H%n%cI%n%s' "$sha" > "$tmp/core/REVISION"
-  "${G[@]}" log -n 50 --format='%H %s' "$sha" > "$tmp/core/HISTORY"
+  if [ "$LAYOUT" = core ]; then
+    "${G[@]}" archive "$sha" core | tar -x --no-same-owner -C "$tmp"; tb="$tmp/core"
+  else
+    # shellcheck disable=SC2046,SC2086
+    "${G[@]}" archive "$sha" package.json package-lock.json $(manifests) $PATHS | tar -x --no-same-owner -C "$tmp"; tb="$tmp"
+  fi
+  if [ -n "$(find "$tmp" -type l -print -quit)" ]; then say "$PATHS at $sha contains symlinks; refusing"; exit 1; fi
+  [ -f "$tb/package-lock.json" ] || { say "package-lock.json missing at $sha"; exit 1; }
+  "${G[@]}" log -1 --format='%H%n%cI%n%s' "$sha" > "$tb/REVISION"
+  "${G[@]}" log -n 50 --format='%H %s' "$sha" > "$tb/HISTORY"
   mv -T "$tmp" "$rel"
 fi
-rm -f "$rel/core/ROLLBACK_FROM"
+rm -f "$base/ROLLBACK_FROM"
 
-# 3. dependencies, keyed by package.json + lock. No install scripts: none of the deps need one, and this runs as root.
-h=$(cat "$rel/core/package.json" "$rel/core/package-lock.json" | sha256sum | cut -c1-16)
+# 3. dependencies, keyed by package.json + lock (+ the workspaces). No install scripts: none of the deps need one, and
+# this runs as root.
+h=$( { cat "$base/package.json" "$base/package-lock.json"; [ "$LAYOUT" = core ] || echo "ws: $WS"; } | sha256sum | cut -c1-16)
 if [ ! -d "$APP/deps/$h/node_modules" ]; then
   say "installing dependencies ($h)"
   tmp=$(mktemp -d "$APP/deps/.new-XXXXXX")
-  cp "$rel/core/package.json" "$rel/core/package-lock.json" "$tmp/"
-  (cd "$tmp" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --update-notifier=false --cache "$APP/.npm-cache" --loglevel=error)
+  cp "$base/package.json" "$base/package-lock.json" "$tmp/"
+  wsargs=()
+  if [ "$LAYOUT" = workspace ]; then
+    (cd "$base" && find . -mindepth 2 -maxdepth 2 -name package.json) | while read -r f; do install -D -m 0644 "$base/$f" "$tmp/$f"; done
+    for w in $WS; do wsargs+=(-w "$w"); done
+  fi
+  (cd "$tmp" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --update-notifier=false --cache "$APP/.npm-cache" --loglevel=error ${wsargs[@]+"${wsargs[@]}"})
   mv -T "$tmp" "$APP/deps/$h"
 fi
-ln -sfn "../../../deps/$h/node_modules" "$rel/core/node_modules"
+ln -sfn "$up/deps/$h/node_modules" "$base/node_modules"
 chown -hR root:sbot "$rel" "$APP/deps/$h"
 chmod -R u=rwX,g=rX,o= "$rel" "$APP/deps/$h"
 
 # 4. switch + restart + health
 switch() { ln -sfn "releases/$1" "$APP/.current-new" && mv -Tf "$APP/.current-new" "$APP/current"; }
-healthy() {   # the new process logs "core up" and is still the same running process 15 s later
+healthy() {   # the new process logs $UP ("core up" / "hub up") and is still the same running process 15 s later
   local since="$1" pid t
   for t in $(seq 1 90); do
-    if journalctl -u "$UNIT" --since "$since" -o cat 2>/dev/null | grep '\[main\] core up' >/dev/null; then
+    if journalctl -u "$UNIT" --since "$since" -o cat 2>/dev/null | grep -- "$UP" >/dev/null; then
       pid=$(systemctl show -p MainPID --value "$UNIT"); sleep 15
       [ "$(systemctl is-active "$UNIT")" = active ] && [ "$(systemctl show -p MainPID --value "$UNIT")" = "$pid" ]
       return
@@ -139,7 +168,8 @@ fi
 journalctl -u "$UNIT" --since "$since" -o cat --no-pager 2>/dev/null | tail -n 30 >&2 || true
 if [ -n "$prev" ] && [ -d "$APP/releases/$prev" ]; then
   say "${sha:0:7} did not come up; rolling back to ${prev:0:7}" >&2
-  echo "$sha" > "$APP/releases/$prev/core/ROLLBACK_FROM"; chgrp sbot "$APP/releases/$prev/core/ROLLBACK_FROM"
+  pb="$APP/releases/$prev"; [ "$LAYOUT" = core ] && pb="$pb/core"
+  echo "$sha" > "$pb/ROLLBACK_FROM"; chgrp sbot "$pb/ROLLBACK_FROM"
   switch "$prev"; since=$(date '+%Y-%m-%d %H:%M:%S'); systemctl restart "$UNIT"
   if healthy "$since"; then note "$sha FAILED, rolled back to $prev $want"; else note "$sha FAILED, rollback to $prev also unhealthy $want"; fi
 else

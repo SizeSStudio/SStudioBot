@@ -374,12 +374,14 @@ W5d 施工（W5 主这边剩下的三块，※ 的等我过目）：
 
 ## cli（`hub/src/cli.ts`，命令名 `sbot`）
 
-`sbot pair [--node]`、`sbot devices [rm <id>]`、`sbot status`（版本、主公钥指纹、中继、节点、缺哪些 Linux 可选件）、`sbot chat`（终端里接主对话 lane，等同一台 client）、`sbot upgrade --ref <sha>`、`sbot restore <文件> --identity <私钥文件> [--force]`、`sbot import ...`（09 的重建）。都经 `hub-admin.sock`，除了 `restore` ※：它要换掉主正在用的库，所以在主停着时本地跑，socket 上有主应答就拒绝。
+`sbot pair [--node]`、`sbot devices [rm <id>]`、`sbot status`（版本、主公钥指纹、中继、节点、缺哪些 Linux 可选件）、`sbot chat`（终端里接主对话 lane，等同一台 client）、`sbot upgrade --ref <sha>`、`sbot restore <文件> --identity <私钥文件> [--force]`、`sbot import ...`（09 的重建）、`sbot config show|edit <文件>`（W7）。都经 `hub-admin.sock`，除了 `restore` ※：它要换掉主正在用的库，所以在主停着时本地跑，socket 上有主应答就拒绝。
 
 - `hub-admin.sock` 帧：u32 大端长度 + 一个应用帧（JSON），上限和 Noise 重组后一样 1 MiB；不加密，靠 run 目录 0700、socket 0600、属主是主的账号。Windows 用命名管道 `\\.\pipe\sbot-hub-admin`。
 - `status` 走 `GET /api/v1/status`（`protocol/api/status.ts`）：版本、提交号、协议版本、主公钥指纹（W2 前是 `null`）、启动时间、库版本；中继、节点、可选件跟着各自的波次加字段。W2a 加 `relay { enabled, connected }` 和 `hub_pk`（公钥原文，抄进 `relay.yaml` 用）※。
 - `sbot pair` 打二维码（`uqr`，终端 Unicode 半格）和链接，提醒这是 10 分钟的一次性密码；中继没开时照出码并说现在连不上。
 - 退出码：0 成功、1 失败（`import verify` 有一项 ✗ 也是 1）、2 参数不对、3 还没做（报是哪一波：`chat` W3，`upgrade` W4）。
+- `sbot config show|edit <文件>`（W7，`hub/src/config/cli.ts`）：在服务器上直接改一个 config 文件，走和客户端编辑器同一条路（`GET`/`PUT /api/v1/config/:file`）：hash 校验、schema、放宽检查、提交、`config_changes`、管理通知都照旧。有放宽时把放宽项列出来，我答 y 才带着 `ack` 再存一次。`channels.yaml` 的 `mode`、`console.yaml` 的中继只在启动时读，存完提示重启。`self.yaml` 主那边拒（只在控制台改）。服务器上的 `sbot` 是 `deploy/hub/sbot`：以 `sbot` 账号、`/srv/data/sbot-hub` 跑这个 CLI。切换时 shadow → live 就用它（11 C4）。
+- 上线通知（`hub/src/release.ts`，照搬 `core/src/release.ts`）：启动时读 release 根的 `REVISION`、`HISTORY`、`ROLLBACK_FROM`，第一次部署说「已部署」，换了版本列出中间的提交，自动退回过的说一次「⚠️ 更新没成功」；同一版本重启不说（kv `release.sha`、`release.failed_seen`）。开发 checkout 里没有 `REVISION`，不说。和 seed 的通知拼成一条管理通知。
 - `sbot import config --pick | plan | run | status | verify`（W6a，09 「sbot import」）：socket 上的 `/api/v1/admin/import/*`，`router()` 在 api 分发之前接，中继到不了，也不在协议里。不出声的规则只在 `hub/src/import/quiet.ts` 一处：`runQuiet()` 的上下文（AsyncLocalStorage）加 `system@import` / `import:` 标签，在各出口卡住、出错即拒：outbox 写入和发送、push 入队、审批（含暂缓）、流式卡片、inbox、管理通知（导入时也不发，进度看 `import status` ※；`config --pick` 带文件也在这个上下文里，改了、放宽了的通知压下来记进 kv `import.held`，`import status` 列出来 ※）、lark-cli（只放读命令）、飞书插件的非 GET。导入在跑时，本进程的实时分拣和信息源轮询等着。
 
 ## 配置键变化（Y11）

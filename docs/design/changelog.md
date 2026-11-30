@@ -2,6 +2,9 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### W7 准备（2026-11-29）
+§底1.3 的路径表下加一条 ※：切换后新主的 home `/srv/data/sbot-hub`、代码 `/srv/data/sbot-hub-app`、单元 `sbot-hub.service`，不放进 `/srv/sbot`（主的 `db/`、`config/`、`agent-home/` 和旧 home 同名）。切换手册是新文件 `tech/11-cutover.md`，`tech/09-waves.md` W7 指过去。全量重读要一天多 ※，所以分「先导后补」：旧核心照跑时导全量，停机时只补增量；`sbot import` 跑完一次后再跑是增量（09「sbot import」），跑完把私聊和观察者的游标设到读到的位置，补读跳过导入读过的私聊，不会再回一遍 ※。新加 `sbot config show|edit`（`tech/03-hub.md`「cli」），shadow → live 用它；主的上线通知（`release.ts`）补上了，10 原来写着照搬、实际没有。`sbot-deploy` 多一种 workspace 布局，不设时部署旧核心的行为和树 hash 都不变（`tech/01-layout.md`「部署」）。
+
 ### W6b 导入演练（2026-11-29）
 设计正文只加了一条：§办2.1 档位表下可选的 **bulk** 档（只有导入的历史分拣用，没配就是 light）和档上可选的 `thinking_budget` ※。细节在 `tech/09-waves.md`「sbot import」「演练和对账」、`tech/03-hub.md`（proxy、Sentinel）、`tech/04-schema.md`（`import.held`、`usage.tier`），实测在 `tech/08-probes.md`「W6 导入演练」。导入期间 Sentinel 和代理告警线也压进 `import.held`，Sentinel 的错误率不算导入的调用（09 原来写的「代理自己的每日提醒线照常」改了）※。`plan` 有带价的 `tiers.bulk` 时按它的价 × 实测每条 token 数估 ※。群开关的「先过一遍」卡在 `shadow` 里每 30 s 重拉整个群列表，改成一天一次。第一次演练两个测试 home 各在 `outbox` 里留了 20 行：`config --pick` 每带一个文件发一条「改了」、放宽的再一条，进管理出口组的两个出口（shadow，飞书一条没真发）。改成 `--pick` 也在 `system@import` 里：通知压下来记进 `import.held`，`import status` 列出来 ※；放宽照算。`import verify` 对 `--days` 的 run 只比旧库窗口里的消息和要我回的 ※。
 

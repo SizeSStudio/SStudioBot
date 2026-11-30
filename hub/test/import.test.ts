@@ -33,7 +33,7 @@ import { IMPORT_RUN, IMPORT_SRC, QuietViolation, heldNotices, assertLarkAllowed,
 import { OldDb } from "../src/import/old-db.ts";
 import { currentRun, TOKENS_PER_MESSAGE, type Plan, type RunState, type Verify } from "../src/import/run.ts";
 import type { ImportIo } from "../src/import/cli.ts";
-import { ADMIN, BOTDM, CONF, DAY, GROUP, P2P, QUIET, T0, botChats, fakeMail, fakeReader, oldFixture, sortingAnswer, userChats, userOf, type FakeFeishu } from "./import-fixture.ts";
+import { ADMIN, BOTDM, CONF, DAY, GROUP, HISTORY, OWNER, OTHER, P2P, QUIET, T0, botChats, fakeMail, fakeReader, oldFixture, sortingAnswer, userChats, userOf, type FakeFeishu } from "./import-fixture.ts";
 
 process.env.SBOT_LARK_CLI = "/nonexistent/sbot-test-lark-cli";   // never the real lark-cli, whatever the machine has
 
@@ -43,7 +43,7 @@ const sidecars = (db: string) => readdirSync(dirname(db)).filter((f) => f.starts
 
 // ───────── a booted hub with the fakes ─────────
 
-interface Rig { h: Home; hub: Hub; llm: FakeLlm; fake: ReturnType<typeof fakeChannel>; user: FakeFeishu; bot: FakeFeishu; old: ReturnType<typeof oldFixture>; close(): Promise<void> }
+interface Rig { h: Home; hub: Hub; llm: FakeLlm; fake: ReturnType<typeof fakeChannel>; user: FakeFeishu; bot: FakeFeishu; mail: ReturnType<typeof fakeMail>; old: ReturnType<typeof oldFixture>; close(): Promise<void> }
 
 async function rig(tag: string, o: { models?: (port: number) => string; respond?: (body: any, n: number) => Step } = {}): Promise<Rig> {
   const llm = await fakeLlm(o.respond ?? ((b) => ({ text: sortingAnswer(userOf(b)) })));
@@ -61,7 +61,7 @@ async function rig(tag: string, o: { models?: (port: number) => string; respond?
   hub.db.run("DELETE FROM push_queue");
   fake.sent.length = 0;
   const old = oldFixture();
-  return { h, hub, llm, fake, user, bot, old, close: async () => { await hub!.close(); unregisterChannel("fake"); await llm.close(); } };
+  return { h, hub, llm, fake, user, bot, mail, old, close: async () => { await hub!.close(); unregisterChannel("fake"); await llm.close(); } };
 }
 
 const api = async (h: Home, method: "GET" | "POST", path: string, body?: unknown) => adminRequest(h.run, method, `${P}${path}`, body);
@@ -511,4 +511,69 @@ test("config --pick: feishu.yaml becomes channels.yaml, a file can be edited bef
     await until(() => n("SELECT COUNT(*) n FROM outbox") > 0, 5_000, "a live save notifies");
     assert.equal(JSON.parse(db.kvGet("import.held")!).n, 3);
   } finally { await r.close(); }
+});
+
+// ───────── the delta at the cutover (11 「先导后补」) ─────────
+
+test("delta: a second plan + run after a finished one adds only what came since; follow-ups the old core fired are cancelled", async () => {
+  const r = await rig("imp-delta");
+  const added = [
+    { id: "om_imp_g8", chat: GROUP, from: OTHER, kind: "other" as const, at: T0 + 4 * DAY, text: "@小测 周五能交吗", mentions: [OWNER] },
+    { id: "om_imp_d3", chat: BOTDM, from: OWNER, kind: "owner" as const, at: T0 + 4 * DAY, text: "记一下：下周一开会" },
+  ];
+  try {
+    const first = await planAndRun(r);
+    assert.equal(first.state, "done", first.error);
+    assert.equal(first.delta, undefined);
+    const db = r.hub.db;
+    const oldTimer = db.one<{ id: number }>("SELECT id FROM timers WHERE kind='followup' AND status='pending'")!.id;
+
+    // while the old core keeps running: new messages, a new mail, a life note, its follow-up fired, a new follow-up
+    HISTORY.push(...added);
+    r.mail.box.INBOX!.unshift({ message_id: "mail_imp_4", internal_date: String(T0 + 4 * DAY), subject: "新的一封", head_from: { mail_address: `jia@${"example.com"}`, name: "甲" }, to: [], thread_id: "th_imp_4", body_plain_text: Buffer.from("看下附件", "utf8").toString("base64url") });
+    const old = new DatabaseSync(r.old.oldDb);
+    old.prepare("INSERT INTO life_notes(ts, text, domain, people, src) VALUES(?, '游了一千米', 'body', '', 'owner@feishu')").run(T0 + 4 * DAY);
+    old.exec("UPDATE timers SET status='done' WHERE kind='followup' AND status='pending'");
+    old.prepare("INSERT INTO timers(kind, lane, turn_json, due_at, note, status, created_by, ts) VALUES('followup', NULL, '{}', ?, '提醒交周报', 'pending', 'owner', ?)").run(Date.now() + 7 * DAY, T0 + 4 * DAY);
+    old.close();
+
+    // plan counts a pulled chat from its cursor: g7 again (the cursor is inclusive) and g8
+    const pr = await api(r.h, "POST", "/plan", body(r));
+    assert.equal((pr.body as Plan).convs.find((c) => c.chat_id === GROUP)!.n, 2);
+    const calls = r.mail.calls.length, sorted = r.llm.seen.length;
+    const s = await planAndRun(r);
+    assert.equal(s.state, "done", s.error);
+    assert.equal(s.delta, true);
+    assert.equal(Number(db.kvGet("observer.cursor")), s.until, "the observer goes on from where the import stopped");
+    assert.deepEqual(s.progress.carried, { life_notes: 3, followups: 2, task_seq: 17, cancelled: 1 });
+    assert.equal(s.progress.mail, 1);
+    // plan counts every mail id (4 pages); the run stops at the first page it already had: INBOX 0 (new), 1 (known), SENT 0
+    assert.deepEqual(r.mail.calls.slice(calls).filter((c) => c.startsWith("ids")),
+      ["ids INBOX ", "ids INBOX 1", "ids INBOX 2", "ids SENT ", "ids INBOX ", "ids INBOX 1", "ids SENT "]);
+    assert.ok(r.llm.seen.length > sorted, "the new ones were sorted");
+    assert.equal(Number(db.one<{ n: number }>("SELECT COUNT(*) n FROM messages WHERE triage_status IN ('import','pending')")!.n), 0);
+    assert.ok(db.one("SELECT 1 FROM messages WHERE id='om_imp_g8'") && db.one("SELECT 1 FROM messages WHERE id='om_imp_d3'"));
+    assert.equal(db.one<{ s: string }>("SELECT state s FROM events WHERE ref='om_imp_g8'")!.s, "open");
+    // my DM with the bot: its live cursor is the last DM read, so going live catches up from there (plugin.ts catchUp)
+    assert.equal(Number(db.one<{ t: number }>("SELECT last_msg_ts t FROM chat_cursors WHERE chat_id=? AND surface='feishu:dm'", BOTDM)!.t), T0 + 4 * DAY);
+    assert.equal(db.one<{ s: string }>("SELECT status s FROM timers WHERE id=?", oldTimer)!.s, "cancelled", "fired by the old core, not again here");
+    assert.deepEqual(db.all<{ note: string }>("SELECT note FROM timers WHERE kind='followup' AND status='pending'").map((x) => x.note), ["提醒交周报"]);
+    assert.equal(Number(db.one<{ n: number }>("SELECT COUNT(*) n FROM life_notes")!.n), 3);
+    // still nothing said to anyone
+    assert.equal(r.fake.sent.length, 0);
+    assert.equal(Number(db.one<{ n: number }>("SELECT COUNT(*) n FROM outbox")!.n), 0);
+    assert.equal(Number(db.one<{ n: number }>("SELECT COUNT(*) n FROM push_queue")!.n), 0);
+    const v = (await api(r.h, "POST", "/verify", body(r))).body as Verify;
+    assert.deepEqual(v.carried, { life_notes: [3, 3], followups: [1, 1] });
+    assert.equal(v.totals.fewer, 0);
+
+    // a third run with nothing new: nothing changes
+    const again = await planAndRun(r);
+    assert.equal(again.state, "done", again.error);
+    assert.deepEqual(again.progress.carried, { life_notes: 3, followups: 2, task_seq: 17, cancelled: 1 });
+    assert.equal(Number(db.one<{ n: number }>("SELECT COUNT(*) n FROM life_notes")!.n), 3);
+  } finally {
+    for (const a of added) HISTORY.splice(HISTORY.findIndex((m) => m.id === a.id), 1);
+    await r.close();
+  }
 });

@@ -85,6 +85,15 @@ npm run selftest
 
 The desktop self-test needs a graphical test environment; CI runs it under `xvfb-run`. Build client artifacts only on a development machine or in CI, not on the server.
 
+### 下载客户端 / Releases
+
+Test-client builds are published on the repository's [GitHub Releases](https://github.com/SizeSStudio/SStudioBot/releases) page when the `release clients` workflow runs. A release can be made from a `client-v<version>` tag, or manually with a version such as `0.1.0`; the workflow uses that same convention for the release tag and filenames.
+
+- **macOS:** download the `unsigned.dmg` file. It is not signed or notarized, so Gatekeeper may warn that it cannot verify the developer; only open it if you trust the checkout and build.
+- **Android:** download the `debug.apk` file and sideload it after allowing installation from the source you used. This is a debug/test APK, not a store package.
+
+These are direct-download test clients, not production releases. Production signing/notarization and FCM configuration are not yet configured; the Android release build deliberately omits instance `google-services.json` and has FCM disabled.
+
 All changes go through a branch and pull request. Use fictional data in tests and documentation; keep instance configuration and secrets outside the repository.
 
 ## Status and roadmap

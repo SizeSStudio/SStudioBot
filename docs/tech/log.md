@@ -9,7 +9,7 @@
 - W6：`sbot import` 已合（W6a #76）；W6b 近 7 天演练跑完（见「各波」W6 和 08「W6 导入演练」），PR 等你合。
 - W6b 已合 #77：Qwen bulk 路线和成本测量已落库。green VPS 的 SStudioBot 实例、快照、testhomes 和部署目录已按确认全部清空，SSH/系统保留；当前没有 live hub。
 - W7：Mac SSH 首装的安全边界已加到桌面主进程（只读 preflight、严格 known_hosts、空实例 typed confirmation、已有目录拒绝），完整 hub unit/客户端入口仍在准备；真正切换和外发开关仍等你点头。
-- 下一步：完成 Mac 客户端的 setup UI 与新 hub/relay 部署单元，再准备 W7，停下等你点头。
+- 下一步：完成 Mac 客户端的 setup UI 与新 hub/relay 部署单元，再准备 W7，停下等你点头。客户端新增了 GitHub Actions 测试发布：`client-v<version>` 或手动版本触发，产出 unsigned macOS DMG 和无 FCM 的 Android debug APK，暂不签名/公证。
 - 被打断时：`git ls-remote --heads origin 'probe/*' 'w0-probe-*' 'w1*' 'w2*' 'w3*' 'w4*' 'w5*'` 看哪些交了；子线程死了先看它的 worktree（`git worktree list`）里有没有半成品，有就在原线程里续，没有才按本表重开。
 
 ## 等你过目

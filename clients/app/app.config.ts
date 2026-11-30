@@ -9,7 +9,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const fcm = existsSync('./google-services.json')
   return {
     ...(config as ExpoConfig),
-    android: { ...config.android, ...(fcm ? { googleServicesFile: './google-services.json' } : {}) },
+    // Health Connect 1.1 requires API 26; keep the generated APK installable rather than letting Gradle fail at manifest merge.
+    android: { ...config.android, minSdkVersion: 26, ...(fcm ? { googleServicesFile: './google-services.json' } : {}) } as ExpoConfig['android'] & { minSdkVersion: number },
     extra: { ...config.extra, fcm },
   }
 }

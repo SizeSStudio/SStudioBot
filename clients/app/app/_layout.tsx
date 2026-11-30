@@ -10,6 +10,7 @@ import { device } from '../src/device/device'
 import { setIncomingLink } from '../src/pair/incoming.ts'
 import { setupNotifications } from '../src/push/notify'
 import { ConnBanner, UpgradeScreen } from '../src/ui/ConnBanner.tsx'
+import { UpdateBanner } from '../src/ui/UpdateBanner.tsx'
 import { LinkGateProvider } from '../src/ui/linkGate.tsx'
 import { PresenceRoot } from '../src/ui/presence.tsx'
 
@@ -31,6 +32,7 @@ export default function Root() {
         {s.s === 'upgrade' ? <UpgradeScreen min={s.min} /> : (
           <PresenceRoot>
             <ConnBanner />
+            <UpdateBanner />
             <Stack screenOptions={{ headerShown: false }} />
           </PresenceRoot>
         )}

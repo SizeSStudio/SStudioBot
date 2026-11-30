@@ -24,6 +24,16 @@ export type BootstrapResult = BootstrapPreflight | { ok: false; error: string }
 export type BootstrapActionResult = { ok: true } | { ok: false; error: string }
 export type TunnelStatus = { state: 'off' | 'starting' | 'up' | 'reconnecting' | 'error'; host: string | null; localPort: number; error?: string }
 
+export type UpdateState = {
+  status: 'idle' | 'checking' | 'up_to_date' | 'available' | 'downloading' | 'installing' | 'ready' | 'error'
+  currentVersion: string
+  latestVersion: string | null
+  releaseUrl: string | null
+  assetName: string | null
+  progressPct: number | null
+  error: string | null
+}
+
 export type SbotBridge = {
   device: { publicKey(): Promise<string>; sign(handshakeHash: string, challenge: string, purpose: SigPurpose): Promise<string> }
   pair: {
@@ -48,6 +58,13 @@ export type SbotBridge = {
     connectExisting(target: { host: string }): Promise<BootstrapActionResult>
     tunnelStatus(): Promise<TunnelStatus>
     onProgress(cb: (step: string) => void): () => void
+  }
+  /** Desktop in-app updater (GitHub Releases, SHA-256 verified in main process). */
+  updater?: {
+    state(): Promise<UpdateState>
+    check(): Promise<UpdateState>
+    download(): Promise<UpdateState>
+    onStatus(cb: (st: UpdateState) => void): () => void
   }
 }
 

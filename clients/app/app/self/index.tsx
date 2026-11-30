@@ -6,6 +6,7 @@ import { actions, push, store, usePush, writes } from '../../src/conn/client.ts'
 import { useEntity, useWrites } from '../../src/store/hooks.ts'
 import { Btn, Refusal, Row } from '../../src/ui/kit.tsx'
 import { Go, Page } from '../../src/ui/page.tsx'
+import { useDesktopUpdater } from '../../src/ui/UpdateBanner.tsx'
 
 const PUSH: Record<string, string> = {
   unknown: '…', unavailable: '这一版没有手机推送（没接 Firebase）', off: '关着：推送走渠道', hub_off: '主那边还没开手机推送：推送走渠道',
@@ -16,6 +17,8 @@ export default function Self() {
   const ease = useEntity(store, 'ease', 'ease')?.data
   const { busy, refusal } = useWrites(writes, (w) => ({ busy: w.busy('ease'), refusal: w.refusal('ease') }))
   const p = usePush()
+  const upd = useDesktopUpdater()
+  const us = upd.state
   return (
     <Page title="它自己" back={{ href: '/', label: '对话' }}>
 
@@ -36,6 +39,28 @@ export default function Self() {
             <Btn small label={p.s === 'off' ? '打开' : '关掉'} onPress={() => void push.setEnabled(p.s === 'off')} testID="push-toggle" />
           </Row>
           <Text className="text-muted-foreground text-xs">{PUSH[p.s]}{p.s === 'error' && p.why ? `（${p.why}）` : ''}</Text>
+        </View>
+      ) : null}
+
+      {us ? (
+        <View className="rounded-lg border border-border p-3 gap-2">
+          <Row>
+            <Text className="text-foreground font-semibold flex-1">客户端版本 · v{us.currentVersion}</Text>
+            {us.status === 'available' ? (
+              <Btn small variant="primary" label={`更新到 v${us.latestVersion}`} onPress={upd.download} testID="self-update-download" />
+            ) : (
+              <Btn small variant="outline" label={us.status === 'checking' ? '检查中…' : '检查更新'} disabled={us.status === 'checking' || us.status === 'downloading' || us.status === 'installing'} onPress={upd.check} testID="self-update-check" />
+            )}
+          </Row>
+          <Text className="text-muted-foreground text-xs">
+            {us.status === 'up_to_date' ? '已是最新版本'
+              : us.status === 'available' ? `发现新版本 v${us.latestVersion}（SHA-256 校验后自动替换重启）`
+              : us.status === 'downloading' ? `正在下载新版本… ${us.progressPct ?? 0}%`
+              : us.status === 'installing' ? '校验通过，正在安装并重启…'
+              : us.status === 'ready' ? '更新已就绪'
+              : us.status === 'error' ? `检查/更新失败：${us.error ?? ''}`
+              : '从 GitHub Releases 检查新版客户端'}
+          </Text>
         </View>
       ) : null}
 

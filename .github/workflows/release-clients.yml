@@ -181,7 +181,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.release.outputs.tag }}
+          REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "SStudioBot clients $TAG" --notes "Unsigned test-client artifacts. These are not production releases; macOS is unsigned and Android is a debug APK. Production signing, notarization, and FCM are not configured."
-          gh release upload "$TAG" artifacts/*.dmg artifacts/*.apk --clobber
+          gh release view "$TAG" --repo "$REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" --repo "$REPOSITORY" --target "$GITHUB_SHA" --title "SStudioBot clients $TAG" --notes "Unsigned test-client artifacts. These are not production releases; macOS is unsigned and Android is a debug APK. Production signing, notarization, and FCM are not configured."
+          gh release upload "$TAG" --repo "$REPOSITORY" artifacts/*.dmg artifacts/*.apk --clobber

@@ -36,4 +36,14 @@ contextBridge.exposeInMainWorld('sbot', {
       return () => ipcRenderer.removeListener('bootstrap.progress', fn)
     },
   },
+  updater: {
+    state: () => ipcRenderer.invoke('updater.state'),
+    check: () => ipcRenderer.invoke('updater.check'),
+    download: () => ipcRenderer.invoke('updater.download'),
+    onStatus: (cb) => {
+      const fn = (_e, st) => cb(st)
+      ipcRenderer.on('updater.status', fn)
+      return () => ipcRenderer.removeListener('updater.status', fn)
+    },
+  },
 })

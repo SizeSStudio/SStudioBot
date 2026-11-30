@@ -18,6 +18,7 @@ import { cleanupHtmlCache, HTML_DIR_NAME, openHtmlFile } from './html.ts'
 import { backendOf, BackendRefused, canHoldKeys, DeviceKeys } from './keys.ts'
 import { buildCsp, makeHandler, ORIGIN, relayOrigin, SCHEME } from './protocol.ts'
 import { DEFAULT_RELAY_PORT, ManagedTunnel } from './tunnel.ts'
+import { DesktopUpdater } from './updater.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const WEB = path.join(here, 'web')
@@ -50,6 +51,15 @@ const getKeys = () => (keys ??= new DeviceKeys(path.join(app.getPath('userData')
 
 let tunnel: ManagedTunnel | null = null
 const getTunnel = () => (tunnel ??= new ManagedTunnel(path.join(app.getPath('userData'), 'tunnel.json')))
+
+let updater: DesktopUpdater | null = null
+const getUpdater = () => (updater ??= new DesktopUpdater({
+  currentVersion: app.getVersion(),
+  cacheDir: path.join(app.getPath('temp'), 'sbot-updates'),
+  onChange: (st) => { win?.webContents.send('updater.status', st) },
+  openPath: (file) => shell.openPath(file),
+  quitApp: () => { tunnel?.stop(false); app.quit() },
+}))
 
 async function acceptPairLink(link: string, navigateHome = false): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!canHoldKeys(backend)) return { ok: false, error: new BackendRefused(backend).message }
@@ -187,6 +197,11 @@ function registerBridge() {
     return startTunnelAndPair(host, res.pairLink)
   })
   handle('bootstrap.tunnelStatus', () => getTunnel().status())
+
+  // In-app updater (GitHub Releases, main process only; renderer never contacts GitHub directly)
+  handle('updater.state', () => getUpdater().state())
+  handle('updater.check', () => (SELFTEST ? getUpdater().state() : getUpdater().check()))
+  handle('updater.download', () => (SELFTEST ? getUpdater().state() : getUpdater().downloadAndInstall()))
 }
 
 // ── start ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -196,6 +211,8 @@ app.whenReady().then(async () => {
     void cleanupHtmlCache(path.join(app.getPath('temp'), HTML_DIR_NAME))
     const current = readPairing()
     if (current?.relay?.startsWith('ws://')) getTunnel().resume()
+    // Silent background update check a few seconds after launch (never runs during --selftest)
+    setTimeout(() => { void getUpdater().check() }, 4000).unref()
   }
   const ses = session.defaultSession
   ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false)) // no camera, mic, notifications prompts, geolocation …

@@ -139,5 +139,6 @@ test('preload.cjs keeps the bridge narrow (device, pair, link, html, guarded boo
     'html.open',
     'link.open',
     'pair.accept', 'pair.cancel', 'pair.current', 'pair.forget', 'pair.pending', 'pair.save', 'pair.takeLink',
+    'updater.check', 'updater.download', 'updater.state',
   ])
 })

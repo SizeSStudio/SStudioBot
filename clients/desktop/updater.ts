@@ -230,6 +230,7 @@ ditto "$src" "$staging"
 if [ -d "$dst" ]; then mv "$dst" "$backup"; fi
 if mv "$staging" "$dst"; then
   rm -rf "$backup"
+  xattr -dr com.apple.quarantine "$dst" >/dev/null 2>&1 || true
 else
   if [ -d "$backup" ]; then mv "$backup" "$dst" || true; fi
   exit 1

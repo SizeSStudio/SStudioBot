@@ -4,6 +4,8 @@ app/android/
 app/ios/
 app/.expo/
 desktop/web/
+desktop/stage/
+desktop/release/
 out/
 *.apk
 *.aab

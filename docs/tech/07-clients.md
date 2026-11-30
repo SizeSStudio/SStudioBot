@@ -56,7 +56,7 @@ clients/                 npm workspace，自己的 lockfile；Node 24 构建（E
 | 二维码 | uqr 0.1.3 | 邀请码二维码：纯 JS 算矩阵、View 合并画块，无图无 SVG、无 install 脚本、无网络请求 ※ |
 | 扫码 | expo-camera | 配对码 |
 | 加密 | react-native-quick-crypto 1.1.10 + react-native-nitro-modules 0.37.2（只安卓） | Noise 的 ChaCha20-Poly1305、X25519 和随机数走原生（P1：Hermes 上 noble 太慢）；没有 install 脚本（只有 `prepare`，从 registry 装不跑）；要 prebuild |
-| 桌面壳 | electron（锁版本，CI 显式装二进制并校验 checksum） | |
+| 桌面壳 | electron（锁版本，CI 显式装二进制并校验 checksum）；`@electron/packager` 20.3.1（锁版本，出 unsigned DMG） | 不签名、不公证 |
 
 - 每加一个包：查 install 脚本、查有没有运行时去网上拉东西（字体、主题、wasm、CDN）；有就不收或关掉。
 - 字体不打包：系统字体。桌面 `font-family` 栈 `-apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif`；网页产物 `lang="zh-CN"`。
@@ -236,14 +236,14 @@ agent 输出、消息、邮件、diff、工具结果一律当不可信：
   - `notify(title, body, ref)`：桌面通知那一波再加
 - 出站：`webRequest` 再拦一层，不是 `sbot-app://` 的请求只放行连配对中继的 WebSocket ※。权限请求、权限检查一律否。
 - `--selftest`：一次性的 userData 里加载 `/selftest`（27 个 P11 ③ 恶意样本，加 4 个恶意 diff：行里的 HTML 和脚本、文件名里的 HTML、bidi 和零宽文件名、代码里的 CSS `url()`），记所有非 `sbot-app://` 请求和 CSP 报错。恶意 diff 必须真的经 `@pierre/diffs` 渲染出来（`diffs-container` 的 shadow root 里有行，不是退路），shadow root 里不许出现 `img`、`script`、`iframe`、`a` 这类元素。最后页面自己 `fetch` 一个 `.invalid` 地址当金丝雀，必须被 CSP 拦下并被看到，否则前面的「零外部请求」不作数；都对才退出 0。
-- 只在本机构建、自用，不签名不公证（D10）；Mac 先，Windows 同一个包。
+- 只在本机构建、自用，不签名不公证（D10）；Mac 先，Windows 同一个包。发布工作流只出 unsigned macOS DMG；它是测试下载包，不是生产发布。
 
 ## 安卓
 
 - **设备密钥**（P4 定细节）：`modules/device-key` 本地模块。API ≥ 33 且 Keystore 支持 Ed25519：在 Keystore（有 StrongBox 就用）里生成，不可导出；否则 noble 在 JS 里生成，Keystore 里一把不可导出的 AES-GCM 包起来，密文存 App 私有目录。JS 只拿到 `publicKey()`、`sign()`。模块同时提供 `getPref` / `setPref` 存少量界面偏好（如手机通知开关，键名限 `[a-z_]{1,32}`、值限 200 字，不存内容与密钥）※。
 - **FCM**：没交过令牌时先发 `PUT /api/v1/devices/self/push-token { token: null }` 探测，主答 `fcm_enabled: true` 才向系统要通知权限与 `getDevicePushTokenAsync()` 令牌 ※；令牌变了再交。`google-services.json` 是实例数据，`prebuild` 从 `~/.config/sbot/` 拷进来（gitignored），没有时 `app.config.ts` 设 `extra.fcm = false`，推送模块完全不触发 ※。通知渠道四个：等我回（`wait`）、审批（`approval`）、任务（`task`）、知道就好（`fyi`）。点通知 → `sstudiobot://item/<ref>` 显示主上的状态，不用通知载荷；`personal` 通知只显示「有一条私人的」。App 设置里能关手机通知（关了发 `push-token` 空值，主改推渠道）。
 - **配对**：扫码（expo-camera）、系统唤起 `sstudiobot://pair#…`、「粘贴配对码」三条路。
-- 构建：本机 `expo prebuild` + Gradle，不用 EAS 云构建、不用 EAS Update；侧载（D10），手动发版（D11）。
+- 构建：本机 `expo prebuild` + Gradle，不用 EAS 云构建、不用 EAS Update；侧载（D10），手动发版（D11）。GitHub Actions 的客户端发布工作流在没有 `google-services.json` 时运行同一套 prebuild，产出 unsigned/debug APK；不放签名密钥或 Firebase 文件。
 - 安全区：Android 15 起强制 edge-to-edge，根布局用 `useSafeAreaInsets` 留顶部（第三方组件不认 Uniwind 的 `className`，`SafeAreaView` 写 `flex-1` 会塌成 0 高）；状态栏图标颜色跟应用主题走（P11）。
 - 身体输入（拍体检报告、一句话记感受、Health Connect）在 09 的对应波次做；Health Connect 默认关。
 
@@ -255,6 +255,6 @@ agent 输出、消息、邮件、diff、工具结果一律当不可信：
 2. `tsc --noEmit`（app、desktop 各一份 tsconfig）；`node --test`（store、连接状态机、markdown 白名单映射、链接判定、配对码、桌面密钥；e2e 经真的中继和主的 `RelayLink` 跑配对、bootstrap、流、断线补齐、4404、4410，W4 起还有派活到一个假节点、步骤和 diff、看一眼和多题问我卡、插话、换机器 409、清理、取消，主那边在 `scripts/clients-e2e-hub.ts` 子进程里，因为 `clients/` 不能 import `hub/`、`relay/`）。
 3. `expo export -p web`；`scripts/bundle-report.ts` 记下产物大小（P11 基线：首屏 gzip 1204 KiB，全部 gzip 2.9 MiB；涨超过 20% 标红不拦 ※），产物里出现回环和 `.example` / `.invalid` / `.test` 以外的 `ws(s)://` 地址就不过；`leak-guard.sh --dir app/dist` 用同一套规则扫产物，只去掉邮箱那条（压缩后的代码里满是长得像邮箱的串）。
 4. 装 Electron 二进制（`install.js`，按 electron 包自带的 `checksums.json` 校验），`xvfb-run` 跑 `--selftest`（上面）。Ubuntu 24.04 默认不许非特权 user namespace，CI 里用 sysctl 放开，不给 Electron 加 `--no-sandbox`。
-5. 安卓 APK 不在 CI 出（要 `google-services.json`），在本机出。
+5. 常规 clients job 不出安卓 APK；客户端发布工作流另在 Ubuntu 上生成没有 FCM 的 debug APK，并在 macOS 上打包 unsigned DMG。两者都先扫产物，不带实例地址或密钥。
 
 `clients/` 合进 `main` 不重启主（01 部署，`sbot-deploy` 先改好才合）。

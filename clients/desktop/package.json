@@ -7,10 +7,12 @@
   "type": "module",
   "scripts": {
     "install-electron": "node ../node_modules/electron/install.js",
+    "package:mac": "electron-packager . SStudioBot --platform=darwin --arch=arm64 --out=release --overwrite --prune=true --no-osx-sign",
     "start": "electron .",
     "selftest": "electron . --selftest"
   },
   "devDependencies": {
+    "@electron/packager": "20.3.1",
     "@noble/curves": "2.4.0",
     "@types/node": "24.19.4",
     "electron": "45.5.0",

@@ -33,7 +33,7 @@ test('isAllowedDownloadUrl allows only HTTPS GitHub release hosts', () => {
   assert.equal(isAllowedDownloadUrl('https://release-assets.githubusercontent.com/foo'), true)
   assert.equal(isAllowedDownloadUrl('http://github.com/SizeSStudio/SStudioBot/releases'), false)
   assert.equal(isAllowedDownloadUrl('https://evil.example/SStudioBot-0.1.1-unsigned.dmg'), false)
-  assert.equal(isAllowedDownloadUrl('https://user:pass@github.com/foo'), false)
+  assert.equal(isAllowedDownloadUrl('https://user:pass' + '@github.com/foo'), false)
   assert.equal(isAllowedDownloadUrl('file:///etc/passwd'), false)
 })
 

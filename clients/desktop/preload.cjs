@@ -24,4 +24,16 @@ contextBridge.exposeInMainWorld('sbot', {
   },
   link: { open: (url) => ipcRenderer.invoke('link.open', String(url)) },
   html: { open: (sha, bytes) => ipcRenderer.invoke('html.open', String(sha), bytes) },
+  bootstrap: {
+    preflight: (target) => ipcRenderer.invoke('bootstrap.preflight', { host: String(target?.host ?? '') }),
+    initialize: (target, confirmation) => ipcRenderer.invoke('bootstrap.initialize', { host: String(target?.host ?? '') }, String(confirmation ?? '')),
+    provision: (target, confirmation) => ipcRenderer.invoke('bootstrap.provision', { host: String(target?.host ?? '') }, String(confirmation ?? '')),
+    connectExisting: (target) => ipcRenderer.invoke('bootstrap.connectExisting', { host: String(target?.host ?? '') }),
+    tunnelStatus: () => ipcRenderer.invoke('bootstrap.tunnelStatus'),
+    onProgress: (cb) => {
+      const fn = (_e, step) => cb(String(step))
+      ipcRenderer.on('bootstrap.progress', fn)
+      return () => ipcRenderer.removeListener('bootstrap.progress', fn)
+    },
+  },
 })

@@ -12,12 +12,25 @@ const MIME: Record<string, string> = {
   '.ico': 'image/x-icon', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.wasm': 'application/wasm', '.txt': 'text/plain; charset=utf-8',
 }
 
-export type CspOptions = { relayHost?: string | null; unsafeInlineStyle: boolean }
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
 
-// CSP 由响应头给，不写在 HTML 里（T33）。relayHost 来自主进程存的配对信息，包里没有实例地址。
+/** Exact WebSocket origin allowed for a paired relay (matches app/src/conn/pairCode.ts): wss:// anywhere, ws:// loopback only. */
+export function relayOrigin(relayUrl: string | null | undefined): string | null {
+  if (!relayUrl) return null
+  let u: URL
+  try { u = new URL(relayUrl) } catch { return null }
+  if (u.protocol === 'wss:') return `wss://${u.host}`
+  if (u.protocol === 'ws:' && LOOPBACK.has(u.hostname)) return `ws://${u.host}`
+  return null
+}
+
+export type CspOptions = { relayUrl?: string | null; relayHost?: string | null; unsafeInlineStyle: boolean }
+
+// CSP 由响应头给，不写在 HTML 里（T33）。relay 地址来自主进程存的配对信息，包里没有实例地址。
 export function buildCsp(o: CspOptions): string {
   const connect = ["'self'"]
-  if (o.relayHost) connect.push(`wss://${o.relayHost}`)
+  const origin = o.relayUrl ? relayOrigin(o.relayUrl) : (o.relayHost ? `wss://${o.relayHost}` : null)
+  if (origin) connect.push(origin)
   return [
     "default-src 'self'",
     "script-src 'self'",

@@ -13,9 +13,11 @@ import { fileURLToPath } from 'node:url'
 import { PAIR_LINK_PREFIX, type PairCode } from '../../protocol/pair.ts'
 import { PAIR_ERROR_TEXT, readPairCode } from '../app/src/conn/pairCode.ts'
 import { classifyLink } from '../app/src/render/links.ts'
+import { initializeEmpty, pairExisting, preflight, provisionEmpty, type ProgressStep } from './bootstrap.ts'
 import { cleanupHtmlCache, HTML_DIR_NAME, openHtmlFile } from './html.ts'
 import { backendOf, BackendRefused, canHoldKeys, DeviceKeys } from './keys.ts'
-import { buildCsp, makeHandler, ORIGIN, SCHEME } from './protocol.ts'
+import { buildCsp, makeHandler, ORIGIN, relayOrigin, SCHEME } from './protocol.ts'
+import { DEFAULT_RELAY_PORT, ManagedTunnel } from './tunnel.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const WEB = path.join(here, 'web')
@@ -38,16 +40,29 @@ function readPairing(): Pairing | null {
 let pending: PairCode | null = null
 let incomingLink: string | null = null
 
-// connect-src gets exactly the relay of the pairing (or of the code being paired); the bundle holds no address
-const relayHost = (): string | null => {
-  const r = pending?.relay ?? readPairing()?.relay
-  return r ? new URL(r).host : null
-}
-const csp = () => buildCsp({ relayHost: relayHost(), unsafeInlineStyle: true })
+// connect-src gets exactly the relay origin of the pairing (or of the code being paired); the bundle holds no address
+const relayEndpoint = (): string | null => relayOrigin(pending?.relay ?? readPairing()?.relay)
+const csp = () => buildCsp({ relayUrl: pending?.relay ?? readPairing()?.relay, unsafeInlineStyle: true })
 
 let keys: DeviceKeys | null = null
 let backend = 'unknown'
 const getKeys = () => (keys ??= new DeviceKeys(path.join(app.getPath('userData'), 'device.key'), safeStorage, backend))
+
+let tunnel: ManagedTunnel | null = null
+const getTunnel = () => (tunnel ??= new ManagedTunnel(path.join(app.getPath('userData'), 'tunnel.json')))
+
+async function acceptPairLink(link: string, navigateHome = false): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!canHoldKeys(backend)) return { ok: false, error: new BackendRefused(backend).message }
+  if (readPairing()) return { ok: false, error: '这台已经配对了：要换一个主，先在设备页「解除配对」' }
+  const p = readPairCode(link)
+  if (!p.ok) return { ok: false, error: PAIR_ERROR_TEXT[p.error] }
+  await getKeys().renew() // every pairing gets a fresh key (06)
+  pending = p.code
+  incomingLink = null
+  // Reload (or load /) so the CSP's connect-src picks up this relay and boot() finishes pairing automatically.
+  setTimeout(() => { if (navigateHome) void win?.loadURL(ORIGIN + '/'); else win?.webContents.reload() }, 50)
+  return { ok: true }
+}
 
 // ── window ────────────────────────────────────────────────────────────────────────────────────────────────────
 let win: BrowserWindow | null = null
@@ -95,17 +110,7 @@ function registerBridge() {
   handle('device.publicKey', () => getKeys().publicKey())
   handle('device.sign', (h: unknown, c: unknown, purpose: unknown) => getKeys().sign(String(h), String(c), purpose as 'auth'))
 
-  handle('pair.accept', async (link: unknown) => {
-    if (!canHoldKeys(backend)) return { ok: false, error: new BackendRefused(backend).message }
-    if (readPairing()) return { ok: false, error: '这台已经配对了：要换一个主，先在设备页「解除配对」' }
-    const p = readPairCode(String(link))
-    if (!p.ok) return { ok: false, error: PAIR_ERROR_TEXT[p.error] }
-    await getKeys().renew() // every pairing gets a fresh key (06)
-    pending = p.code
-    incomingLink = null
-    setTimeout(() => win?.webContents.reload(), 50) // so the CSP's connect-src has this relay
-    return { ok: true }
-  })
+  handle('pair.accept', (link: unknown) => acceptPairLink(String(link), false))
   handle('pair.pending', () => {
     if (pending && pending.exp <= Date.now()) pending = null
     return pending
@@ -124,6 +129,7 @@ function registerBridge() {
   handle('pair.forget', async () => {
     rmSync(pairingFile(), { force: true })
     pending = null
+    getTunnel().stop(true)
     await getKeys().forget()
     setTimeout(() => win?.webContents.reload(), 50)
   })
@@ -142,12 +148,55 @@ function registerBridge() {
   handle('html.open', (sha: unknown, bytes: unknown) =>
     openHtmlFile(sha, bytes, { dir: htmlDir(), openPath: SELFTEST ? async () => '' : (file) => shell.openPath(file) }),
   )
+
+  // Mac-only SSH setup (W7): main process runs static scripts, manages the loopback SSH tunnel, and consumes the
+  // single-use pairing link internally without exposing raw SSH output or tokens to the renderer.
+  const emitStep = (step: ProgressStep) => { win?.webContents.send('bootstrap.progress', step) }
+  const startTunnelAndPair = async (host: string, pairLink: string): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const parsed = readPairCode(pairLink)
+    if (!parsed.ok) return { ok: false, error: PAIR_ERROR_TEXT[parsed.error] }
+    const relayUrl = new URL(parsed.code.relay)
+    if (relayUrl.protocol === 'ws:') {
+      emitStep('tunnel')
+      const port = relayUrl.port ? Number(relayUrl.port) : DEFAULT_RELAY_PORT
+      const ts = await getTunnel().start(host, port, port)
+      if (ts.state !== 'up') return { ok: false, error: ts.error ?? 'SSH 隧道未能连通远端中继' }
+    }
+    emitStep('connecting')
+    return acceptPairLink(pairLink, true)
+  }
+
+  handle('bootstrap.preflight', (target: unknown) => preflight({ host: String((target as { host?: unknown })?.host ?? '') }))
+  handle('bootstrap.initialize', (target: unknown, confirmation: unknown) =>
+    initializeEmpty({ host: String((target as { host?: unknown })?.host ?? '') }, String(confirmation ?? '')),
+  )
+  handle('bootstrap.provision', async (target: unknown, confirmation: unknown) => {
+    if (readPairing()) return { ok: false, error: '这台设备已经配对，请先解除配对再初始化新实例' }
+    if (!canHoldKeys(backend)) return { ok: false, error: new BackendRefused(backend).message }
+    const host = String((target as { host?: unknown })?.host ?? '').trim()
+    const res = await provisionEmpty({ host }, String(confirmation ?? ''), emitStep)
+    if (!res.ok) return res
+    return startTunnelAndPair(host, res.pairLink)
+  })
+  handle('bootstrap.connectExisting', async (target: unknown) => {
+    if (readPairing()) return { ok: false, error: '这台设备已经配对，请先解除配对再重连' }
+    if (!canHoldKeys(backend)) return { ok: false, error: new BackendRefused(backend).message }
+    const host = String((target as { host?: unknown })?.host ?? '').trim()
+    const res = await pairExisting({ host }, emitStep)
+    if (!res.ok) return res
+    return startTunnelAndPair(host, res.pairLink)
+  })
+  handle('bootstrap.tunnelStatus', () => getTunnel().status())
 }
 
 // ── start ─────────────────────────────────────────────────────────────────────────────────────────────────────
 app.whenReady().then(async () => {
   backend = await backendOf(safeStorage, process.platform)
-  if (!SELFTEST) void cleanupHtmlCache(path.join(app.getPath('temp'), HTML_DIR_NAME))
+  if (!SELFTEST) {
+    void cleanupHtmlCache(path.join(app.getPath('temp'), HTML_DIR_NAME))
+    const current = readPairing()
+    if (current?.relay?.startsWith('ws://')) getTunnel().resume()
+  }
   const ses = session.defaultSession
   ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false)) // no camera, mic, notifications prompts, geolocation …
   ses.setPermissionCheckHandler(() => false)
@@ -155,9 +204,10 @@ app.whenReady().then(async () => {
   ses.webRequest.onBeforeRequest((d, cb) => {
     const own = d.url.startsWith(ORIGIN + '/') || d.url.startsWith('devtools:')
     if (!own) external.push(`${d.resourceType} ${d.url.slice(0, 120)}`)
-    // a connection only to the paired relay; everything else is dropped here as well as by the CSP
-    const relay = relayHost()
-    cb({ cancel: !own && !(relay && d.resourceType === 'webSocket' && new URL(d.url).host === relay) })
+    // a connection only to the paired relay's exact scheme + host; everything else is dropped here as well as by the CSP
+    const allowed = relayEndpoint()
+    const okWs = Boolean(allowed && d.resourceType === 'webSocket' && relayOrigin(d.url) === allowed)
+    cb({ cancel: !own && !okWs })
   })
   protocol.handle(SCHEME, makeHandler(WEB, csp))
   registerBridge()
@@ -199,4 +249,5 @@ app.whenReady().then(async () => {
   app.exit(code)
 })
 
+app.on('before-quit', () => { tunnel?.stop(false) })
 app.on('window-all-closed', () => app.quit())

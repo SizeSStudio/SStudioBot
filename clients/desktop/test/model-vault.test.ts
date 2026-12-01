@@ -1,4 +1,4 @@
-// Encrypted OS-keychain model provider & tier archive tests (clients/desktop/model-vault.ts, Wave 4). Fictional data.
+// Encrypted OS-keychain model provider & tier archive tests (clients/desktop/model-vault.ts, Wave 5 P0 hardened). Fictional data.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
@@ -9,6 +9,7 @@ import {
   DEFAULT_PROFILE_ID,
   ModelVault,
   parseModelsYaml,
+  serializeModelsYaml,
   type CryptoBox,
 } from '../model-vault.ts'
 
@@ -35,13 +36,15 @@ function mockCryptoBox(): CryptoBox {
   }
 }
 
-test('ModelVault encrypts at 0600 without plaintext, masks list(), preserves secret on empty api_key, reveals and removes', async () => {
+test('ModelVault encrypts at 0600 without plaintext, never exposes revealForRestore, preserves api/price/secret, restores atomically to local-hub', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'ut-mv-'))
   try {
     const file = path.join(root, 'model-vault.enc')
     const vault = new ModelVault(file, mockCryptoBox(), 'keychain')
     const secretVal = 'demo-fictional-provider-token-alpha-9001'
 
+    // P0 invariant: no plaintext reveal API exists on ModelVault
+    assert.equal('revealForRestore' in vault, false)
     assert.deepEqual(await vault.list(), [])
 
     const saved = await vault.save({
@@ -51,17 +54,26 @@ test('ModelVault encrypts at 0600 without plaintext, masks list(), preserves sec
           base_url: 'https://api.example.invalid/anthropic',
           auth: 'x-api-key',
           key_ref: 'ANTHROPIC_API_KEY',
+          api: 'anthropic',
           api_key: secretVal,
         },
       ],
       tiers: {
-        chat: { endpoint: 'anthropic', model: 'claude-sonnet-4-5' },
-        light: { endpoint: 'anthropic', model: 'claude-haiku-4-5' },
+        chat: {
+          endpoint: 'anthropic',
+          model: 'claude-sonnet-4-5',
+          price: { input: 3, output: 15, cache_read: 0.3 },
+          thinking_budget: 4096,
+        },
+        light: { endpoint: 'anthropic', model: 'claude-haiku-4-5', price: { input: 0.8, output: 4 } },
       },
     })
     assert.equal(saved.ok, true)
     assert.equal(saved.summary.id, DEFAULT_PROFILE_ID)
     assert.equal(saved.summary.endpoints[0]?.has_secret, true)
+    assert.equal(saved.summary.endpoints[0]?.api, 'anthropic')
+    assert.deepEqual(saved.summary.tiers.chat?.price, { input: 3, output: 15, cache_read: 0.3 })
+    assert.equal(saved.summary.tiers.chat?.thinking_budget, 4096)
 
     // File must be 0600 and contain zero plaintext secret or URL
     assert.equal(statSync(file).mode & 0o777, 0o600)
@@ -75,7 +87,7 @@ test('ModelVault encrypts at 0600 without plaintext, masks list(), preserves sec
     assert.equal(JSON.stringify(listed).includes(secretVal), false)
     assert.equal(listed[0]?.endpoints[0]?.has_secret, true)
 
-    // Updating tiers without re-entering api_key preserves the previously encrypted secret
+    // Updating without re-entering api_key, api, or price preserves existing encrypted secret & metadata
     const updated = await vault.save({
       label: 'My Models',
       endpoints: [
@@ -87,20 +99,44 @@ test('ModelVault encrypts at 0600 without plaintext, masks list(), preserves sec
         },
       ],
       tiers: {
-        chat: { endpoint: 'anthropic', model: 'claude-opus-4-1' },
+        chat: { endpoint: 'anthropic', model: 'claude-sonnet-4-5' },
         work: { endpoint: 'anthropic', model: 'claude-sonnet-4-5' },
+        light: { endpoint: 'anthropic', model: 'claude-haiku-4-5' },
       },
     })
     assert.equal(updated.ok, true)
     assert.equal(updated.summary.label, 'My Models')
     assert.equal(updated.summary.endpoints[0]?.has_secret, true)
+    assert.equal(updated.summary.endpoints[0]?.api, 'anthropic')
+    assert.deepEqual(updated.summary.tiers.chat?.price, { input: 3, output: 15, cache_read: 0.3 })
+    assert.equal(updated.summary.tiers.chat?.thinking_budget, 4096)
     assert.equal((await vault.list()).length, 1, 'default slot updates in place without duplicates')
 
-    // revealForRestore returns full endpoints, tiers, and preserved secret
-    const revealed = await vault.revealForRestore(DEFAULT_PROFILE_ID)
-    assert.equal(revealed.ok, true)
-    assert.equal(revealed.payload.tiers.chat?.model, 'claude-opus-4-1')
-    assert.deepEqual(revealed.payload.secrets, [{ name: 'ANTHROPIC_API_KEY', value: secretVal }])
+    // restoreToLocalHub writes 0600 secrets.env (preserving RELAY_TOKEN) and lossless 0600 models.yaml without returning secrets
+    const targetHub = path.join(root, 'target-hub')
+    mkdirSync(path.join(targetHub, 'config'), { recursive: true })
+    writeFileSync(path.join(targetHub, 'secrets.env'), 'RELAY_TOKEN="keep-relay-token-001"\nOTHER_SECRET="keep-other"\n', { mode: 0o600 })
+    writeFileSync(path.join(targetHub, 'config', 'models.yaml'), 'budgets:\n  daily_cost: 8\n', { mode: 0o600 })
+
+    const restored = await vault.restoreToLocalHub(DEFAULT_PROFILE_ID, targetHub)
+    assert.deepEqual(restored, { ok: true, endpointsCount: 1 })
+    assert.equal(JSON.stringify(restored).includes(secretVal), false)
+
+    const secretsFile = path.join(targetHub, 'secrets.env')
+    const modelsFile = path.join(targetHub, 'config', 'models.yaml')
+    assert.equal(statSync(secretsFile).mode & 0o777, 0o600)
+    assert.equal(statSync(modelsFile).mode & 0o777, 0o600)
+    const secretsText = readFileSync(secretsFile, 'utf8')
+    assert.match(secretsText, /^RELAY_TOKEN="keep-relay-token-001"$/m)
+    assert.match(secretsText, /^OTHER_SECRET="keep-other"$/m)
+    assert.match(secretsText, new RegExp(`^ANTHROPIC_API_KEY="${secretVal}"$`, 'm'))
+
+    const restoredYaml = readFileSync(modelsFile, 'utf8')
+    assert.match(restoredYaml, /budgets:\n  daily_cost: 8/)
+    const reparsed = parseModelsYaml(restoredYaml)
+    assert.equal(reparsed.endpoints[0]?.api, 'anthropic')
+    assert.deepEqual(reparsed.tiers.chat?.price, { input: 3, output: 15, cache_read: 0.3 })
+    assert.equal(reparsed.tiers.chat?.thinking_budget, 4096)
 
     // remove deletes the profile and cleans up model-vault.enc
     const rmRes = await vault.remove(DEFAULT_PROFILE_ID)
@@ -131,7 +167,7 @@ test('ModelVault refuses plaintext backend (basic_text / unavailable) and writes
   }
 })
 
-test('seedFromLocalHub snapshots models.yaml + secrets.env read-only once and never overwrites existing vault', async () => {
+test('seedFromLocalHub snapshots models.yaml (including api/price/thinking_budget) + secrets.env read-only once and round-trips cleanly', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'ut-mv-seed-'))
   try {
     const localHub = path.join(root, 'local-hub')
@@ -142,15 +178,20 @@ test('seedFromLocalHub snapshots models.yaml + secrets.env read-only once and ne
       '  relay-gw:',
       '    base_url: "https://gw.example.invalid/v1" # inline comment',
       '    auth: bearer',
+      '    api: openai',
       '    key_ref: GATEWAY_API_KEY',
       '    headers:',
       '      auth: should-not-override',
-      '  claude-direct: { base_url: "https://claude.example.invalid", auth: x-api-key, key_ref: CLAUDE_API_KEY }',
+      '  claude-direct: { base_url: "https://claude.example.invalid", auth: x-api-key, api: anthropic, key_ref: CLAUDE_API_KEY }',
       'tiers:',
       '  chat:',
       '    endpoint: relay-gw',
       '    model: "model-alpha/v1"',
-      '  light: { endpoint: claude-direct, model: model-lite }',
+      '    thinking_budget: 2048',
+      '    price:',
+      '      input: 1.5',
+      '      output: 6',
+      '  light: { endpoint: claude-direct, model: model-lite, price: { input: 0.4, output: 2 } }',
       'budgets:',
       '  daily_cost: 5',
       '',
@@ -161,25 +202,40 @@ test('seedFromLocalHub snapshots models.yaml + secrets.env read-only once and ne
     writeFileSync(modelsFile, modelsText, { mode: 0o600 })
     writeFileSync(secretsFile, secretsText, { mode: 0o600 })
 
-    // Verify parseModelsYaml handles both block & flow maps and ignores deeper nested sub-maps
+    // Verify parseModelsYaml + serializeModelsYaml preserve api, price (block & flow), and thinking_budget
     const parsed = parseModelsYaml(modelsText)
     assert.equal(parsed.endpoints.length, 2)
     assert.deepEqual(parsed.endpoints[0], {
       name: 'relay-gw',
       base_url: 'https://gw.example.invalid/v1',
       auth: 'bearer',
+      api: 'openai',
       key_ref: 'GATEWAY_API_KEY',
     })
     assert.deepEqual(parsed.endpoints[1], {
       name: 'claude-direct',
       base_url: 'https://claude.example.invalid',
       auth: 'x-api-key',
+      api: 'anthropic',
       key_ref: 'CLAUDE_API_KEY',
     })
-    assert.deepEqual(parsed.tiers, {
-      chat: { endpoint: 'relay-gw', model: 'model-alpha/v1' },
-      light: { endpoint: 'claude-direct', model: 'model-lite' },
+    assert.deepEqual(parsed.tiers.chat, {
+      endpoint: 'relay-gw',
+      model: 'model-alpha/v1',
+      thinking_budget: 2048,
+      price: { input: 1.5, output: 6 },
     })
+    assert.deepEqual(parsed.tiers.light, {
+      endpoint: 'claude-direct',
+      model: 'model-lite',
+      price: { input: 0.4, output: 2 },
+    })
+
+    const roundTrip = parseModelsYaml(serializeModelsYaml(parsed.endpoints, parsed.tiers, modelsText))
+    assert.deepEqual(roundTrip.endpoints, parsed.endpoints)
+    assert.deepEqual(roundTrip.tiers.chat, parsed.tiers.chat)
+    assert.deepEqual(roundTrip.tiers.light, parsed.tiers.light)
+    assert.ok(roundTrip.tiers.work, 'missing required work tier auto-filled from chat')
 
     const file = path.join(root, 'model-vault.enc')
     const vault = new ModelVault(file, mockCryptoBox(), 'keychain')
@@ -189,13 +245,17 @@ test('seedFromLocalHub snapshots models.yaml + secrets.env read-only once and ne
     assert.equal(readFileSync(modelsFile, 'utf8'), modelsText)
     assert.equal(readFileSync(secretsFile, 'utf8'), secretsText)
 
-    const revealed = await vault.revealForRestore(DEFAULT_PROFILE_ID)
-    assert.equal(revealed.ok, true)
-    assert.equal(revealed.payload.endpoints.length, 2)
-    assert.deepEqual(revealed.payload.secrets, [
-      { name: 'GATEWAY_API_KEY', value: 'demo-gw-secret-01' },
-      { name: 'CLAUDE_API_KEY', value: 'demo-cl-secret-02' },
-    ])
+    // Restore into a brand-new local-hub and verify both keys + api/price survive intact
+    const restoredHub = path.join(root, 'restored-hub')
+    const r = await vault.restoreToLocalHub(DEFAULT_PROFILE_ID, restoredHub)
+    assert.deepEqual(r, { ok: true, endpointsCount: 2 })
+    const restoredSecrets = readFileSync(path.join(restoredHub, 'secrets.env'), 'utf8')
+    assert.match(restoredSecrets, /^GATEWAY_API_KEY="demo-gw-secret-01"$/m)
+    assert.match(restoredSecrets, /^CLAUDE_API_KEY="demo-cl-secret-02"$/m)
+    assert.doesNotMatch(restoredSecrets, /ignored-relay-token/)
+    const restoredModels = parseModelsYaml(readFileSync(path.join(restoredHub, 'config', 'models.yaml'), 'utf8'))
+    assert.equal(restoredModels.endpoints[0]?.api, 'openai')
+    assert.deepEqual(restoredModels.tiers.chat?.price, { input: 1.5, output: 6 })
 
     // Second call is a no-op once model-vault.enc exists
     assert.equal(await vault.seedFromLocalHub(localHub), false)

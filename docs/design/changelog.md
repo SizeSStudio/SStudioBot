@@ -2,6 +2,9 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 内置联邦知识库集成（`kb/`，2026-12-01）
+新增顶层零依赖工作区 `kb/`，将本机/在线资料的 5 原语联邦检索（`entities`、`artifacts`、`events`、`claims`、`views`）经节点只读路由 `POST /node/v1/kb/query` 与 `Hello.kb` 接入主进程（§读1.6、`tech/01-layout.md`）。主进程同步向主 agent 暴露 `agent-home/` 的 `memory_search` 作为节点离线兜底，并按 §读5.1 由 `hub/src/tools/kb.ts` 强制下发 `owner` / `non_sensitive` / `work_only` 作用域（他人会话直接拒绝、不发往节点），返回正文包裹 `<kb_context untrusted="external_corpus">` 防洗记忆。单真相源不变：`hub/` 独占 `self/`、`self_items`、`readings`、`crosschecks`、`matters` 与 `approvals`；实例挂载配置放在仓库外 `~/.config/sbot/kb.json`。客户端设置 › 记忆页新增一张紧凑的知识库节点状态卡（`GET /api/v1/memory/kb-status`），不改变四分区信息架构；`ut up` 检测到 `kb.json` 时自动拉起本机节点子进程。
+
 ### W7 准备（2026-11-29）
 §底1.3 的路径表下加一条 ※：切换后新主的 home `/srv/data/sbot-hub`、代码 `/srv/data/sbot-hub-app`、单元 `sbot-hub.service`，不放进 `/srv/sbot`（主的 `db/`、`config/`、`agent-home/` 和旧 home 同名）。切换手册是新文件 `tech/11-cutover.md`，`tech/09-waves.md` W7 指过去。全量重读要一天多 ※，所以分「先导后补」：旧核心照跑时导全量，停机时只补增量；`sbot import` 跑完一次后再跑是增量（09「sbot import」），跑完把私聊和观察者的游标设到读到的位置，补读跳过导入读过的私聊，不会再回一遍 ※。新加 `sbot config show|edit`（`tech/03-hub.md`「cli」），shadow → live 用它；主的上线通知（`release.ts`）补上了，10 原来写着照搬、实际没有。`sbot-deploy` 多一种 workspace 布局，不设时部署旧核心的行为和树 hash 都不变（`tech/01-layout.md`「部署」）。
 

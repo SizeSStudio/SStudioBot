@@ -106,7 +106,7 @@ test("labels and columns per source; timer/approval/task/system runs can't read 
   for (const l of ["job:morning", "sys:approval", "sys:task", "sys:system"]) {
     assert.equal(seen[l]!.col, "system", l);
     assert.match(seen[l]!.self, /^error: .*self_list/, l);
-    assert.deepEqual(seen[l]!.tools, ["memory_read", "reply", "send"], l);
+    assert.deepEqual(seen[l]!.tools, ["memory_read", "memory_search", "reply", "send"], l);
   }
   assert.equal(seen["feishu:chat:oc_fake"]!.col, "others");
   assert.match(seen["feishu:chat:oc_fake"]!.self, /^error: /);

@@ -11,7 +11,7 @@ import { PROTOCOL } from "../../protocol/version.ts";
 import { StatusRes } from "../../protocol/api/status.ts";
 import type { Req } from "../../protocol/frames.ts";
 import { openDb, type Db } from "./db/db.ts";
-import { home as homeOf, type Home } from "./home.ts";
+import { home as homeOf, larkHomeEnv, type Home } from "./home.ts";
 import { log } from "./log.ts";
 import * as notify from "./notify.ts";
 import { backupConf, loadAll, useConfigDir } from "./config/load.ts";
@@ -31,6 +31,7 @@ import { proxyCommitChecker } from "./commit-check.ts";
 import { PiRunner } from "./runner/pi.ts";
 import type { Runner } from "./runner/types.ts";
 import { registerBuiltinTools } from "./tools/builtin.ts";
+import { registerKbTools, setKbNodes } from "./tools/kb.ts";
 import { allTools } from "./tools/registry.ts";
 import { invalidateForOwnerMessage, submitApproval, sweepApprovals } from "./approvals.ts";
 import { kickInbox } from "./inbox.ts";
@@ -43,7 +44,7 @@ import { ensureMainThread } from "./api/writes.ts";
 import { FeishuChannel, feishuConfigured } from "./channels/feishu/plugin.ts";
 import { feishuAuthFlows } from "./channels/feishu/auth-flow.ts";
 import { observerHooks } from "./channels/feishu/observer.ts";
-import { userIdentityReady } from "./channels/feishu/user.ts";
+import { larkCli, userIdentityReady } from "./channels/feishu/user.ts";
 import { Scheduler } from "./timers/schedule.ts";
 import { Sentinel } from "./timers/sentinel.ts";
 import { Sources, configureSources } from "./sources/index.ts";
@@ -153,8 +154,9 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
   observerHooks.ownerMessage = (chat, ts) => { invalidateForOwnerMessage(db, { chat, after_ts: ts }); };
   await startChannels(host);
   const f = feishu();
+  const fallbackLark = larkCli(undefined, larkHomeEnv() ?? join(h.root, "lark"));
   // a command plugin runs as its own user on Linux (worker-exec plugin mode, not built yet) — never as the hub ※
-  configureSources({ lark: f?.lark, runner: process.platform === "linux" ? undefined : localPluginRunner });
+  configureSources({ lark: f?.lark ?? fallbackLark, runner: process.platform === "linux" ? undefined : localPluginRunner });
   // Hot-reload Feishu channel when channels.yaml or FEISHU_APP_ID/FEISHU_APP_SECRET changes (no hub restart needed).
   let stopped = false;
   let feishuSync: Promise<void> = Promise.resolve();
@@ -178,7 +180,7 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
           await cur.stop();
           unregisterChannel("feishu");
           ours = false;
-          configureSources({ lark: undefined });
+          configureSources({ lark: fallbackLark });
         }
       }
     };
@@ -287,6 +289,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     setRedactor(redact);
     if (!allTools().length) registerBuiltinTools();
     registerLedgerTools();
+    registerKbTools();
 
     const outbox = new Outbox(db);
     notify.setAdminSink((text) => { toOutlet(db, "admin", text, { lane: "outlet:admin" }); outbox.kick(); });
@@ -297,6 +300,8 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     const runner = o.runner ? o.runner(proxyBase) : new PiRunner(h.pi, proxyBase);
     // nodes and tasks (W4a): the registry answers hello; the engine runs task lanes and talks to sessions on nodes
     const nodes = new NodeRegistry({ db, hubSha: () => revision().sha, tools: nodeTools });
+    setKbNodes(nodes);
+    opened.push({ close: () => setKbNodes(undefined) });
     let pumpItem: ((run: string, lane: string, e: import("./runner/types.ts").ItemEvent) => void) | undefined;
     const tasks = new TaskEngine({ db, h, nodes, onItem: (run, lane, e) => pumpItem?.(run, lane, e) });
     // the one role check (link/roles.ts) at the dispatcher's entry, for every transport
@@ -328,7 +333,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     // the local node's requests: the same dispatcher, as device `local`, role `node`
     node.handle = (req, peer) => api.dispatch(req, { device_id: "local", role: "node", peer });
     node.onGone = () => nodes.gone("local");
-    const dispatcher = late.d = new Dispatcher({ db, h, runner, node, commitCheck: proxyCommitChecker(db, proxyBase),
+    const dispatcher = late.d = new Dispatcher({ db, h, runner, node, kbNodes: nodes, commitCheck: proxyCommitChecker(db, proxyBase),
       onItem: (run, lane, e) => api.pump.onItem(run, lane, e),
       onCard: cardRows(db, () => channel("feishu") as FeishuChannel | undefined),
       stream: (c) => channel(c.turn.channel)?.stream?.(c),
@@ -393,6 +398,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
         await outbox.idle();
         feishuAuthFlows.closeAll();
         await stopSide();
+        setKbNodes(undefined);
         setDb(undefined);
         await node.close();
         await new Promise<void>((res) => proxy.close(() => res()));

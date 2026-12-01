@@ -13,7 +13,8 @@ import http from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import type { Db } from "./db/db.ts";
-import { alertLines, modelsConf, tierConf, TIERS, type Tier, type TierConf } from "./config/load.ts";
+import { alertLines, inferEndpointApi, modelsConf, tierConf, TIERS, type EndpointApi, type Tier, type TierConf } from "./config/load.ts";
+import { isLoopbackHost } from "./models-probe.ts";
 import { secret } from "./secrets.ts";
 import { putBlob } from "./blobs.ts";
 import { classifyUpstream } from "./retry.ts";
@@ -90,32 +91,355 @@ export function shapeForModel(body: { messages?: Msg[] }, model: string, prevMod
 // ───────── metering ─────────
 
 type Usage = { input: number; output: number; cache_read: number; cache_write: number };
-const costOf = (p: TierConf["price"] | undefined, u: Usage) => !p ? 0 :
+const costOf = (p: TierConf["price"] | undefined, u: Usage): number | null => !p ? null :
   (u.input * p.in + u.output * p.out + u.cache_read * (p.cache_read ?? p.in * 0.1) + u.cache_write * (p.cache_write ?? p.in * 1.25)) / 1e6;
 
 function meter() {
   let buf = "";
   const u: Usage = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
-  const take = (x: Record<string, number> | undefined) => {
+  const take = (x: Record<string, any> | undefined) => {
     if (!x) return;
-    if (x.input_tokens) u.input = x.input_tokens;
-    if (x.output_tokens) u.output = x.output_tokens;
-    if (x.cache_read_input_tokens) u.cache_read = x.cache_read_input_tokens;
-    if (x.cache_creation_input_tokens) u.cache_write = x.cache_creation_input_tokens;
+    if (typeof x.input_tokens === "number" && x.input_tokens > 0) u.input = x.input_tokens;
+    else if (typeof x.prompt_tokens === "number" && x.prompt_tokens > 0) u.input = x.prompt_tokens;
+    if (typeof x.output_tokens === "number" && x.output_tokens > 0) u.output = x.output_tokens;
+    else if (typeof x.completion_tokens === "number" && x.completion_tokens > 0) u.output = x.completion_tokens;
+    if (typeof x.cache_read_input_tokens === "number" && x.cache_read_input_tokens > 0) u.cache_read = x.cache_read_input_tokens;
+    else if (typeof x.prompt_tokens_details?.cached_tokens === "number" && x.prompt_tokens_details.cached_tokens > 0) {
+      u.cache_read = x.prompt_tokens_details.cached_tokens;
+    }
+    if (typeof x.cache_creation_input_tokens === "number" && x.cache_creation_input_tokens > 0) u.cache_write = x.cache_creation_input_tokens;
   };
   return {
     u,
+    take,
     feed(s: string) {
       buf += s;
       for (let i; (i = buf.indexOf("\n")) >= 0;) {
         const line = buf.slice(0, i).trim();
         buf = buf.slice(i + 1);
         if (!line.startsWith("data:")) continue;
-        try { const ev = JSON.parse(line.slice(5)); take(ev.message?.usage); take(ev.usage); } catch { /* not JSON */ }
+        const payload = line.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+        try { const ev = JSON.parse(payload); take(ev.message?.usage); take(ev.usage); } catch { /* not JSON */ }
       }
     },
     json(s: string) { try { take(JSON.parse(s).usage); } catch { /* not JSON */ } },
   };
+}
+
+// ───────── Anthropic Messages <-> OpenAI Chat Completions transparent adapter ─────────
+
+export function openaiChatUrl(base: string): string {
+  const clean = base.replace(/\/+$/, "");
+  if (clean.endsWith("/chat/completions")) return clean;
+  if (/\/v\d+[a-z0-9_-]*$/i.test(clean)) return `${clean}/chat/completions`;
+  return `${clean}/v1/chat/completions`;
+}
+
+function flattenTextContent(c: unknown): string {
+  if (typeof c === "string") return c;
+  if (!Array.isArray(c)) return c == null ? "" : String(c);
+  return (c as Block[])
+    .filter((b) => b && (b.type === "text" || typeof b.text === "string"))
+    .map((b) => String(b.text ?? ""))
+    .join("\n");
+}
+
+function mapStopReason(finishReason: unknown): string {
+  if (finishReason === "tool_calls" || finishReason === "function_call") return "tool_use";
+  if (finishReason === "length") return "max_tokens";
+  return "end_turn";
+}
+
+/** Convert an Anthropic `/v1/messages` request body into an OpenAI `/chat/completions` request body. */
+export function anthropicToOpenAiReq(j: Record<string, unknown>): Record<string, unknown> {
+  const messages: Record<string, unknown>[] = [];
+  if (typeof j.system === "string" && j.system) {
+    messages.push({ role: "system", content: j.system });
+  } else if (Array.isArray(j.system)) {
+    const sysText = flattenTextContent(j.system);
+    if (sysText) messages.push({ role: "system", content: sysText });
+  }
+
+  for (const m of (Array.isArray(j.messages) ? j.messages : []) as Msg[]) {
+    if (typeof m.content === "string") {
+      messages.push({ role: m.role, content: m.content });
+      continue;
+    }
+    if (!Array.isArray(m.content)) {
+      messages.push({ role: m.role, content: m.content == null ? "" : String(m.content) });
+      continue;
+    }
+    const blocks = m.content as Block[];
+    if (m.role === "assistant") {
+      const textParts: string[] = [];
+      const toolCalls: Record<string, unknown>[] = [];
+      for (const b of blocks) {
+        if (!b || b.type === "thinking" || b.type === "redacted_thinking") continue;
+        if (b.type === "text" && typeof b.text === "string") {
+          textParts.push(b.text);
+        } else if (b.type === "tool_use") {
+          toolCalls.push({
+            id: typeof b.id === "string" ? b.id : `call_${randomBytes(8).toString("hex")}`,
+            type: "function",
+            function: {
+              name: String(b.name ?? ""),
+              arguments: typeof b.input === "string" ? b.input : JSON.stringify(b.input ?? {}),
+            },
+          });
+        }
+      }
+      const msg: Record<string, unknown> = {
+        role: "assistant",
+        content: textParts.length ? textParts.join("") : (toolCalls.length ? null : ""),
+      };
+      if (toolCalls.length) msg.tool_calls = toolCalls;
+      messages.push(msg);
+      continue;
+    }
+
+    // User turn: split tool_result blocks into OpenAI role="tool" messages, keep text/image in user message
+    const userParts: Record<string, unknown>[] = [];
+    let hasImage = false;
+    for (const b of blocks) {
+      if (!b) continue;
+      if (b.type === "tool_result") {
+        messages.push({
+          role: "tool",
+          tool_call_id: String(b.tool_use_id ?? ""),
+          content: flattenTextContent(b.content),
+        });
+      } else if (b.type === "text" && typeof b.text === "string") {
+        userParts.push({ type: "text", text: b.text });
+      } else if (b.type === "image" && b.source && typeof b.source === "object") {
+        const src = b.source as { type?: string; media_type?: string; data?: string; url?: string };
+        const imgUrl = src.type === "base64" && src.data
+          ? `data:${src.media_type ?? "image/png"};base64,${src.data}`
+          : src.url;
+        if (imgUrl) {
+          hasImage = true;
+          userParts.push({ type: "image_url", image_url: { url: imgUrl } });
+        }
+      }
+    }
+    if (userParts.length) {
+      messages.push({
+        role: m.role,
+        content: hasImage ? userParts : userParts.map((p) => String(p.text ?? "")).join("\n"),
+      });
+    }
+  }
+
+  const out: Record<string, unknown> = {
+    model: j.model,
+    messages,
+  };
+  if (typeof j.max_tokens === "number") out.max_tokens = j.max_tokens;
+  if (typeof j.temperature === "number") out.temperature = j.temperature;
+  if (typeof j.top_p === "number") out.top_p = j.top_p;
+  if (Array.isArray(j.stop_sequences) && j.stop_sequences.length) out.stop = j.stop_sequences;
+
+  if (Array.isArray(j.tools) && j.tools.length) {
+    out.tools = (j.tools as Record<string, unknown>[]).map((t) => ({
+      type: "function",
+      function: {
+        name: String(t.name ?? ""),
+        ...(typeof t.description === "string" ? { description: t.description } : {}),
+        parameters: t.input_schema ?? { type: "object", properties: {} },
+      },
+    }));
+  }
+  if (j.tool_choice && typeof j.tool_choice === "object") {
+    const tc = j.tool_choice as { type?: string; name?: string };
+    if (tc.type === "auto") out.tool_choice = "auto";
+    else if (tc.type === "any") out.tool_choice = "required";
+    else if (tc.type === "none") out.tool_choice = "none";
+    else if (tc.type === "tool" && tc.name) out.tool_choice = { type: "function", function: { name: tc.name } };
+  }
+  if (j.stream === true) {
+    out.stream = true;
+    out.stream_options = { include_usage: true };
+  }
+  return out;
+}
+
+/** Convert a non-streaming OpenAI Chat Completions JSON response into an Anthropic Messages JSON response. */
+export function openAiToAnthropicJson(raw: Record<string, any>, fallbackModel: string): Record<string, unknown> {
+  const choice = Array.isArray(raw.choices) ? raw.choices[0] : undefined;
+  const msg = choice?.message ?? {};
+  const content: Record<string, unknown>[] = [];
+  if (typeof msg.content === "string" && msg.content.length > 0) {
+    content.push({ type: "text", text: msg.content });
+  }
+  if (Array.isArray(msg.tool_calls)) {
+    for (let i = 0; i < msg.tool_calls.length; i++) {
+      const tc = msg.tool_calls[i] as { id?: string; function?: { name?: string; arguments?: string } };
+      const rawArgs = tc.function?.arguments ?? "{}";
+      let input: unknown = {};
+      if (typeof rawArgs === "string" && rawArgs.trim()) {
+        try { input = JSON.parse(rawArgs); } catch { input = { _raw: rawArgs }; }
+      } else if (rawArgs && typeof rawArgs === "object") {
+        input = rawArgs;
+      }
+      content.push({
+        type: "tool_use",
+        id: tc.id || `toolu_${randomBytes(8).toString("hex")}`,
+        name: tc.function?.name ?? "",
+        input,
+      });
+    }
+  }
+  if (!content.length) content.push({ type: "text", text: "" });
+
+  const u = raw.usage ?? {};
+  const inputTokens = Number(u.prompt_tokens ?? u.input_tokens ?? 0) || 0;
+  const outputTokens = Number(u.completion_tokens ?? u.output_tokens ?? 0) || 0;
+  const cacheRead = Number(u.prompt_tokens_details?.cached_tokens ?? u.cache_read_input_tokens ?? 0) || 0;
+  const usage: Record<string, number> = { input_tokens: inputTokens, output_tokens: outputTokens };
+  if (cacheRead > 0) usage.cache_read_input_tokens = cacheRead;
+
+  return {
+    id: typeof raw.id === "string" && raw.id ? raw.id : `msg_${randomBytes(8).toString("hex")}`,
+    type: "message",
+    role: "assistant",
+    model: typeof raw.model === "string" && raw.model ? raw.model : fallbackModel,
+    content,
+    stop_reason: mapStopReason(choice?.finish_reason),
+    stop_sequence: null,
+    usage,
+  };
+}
+
+function sseEvent(event: string, data: Record<string, unknown>): Uint8Array {
+  return new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+/** Translate an OpenAI Chat Completions SSE stream into an Anthropic Messages SSE stream (with tool_calls & usage). */
+export async function* translateOpenAiSse(
+  chunks: AsyncIterable<Uint8Array>,
+  fallbackModel: string,
+): AsyncGenerator<Uint8Array> {
+  const dec = new TextDecoder();
+  let buf = "";
+  let started = false;
+  let msgId = `msg_${randomBytes(8).toString("hex")}`;
+  let model = fallbackModel;
+  let nextBlockIdx = 0;
+  let textBlockIdx: number | null = null;
+  const toolBlocks = new Map<number, { blockIdx: number; id: string; name: string }>();
+  let stopReason = "end_turn";
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cacheRead = 0;
+
+  const ensureStart = () => {
+    if (started) return [];
+    started = true;
+    return [sseEvent("message_start", {
+      type: "message_start",
+      message: {
+        id: msgId, type: "message", role: "assistant", model,
+        content: [], stop_reason: null, stop_sequence: null,
+        usage: { input_tokens: inputTokens, output_tokens: 0 },
+      },
+    })];
+  };
+
+  for await (const chunk of chunks) {
+    buf += dec.decode(chunk, { stream: true });
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line.startsWith("data:")) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+      let ev: Record<string, any>;
+      try { ev = JSON.parse(payload); } catch { continue; }
+      if (typeof ev.id === "string" && ev.id) msgId = ev.id;
+      if (typeof ev.model === "string" && ev.model) model = ev.model;
+
+      if (ev.usage && typeof ev.usage === "object") {
+        if (typeof ev.usage.prompt_tokens === "number") inputTokens = ev.usage.prompt_tokens;
+        else if (typeof ev.usage.input_tokens === "number") inputTokens = ev.usage.input_tokens;
+        if (typeof ev.usage.completion_tokens === "number") outputTokens = ev.usage.completion_tokens;
+        else if (typeof ev.usage.output_tokens === "number") outputTokens = ev.usage.output_tokens;
+        if (typeof ev.usage.prompt_tokens_details?.cached_tokens === "number") {
+          cacheRead = ev.usage.prompt_tokens_details.cached_tokens;
+        }
+      }
+
+      const choice = Array.isArray(ev.choices) ? ev.choices[0] : undefined;
+      if (!choice) continue;
+      if (choice.finish_reason) stopReason = mapStopReason(choice.finish_reason);
+      const delta = choice.delta as Record<string, any> | undefined;
+      if (!delta) continue;
+
+      for (const out of ensureStart()) yield out;
+
+      if (typeof delta.content === "string" && delta.content.length > 0) {
+        if (textBlockIdx === null) {
+          textBlockIdx = nextBlockIdx++;
+          yield sseEvent("content_block_start", {
+            type: "content_block_start", index: textBlockIdx, content_block: { type: "text", text: "" },
+          });
+        }
+        yield sseEvent("content_block_delta", {
+          type: "content_block_delta", index: textBlockIdx, delta: { type: "text_delta", text: delta.content },
+        });
+      }
+
+      if (Array.isArray(delta.tool_calls)) {
+        if (textBlockIdx !== null) {
+          yield sseEvent("content_block_stop", { type: "content_block_stop", index: textBlockIdx });
+          textBlockIdx = null;
+        }
+        for (const tc of delta.tool_calls as Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }>) {
+          const idx = typeof tc.index === "number" ? tc.index : 0;
+          let slot = toolBlocks.get(idx);
+          if (!slot) {
+            slot = {
+              blockIdx: nextBlockIdx++,
+              id: tc.id || `toolu_${randomBytes(8).toString("hex")}`,
+              name: tc.function?.name ?? "",
+            };
+            toolBlocks.set(idx, slot);
+            yield sseEvent("content_block_start", {
+              type: "content_block_start",
+              index: slot.blockIdx,
+              content_block: { type: "tool_use", id: slot.id, name: slot.name, input: {} },
+            });
+          } else {
+            if (tc.id) slot.id = tc.id;
+            if (tc.function?.name) slot.name += tc.function.name;
+          }
+          if (typeof tc.function?.arguments === "string" && tc.function.arguments.length > 0) {
+            yield sseEvent("content_block_delta", {
+              type: "content_block_delta",
+              index: slot.blockIdx,
+              delta: { type: "input_json_delta", partial_json: tc.function.arguments },
+            });
+          }
+        }
+      }
+    }
+  }
+
+  for (const out of ensureStart()) yield out;
+  if (textBlockIdx !== null) {
+    yield sseEvent("content_block_stop", { type: "content_block_stop", index: textBlockIdx });
+  }
+  for (const slot of [...toolBlocks.values()].sort((a, b) => a.blockIdx - b.blockIdx)) {
+    yield sseEvent("content_block_stop", { type: "content_block_stop", index: slot.blockIdx });
+  }
+  const finalUsage: Record<string, number> = { input_tokens: inputTokens, output_tokens: outputTokens };
+  if (cacheRead > 0) finalUsage.cache_read_input_tokens = cacheRead;
+  yield sseEvent("message_delta", {
+    type: "message_delta",
+    delta: { stop_reason: stopReason, stop_sequence: null },
+    usage: finalUsage,
+  });
+  yield sseEvent("message_stop", { type: "message_stop" });
 }
 
 const dayKey = (now = Date.now()) => new Date(now).toLocaleString("sv-SE", { timeZone: TZ }).slice(0, 10);
@@ -212,49 +536,86 @@ export function proxyHandler(db: Db, blobs: string) {
         log("proxy", "unmapped model name, using light", { run: t.run_id });
         tier = "light";
       }
-      let tc: TierConf;
-      try { tc = tierConf(tier); } catch { return deny(res, 500, "api_error", `tier ${tier} not configured`); }
-      j!.model = tc.model;
-      const prev = run?.lane ? db.one<{ model: string | null }>("SELECT model FROM sessions WHERE key = ?", run.lane)?.model ?? undefined : undefined;
-      shapeForModel(j!, tc.model, prev);
-      // Per-turn thinking override coordinated with PiRunner (which keeps thinkingLevel: "off" so max_tokens is never
-      // double-inflated): false suppresses proxy auto-injection; true enables thinking once; undefined follows models.yaml.
-      const wantThinking = runThinking.get(t.run_id);
-      if (wantThinking === false) {
-        delete j!.thinking;
-      } else if (wantThinking === true) {
-        if (j!.thinking === undefined) {
-          const budget = tc.thinking_budget ?? DEFAULT_THINKING_BUDGET;
-          j!.thinking = { type: "enabled", budget_tokens: budget };
-          j!.max_tokens = (typeof j!.max_tokens === "number" ? j!.max_tokens : 4000) + budget;
-        }
-      } else if (tc.thinking_budget && j!.thinking === undefined) {
-        j!.thinking = { type: "enabled", budget_tokens: tc.thinking_budget };
-        j!.max_tokens = (typeof j!.max_tokens === "number" ? j!.max_tokens : 4000) + tc.thinking_budget;
-      }
-      body = Buffer.from(JSON.stringify(j));
     }
     let tc: TierConf;
     try { tc = tierConf(tier); } catch { return deny(res, 500, "api_error", `tier ${tier} not configured`); }
     const cfg = modelsConf();
+    const isMessagesPost = Boolean(j && /^\/llm(?:\/v1)?\/messages(?:\?|$)/.test(url));
+
     const target = (name: string) => {
       const ep = cfg.endpoints?.[name];
-      const key = ep && secret(ep.key_ref);
+      if (!ep) return undefined;
+      const key = ep.key_ref ? secret(ep.key_ref) : undefined;
       // base_url may be "secret:NAME" when the endpoint itself shouldn't sit in the agent-readable config repo
-      const base = ep && (ep.base_url.startsWith("secret:") ? secret(ep.base_url.slice(7)) : ep.base_url);
-      if (!ep || !key || !base) return undefined;
+      const base = ep.base_url.startsWith("secret:") ? secret(ep.base_url.slice(7)) : ep.base_url;
+      if (!base) return undefined;
+      let loopback = false;
+      try { loopback = isLoopbackHost(new URL(base).hostname); } catch { return undefined; }
+      // Local Ollama / LM Studio loopback endpoints may run without an API key
+      if (!key && !loopback) return undefined;
+      const api: EndpointApi = inferEndpointApi(ep, base);
       const headers: Record<string, string> = {};
+      const strip = new Set(["host", "authorization", "x-api-key", "content-length", "connection"]);
+      if (api === "openai") {
+        strip.add("anthropic-version");
+        strip.add("anthropic-beta");
+        strip.add("x-stainless-arch");
+        strip.add("x-stainless-lang");
+        strip.add("x-stainless-os");
+        strip.add("x-stainless-package-version");
+        strip.add("x-stainless-runtime");
+        strip.add("x-stainless-runtime-version");
+      }
       for (const [k, v] of Object.entries(req.headers)) {
-        if (typeof v !== "string" || ["host", "authorization", "x-api-key", "content-length", "connection"].includes(k)) continue;
+        if (typeof v !== "string" || strip.has(k.toLowerCase())) continue;
         headers[k] = v;
       }
-      if (ep.auth === "x-api-key") headers["x-api-key"] = key; else headers["authorization"] = `Bearer ${key}`;
-      return { url: base.replace(/\/$/, "") + url.slice("/llm".length), headers };
+      if (api === "openai") headers["content-type"] = "application/json";
+      if (key) {
+        if (ep.auth === "x-api-key" && api !== "openai") headers["x-api-key"] = key;
+        else headers["authorization"] = `Bearer ${key}`;
+      }
+      const upstreamUrl = api === "openai" && isMessagesPost
+        ? openaiChatUrl(base)
+        : base.replace(/\/$/, "") + url.slice("/llm".length);
+      return { url: upstreamUrl, headers, api };
     };
+
     const primary = target(tc.endpoint);
     if (!primary) return deny(res, 500, "api_error", `endpoint for tier ${tier} not configured`);
+
+    const prevModel = run?.lane ? db.one<{ model: string | null }>("SELECT model FROM sessions WHERE key = ?", run.lane)?.model ?? undefined : undefined;
+    const buildPayload = (modelName: string, api: EndpointApi): Buffer | undefined => {
+      if (!j) return body;
+      const cloned: Record<string, unknown> & { messages?: Msg[] } = structuredClone(j);
+      cloned.model = modelName;
+      shapeForModel(cloned, modelName, prevModel);
+      if (api === "openai" && isMessagesPost) {
+        // Never inject Anthropic-only `thinking` parameter into OpenAI Chat Completions requests
+        delete cloned.thinking;
+        return Buffer.from(JSON.stringify(anthropicToOpenAiReq(cloned)));
+      }
+      // Per-turn thinking override coordinated with PiRunner (which keeps thinkingLevel: "off" so max_tokens is never
+      // double-inflated): false suppresses proxy auto-injection; true enables thinking once; undefined follows models.yaml.
+      const wantThinking = runThinking.get(t.run_id);
+      if (wantThinking === false) {
+        delete cloned.thinking;
+      } else if (wantThinking === true) {
+        if (cloned.thinking === undefined) {
+          const budget = tc.thinking_budget ?? DEFAULT_THINKING_BUDGET;
+          cloned.thinking = { type: "enabled", budget_tokens: budget };
+          cloned.max_tokens = (typeof cloned.max_tokens === "number" ? cloned.max_tokens : 4000) + budget;
+        }
+      } else if (tc.thinking_budget && cloned.thinking === undefined) {
+        cloned.thinking = { type: "enabled", budget_tokens: tc.thinking_budget };
+        cloned.max_tokens = (typeof cloned.max_tokens === "number" ? cloned.max_tokens : 4000) + tc.thinking_budget;
+      }
+      return Buffer.from(JSON.stringify(cloned));
+    };
+
+    body = buildPayload(tc.model, primary.api);
     const send = (to: NonNullable<ReturnType<typeof target>>, b: Buffer | undefined) => fetch(to.url, { method: req.method, headers: to.headers, body: b });
-    const book = (status: number, endpoint: string, model: string, u: Usage, cost: number, ms: number) =>
+    const book = (status: number, endpoint: string, model: string, u: Usage, cost: number | null, ms: number) =>
       Number(db.run(`INSERT INTO usage(ts, source, device_id, run_id, tier, endpoint, model, requester_id, input_tokens, output_tokens, cache_read, cache_write, cost, status, ms)
                      VALUES (?, 'proxy', ?,?,?,?,?,?,?,?,?,?,?,?,?)`, Date.now(), run?.device_id ?? null, t.run_id, tier, endpoint, model, t.requester_id,
         u.input, u.output, u.cache_read, u.cache_write, cost, status, ms).lastInsertRowid);
@@ -265,42 +626,87 @@ export function proxyHandler(db: Db, blobs: string) {
       log("proxy", "upstream unreachable", { run: t.run_id, err: String((e as Error)?.message ?? e).slice(0, 200) });
       return deny(res, 502, "api_error", "upstream unreachable");
     }
-    let used = { endpoint: tc.endpoint, model: tc.model, price: tc.price };
+    let used = { endpoint: tc.endpoint, model: tc.model, price: tc.price, api: primary.api };
     let chunks = up.body as unknown as AsyncIterable<Uint8Array> | null;
     const fb = tc.fallback as { model?: string; endpoint?: string; price?: TierConf["price"] } | undefined;
     if (fb?.model && j) {
       const seen = await peekLimit(up);
       chunks = seen.chunks;
       if (seen.limited) {
-        const endpoint = fb.endpoint ?? tc.endpoint, to = target(endpoint), b2 = Buffer.from(JSON.stringify({ ...j, model: fb.model }));
+        const endpoint = fb.endpoint ?? tc.endpoint, to = target(endpoint), b2 = to ? buildPayload(fb.model, to.api) : undefined;
         let alt: Response | undefined;
         try {
           alt = to ? await send(to, b2) : undefined;
           if (alt && !alt.ok) { log("proxy", "fallback refused too", { tier, status: alt.status }); await alt.body?.cancel(); alt = undefined; }
         } catch (e) { alt = undefined; log("proxy", "fallback unreachable", { tier, err: String((e as Error)?.message ?? e).slice(0, 200) }); }
-        if (alt) {
-          book(up.ok ? 429 : up.status, tc.endpoint, tc.model, { input: 0, output: 0, cache_read: 0, cache_write: 0 }, 0, Date.now() - t0);
+        if (alt && to) {
+          book(up.ok ? 429 : up.status, tc.endpoint, tc.model, { input: 0, output: 0, cache_read: 0, cache_write: 0 }, null, Date.now() - t0);
           log("proxy", "usage limit, using the tier's fallback", { tier, run: t.run_id });
           seen.drop();
           t0 = Date.now(); up = alt; chunks = alt.body as unknown as AsyncIterable<Uint8Array>; body = b2;
-          used = { endpoint, model: fb.model, price: fb.price ?? tc.price };
+          used = { endpoint, model: fb.model, price: fb.price ?? tc.price, api: to.api };
         }
       }
     }
-    const out: Record<string, string> = {};
-    up.headers.forEach((v, k) => { if (!["content-encoding", "content-length", "transfer-encoding"].includes(k)) out[k] = v; });
-    res.writeHead(up.status, out);
-    const m = meter(), sse = (up.headers.get("content-type") ?? "").includes("event-stream"), dec = new TextDecoder();
+
+    const m = meter();
+    const upContentType = up.headers.get("content-type") ?? "";
+    const isOpenAiMessages = used.api === "openai" && isMessagesPost;
+    const sse = upContentType.includes("event-stream");
+    const dec = new TextDecoder();
     let text = "";
+
     try {
-      if (chunks) for await (const c of chunks) {
-        res.write(c);
-        const s = dec.decode(c, { stream: true });
-        if (sse) m.feed(s); else text += s;
+      if (isOpenAiMessages && up.ok && sse) {
+        res.writeHead(up.status, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
+        if (chunks) {
+          for await (const evChunk of translateOpenAiSse(chunks, used.model)) {
+            res.write(evChunk);
+            m.feed(dec.decode(evChunk, { stream: true }));
+          }
+        }
+      } else if (isOpenAiMessages) {
+        if (chunks) {
+          for await (const c of chunks) text += dec.decode(c, { stream: true });
+        }
+        text += dec.decode();
+        if (up.ok) {
+          let parsed: Record<string, any> = {};
+          try { parsed = JSON.parse(text); } catch { /* non-JSON fallback */ }
+          const anth = openAiToAnthropicJson(parsed, used.model);
+          m.take(anth.usage as Record<string, any>);
+          res.writeHead(up.status, { "content-type": "application/json" });
+          res.write(JSON.stringify(anth));
+        } else {
+          let errBody: string;
+          try {
+            const p = JSON.parse(text) as { type?: string; error?: { type?: string; message?: string } | string; message?: string };
+            if (p?.type === "error" && p.error) {
+              errBody = text;
+            } else {
+              const msg = typeof p?.error === "string" ? p.error : p?.error?.message ?? p?.message ?? text.slice(0, 300);
+              const errType = typeof p?.error === "object" && p.error?.type ? p.error.type : "api_error";
+              errBody = JSON.stringify({ type: "error", error: { type: errType, message: msg } });
+            }
+          } catch {
+            errBody = JSON.stringify({ type: "error", error: { type: "api_error", message: text.slice(0, 300) || `HTTP ${up.status}` } });
+          }
+          res.writeHead(up.status, { "content-type": "application/json" });
+          res.write(errBody);
+        }
+      } else {
+        const out: Record<string, string> = {};
+        up.headers.forEach((v, k) => { if (!["content-encoding", "content-length", "transfer-encoding"].includes(k)) out[k] = v; });
+        res.writeHead(up.status, out);
+        if (chunks) for await (const c of chunks) {
+          res.write(c);
+          const s = dec.decode(c, { stream: true });
+          if (sse) m.feed(s); else text += s;
+        }
+        if (!sse) m.json(text);
       }
     } finally {
       res.end();
-      if (!sse) m.json(text);
       const cost = costOf(used.price, m.u);
       const keep = !!body?.length && (t.requester_id === "draft" || CAPTURE_ROLES.has(run?.role ?? ""));
       const gz = keep ? gzipSync(body!) : undefined;

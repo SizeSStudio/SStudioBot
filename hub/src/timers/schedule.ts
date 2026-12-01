@@ -22,13 +22,14 @@ import { redact } from "../tools/redact.ts";
 const TICK_MS = 30_000;
 const GRACE_MS = 15 * 60_000;
 export const OWNER_LANE = OWNER_DM_LANE;
+export const CONSOLE_MAIN_LANE = "console:main";
 const CHECK_STDERR = 2048;
 const BROKE = "出错了，这一轮没跑成";
 
 /** what the jobs page and Sentinel show of an error: one line, no keys */
 const errLine = (e: unknown) => redact(String((e as Error)?.message ?? e)).split("\n")[0]!.slice(0, 200);
 
-const whyNot = (outcome: string) => (outcome === "nothing to say" ? "没有要说的" : outcome === "failed" ? BROKE : "还不知道私聊会话");
+const whyNot = (outcome: string) => (outcome === "nothing to say" ? "没有要说的" : outcome === "failed" ? BROKE : "还不知道主会话");
 
 /** next firing strictly after `after`, in my timezone */
 export function nextDue(j: JobSpec, after = Date.now()): number | undefined {
@@ -44,10 +45,16 @@ export function nextDue(j: JobSpec, after = Date.now()): number | undefined {
   return undefined;
 }
 
-/** where my scheduled things land: the bot DM, once Feishu has told us its chat id */
-export function ownerTurn(src: string): TurnContext | undefined {
+/**
+ * Where my scheduled things land: Feishu bot DM once Feishu has told us its chat id,
+ * otherwise automatically fall back to the desktop main thread (`console:main`) so
+ * morning reports and daily/weekly reviews always run out of the box without Feishu.
+ */
+export function ownerTurn(src: string): TurnContext {
   const dm = kvGet(OWNER_DM_KEY);
-  return dm ? { channel: "feishu", lane: OWNER_LANE, surface: "feishu:dm", chat: dm, src } : undefined;
+  return dm
+    ? { channel: "feishu", lane: OWNER_LANE, surface: "feishu:dm", chat: dm, src }
+    : { channel: "console", lane: CONSOLE_MAIN_LANE, surface: "console:chat", src };
 }
 
 export function addFollowup(o: { lane: string; turn: TurnContext; due: number; note: string; matterId?: number; by: "owner" | "agent"; runId?: string }) {
@@ -202,9 +209,9 @@ export class Scheduler {
     const text = texts[j.do] ? texts[j.do]!(name, j) : j.text;
     const turn = ownerTurn(`job@${name}`);
     if (!text) return "nothing to say";
-    if (!turn) return "skipped (owner DM unknown)";
+    const lane = j.lane ?? turn.lane ?? CONSOLE_MAIN_LANE;
     const opened = this.#hook("opened", () => this.#o.hooks?.opened?.(name, j, key));
-    ingest(db(), { lane: j.lane ?? OWNER_LANE, kind: "timer", source: "job", source_msg_id: key, turn: { ...turn, lane: j.lane ?? OWNER_LANE },
+    ingest(db(), { lane, kind: "timer", source: "job", source_msg_id: key, turn: { ...turn, lane },
       payload: { text, ts: now, job: name, quota, ...extra, ...opened }, ts: now });
     return "fired";
   }

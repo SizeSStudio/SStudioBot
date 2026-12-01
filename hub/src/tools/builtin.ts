@@ -4,8 +4,10 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, normalize, relative, resolve } from "node:path";
 import { z } from "zod";
 import { replyGated } from "../reply.ts";
-import { registerTool, type ToolCtx } from "./registry.ts";
+import { registerTool, toolNamed, type ToolCtx } from "./registry.ts";
 import { relToAgentHome } from "./guard.ts";
+import { colAccess, isPrivatePath } from "../memory/self-guard.ts";
+import { searchWiki } from "../memory/wiki.ts";
 import { setEase } from "../push/queue.ts";
 
 // queueReply lives in reply.ts now (the others column needs the commitment check next to it)
@@ -14,6 +16,7 @@ export { queueReply } from "../reply.ts";
 const MEMORY_MAX = 12_000;
 
 export function registerBuiltinTools() {
+  if (toolNamed("reply")) return;
   registerTool({
     name: "reply", level: "L1", readOnly: false,
     cols: { typed: true, system: true, others: "scoped" },
@@ -44,6 +47,28 @@ export function registerBuiltinTools() {
       // R7: a cut is said on the first line, never silent
       const head = from + part.length < text.length || from > 0 ? `（读到 ${from + part.length} / 共 ${text.length} 字${from + part.length < text.length ? `，接着读用 offset=${from + part.length}` : ""}）\n` : "";
       return head + part;
+    },
+  });
+
+  // Always-on FTS5 fallback over $SBOT_HOME/agent-home/ (§读1.4, §读1.5, §读5.1); works even when remote KB node is offline
+  registerTool({
+    name: "memory_search", level: "L0", readOnly: true,
+    cols: { typed: true, system: true, others: "scoped" },
+    description: "全文检索常驻记忆库（agent-home 下的页面，FTS5 索引），返回「路径:行号: 内容」并在首行标明命中完整度；即使远端本机知识库节点离线也始终可用。",
+    schema: z.object({
+      query: z.string().min(1).max(200),
+      offset: z.number().int().min(0).optional(),
+      pages: z.number().int().min(1).max(50).optional(),
+    }),
+    async exec({ query, offset, pages }, ctx) {
+      const access = colAccess(ctx.col, ctx.lane);
+      const who = access === "whole" ? "owner" : access === "summary" ? "work" : "other";
+      const raw = searchWiki(query, who, { offset, pages, db: ctx.db, agentHome: ctx.h.agentHome });
+      if (access === "whole") return raw;
+      // Defense in depth (R1 §读5.1): non-whole turns never see private self/body/timeline hits
+      return raw.split("\n")
+        .filter((l, i) => i === 0 || !isPrivatePath(l.split(":")[0] ?? "", ctx.h.agentHome))
+        .join("\n");
     },
   });
 

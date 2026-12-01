@@ -35,10 +35,12 @@ export const localPluginRunner: PluginRunner = ({ exe, cwd, stdin }) => new Prom
 
 /** the hub's own credentials stay with the hub and the proxy, whatever sources.yaml says */
 function ownSecrets(): Set<string> {
-  const own = new Set(["FEISHU_APP_ID", "FEISHU_APP_SECRET"]);
+  const own = new Set(["FEISHU_APP_ID", "FEISHU_APP_SECRET", "RELAY_TOKEN"]);
   try { for (const e of Object.values(modelsConf().endpoints ?? {})) if (e?.key_ref) own.add(String(e.key_ref)); } catch { /* no models.yaml */ }
   return own;
 }
+
+const isOwnSecret = (name: string, own: Set<string>) => own.has(name) || /^FCM_/.test(name);
 
 export function commandPoll(runner: () => PluginRunner | undefined): Poll {
   return async (s, st, since, cursor) => {
@@ -49,7 +51,7 @@ export function commandPoll(runner: () => PluginRunner | undefined): Poll {
     const r = runner();
     if (!r) throw new Error("这台主上还没接插件运行器（Linux 要 worker-exec 的插件模式），插件没跑");
     const own = ownSecrets();
-    const refused = (s.env ?? []).filter((n) => own.has(n));
+    const refused = (s.env ?? []).filter((n) => isOwnSecret(n, own));
     if (refused.length) throw new Error(`这些是主自己的密钥，不给插件：${refused.join("、")}`);
     const env: Record<string, string> = {}, missing: string[] = [], values: string[] = [];
     for (const n of s.env ?? []) { const v = secret(n); if (v) { env[n] = v; values.push(v); } else missing.push(n); }

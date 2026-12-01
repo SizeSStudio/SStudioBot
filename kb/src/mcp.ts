@@ -1,0 +1,91 @@
+import { createInterface } from "node:readline";
+import type { DatabaseSync } from "node:sqlite";
+import { dispatchKbTool, isKbToolName, KB_TOOL_DEFINITIONS } from "./dispatch.ts";
+import { KB_VERSION } from "./types.ts";
+import type { AccessScope } from "./types.ts";
+
+interface JsonRpcRequest {
+  id?: unknown;
+  method?: string;
+  params?: {
+    name?: unknown;
+    arguments?: Record<string, unknown>;
+    clientInfo?: { name?: unknown };
+  };
+}
+
+function send(msg: Record<string, unknown>): void {
+  process.stdout.write(JSON.stringify(msg) + "\n");
+}
+
+export function startMcpServer(
+  db: DatabaseSync,
+  logPath?: string,
+  opts?: { domainLabels?: Record<string, string> },
+): void {
+  let clientName = process.env.UNTREAD_KB_CLIENT || "mcp-client";
+  const envScopeRaw = String(process.env.UNTREAD_KB_SCOPE || "owner");
+  const envScope: AccessScope =
+    envScopeRaw === "work_only" || envScopeRaw === "non_sensitive" ? envScopeRaw : "owner";
+  process.stdout.on("error", (err: NodeJS.ErrnoException) => {
+    if (err?.code === "EPIPE") process.exit(0);
+  });
+
+  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  rl.on("line", (line) => {
+    if (!line.trim()) return;
+    let req: JsonRpcRequest;
+    try {
+      req = JSON.parse(line) as JsonRpcRequest;
+    } catch {
+      return;
+    }
+    const id = req.id;
+    const method = req.method;
+    if (method === "notifications/initialized") return;
+
+    try {
+      if (method === "initialize") {
+        if (typeof req.params?.clientInfo?.name === "string" && req.params.clientInfo.name) {
+          clientName = `${clientName}:${req.params.clientInfo.name}`;
+        }
+        send({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            protocolVersion: "2024-11-05",
+            capabilities: { tools: {} },
+            serverInfo: { name: "untread-kb", version: KB_VERSION },
+          },
+        });
+      } else if (method === "tools/list") {
+        send({ jsonrpc: "2.0", id, result: { tools: KB_TOOL_DEFINITIONS } });
+      } else if (method === "tools/call") {
+        const name = String(req.params?.name ?? "");
+        const args = (req.params?.arguments ?? {}) as Record<string, unknown>;
+        if (!isKbToolName(name)) {
+          send({ jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown tool: ${name}` } });
+          return;
+        }
+        const res = dispatchKbTool(db, name, args, {
+          scope: envScope,
+          client: clientName,
+          logPath,
+          domainLabels: opts?.domainLabels,
+        });
+        if (!res.ok) {
+          send({ jsonrpc: "2.0", id, error: { code: -32000, message: res.error || "tool execution failed" } });
+          return;
+        }
+        send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: res.text }] } });
+      } else if (id !== undefined) {
+        send({ jsonrpc: "2.0", id, error: { code: -32601, message: `Unsupported method: ${String(method)}` } });
+      }
+    } catch (err) {
+      if (id !== undefined) {
+        const message = err instanceof Error ? err.message : String(err);
+        send({ jsonrpc: "2.0", id, error: { code: -32000, message } });
+      }
+    }
+  });
+}

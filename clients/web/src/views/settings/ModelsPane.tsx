@@ -196,12 +196,30 @@ export function ModelsPane({
         base_url: ep.base_url,
         auth: ep.auth === 'x-api-key' ? 'x-api-key' : 'bearer',
         key_ref: ep.key_ref,
+        ...(ep.api === 'anthropic' || ep.api === 'openai' ? { api: ep.api } : {}),
         ...(addedSecret && addedSecret.apiKey && ep.key_ref === addedSecret.keyRef ? { api_key: addedSecret.apiKey } : {}),
       }))
       if (endpoints.length === 0) return
       const tiers: SaveModelProfileReq['tiers'] = {}
       for (const [k, t] of Object.entries(tiersObj)) {
-        if (t?.endpoint && t?.model) tiers[k] = { endpoint: t.endpoint, model: t.model }
+        if (!t?.endpoint || !t?.model) continue
+        const priceObj = t.price && typeof t.price === 'object' ? (t.price as Record<string, unknown>) : null
+        const price =
+          priceObj && typeof priceObj.in === 'number' && typeof priceObj.out === 'number'
+            ? {
+                in: priceObj.in,
+                out: priceObj.out,
+                ...(typeof priceObj.cache_read === 'number' ? { cache_read: priceObj.cache_read } : {}),
+                ...(typeof priceObj.cache_write === 'number' ? { cache_write: priceObj.cache_write } : {}),
+              }
+            : undefined
+        const thinking_budget = typeof t.thinking_budget === 'number' ? t.thinking_budget : undefined
+        tiers[k] = {
+          endpoint: t.endpoint,
+          model: t.model,
+          ...(price ? { price } : {}),
+          ...(thinking_budget !== undefined ? { thinking_budget } : {}),
+        }
       }
       const firstEp = endpoints[0]?.name || '默认模型档案'
       const tierCount = Object.keys(tiers).length
@@ -303,19 +321,27 @@ export function ModelsPane({
 
   const testDraftProvider = async () => {
     const cleanUrl = epUrl.trim()
-    const cleanKeyRef = epKeyRef.trim().toUpperCase()
     if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) {
       setModalProbe({ busy: false, res: { ok: false, status: null, latency_ms: 0, path: null, models: [], error: '请先填写以 http:// 或 https:// 开头的 Base URL' } })
       return
     }
     setModalProbe({ busy: true, res: null })
-    const body: ModelProbeReq = {
-      ...(providerModal !== 'add' && providerModal !== 'closed' ? { endpoint: providerModal } : {}),
-      base_url: cleanUrl,
-      auth: epAuth,
-      ...(/^[A-Z][A-Z0-9_]{1,63}$/.test(cleanKeyRef) ? { key_ref: cleanKeyRef } : {}),
-      ...(epApiKey.trim() ? { api_key: epApiKey.trim() } : {}),
-    }
+    const savedEp =
+      providerModal !== 'add' && providerModal !== 'closed' ? formValues.endpoints?.[providerModal] : undefined
+    const canProbeSavedById =
+      Boolean(savedEp) &&
+      !epApiKey.trim() &&
+      cleanUrl === (savedEp?.base_url ?? '') &&
+      epAuth === (savedEp?.auth === 'x-api-key' ? 'x-api-key' : 'bearer')
+    // Strict security contract: never send key_ref with arbitrary base_url!
+    // Saved unchanged endpoint -> { endpoint } only; new/edited draft -> { base_url, auth, api_key? } only.
+    const body: ModelProbeReq = canProbeSavedById
+      ? { endpoint: providerModal }
+      : {
+          base_url: cleanUrl,
+          auth: epAuth,
+          ...(epApiKey.trim() ? { api_key: epApiKey.trim() } : {}),
+        }
     const res = await runProbe(body)
     setModalProbe({ busy: false, res })
     if (res.ok && res.models.length > 0 && (initTiers || needsInitialTiers)) {
@@ -474,37 +500,17 @@ export function ModelsPane({
     setVaultBusy(true)
     setLocalErr(null)
     try {
-      const revealed = await vault.revealForRestore(profileId)
-      if (!revealed.ok) {
-        setLocalErr(revealed.error || '读取本机模型档案失败')
+      // Main process decrypts & writes directly to local-hub (zero plaintext API keys cross IPC!)
+      const res = await vault.restoreToLocalHub(profileId)
+      if (!res.ok) {
+        setLocalErr(res.error || '恢复本机模型档案失败')
         return
       }
-      // Write secrets directly to Hub write-only secret store and never persist them in React state/DOM
-      for (const s of revealed.payload.secrets) {
-        if (!s.value) continue
-        const sr = await w5.setSecret(s.name, s.value)
-        if (!sr.ok) {
-          setLocalErr(`写入密钥 ${s.name} 失败：${sr.error}`)
-          return
-        }
-      }
-      const nextEndpoints: Record<string, EndpointObj> = {}
-      for (const ep of revealed.payload.endpoints) {
-        nextEndpoints[ep.name] = {
-          base_url: ep.base_url,
-          auth: ep.auth,
-          key_ref: ep.key_ref,
-        }
-      }
-      const nextValues: ModelsFormVal = {
-        ...formValues,
-        endpoints: nextEndpoints,
-        tiers: revealed.payload.tiers,
-      }
-      await saveModelsValues(nextValues, undefined, () => {
-        setVaultManageOpen(false)
-        setToast('已恢复全部模型接入点与档位，无需重新填写')
-      })
+      setVaultManageOpen(false)
+      setToast(`已由主进程安全恢复 ${res.endpointsCount} 个模型接入点与档位，无需重新填写`)
+      refreshAll()
+      void reloadVault()
+      window.setTimeout(() => refreshAll(), 900)
     } catch (e) {
       setLocalErr(e instanceof Error ? e.message : '恢复本机模型档案失败')
     } finally {
@@ -1029,7 +1035,7 @@ export function ModelsPane({
       <ModalSheet
         open={providerModal !== 'closed'}
         title={providerModal === 'add' ? '添加模型供应商' : `编辑供应商 · ${providerModal}`}
-        subtitle="支持保存前先测试连通性并实时拉取上游可用模型；API Key 直接写入主节点只写密钥库"
+        subtitle="自动识别 Anthropic 与 OpenAI 兼容双协议；Ollama / LM Studio 本地端点免填 API Key 也可直接测试保存"
         width="640px"
         onClose={() => setProviderModal('closed')}
       >
@@ -1145,7 +1151,7 @@ export function ModelsPane({
             </div>
             <div>
               <label className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
-                API Key 明文（填了用于测试并写入）
+                API Key 明文（Ollama / LM Studio 本地端点可留空）
               </label>
               <input
                 type="password"
@@ -1153,7 +1159,7 @@ export function ModelsPane({
                 autoComplete="off"
                 value={epApiKey}
                 onChange={(e) => setEpApiKey(e.target.value)}
-                placeholder="sk-…（留空则复用已存密钥）"
+                placeholder="sk-…（本地无密钥或复用已存密钥请留空）"
                 className="w-full px-3 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-xs focus:outline-none focus:border-[var(--accent)]"
               />
             </div>

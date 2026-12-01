@@ -11,6 +11,7 @@ import {
   FeishuQrStartReq, HealthQuery, MemoryLogQuery, MemoryPageQuery, MemoryPagesQuery, MemoryRollbackReq, MemorySearchQuery, ModelProbeReq, RunsQuery, UsageQuery,
   DreamRes as DreamResSchema,
 } from "../../../protocol/api/itself.ts";
+import { KbCapability } from "../../../protocol/node/kb.ts";
 import { feishuAuthFlows } from "../channels/feishu/auth-flow.ts";
 import { probeModelEndpoint } from "../models-probe.ts";
 import type { Req } from "../../../protocol/frames.ts";
@@ -40,7 +41,7 @@ type OverviewRes = I<"OverviewRes">; type SourcesRes = I<"SourcesRes">; type Run
 type DreamRes = I<"DreamRes">; type HealthRes = I<"HealthRes">; type GroupsRes = I<"GroupsRes">; type ModelsRes = I<"ModelsRes">;
 type MemoryLogRes = I<"MemoryLogRes">; type MemoryPage = I<"MemoryPage">; type MemoryPagesRes = I<"MemoryPagesRes">;
 type MemoryPageRes = I<"MemoryPageRes">; type MemorySearchRes = I<"MemorySearchRes">; type MemoryCommitRes = I<"MemoryCommitRes">;
-type MemoryRollbackRes = I<"MemoryRollbackRes">;
+type MemoryRollbackRes = I<"MemoryRollbackRes">; type MemoryKbStatusRes = I<"MemoryKbStatusRes">;
 
 export interface StatusDeps {
   db: Db;
@@ -424,6 +425,29 @@ async function memoryRollback(dir: string, sha: string): Promise<Out> {
   }
 }
 
+/** Built-in Knowledge Base node status read from nodes.extra_json (prefers online local node first). */
+export function memoryKbStatus(db: Db): MemoryKbStatusRes {
+  const rows = db.all<Row>(
+    `SELECT n.device_id, n.status, n.extra_json, d.name AS device_name
+     FROM nodes n LEFT JOIN devices d ON d.id = n.device_id
+     ORDER BY CASE WHEN n.device_id = 'local' THEN 0 ELSE 1 END, n.status_at DESC`,
+  );
+  let fallback: MemoryKbStatusRes | null = null;
+  for (const r of rows) {
+    const extra = json(r.extra_json);
+    if (!isObj(extra) || !extra.kb) continue;
+    const parsed = KbCapability.safeParse(extra.kb);
+    if (!parsed.success) continue;
+    const nodeId = String(r.device_id);
+    const nodeName = nodeId === "local" ? "本机节点" : (r.device_name ? String(r.device_name) : nodeId.slice(0, 8));
+    if (String(r.status) === "online" && parsed.data.ready) {
+      return { connected: true, nodeId, nodeName, kb: parsed.data };
+    }
+    if (!fallback) fallback = { connected: false, nodeId, nodeName, kb: parsed.data };
+  }
+  return fallback ?? { connected: false, nodeId: null, nodeName: null, kb: null };
+}
+
 // ───────── models, groups ─────────
 
 function modelsView(db: Db, now: number): ModelsRes {
@@ -563,6 +587,7 @@ export function itselfStatusRoutes(d: StatusDeps): { method: Req["method"]; path
       refresh();
       return ok(memorySearch(db, q.q));
     } },
+    { method: "GET", path: "/api/v1/memory/kb-status", fn: () => ok(memoryKbStatus(db)) },
     { method: "GET", path: "/api/v1/memory/commits/([0-9a-f]{7,64})", fn: (_q, _c, m) => memoryCommit(mem(), blobs, m[1]!) },
     { method: "POST", path: "/api/v1/memory/rollback", fn: (req, c) => withOpAsync(db, c, req, "memory.rollback", async () => {
       const b = parse(MemoryRollbackReq, req.body);
@@ -573,7 +598,9 @@ export function itselfStatusRoutes(d: StatusDeps): { method: Req["method"]; path
     { method: "POST", path: "/api/v1/models/probe", fn: async (req) => {
       const b = parse(ModelProbeReq, req.body);
       if (!b) return bad("body: { endpoint?, base_url?, auth?, key_ref?, api_key? }");
-      return ok(await probeModelEndpoint(b));
+      const r = await probeModelEndpoint(b);
+      if (!r.ok && r.path === null && r.status === 403) return { status: 403, body: r };
+      return ok(r);
     } },
     { method: "GET", path: "/api/v1/groups", fn: () => ok(groups(db)) },
 

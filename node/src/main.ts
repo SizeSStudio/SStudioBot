@@ -19,6 +19,7 @@ import { ctlPath, serveCtl, type Tool } from "./mcp.ts";
 import type { Peer } from "./peer.ts";
 import { Sessions } from "./sessions.ts";
 import { prChecks, removeWorktree } from "./git.ts";
+import { createNodeKb } from "./kb.ts";
 import * as up from "./upgrade.ts";
 
 const BACKOFF = [1, 2, 5, 10, 30];
@@ -120,15 +121,21 @@ export async function runNode(o: NodeOpts): Promise<{ removed?: boolean }> {
     },
   });
 
-  const hello = (): Hello => ({
-    ...helloOf(), sha: me, cwd: defaultCwd(env),
-    agents: agents.map((a) => ({ kind: a.kind, ...(a.version ? { version: a.version } : {}) })),
-    capabilities: sessions.caps(), quotas: sessions.quotas,
-    ...(conf.max_parallel ? { max_parallel: conf.max_parallel } : {}),
-    ...(appVersion() ? { app_version: appVersion()! } : {}),
-    sessions: sessions.helloSessions(),
-    ...(boot.report ? { upgrade: boot.report } : {}),
-  });
+  const kb = createNodeKb({ env, log });
+
+  const hello = (): Hello => {
+    const kbStatus = kb.status();
+    return {
+      ...helloOf(), sha: me, cwd: defaultCwd(env),
+      agents: agents.map((a) => ({ kind: a.kind, ...(a.version ? { version: a.version } : {}) })),
+      capabilities: sessions.caps(), quotas: sessions.quotas,
+      ...(conf.max_parallel ? { max_parallel: conf.max_parallel } : {}),
+      ...(appVersion() ? { app_version: appVersion()! } : {}),
+      sessions: sessions.helloSessions(),
+      ...(boot.report ? { upgrade: boot.report } : {}),
+      ...(kbStatus ? { kb: kbStatus } : {}),
+    };
+  };
 
   const serve = async (req: Req, signal: AbortSignal): Promise<{ status: number; body?: unknown }> => {
     const [path] = req.path.split("?", 1) as [string];
@@ -173,6 +180,9 @@ export async function runNode(o: NodeOpts): Promise<{ removed?: boolean }> {
       if (!x.success) return { status: 400, body: { error: "bad cleanup" } };
       return { status: 200, body: await removeWorktree(x.data.path) };
     }
+    if (post && path === "/node/v1/kb/query") {
+      return kb.query(req.body);
+    }
     return { status: 404, body: { error: `no route ${req.method} ${path}` } };
   };
 
@@ -197,6 +207,7 @@ export async function runNode(o: NodeOpts): Promise<{ removed?: boolean }> {
   async function shutdown(code: number) {
     stop.now = true;
     await sessions.closeAll();
+    kb.close();
     ctl.close();
     peer?.close();
     process.exit(code);
@@ -256,6 +267,7 @@ export async function runNode(o: NodeOpts): Promise<{ removed?: boolean }> {
     await new Promise((r) => setTimeout(r, BACKOFF[Math.min(i, BACKOFF.length - 1)]! * 1000));
   }
   await sessions.closeAll();
+  kb.close();
   ctl.close();
   return removed ? { removed } : {};
 }

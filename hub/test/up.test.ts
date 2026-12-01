@@ -47,7 +47,7 @@ describe("ut up (zero-VPS local loopback launcher)", () => {
     writeFileSync(join(dir, "secrets.env"), 'EXISTING_KEEP_KEY="preserve-this-value"\nRELAY_TOKEN="stale-old-token"\n', { mode: 0o600 });
     writeFileSync(join(dir, "config", "console.yaml"), "mcp_open: false\nfcm:\n  enabled: false\n", { mode: 0o600 });
 
-    const handle = await startLocalUp({ home: dir, port: 0 });
+    const handle = await startLocalUp({ home: dir, port: 0, noLocalNode: true });
     const lockFile = join(handle.home.run, "up.lock");
     const portFile = join(handle.home.run, "local-relay.port");
     try {
@@ -102,7 +102,7 @@ describe("ut up (zero-VPS local loopback launcher)", () => {
 
   it("supports --no-pair without issuing an invite", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ut-up-nopair-"));
-    const handle = await startLocalUp({ home: dir, port: 0, noPair: true });
+    const handle = await startLocalUp({ home: dir, port: 0, noPair: true, noLocalNode: true });
     try {
       assert.equal(handle.pairLink, null);
       assert.equal(handle.pairExpires, null);

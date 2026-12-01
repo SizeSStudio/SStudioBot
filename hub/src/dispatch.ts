@@ -20,7 +20,7 @@ import { colOf, ownerTyped, payloadOf, seesPersonal, sourceLabel, turnOf, type T
 import { setKick } from "./inbox.ts";
 import { issueToken, revokeRun } from "./proxy.ts";
 import { classifyUpstream, nextAttempt, retryDeadline, type UpstreamFailure } from "./retry.ts";
-import { toolsFor, toolNamed, type NodeClient, type ToolCtx } from "./tools/registry.ts";
+import { toolsFor, toolNamed, type KbNodeTransport, type NodeClient, type ToolCtx } from "./tools/registry.ts";
 import { queueReply, replyGated } from "./reply.ts";
 import type { CommitChecker } from "./commit-check.ts";
 import { itemStart } from "./items.ts";
@@ -131,7 +131,7 @@ export function replyTurn(rows: Row[]): TurnContext {
 type Active = { run_id: string; ac: AbortController; stopped: boolean; done: Promise<void> };
 
 export interface DispatchDeps {
-  db: Db; h: Home; runner: Runner; node?: NodeClient; batchMax?: number; onItem?: (run_id: string, lane: string, e: ItemEvent) => void;
+  db: Db; h: Home; runner: Runner; node?: NodeClient; kbNodes?: KbNodeTransport; batchMax?: number; onItem?: (run_id: string, lane: string, e: ItemEvent) => void;
   /** §底3.4 for the others column; missing → every agent-written reply there waits for approval */
   commitCheck?: CommitChecker;
   /** card clicks (kind `card`) answered by code (channels/card-rows.ts); set → card rows never become run input */
@@ -398,14 +398,17 @@ export class Dispatcher {
 
   async #execute(lane: string, p: { rows: Row[]; run_id: string; src: string; tier: Tier; thinking?: boolean; role: Role; session_ref?: string }, a: Active) {
     const { db, h, runner } = this.d;
-    const t0 = Date.now(), col = colOf(p.src), turn = { ...replyTurn(p.rows), src: p.src };
-    const ctx: ToolCtx = { db, h, run_id: p.run_id, lane, src: p.src, col, turn, node: this.d.node, replies: 0, commitCheck: this.d.commitCheck };
+    const t0 = Date.now(), col = colOf(p.src), rawTurn = { ...replyTurn(p.rows), src: p.src };
+    // Scheduled/proactive turns falling back to desktop main (`channel: "console"`) deliver through the built-in
+    // `client` channel so Outbox never marks them `unrouted` while preserving `surface: "console:chat"`.
+    const turn = rawTurn.channel === "console" ? { ...rawTurn, channel: "client" } : rawTurn;
+    const ctx: ToolCtx = { db, h, run_id: p.run_id, lane, src: p.src, col, turn, node: this.d.node, kbNodes: this.d.kbNodes, replies: 0, commitCheck: this.d.commitCheck };
     const token = issueToken(db, { run_id: p.run_id, tier: p.tier, requester: p.role, thinking: p.thinking });
     log("dispatch", "run start", { run: p.run_id, lane, src: p.src, n: p.rows.length });
     // only a run I typed streams: what goes back to someone else passes the commitment check first, and a job's card
     // would rule out a clean rerun (§底4.3) ※
     const card = col === "typed" ? this.d.stream?.({ runId: p.run_id, lane, turn }) : undefined;
-    let shownDone = "", shownCur = "";
+    let shownDone = "", shownCur = "", emittedAssistant = false;
     const show = () => card?.update([shownDone, shownCur].filter(Boolean).join("\n\n"));
     let res: RunResult;
     try {
@@ -415,7 +418,10 @@ export class Dispatcher {
           learned: learnedSection(db, { mine: col !== "others", personal: col === "typed" && seesPersonal(lane) }) }),
         input: turnText(p.rows), tools: toolsFor(col), ctx, token, signal: a.ac.signal,
         onItem: (e) => {
-          if (e.k === "message") itemStart(db, h.blobs, { lane, run_id: p.run_id, kind: "assistant", body: { text: e.text }, status: "done" });
+          if (e.k === "message") {
+            emittedAssistant = true;
+            itemStart(db, h.blobs, { lane, run_id: p.run_id, kind: "assistant", body: { text: e.text }, status: "done" });
+          }
           // deltas are redacted by the runner; a finished message replaces its deltas
           if (card && e.k === "delta") { shownCur += e.text; show(); }
           if (card && e.k === "message") { shownDone = [shownDone, redact(e.text)].filter(Boolean).join("\n\n"); shownCur = ""; show(); }
@@ -435,7 +441,7 @@ export class Dispatcher {
       try { await replyGated(ctx, res.output.trim()); } catch (e) { log("dispatch", "gated reply failed", { run: p.run_id, err: String((e as Error)?.message ?? e).slice(0, 200) }); }
       ctx.replies++;
     }
-    this.#finish(lane, p, res, ctx, t0, carded);
+    this.#finish(lane, p, res, ctx, t0, carded, emittedAssistant);
   }
 
   /**
@@ -453,7 +459,7 @@ export class Dispatcher {
     return true;
   }
 
-  #finish(lane: string, p: { rows: Row[]; run_id: string; role: Role; tier: Tier }, res: RunResult, ctx: ToolCtx, t0: number, carded = false) {
+  #finish(lane: string, p: { rows: Row[]; run_id: string; role: Role; tier: Tier }, res: RunResult, ctx: ToolCtx, t0: number, carded = false, emittedAssistant = false) {
     const { db } = this.d;
     const failure: UpstreamFailure | undefined = res.stop === "error" ? classifyUpstream(res.error) : undefined;
     // §底4.3: a scheduled row whose run failed upstream, said nothing and changed nothing waits and tries again
@@ -461,6 +467,7 @@ export class Dispatcher {
     const fp = res.stop === "error" && !failure ? errFingerprint(p.role, lane, res.error ?? "") : null;
     const scheduled = rerunnable ? p.rows.filter(isScheduled) : [];
     let trip = false;
+    let notifyAssistantText: string | undefined;
     db.tx(() => {
       const steered = new Set(res.undelivered);
       for (const id of steered) db.run("UPDATE inbox SET status = ?, run_id = NULL WHERE id = ?", res.stop === "aborted" ? "dropped" : "received", id);
@@ -475,7 +482,14 @@ export class Dispatcher {
       if (carded) {
         // the card already said it, ending included
       } else if (res.stop === "done") {
-        if (ctx.replies === 0 && res.output.trim()) queueReply(ctx, res.output.trim());
+        if (ctx.replies === 0 && res.output.trim()) {
+          const outText = res.output.trim();
+          if (ctx.turn.channel === "client" && !emittedAssistant) {
+            itemStart(db, this.d.h.blobs, { lane, run_id: p.run_id, kind: "assistant", body: { text: outText }, status: "done" });
+            notifyAssistantText = outText;
+          }
+          queueReply(ctx, outText);
+        }
       } else if (res.stop === "aborted") {
         queueReply(ctx, "（已停下）");
       } else if (!scheduled.length || p.rows.some((r) => !isScheduled(r))) {
@@ -507,6 +521,7 @@ export class Dispatcher {
         }
       }
     });
+    if (notifyAssistantText) this.d.onItem?.(p.run_id, lane, { k: "message", text: notifyAssistantText });
     if (trip) {
       const n = measureConf().breaker;
       submitApproval(db, {

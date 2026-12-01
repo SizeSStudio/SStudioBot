@@ -67,26 +67,26 @@ jobs:
       - name: ad-hoc sign arm64 app bundle
         run: |
           set -euo pipefail
-          app_dir=$(find clients/desktop/release -maxdepth 1 -type d -name 'SStudioBot-darwin-*' -print -quit)
-          test -d "$app_dir/SStudioBot.app"
+          app_dir=$(find clients/desktop/release -maxdepth 1 -type d -name 'UnTread-darwin-*' -print -quit)
+          test -d "$app_dir/UnTread.app"
           # Re-sign ad-hoc after electron-packager modifies Info.plist/Resources so Apple Silicon macOS doesn't reject the bundle as damaged.
-          codesign --force --deep --sign - "$app_dir/SStudioBot.app"
-          codesign --verify --deep --strict "$app_dir/SStudioBot.app"
+          codesign --force --deep --sign - "$app_dir/UnTread.app"
+          codesign --verify --deep --strict "$app_dir/UnTread.app"
       - name: smoke-test packaged macOS app (--selftest)
         run: |
           set -euo pipefail
-          app_dir=$(find clients/desktop/release -maxdepth 1 -type d -name 'SStudioBot-darwin-*' -print -quit)
-          "$app_dir/SStudioBot.app/Contents/MacOS/SStudioBot" --selftest
+          app_dir=$(find clients/desktop/release -maxdepth 1 -type d -name 'UnTread-darwin-*' -print -quit)
+          "$app_dir/UnTread.app/Contents/MacOS/UnTread" --selftest
       - name: create unsigned DMG
         env:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
           set -euo pipefail
-          app_dir=$(find clients/desktop/release -maxdepth 1 -type d -name 'SStudioBot-darwin-*' -print -quit)
+          app_dir=$(find clients/desktop/release -maxdepth 1 -type d -name 'UnTread-darwin-*' -print -quit)
           test -n "$app_dir"
           mkdir -p artifacts
-          dmg="SStudioBot-${VERSION}-unsigned.dmg"
-          hdiutil create -volname "SStudioBot ${VERSION} (unsigned)" -srcfolder "$app_dir" -ov -format UDZO "artifacts/$dmg"
+          dmg="UnTread-${VERSION}-unsigned.dmg"
+          hdiutil create -volname "UnTread ${VERSION} (unsigned)" -srcfolder "$app_dir" -ov -format UDZO "artifacts/$dmg"
           printf '%s\n' "$dmg" > artifacts/dmg-name.txt
       - name: scan DMG contents for instance data
         run: |

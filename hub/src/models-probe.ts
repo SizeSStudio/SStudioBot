@@ -1,9 +1,15 @@
 // Read-only upstream LLM endpoint connectivity probe & model discovery (POST /api/v1/models/probe).
 // Supports both saved endpoints from models.yaml and unsaved draft configs from the client's Add Provider wizard.
 // Security invariants:
-//   - Only http(s) URLs with no embedded userinfo.
-//   - Ephemeral api_key / secrets are NEVER logged, persisted, or echoed in error messages.
-//   - Hard timeout (10s) and response cap (2 MiB) prevent slow or hostile upstreams from blocking the hub.
+//   - Mode A (saved `endpoint`): reads base_url/auth/key_ref strictly from models.yaml; refuses base_url override
+//     or mismatched key_ref (prevents Secret Exfiltration Oracle).
+//   - Mode B (unsaved draft, no `endpoint`): strictly refuses `key_ref` and `secret:` URLs (403); accepts only
+//     ephemeral `api_key` (loopback hosts allow empty key for local Ollama/LM Studio).
+//   - `redirect: "error"` prevents 30x redirect credential leakage; probes using stored secrets refuse non-loopback
+//     private/link-local/metadata IPs (RFC1918, 169.254.0.0/16, fc00::/7, fe80::/10).
+//   - Only http(s) URLs with no embedded userinfo; hard timeout (10s) and response cap (2 MiB).
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import type { DiscoveredModel, ModelProbeReq, ModelProbeRes } from "../../protocol/api/itself.ts";
 import { cached, type ModelsConf } from "./config/load.ts";
 import { secret } from "./secrets.ts";
@@ -12,6 +18,43 @@ import { redact } from "./tools/redact.ts";
 const PROBE_TIMEOUT_MS = 10_000;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_MODELS = 500;
+
+export function isLoopbackHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  return h === "localhost" || h === "127.0.0.1" || h === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
+}
+
+/** True for non-loopback private, link-local, CGNAT, or unspecified IPs (RFC1918 / 169.254 / fc00::/7 / fe80::/10). */
+export function isPrivateNonLoopbackIp(raw: string): boolean {
+  const ip = raw.toLowerCase().replace(/^\[|\]$/g, "").replace(/%.*$/, "");
+  if (ip === "::1" || ip === "127.0.0.1") return false;
+  if (ip.startsWith("::ffff:")) {
+    const v4 = ip.slice(7);
+    if (isIP(v4) === 4) return isPrivateNonLoopbackIp(v4);
+  }
+  const v = isIP(ip);
+  if (v === 4) {
+    const p = ip.split(".").map(Number);
+    if (p.length !== 4 || p.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return true;
+    const [a, b] = p as [number, number, number, number];
+    if (a === 127) return false;                                // loopback
+    if (a === 10) return true;                                  // 10.0.0.0/8
+    if (a === 172 && b >= 16 && b <= 31) return true;           // 172.16.0.0/12
+    if (a === 192 && b === 168) return true;                    // 192.168.0.0/16
+    if (a === 169 && b === 254) return true;                    // 169.254.0.0/16 link-local / IMDS
+    if (a === 100 && b >= 64 && b <= 127) return true;          // 100.64.0.0/10 CGNAT
+    if (a === 0) return true;                                   // 0.0.0.0/8
+    return false;
+  }
+  if (v === 6) {
+    if (ip === "::" || ip === "0:0:0:0:0:0:0:0") return true;
+    const first = Number.parseInt(ip.split(":")[0] || "0", 16);
+    if ((first & 0xfe00) === 0xfc00) return true;               // fc00::/7 ULA
+    if ((first & 0xffc0) === 0xfe80) return true;               // fe80::/10 link-local
+    return false;
+  }
+  return false;
+}
 
 function scrub(msg: string, rawKey?: string): string {
   let out = redact(msg);
@@ -127,6 +170,7 @@ export async function probeModelEndpoint(
     fetchFn?: typeof fetch;
     getModelsConf?: () => ModelsConf | undefined;
     getSecret?: (name: string) => string | undefined;
+    resolveHost?: (host: string) => Promise<string[]>;
     timeoutMs?: number;
   } = {},
 ): Promise<ModelProbeRes> {
@@ -144,50 +188,91 @@ export async function probeModelEndpoint(
         }
       })();
 
-  const savedEp = req.endpoint ? conf?.endpoints?.[req.endpoint] : undefined;
-  if (req.endpoint && !savedEp && !req.base_url) {
-    return { ok: false, status: null, latency_ms: 0, path: null, models: [], error: `models.yaml 中未找到端点 ${req.endpoint}` };
+  const fail = (error: string, status: number | null = null): ModelProbeRes => ({
+    ok: false, status, latency_ms: 0, path: null, models: [], error,
+  });
+
+  // ── Strict Mode A vs Mode B split to prevent Secret Exfiltration Oracle ──
+  let rawBase = "";
+  let auth: "bearer" | "x-api-key" = "bearer";
+  let keyRef: string | undefined;
+  let usesStoredSecret = false;
+
+  if (req.endpoint) {
+    // Mode A: saved endpoint from models.yaml — never allow caller to redirect its key to another URL or swap key_ref
+    const savedEp = conf?.endpoints?.[req.endpoint];
+    if (!savedEp) return fail(`models.yaml 中未找到端点 ${req.endpoint}`, 404);
+    if (req.base_url !== undefined) return fail("探测已保存端点时禁止覆写 base_url", 403);
+    if (req.key_ref !== undefined && req.key_ref !== savedEp.key_ref) {
+      return fail("探测已保存端点时禁止指定其他 key_ref", 403);
+    }
+    rawBase = savedEp.base_url;
+    auth = req.auth ?? savedEp.auth ?? "bearer";
+    keyRef = savedEp.key_ref;
+    usesStoredSecret = Boolean(!req.api_key && keyRef);
+  } else {
+    // Mode B: unsaved draft — strictly forbid referencing any secret from secrets.env
+    if (req.key_ref !== undefined) {
+      return fail("未保存草稿探测禁止引用 secrets.env 中的 key_ref，请直接填入临时 api_key", 403);
+    }
+    if (req.base_url?.startsWith("secret:")) {
+      return fail("未保存草稿探测禁止引用 secret: 地址", 403);
+    }
+    rawBase = req.base_url ?? "";
+    auth = req.auth ?? "bearer";
   }
 
-  const rawBase = req.base_url ?? savedEp?.base_url ?? "";
   const resolvedBase = rawBase.startsWith("secret:") ? getSecret(rawBase.slice(7)) ?? "" : rawBase;
-  if (!resolvedBase) {
-    return { ok: false, status: null, latency_ms: 0, path: null, models: [], error: "未配置 Base URL" };
-  }
+  if (!resolvedBase) return fail("未配置 Base URL");
 
   let parsedUrl: URL;
   try {
     parsedUrl = new URL(resolvedBase);
   } catch {
-    return { ok: false, status: null, latency_ms: 0, path: null, models: [], error: "Base URL 格式无效" };
+    return fail("Base URL 格式无效");
   }
   if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
-    return { ok: false, status: null, latency_ms: 0, path: null, models: [], error: "仅支持 http:// 或 https:// 地址" };
+    return fail("仅支持 http:// 或 https:// 地址");
   }
   if (parsedUrl.username || parsedUrl.password) {
-    return { ok: false, status: null, latency_ms: 0, path: null, models: [], error: "Base URL 不能包含内嵌账号密码" };
+    return fail("Base URL 不能包含内嵌账号密码");
   }
 
-  const auth = req.auth ?? savedEp?.auth ?? "bearer";
-  const keyRef = req.key_ref ?? savedEp?.key_ref;
+  const loopback = isLoopbackHost(parsedUrl.hostname);
   const rawKey = req.api_key ?? (keyRef ? getSecret(keyRef) : undefined);
-  if (!rawKey) {
-    return {
-      ok: false,
-      status: null,
-      latency_ms: 0,
-      path: null,
-      models: [],
-      error: keyRef ? `密钥 ${keyRef} 尚未配置` : "未提供 API 密钥",
-    };
+  if (!rawKey && !loopback) {
+    return fail(keyRef ? `密钥 ${keyRef} 尚未配置` : "未提供 API 密钥");
+  }
+
+  // SSRF guard: when carrying a stored secret from secrets.env, forbid non-loopback private/link-local targets
+  if (usesStoredSecret && !loopback) {
+    const bareHost = parsedUrl.hostname.replace(/^\[|\]$/g, "");
+    if (isIP(bareHost)) {
+      if (isPrivateNonLoopbackIp(bareHost)) {
+        return fail("携带已保存密钥的探测禁止访问非回环内网或链路本地地址", 403);
+      }
+    } else if (deps.resolveHost || !deps.fetchFn) {
+      try {
+        const ips = deps.resolveHost
+          ? await deps.resolveHost(bareHost)
+          : (await lookup(bareHost, { all: true })).map((r) => r.address);
+        if (ips.some((ip) => isPrivateNonLoopbackIp(ip))) {
+          return fail("携带已保存密钥的探测禁止访问解析至非回环内网或链路本地地址的目标", 403);
+        }
+      } catch {
+        // Let fetch surface DNS error cleanly if unresolvable
+      }
+    }
   }
 
   const headers: Record<string, string> = { accept: "application/json" };
-  if (auth === "x-api-key") {
-    headers["x-api-key"] = rawKey;
-    headers["anthropic-version"] = "2023-06-01";
-  } else {
-    headers["authorization"] = `Bearer ${rawKey}`;
+  if (rawKey) {
+    if (auth === "x-api-key") {
+      headers["x-api-key"] = rawKey;
+      headers["anthropic-version"] = "2023-06-01";
+    } else {
+      headers["authorization"] = `Bearer ${rawKey}`;
+    }
   }
 
   const candidates = candidateUrls(resolvedBase);
@@ -203,6 +288,7 @@ export async function probeModelEndpoint(
       const res = await fetchFn(c.url, {
         method: "GET",
         headers,
+        redirect: "error",
         signal: AbortSignal.timeout(timeoutMs),
       });
       lastStatus = res.status;

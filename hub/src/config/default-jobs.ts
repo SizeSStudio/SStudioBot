@@ -36,6 +36,14 @@ export const DEFAULT_JOBS: { mark: string; why: string; jobs: Record<string, Spe
       improve_review: { every: "day", at: "09:10", do: "improve_review" },
     },
   },
+  {
+    // Daily and weekly reflection reviews: close the morning -> tidy -> review -> dream loop out of the box
+    mark: "upgrade.review_jobs", why: "每日与每周复盘",
+    jobs: {
+      review_day: { every: "day", at: "21:30", do: "review_day" },
+      review_week: { every: "week", weekday: 0, at: "20:00", do: "review_week" },
+    },
+  },
 ];
 
 export async function addDefaultJobs(db: Db, configDir: string, groups = DEFAULT_JOBS): Promise<string[]> {

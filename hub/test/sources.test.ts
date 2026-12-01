@@ -95,6 +95,8 @@ echo '{"kind":"done","cursor":"c-2"}'
 
   const greedy = commandPoll(() => localPluginRunner);
   await assert.rejects(greedy({ id: "x", kind: "command", run: "notes", env: ["FEISHU_APP_SECRET"] }, state(st), 0, undefined), /主自己的密钥/);
+  await assert.rejects(greedy({ id: "x", kind: "command", run: "notes", env: ["RELAY_TOKEN"] }, state(st), 0, undefined), /主自己的密钥/);
+  await assert.rejects(greedy({ id: "x", kind: "command", run: "notes", env: ["FCM_PRIVATE_KEY"] }, state(st), 0, undefined), /主自己的密钥/);
   await assert.rejects(greedy({ id: "x", kind: "command", run: "../etc" }, state(st), 0, undefined), /插件名不对/);
 });
 

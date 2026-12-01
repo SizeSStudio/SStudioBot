@@ -50,8 +50,8 @@ export function augmentedPath(base: string | undefined = process.env.PATH, userH
   return out.join(delimiter);
 }
 
-export function larkCli(bin = larkCliEnv() ?? "lark-cli"): Lark {
-  const larkHome = larkHomeEnv() ?? join(home().root, "lark");
+export function larkCli(bin = larkCliEnv() ?? "lark-cli", homeDir?: string): Lark {
+  const larkHome = homeDir ?? larkHomeEnv() ?? join(home().root, "lark");
   // a minimal env: lark-cli must not inherit anything secret from the hub's process
   const env = () => ({ PATH: augmentedPath(), HOME: larkHome, LANG: "en_US.UTF-8" });
   return (args, stdin, timeoutMs = 60_000) => new Promise((ok, bad) => {

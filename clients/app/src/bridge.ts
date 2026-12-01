@@ -55,24 +55,35 @@ export type UpdateState = {
   error: string | null
 }
 
+export type ModelTierPrice = {
+  input?: number
+  output?: number
+  cache_read?: number
+  cache_write?: number
+}
+
 export type SavedModelProfileSummary = {
   id: string
   label: string
   savedAt: number
-  endpoints: Array<{ name: string; base_url: string; auth: 'bearer' | 'x-api-key'; key_ref: string; has_secret: boolean }>
-  tiers: Record<string, { endpoint: string; model: string }>
+  endpoints: Array<{ name: string; base_url: string; auth: 'bearer' | 'x-api-key'; key_ref: string; api?: 'anthropic' | 'openai'; has_secret: boolean }>
+  tiers: Record<string, { endpoint: string; model: string; price?: ModelTierPrice; thinking_budget?: number }>
 }
 
 export type SaveModelProfileReq = {
   label?: string
-  endpoints: Array<{ name: string; base_url: string; auth: 'bearer' | 'x-api-key'; key_ref: string; api_key?: string }>
-  tiers: Record<string, { endpoint: string; model: string }>
+  endpoints: Array<{ name: string; base_url: string; auth: 'bearer' | 'x-api-key'; key_ref: string; api?: 'anthropic' | 'openai'; api_key?: string }>
+  tiers: Record<string, { endpoint: string; model: string; price?: ModelTierPrice; thinking_budget?: number }>
 }
 
-export type RestorableModelPayload = {
-  endpoints: Array<{ name: string; base_url: string; auth: 'bearer' | 'x-api-key'; key_ref: string }>
-  tiers: Record<string, { endpoint: string; model: string }>
-  secrets: Array<{ name: string; value: string }>
+export type LocalKbMount = { path: string; domain: string; category: string }
+
+export type LocalKbInfo = {
+  configPath: string
+  nodeRunning: boolean
+  mounts: LocalKbMount[]
+  dbPath: string
+  hasInspector: boolean
 }
 
 export type UtBridge = {
@@ -126,24 +137,20 @@ export type UtBridge = {
     download(): Promise<UpdateState>
     onStatus(cb: (st: UpdateState) => void): () => void
   }
-  /** Desktop main-process fallback for probing an upstream provider when the connected Hub is older (no /api/v1/models/probe). */
-  models?: {
-    probe(req: { base_url: string; auth?: 'bearer' | 'x-api-key'; api_key: string }): Promise<{
-      ok: boolean
-      status: number | null
-      latency_ms: number
-      path: string | null
-      models: { id: string; name?: string; owned_by?: string }[]
-      error: string | null
-      via?: 'desktop'
-    }>
-  }
-  /** Encrypted OS-keychain model provider & tier archive for one-click restore across hub switches/reinstalls. */
+  /** Encrypted OS-keychain model provider & tier archive; restore runs strictly in main process (zero plaintext keys over IPC). */
   modelVault?: {
     list(): Promise<SavedModelProfileSummary[]>
     save(profile: SaveModelProfileReq): Promise<{ ok: true; summary: SavedModelProfileSummary } | { ok: false; error: string }>
-    revealForRestore(id: string): Promise<{ ok: true; payload: RestorableModelPayload } | { ok: false; error: string }>
+    restoreToLocalHub(id: string): Promise<{ ok: true; endpointsCount: number } | { ok: false; error: string }>
     remove(id: string): Promise<{ ok: true }>
+  }
+  /** Built-in federated Knowledge Base manager (PR #89): mount local dirs, trigger ingest, and open inspector UI. */
+  localKb?: {
+    info(): Promise<LocalKbInfo>
+    addMount(domain?: string): Promise<{ ok: true; info: LocalKbInfo } | { ok: false; cancelled?: boolean; error?: string }>
+    removeMount(dirPath: string): Promise<{ ok: true; info: LocalKbInfo } | { ok: false; error: string }>
+    ingestNow(): Promise<{ ok: true; summary: string } | { ok: false; error: string }>
+    openInspector(): Promise<{ ok: true; url: string } | { ok: false; error: string }>
   }
 }
 

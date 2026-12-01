@@ -12,10 +12,11 @@
     "relay"
   ],
   "scripts": {
-    "test": "node --test 'protocol/test/*.test.ts' 'hub/test/*.test.ts' 'node/test/*.test.ts' 'relay/test/*.test.ts' 'scripts/test/*.test.ts'",
+    "test": "node --test 'protocol/test/*.test.ts' 'hub/test/*.test.ts' 'node/test/*.test.ts' 'relay/test/*.test.ts' 'scripts/test/*.test.ts' 'kb/test/*.test.ts'",
     "typecheck": "tsc -p tsconfig.json",
     "import-check": "node scripts/import-check.ts",
-    "protocol-check": "node scripts/protocol-check.ts"
+    "protocol-check": "node scripts/protocol-check.ts",
+    "kb": "node kb/src/cli.ts"
   },
   "devDependencies": {
     "@types/node": "24.19.4",

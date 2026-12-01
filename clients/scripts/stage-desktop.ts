@@ -50,13 +50,19 @@ function copyDir(relFromRepo: string, filter?: (srcPath: string) => boolean) {
   cpSync(src, dst, { recursive: true, ...(filter ? { filter } : {}) })
 }
 
-// 1) Full shared protocol (excluding test/) + embedded hub/ and relay/ runtime trees
+// 1) Full shared protocol (excluding test/) + embedded hub/, relay/, node/, and kb/ runtime trees
 copyDir('protocol', (p) => path.basename(p) !== 'test')
 copyDir('hub/src')
 copyDir('hub/seed')
 copyFile('hub/package.json')
 copyDir('relay/src')
 copyFile('relay/package.json')
+copyDir('node/src')
+copyFile('node/package.json')
+copyDir('kb', (p) => {
+  const base = path.basename(p)
+  return base !== 'test' && base !== 'data' && base !== 'node_modules'
+})
 
 // 2) Client helpers imported by desktop main process
 for (const rel of [
@@ -70,12 +76,12 @@ for (const name of readdirSync(desktopDir)) {
 }
 cpSync(webDir, path.join(stageDir, 'clients/desktop/web'), { recursive: true })
 
-// 4) Resolve transitive production dependencies for hub + relay + protocol from root node_modules
+// 4) Resolve transitive production dependencies for hub + relay + node + protocol from root node_modules
 //    (automatically excludes devDependencies and @anthropic-ai/claude-agent-sdk*)
 const rootNm = path.join(repoDir, 'node_modules')
 const clientsNm = path.join(clientsDir, 'node_modules')
 const seedPkgs = new Set<string>(['zod', '@noble/hashes'])
-for (const manifestRel of ['protocol/package.json', 'hub/package.json', 'relay/package.json']) {
+for (const manifestRel of ['protocol/package.json', 'hub/package.json', 'relay/package.json', 'node/package.json']) {
   const m = JSON.parse(readFileSync(path.join(repoDir, manifestRel), 'utf8')) as {
     dependencies?: Record<string, string>
     optionalDependencies?: Record<string, string>

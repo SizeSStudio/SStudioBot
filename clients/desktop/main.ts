@@ -5,7 +5,7 @@
 //   --selftest  load /selftest (the P11 ③ evil samples) on a throwaway profile, count every request that isn't
 //               ut-app:// and every CSP violation, exit 0 only if both are zero (the CI `clients` job runs this).
 import {
-  app, BrowserWindow, ipcMain, Menu, nativeTheme, Notification, protocol, safeStorage, screen, session, shell,
+  app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, protocol, safeStorage, screen, session, shell,
   type MenuItemConstructorOptions, type WebContents,
 } from 'electron'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -22,7 +22,6 @@ import { cleanupHtmlCache, HTML_DIR_NAME, openHtmlFile } from './html.ts'
 import { backendOf, BackendRefused, canHoldKeys, DeviceKeys } from './keys.ts'
 import { LocalHubManager } from './local-hub.ts'
 import { ModelVault } from './model-vault.ts'
-import { probeModelDirect, type DesktopProbeReq } from './probe.ts'
 import { buildCsp, makeHandler, ORIGIN, relayOrigin, SCHEME } from './protocol.ts'
 import { DEFAULT_RELAY_PORT, ManagedTunnel } from './tunnel.ts'
 import { DesktopUpdater } from './updater.ts'
@@ -416,28 +415,67 @@ function registerBridge() {
   handle('updater.check', () => (SELFTEST ? getUpdater().state() : getUpdater().check()))
   handle('updater.download', () => (SELFTEST ? getUpdater().state() : getUpdater().downloadAndInstall()))
 
-  // Fallback model endpoint probe in main process (used only if connected Hub is older and lacks /api/v1/models/probe)
-  handle('models.probe', (raw: unknown) => {
-    if (SELFTEST) return { ok: false, status: null, latency_ms: 0, path: null, models: [], error: 'selftest disabled' }
-    const req = (raw && typeof raw === 'object' ? raw : {}) as Partial<DesktopProbeReq>
-    return probeModelDirect({
-      base_url: String(req.base_url ?? ''),
-      auth: req.auth === 'x-api-key' ? 'x-api-key' : 'bearer',
-      api_key: String(req.api_key ?? ''),
-    })
-  })
-
-  // Encrypted OS-keychain model provider & tier archive (never writes plaintext, returns masked summaries on list)
+  // Encrypted OS-keychain model provider & tier archive (zero plaintext keys cross IPC; restore stays inside main)
   handle('modelVault.list', () => (SELFTEST ? [] : getModelVault().list()))
   handle('modelVault.save', (raw: unknown) =>
     SELFTEST
       ? { ok: false as const, error: 'selftest disabled' }
       : getModelVault().save((raw && typeof raw === 'object' ? raw : { endpoints: [], tiers: {} }) as SaveModelProfileReq),
   )
-  handle('modelVault.revealForRestore', (id: unknown) =>
-    SELFTEST ? { ok: false as const, error: 'selftest disabled' } : getModelVault().revealForRestore(String(id ?? '')),
-  )
+  handle('modelVault.restoreToLocalHub', async (id: unknown) => {
+    if (SELFTEST) return { ok: false as const, error: 'selftest disabled' }
+    const current = readPairing()
+    if (current && current.mode !== 'local') {
+      return {
+        ok: false as const,
+        error: '当前连接的是远端主节点，为保护只写密钥不越过渲染层，请在模型页重新填入远端 Key 或通过本机迁移同步',
+      }
+    }
+    const mgr = getLocalHub()
+    const res = await getModelVault().restoreToLocalHub(String(id ?? ''), mgr.dataDir)
+    if (!res.ok) return res
+    if (mgr.status().state === 'running') {
+      const restarted = await mgr.restart()
+      if (!restarted.ok) return { ok: false as const, error: `配置已恢复，但重启本机主节点失败：${restarted.error}` }
+    }
+    return res
+  })
   handle('modelVault.remove', (id: unknown) => (SELFTEST ? { ok: true as const } : getModelVault().remove(String(id ?? ''))))
+
+  // Built-in federated Knowledge Base manager (PR #89): zero-config mount, ingest & local inspector
+  handle('localKb.info', () =>
+    SELFTEST
+      ? { configPath: '', nodeRunning: false, mounts: [], dbPath: '', hasInspector: false }
+      : getLocalHub().kbInfo(),
+  )
+  handle('localKb.addMount', async (domain: unknown) => {
+    if (SELFTEST) return { ok: false as const, error: 'selftest disabled' }
+    const pick = await (win
+      ? dialog.showOpenDialog(win, {
+          title: '选择要挂载到本机知识库的文件夹或代码仓库',
+          properties: ['openDirectory'],
+        })
+      : dialog.showOpenDialog({
+          title: '选择要挂载到本机知识库的文件夹或代码仓库',
+          properties: ['openDirectory'],
+        }))
+    if (pick.canceled || !pick.filePaths[0]) return { ok: false as const, cancelled: true }
+    const d = typeof domain === 'string' && domain.trim() ? domain.trim() : 'work:main'
+    return getLocalHub().addKbMount(pick.filePaths[0], d)
+  })
+  handle('localKb.removeMount', (dirPath: unknown) =>
+    SELFTEST ? { ok: false as const, error: 'selftest disabled' } : getLocalHub().removeKbMount(String(dirPath ?? '')),
+  )
+  handle('localKb.ingestNow', () =>
+    SELFTEST ? { ok: false as const, error: 'selftest disabled' } : getLocalHub().ingestKbNow(),
+  )
+  handle('localKb.openInspector', async () => {
+    if (SELFTEST) return { ok: false as const, error: 'selftest disabled' }
+    const res = await getLocalHub().openKbInspector()
+    if (!res.ok) return res
+    await shell.openExternal(res.url)
+    return res
+  })
 }
 
 // ── start ─────────────────────────────────────────────────────────────────────────────────────────────────────

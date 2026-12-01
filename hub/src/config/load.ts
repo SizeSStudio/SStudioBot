@@ -111,8 +111,29 @@ export function gateConf() {
   };
 }
 
+export type EndpointApi = "anthropic" | "openai";
+export interface EndpointSpec {
+  base_url: string;
+  auth: "bearer" | "x-api-key";
+  key_ref?: string;
+  api?: EndpointApi;
+}
+
+const OPENAI_URL_HINT_RE = /(\/v1(?:\/|$)|\/paas\/v4(?:\/|$)|\/api\/v3(?:\/|$)|openai|deepseek|moonshot|minimax|dashscope|siliconflow|groq|together|fireworks|x\.ai|perplexity|mistral|openrouter|:11434\b|:1234\b)/i;
+
+/**
+ * Determine whether an endpoint speaks Anthropic Messages or OpenAI Chat Completions.
+ * Explicit `ep.api` always wins; otherwise infer from URL while keeping Anthropic official URLs on Anthropic.
+ */
+export function inferEndpointApi(ep: Pick<EndpointSpec, "api" | "base_url">, resolvedBase?: string): EndpointApi {
+  if (ep.api === "openai" || ep.api === "anthropic") return ep.api;
+  const u = (resolvedBase || ep.base_url || "").toLowerCase();
+  if (/anthropic\.com/i.test(u) && !/openrouter/i.test(u)) return "anthropic";
+  return OPENAI_URL_HINT_RE.test(u) ? "openai" : "anthropic";
+}
+
 export interface TierConf { endpoint: string; model: string; price?: { in: number; out: number; cache_read?: number; cache_write?: number }; context?: number; max_tokens?: number; thinking_budget?: number; daily_alert?: number; fallback?: Obj }
-export interface ModelsConf { endpoints: Record<string, { base_url: string; auth: "bearer" | "x-api-key"; key_ref: string }>; tiers: Partial<Record<Tier, TierConf>>; budgets?: { run_output_tokens?: number; daily_cost?: number } }
+export interface ModelsConf { endpoints: Record<string, EndpointSpec>; tiers: Partial<Record<Tier, TierConf>>; budgets?: { run_output_tokens?: number; daily_cost?: number } }
 export function modelsConf(): ModelsConf {
   const m = cached("models.yaml");
   if (!isObj(m)) throw new Error("models.yaml is missing");

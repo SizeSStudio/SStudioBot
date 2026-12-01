@@ -1,14 +1,16 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { z } from 'zod'
 import type {
   DreamRes,
   JobsRes,
   MemoryCommitRes,
+  MemoryKbStatusRes,
   MemoryLogRes,
   MemoryPageRes,
   MemoryPagesRes,
   MemorySearchRes,
 } from '../../../../../protocol/api/itself.ts'
+import { bridge, type LocalKbInfo } from '../../../../app/src/bridge.ts'
 import { conn, w5 } from '../../../../app/src/conn/client.ts'
 import { isComposingKey } from '../../../../app/src/render/ime.ts'
 import { parseMarkdown } from '../../../../app/src/render/md.ts'
@@ -35,6 +37,68 @@ type MemoryLogData = z.infer<typeof MemoryLogRes>
 type MemorySearchData = z.infer<typeof MemorySearchRes>
 type MemoryPageData = z.infer<typeof MemoryPageRes>
 type MemoryCommitData = z.infer<typeof MemoryCommitRes>
+type MemoryKbStatusData = z.infer<typeof MemoryKbStatusRes>
+
+const PROACTIVE_RHYTHMS: { name: string; title: string; defaultTime: string; desc: string }[] = [
+  { name: 'morning', title: '每日早报', defaultTime: '08:30', desc: '汇总昨夜消息、今日待办与关注点' },
+  { name: 'matter_review', title: '每日事项整理', defaultTime: '08:15', desc: '梳理未完事项与待确认合并建议' },
+  { name: 'review_day', title: '每日复盘', defaultTime: '21:30', desc: '回顾今日事实与感受，沉淀到回看' },
+  { name: 'dream', title: '夜间记忆整理', defaultTime: '03:00', desc: '夜间静默整理长期记忆并留 git 审计' },
+]
+
+function RhythmCard({
+  spec,
+  job,
+  onRan,
+}: {
+  spec: (typeof PROACTIVE_RHYTHMS)[number]
+  job: JobsData['jobs'][number] | undefined
+  onRan: () => void
+}) {
+  const { busy } = useTarget(`job:${spec.name}`)
+  const enabled = Boolean(job?.enabled)
+  const runNow = async () => {
+    const r = await w5.runJob(spec.name)
+    if (r.ok) onRan()
+  }
+
+  return (
+    <div
+      data-testid={`rhythm-card-${spec.name}`}
+      className="p-3.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col gap-2"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-[13px] font-semibold text-[var(--ink-primary)]">{spec.title}</div>
+          <div className="text-[11px] font-mono text-[var(--ink-tertiary)] mt-0.5">
+            {job?.when || spec.defaultTime}
+          </div>
+        </div>
+        <StatusPill tone={!job ? 'neutral' : enabled ? (job.failing ? 'danger' : 'ok') : 'neutral'} dot>
+          {!job ? '未配置' : enabled ? (job.failing ? '异常' : '已开启') : '已停用'}
+        </StatusPill>
+      </div>
+      <div className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed flex-1">{spec.desc}</div>
+      <div className="pt-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px]">
+        <span className="text-[var(--ink-tertiary)] truncate">
+          {job?.last ? `上次 ${fmtTime(job.last.at)}` : '尚未执行'}
+        </span>
+        {job ? (
+          <button
+            type="button"
+            data-testid={`rhythm-run-${spec.name}`}
+            disabled={Boolean(busy)}
+            onClick={() => void runNow()}
+            className="ut-btn-sec px-2 py-0.5 text-[11px] inline-flex items-center gap-1 shrink-0"
+          >
+            <Icon name="play" size={10} />
+            <span>{busy ? '触发中…' : '立即运行'}</span>
+          </button>
+        ) : null}
+      </div>
+    </div>
+  )
+}
 
 function JobRow({ job, onRan }: { job: JobsData['jobs'][number]; onRan: () => void }) {
   const { busy, refusal } = useTarget(`job:${job.name}`)
@@ -86,6 +150,11 @@ export function JobsPane({ onJumpConfig }: { onJumpConfig: (file: string) => voi
   const { data: dreamRes, reload: reloadDream } = useHubGet<DreamData>('/api/v1/dream')
 
   const jobs = jobsRes?.jobs ?? []
+  const jobByName = useMemo(() => new Map(jobs.map((j) => [j.name, j])), [jobs])
+  const activeRhythmCount = useMemo(
+    () => PROACTIVE_RHYTHMS.filter((r) => jobByName.get(r.name)?.enabled).length,
+    [jobByName],
+  )
 
   return (
     <div className="flex flex-col gap-6">
@@ -112,6 +181,29 @@ export function JobsPane({ onJumpConfig }: { onJumpConfig: (file: string) => voi
           </>
         }
       />
+
+      {/* Proactive Rhythm Overview */}
+      <div data-testid="proactive-rhythm-card">
+        <SettingsSection
+          title={`主动节律总览（已开启 ${activeRhythmCount} / ${PROACTIVE_RHYTHMS.length}）`}
+          description="一眼确认核心主动提醒与复盘是否运行，可随时点「立即运行」当场验收投递效果。"
+          actions={
+            <button
+              type="button"
+              onClick={() => onJumpConfig('jobs.yaml')}
+              className="ut-btn-ghost px-2.5 py-1 text-xs"
+            >
+              调整时间与开关
+            </button>
+          }
+        >
+          <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {PROACTIVE_RHYTHMS.map((spec) => (
+              <RhythmCard key={spec.name} spec={spec} job={jobByName.get(spec.name)} onRan={reloadJobs} />
+            ))}
+          </div>
+        </SettingsSection>
+      </div>
 
       {dreamRes ? (
         <SettingsSection
@@ -171,11 +263,106 @@ export function MemoryPane() {
   const [openCommit, setOpenCommit] = useState<MemoryCommitData | null>(null)
   const [memErr, setMemErr] = useState<string | null>(null)
 
+  // Local Federated Knowledge Base (PR #89 desktop bridge)
+  const localKb = bridge?.localKb
+  const [kbInfo, setKbInfo] = useState<LocalKbInfo | null>(null)
+  const [kbDomain, setKbDomain] = useState<'work' | 'personal'>('work')
+  const [kbBusy, setKbBusy] = useState<'mount' | 'ingest' | 'inspector' | 'remove' | null>(null)
+  const [kbMsg, setKbMsg] = useState<string | null>(null)
+  const [kbErr, setKbErr] = useState<string | null>(null)
+
   const { data: pagesRes, reload: reloadPages } = useHubGet<MemoryPagesData>('/api/v1/memory/pages')
   const { data: logRes, reload: reloadLog } = useHubGet<MemoryLogData>('/api/v1/memory/log')
+  const { data: kbRes, reload: reloadKb } = useHubGet<MemoryKbStatusData>('/api/v1/memory/kb-status')
   const { busy: rollbackBusy, refusal: rollbackRefusal } = useTarget(
     openCommit ? `commit:${openCommit.sha}` : null,
   )
+
+  const reloadLocalKb = useCallback(async () => {
+    if (!localKb) return
+    try {
+      const info = await localKb.info()
+      setKbInfo(info)
+    } catch {
+      // ignore on older desktop builds
+    }
+  }, [localKb])
+
+  useEffect(() => {
+    void reloadLocalKb()
+  }, [reloadLocalKb])
+
+  const handleAddKbMount = async () => {
+    if (!localKb || kbBusy) return
+    setKbBusy('mount'); setKbErr(null); setKbMsg(null)
+    try {
+      const r = await localKb.addMount(kbDomain)
+      if (r.ok) {
+        setKbInfo(r.info)
+        setKbMsg('已添加本地知识目录，请点击「立即扫描同步 (Ingest)」建立索引。')
+      } else if (!r.cancelled && r.error) {
+        setKbErr(r.error)
+      }
+    } catch (e) {
+      setKbErr(e instanceof Error ? e.message : '挂载本地目录失败')
+    } finally {
+      setKbBusy(null)
+    }
+  }
+
+  const handleRemoveKbMount = async (dirPath: string) => {
+    if (!localKb || kbBusy) return
+    setKbBusy('remove'); setKbErr(null); setKbMsg(null)
+    try {
+      const r = await localKb.removeMount(dirPath)
+      if (r.ok) {
+        setKbInfo(r.info)
+        setKbMsg('已移除挂载目录；下次扫描同步时将更新索引。')
+      } else {
+        setKbErr(r.error || '移除挂载目录失败')
+      }
+    } catch (e) {
+      setKbErr(e instanceof Error ? e.message : '移除挂载目录失败')
+    } finally {
+      setKbBusy(null)
+    }
+  }
+
+  const handleIngestKb = async () => {
+    if (!localKb || kbBusy) return
+    setKbBusy('ingest'); setKbErr(null); setKbMsg(null)
+    try {
+      const r = await localKb.ingestNow()
+      if (r.ok) {
+        setKbMsg(r.summary || '本地知识库扫描同步已完成')
+        reloadKb()
+        void reloadLocalKb()
+      } else {
+        setKbErr(r.error || '扫描同步失败')
+      }
+    } catch (e) {
+      setKbErr(e instanceof Error ? e.message : '扫描同步失败')
+    } finally {
+      setKbBusy(null)
+    }
+  }
+
+  const handleOpenKbInspector = async () => {
+    if (!localKb || kbBusy) return
+    setKbBusy('inspector'); setKbErr(null)
+    try {
+      const r = await localKb.openInspector()
+      if (r.ok) {
+        setKbMsg(`已在浏览器打开知识总控台（${r.url}）`)
+      } else {
+        setKbErr(r.error || '打开知识总控台失败')
+      }
+    } catch (e) {
+      setKbErr(e instanceof Error ? e.message : '打开知识总控台失败')
+    } finally {
+      setKbBusy(null)
+    }
+  }
 
   const runSearch = async () => {
     const q = query.trim()
@@ -239,7 +426,7 @@ export function MemoryPane() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => { reloadPages(); reloadLog() }}
+              onClick={() => { reloadPages(); reloadLog(); reloadKb(); void reloadLocalKb() }}
               className="ut-btn-ghost px-2.5 py-1.5 text-xs inline-flex items-center gap-1"
             >
               <Icon name="refresh" size={12} />
@@ -265,6 +452,161 @@ export function MemoryPane() {
           </button>
         </div>
       ) : null}
+
+      {/* Built-in federated Knowledge Base Node control panel (PR #89) */}
+      <div data-testid="kb-control-panel">
+        <SettingsSection
+          title="内置联邦知识库节点"
+          description="节点按需提供跨仓库、文档与会话的渐进式只读检索与 Claims 主张演化；离线时主进程自动回落至 agent-home 记忆检索。"
+        >
+          <SettingsRow
+            icon="server"
+            title={
+              kbRes?.connected
+                ? `已连接 · ${kbRes.nodeName || kbRes.nodeId || '本机节点'}`
+                : kbInfo?.nodeRunning
+                  ? '本机 KB 节点运行中（等待握手上报）'
+                  : kbRes?.nodeId
+                    ? `节点离线 · ${kbRes.nodeName || kbRes.nodeId}`
+                    : '未连接知识库节点'
+            }
+            badge={
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <StatusPill tone={kbRes?.connected ? 'ok' : kbInfo?.nodeRunning ? 'warn' : 'neutral'} dot>
+                  {kbRes?.connected ? '在线就绪' : kbInfo?.nodeRunning ? '启动中' : '离线 / 未配置'}
+                </StatusPill>
+                {kbRes?.kb?.version ? <StatusPill tone="neutral">v{kbRes.kb.version}</StatusPill> : null}
+              </div>
+            }
+            description={
+              kbRes?.kb
+                ? `最近同步 ${kbRes.kb.lastIngestAt ? kbRes.kb.lastIngestAt.slice(0, 16).replace('T', ' ') : '尚未同步'} · 权限遵循 §读5.1（工作区与定时任务强制 work_only，私密域仅本人私聊/客户端可见）`
+                : `配置文件：${kbInfo?.configPath || '~/.config/ut/kb.json'} · 未连接时仍可通过常驻记忆库（agent-home）检索。`
+            }
+          >
+            {kbRes?.kb ? (
+              <div className="grid grid-cols-3 gap-3 mt-1">
+                <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/70">
+                  <div className="text-[11px] text-[var(--ink-tertiary)]">已索引原件</div>
+                  <div className="text-[16px] font-semibold ut-num mt-0.5">{kbRes.kb.artifacts.toLocaleString()}</div>
+                </div>
+                <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/70">
+                  <div className="text-[11px] text-[var(--ink-tertiary)]">本体实体</div>
+                  <div className="text-[16px] font-semibold ut-num mt-0.5">{kbRes.kb.entities.toLocaleString()}</div>
+                </div>
+                <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/70">
+                  <div className="text-[11px] text-[var(--ink-tertiary)]">结构化主张</div>
+                  <div className="text-[16px] font-semibold ut-num mt-0.5">{kbRes.kb.claims.toLocaleString()}</div>
+                </div>
+              </div>
+            ) : null}
+
+            {/* Desktop Local KB Action Bar */}
+            {localKb ? (
+              <div className="mt-3 pt-3 border-t border-[var(--border-subtle)] flex flex-col gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="挂载域"
+                    value={kbDomain}
+                    onChange={(e) => setKbDomain(e.target.value as 'work' | 'personal')}
+                    className="px-2 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--ink-secondary)]"
+                  >
+                    <option value="work">工作域 (work)</option>
+                    <option value="personal">私人域 (personal)</option>
+                  </select>
+                  <button
+                    type="button"
+                    data-testid="kb-add-mount"
+                    disabled={kbBusy !== null}
+                    onClick={() => void handleAddKbMount()}
+                    className="ut-btn-primary px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1"
+                  >
+                    <Icon name="plus" size={12} />
+                    <span>{kbBusy === 'mount' ? '选择目录中…' : '挂载本地文件夹/仓库'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="kb-ingest-now"
+                    disabled={kbBusy !== null}
+                    onClick={() => void handleIngestKb()}
+                    className="ut-btn-sec px-3 py-1.5 text-xs inline-flex items-center gap-1"
+                  >
+                    <Icon name="refresh" size={12} />
+                    <span>{kbBusy === 'ingest' ? '正在扫描同步…' : '立即扫描同步 (Ingest)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="kb-open-inspector"
+                    disabled={kbBusy !== null}
+                    onClick={() => void handleOpenKbInspector()}
+                    className="ut-btn-sec px-3 py-1.5 text-xs inline-flex items-center gap-1"
+                  >
+                    <Icon name="external" size={12} />
+                    <span>{kbBusy === 'inspector' ? '正在打开…' : '打开知识总控台与 Claims 视图'}</span>
+                  </button>
+                </div>
+
+                {kbMsg ? (
+                  <div className="px-3 py-2 rounded-[var(--r-inset)] bg-[var(--status-online-bg)] text-xs text-[var(--status-ok)]">
+                    {kbMsg}
+                  </div>
+                ) : null}
+                {kbErr ? (
+                  <div className="px-3 py-2 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] text-xs text-[var(--status-danger)]">
+                    {kbErr}
+                  </div>
+                ) : null}
+
+                {/* Mounted Local Directories */}
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-[var(--ink-tertiary)]">
+                    <span>已挂载本地目录（{kbInfo?.mounts.length ?? 0}）</span>
+                    {kbInfo?.configPath ? (
+                      <span className="font-mono truncate max-w-[360px]" title={kbInfo.configPath}>
+                        {kbInfo.configPath}
+                      </span>
+                    ) : null}
+                  </div>
+                  {!kbInfo || kbInfo.mounts.length === 0 ? (
+                    <div className="px-3 py-2.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/55 text-xs text-[var(--ink-tertiary)]">
+                      尚未挂载额外本地文件夹；点击上方「挂载本地文件夹/仓库」即可纳入只读索引与 Claims 追踪。
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-1.5">
+                      {kbInfo.mounts.map((m) => (
+                        <div
+                          key={m.path}
+                          className="px-3 py-2 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/65 border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0 flex items-center gap-2">
+                            <StatusPill tone={m.domain === 'personal' ? 'accent' : 'neutral'}>
+                              {m.domain === 'personal' ? '私人域' : m.domain || 'work'}
+                            </StatusPill>
+                            <span className="font-mono text-[11.5px] text-[var(--ink-primary)] truncate" title={m.path}>
+                              {m.path}
+                            </span>
+                            {m.category ? (
+                              <span className="text-[11px] text-[var(--ink-tertiary)] shrink-0">· {m.category}</span>
+                            ) : null}
+                          </div>
+                          <button
+                            type="button"
+                            disabled={kbBusy !== null}
+                            onClick={() => void handleRemoveKbMount(m.path)}
+                            className="ut-btn-ghost px-2 py-0.5 text-[11px] text-[var(--status-danger)] shrink-0"
+                          >
+                            移除
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : null}
+          </SettingsRow>
+        </SettingsSection>
+      </div>
 
       {sub === 'pages' ? (
         <>

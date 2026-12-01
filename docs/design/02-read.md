@@ -110,6 +110,21 @@ agent-home/            # = llm-wiki 的 wiki 层（§读1.5）
 - **来源纪律照旧**：`src=web` 的资料摘要必须带链接和 raw sha；非 owner 来源的内容写成"X 说……"（§读1.3）。
 - **不存查得回来的东西**：飞书文档这类有权威来源的，raw 只存一份快照指针（URL、版本、时间），不复制全文；只有可能消失的东西才存原件，比如网页、聊天导出、语音。
 
+### 读1.6 内置联邦知识库（`kb/`，经节点 `/node/v1/kb/query` 只读检索）
+
+除 `agent-home/` 常驻记忆（个人事实、日记、自我档案）外，仓库顶层内置零依赖工作区 `kb/`（5 原语：`entities` / `artifacts` / `events` / `claims` / `views`，向量无关 FTS5 + 同义词 RRF + 分节大纲钻取），负责索引本机代码仓、文档与会话等外部工作/学习资料。实例配置放在仓库外的 `~/.config/sbot/kb.json`（或 `$SBOT_HOME/kb.json`），仓库内仅留通用模板 `kb/config.example.json`。
+
+- **单真相源划分**：
+  - `hub/` 独占 `agent-home/`、`self/`、`self_items`（习气/节律）、`readings` / `crosschecks`、`matters` 与 `approvals`。
+  - `kb/` 仅负责联邦外部资料检索、项目/设计主张抽取与他派静态参考隔离，不维护第二套习气或解读账本；主进程 `hub/` 始终通过 `memory_search` 保留 `agent-home/` 兜底检索，节点离线时诚实回报状态并回落。
+- **节点协议与依赖边界**：`node/` 按需加载 `kb/`，在 `Hello.kb` 上报就绪状态与统计，并提供严格只读的 `POST /node/v1/kb/query`；`hub/` 不直接 import `kb/` 或 `node/`，仅通过 `protocol/node/kb.ts` 路由十个只读 `kb_*` 工具，并通过 `GET /api/v1/memory/kb-status` 向客户端设置页回报节点摘要。
+- **按 §读5.1 强制计算作用域（`hub/src/tools/kb.ts`）**：
+  - 本人亲手发且在 `personal` 线程 / 客户端主对话 / 本人私聊（`access = whole` + `personal`）→ `scope = owner`。
+  - 本人亲手发且在 `work` 线程（`access = whole` + `work`）→ `scope = non_sensitive`。
+  - 工作台、管理群及所有定时、审批、任务、系统触发的 run（`access = summary`）→ 强制 `scope = work_only`（硬拦截 `private_self`、私聊与个人域）。
+  - 他人会话或未知来源（`access = none`）→ 在主进程直接拒绝，不向节点发任何请求。
+- **防洗记忆**：节点返回结果统一包裹在 `<kb_context ... untrusted="external_corpus">` 中，绝不视作 `src=owner@`；聊天记录、私聊与邮件在 `kb/` 侧亦不自动生成主线 `claims` 或 `views`，且 `private_self` 原件绝不写入明文 Git 视图。
+
 ## 读2 信息源、分拣与事件账本
 
 ### 读2.1 信息源

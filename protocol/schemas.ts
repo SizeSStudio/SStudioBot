@@ -14,6 +14,7 @@ import * as pair from "./pair.ts";
 import * as write from "./api/write.ts";
 import * as push from "./api/push.ts";
 import * as nv1 from "./node/v1.ts";
+import * as kb from "./node/kb.ts";
 import * as tasks from "./api/tasks.ts";
 import * as ledgers from "./api/ledgers.ts";
 import * as itself from "./api/itself.ts";
@@ -70,6 +71,9 @@ export const SCHEMAS: Record<string, z.ZodType> = {
   "node.session.turn": nv1.TurnReq, "node.session.steer.res": nv1.SteerRes, "node.session.release.res": nv1.ReleaseRes,
   "node.git.checks": nv1.GitChecks, "node.git.checks.res": nv1.GitChecksRes,
   "node.worktrees.cleanup": nv1.WorktreeCleanup, "node.worktrees.cleanup.res": nv1.WorktreeCleanupRes,
+  "node.kb.capability": kb.KbCapability,
+  "node.kb.query": kb.KbQueryReq,
+  "node.kb.query.res": kb.KbQueryRes,
   // W5: 读参觉改、它自己. The entities are in ENTITY_DATA since W5a (same keys; registering twice is harmless).
   ...Object.fromEntries(Object.entries(ent.W5_ENTITY_DATA).map(([k, s]) => [`entity.${k}`, s])),
   "entity.revisit": ent.Revisit,
@@ -125,6 +129,7 @@ export const ROUTES: readonly string[] = [
   "GET /api/v1/jobs", "POST /api/v1/jobs/:name/run",
   "GET /api/v1/dream", "GET /api/v1/health",
   "GET /api/v1/memory/log", "GET /api/v1/memory/pages", "GET /api/v1/memory/page", "GET /api/v1/memory/search",
+  "GET /api/v1/memory/kb-status",
   "GET /api/v1/memory/commits/:sha", "POST /api/v1/memory/rollback",
   "GET /api/v1/models", "POST /api/v1/models/probe", "PUT /api/v1/models/:tier",
   "GET /api/v1/groups", "POST /api/v1/groups/:id",
@@ -143,6 +148,7 @@ export const ROUTES: readonly string[] = [
   "POST /node/v1/sessions", "POST /node/v1/sessions/:ref/turns", "POST /node/v1/sessions/:ref/steer",
   "POST /node/v1/sessions/:ref/interrupt", "DELETE /node/v1/sessions/:ref",
   "POST /node/v1/permissions/:request_id", "POST /node/v1/git/checks", "POST /node/v1/worktrees/cleanup",
+  "POST /node/v1/kb/query",
   "POST /node/v1/exec", "POST /node/v1/fs/read", "POST /node/v1/fs/write",
 ];
 

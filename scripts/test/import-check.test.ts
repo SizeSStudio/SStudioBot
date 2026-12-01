@@ -16,10 +16,14 @@ test("allowed directions", () => {
   assert.deepEqual(probs("hub/src/x.ts", `import { Frame } from "../../protocol/frames.ts"; import z from "zod"; import "node:fs";`), []);
   assert.deepEqual(probs("relay/src/x.ts", `import { DATA } from "../../protocol/envelope.ts";`), []);
   assert.deepEqual(probs("clients/app/x.tsx", `import { Frame } from "@sbot/protocol/frames.ts"; import y from "./y";`), []);
+  assert.deepEqual(probs("kb/src/x.ts", `import type { KbScope } from "../../protocol/node/kb.ts";`), []);
+  assert.deepEqual(probs("node/src/x.ts", `import { openKb } from "../../kb/src/index.ts";`), []);
 });
 
 test("forbidden directions", () => {
   assert.match(probs("hub/src/x.ts", `import a from "../../node/src/a.ts";`)[0]!, /hub\/ must not import node\//);
+  assert.match(probs("hub/src/x.ts", `import a from "../../kb/src/index.ts";`)[0]!, /hub\/ must not import kb\//);
+  assert.match(probs("kb/src/x.ts", `import a from "../../hub/src/a.ts";`)[0]!, /kb\/ must not import hub\//);
   assert.match(probs("node/x.ts", `import a from "@sbot/hub";`)[0]!, /must not import hub/);
   assert.match(probs("relay/x.ts", `import a from "../protocol/frames.ts";`)[0]!, /only import protocol\/envelope/);
   assert.match(probs("protocol/x.ts", `import a from "../hub/a.ts";`)[0]!, /protocol\/ must not import hub/);
@@ -30,5 +34,6 @@ test("forbidden directions", () => {
 
 test("server relative imports need .ts", () => {
   assert.match(probs("hub/x.ts", `import a from "./a";`)[0]!, /end in \.ts/);
+  assert.match(probs("kb/src/x.ts", `import a from "./a";`)[0]!, /end in \.ts/);
   assert.deepEqual(probs("hub/x.ts", `import a from "./a.json" with { type: "json" };`), []);
 });

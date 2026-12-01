@@ -20,7 +20,7 @@ import { colOf, ownerTyped, payloadOf, seesPersonal, sourceLabel, turnOf, type T
 import { setKick } from "./inbox.ts";
 import { issueToken, revokeRun } from "./proxy.ts";
 import { classifyUpstream, nextAttempt, retryDeadline, type UpstreamFailure } from "./retry.ts";
-import { toolsFor, toolNamed, type NodeClient, type ToolCtx } from "./tools/registry.ts";
+import { toolsFor, toolNamed, type KbNodeTransport, type NodeClient, type ToolCtx } from "./tools/registry.ts";
 import { queueReply, replyGated } from "./reply.ts";
 import type { CommitChecker } from "./commit-check.ts";
 import { itemStart } from "./items.ts";
@@ -131,7 +131,7 @@ export function replyTurn(rows: Row[]): TurnContext {
 type Active = { run_id: string; ac: AbortController; stopped: boolean; done: Promise<void> };
 
 export interface DispatchDeps {
-  db: Db; h: Home; runner: Runner; node?: NodeClient; batchMax?: number; onItem?: (run_id: string, lane: string, e: ItemEvent) => void;
+  db: Db; h: Home; runner: Runner; node?: NodeClient; kbNodes?: KbNodeTransport; batchMax?: number; onItem?: (run_id: string, lane: string, e: ItemEvent) => void;
   /** §底3.4 for the others column; missing → every agent-written reply there waits for approval */
   commitCheck?: CommitChecker;
   /** card clicks (kind `card`) answered by code (channels/card-rows.ts); set → card rows never become run input */
@@ -399,7 +399,7 @@ export class Dispatcher {
   async #execute(lane: string, p: { rows: Row[]; run_id: string; src: string; tier: Tier; thinking?: boolean; role: Role; session_ref?: string }, a: Active) {
     const { db, h, runner } = this.d;
     const t0 = Date.now(), col = colOf(p.src), turn = { ...replyTurn(p.rows), src: p.src };
-    const ctx: ToolCtx = { db, h, run_id: p.run_id, lane, src: p.src, col, turn, node: this.d.node, replies: 0, commitCheck: this.d.commitCheck };
+    const ctx: ToolCtx = { db, h, run_id: p.run_id, lane, src: p.src, col, turn, node: this.d.node, kbNodes: this.d.kbNodes, replies: 0, commitCheck: this.d.commitCheck };
     const token = issueToken(db, { run_id: p.run_id, tier: p.tier, requester: p.role, thinking: p.thinking });
     log("dispatch", "run start", { run: p.run_id, lane, src: p.src, n: p.rows.length });
     // only a run I typed streams: what goes back to someone else passes the commitment check first, and a job's card

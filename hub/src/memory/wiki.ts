@@ -7,7 +7,8 @@
 // default to work; everything else to owner. Frontmatter `visibility:` can only narrow that.
 import { appendFileSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import { all, one, run, tx } from "../db/ambient.ts";
+import { all, db as ambientDb, one, run, tx } from "../db/ambient.ts";
+import type { Db } from "../db/db.ts";
 import { home } from "../home.ts";
 import { log } from "../log.ts";
 import { localStamp } from "../time.ts";
@@ -50,37 +51,39 @@ function summaryOf(text: string) {
   return (l ?? "").replace(/^[-*]\s+/, "").replace(/\[(?:src|run)=[^\]]*\]\s*/g, "").slice(0, 80);
 }
 
-function walk(d: string, out: string[] = []) {
+function walk(d: string, root: string, out: string[] = []) {
   for (const e of readdirSync(d, { withFileTypes: true })) {
     if (e.name.startsWith(".")) continue;
     const full = join(d, e.name);
-    if (e.isDirectory()) walk(full, out);
-    else if (e.name.endsWith(".md")) out.push(relative(dir(), full).split(sep).join("/"));
+    if (e.isDirectory()) walk(full, root, out);
+    else if (e.name.endsWith(".md")) out.push(relative(root, full).split(sep).join("/"));
   }
   return out;
 }
 
 /** bring pages / pages_fts in line with the files (by mtime); cheap enough after every commit */
-export function syncPages(): number {
-  if (!existsSync(dir())) return 0;
-  const files = walk(dir()).filter((r) => !SKIP.has(r));
-  const known = new Map(all("SELECT path, mtime FROM pages").map((r) => [r.path as string, r.mtime as number]));
+export function syncPages(o: { db?: Db; agentHome?: string } = {}): number {
+  const root = o.agentHome ?? dir();
+  if (!existsSync(root)) return 0;
+  const conn = o.db ?? ambientDb();
+  const files = walk(root, root).filter((r) => !SKIP.has(r));
+  const known = new Map(conn.all<{ path: string; mtime: number }>("SELECT path, mtime FROM pages").map((r) => [String(r.path), Number(r.mtime)]));
   let n = 0;
-  tx(() => {
+  conn.tx(() => {
     for (const rel of files) {
-      const mtime = Math.floor(statSync(join(dir(), rel)).mtimeMs);
+      const mtime = Math.floor(statSync(join(root, rel)).mtimeMs);
       if (known.get(rel) === mtime) { known.delete(rel); continue; }
       known.delete(rel);
-      const text = readFileSync(join(dir(), rel), "utf8");
+      const text = readFileSync(join(root, rel), "utf8");
       const vis = visibilityOf(rel, text), title = titleOf(rel, text);
-      run("DELETE FROM pages_fts WHERE path=?", rel);
-      run("INSERT INTO pages_fts(path, title, body, visibility) VALUES(?,?,?,?)", rel, title, body(text), vis);
-      run(`INSERT INTO pages(path, mtime, title, summary, visibility, bytes) VALUES(?,?,?,?,?,?)
+      conn.run("DELETE FROM pages_fts WHERE path=?", rel);
+      conn.run("INSERT INTO pages_fts(path, title, body, visibility) VALUES(?,?,?,?)", rel, title, body(text), vis);
+      conn.run(`INSERT INTO pages(path, mtime, title, summary, visibility, bytes) VALUES(?,?,?,?,?,?)
            ON CONFLICT(path) DO UPDATE SET mtime=excluded.mtime, title=excluded.title, summary=excluded.summary, visibility=excluded.visibility, bytes=excluded.bytes`,
         rel, mtime, title, summaryOf(text), vis, text.length);
       n++;
     }
-    for (const gone of known.keys()) { run("DELETE FROM pages_fts WHERE path=?", gone); run("DELETE FROM pages WHERE path=?", gone); n++; }
+    for (const gone of known.keys()) { conn.run("DELETE FROM pages_fts WHERE path=?", gone); conn.run("DELETE FROM pages WHERE path=?", gone); n++; }
   });
   return n;
 }
@@ -93,25 +96,31 @@ const LINES_PER_PAGE = 4;
  * up to 4 matching lines per page. The first line always says how complete the answer is (R7), so the model knows
  * when to ask for the next `offset`.
  */
-export function searchWiki(query: string, who: "owner" | "work" | "known" | "other", o: { offset?: number; pages?: number } = {}): string {
+export function searchWiki(
+  query: string,
+  who: "owner" | "work" | "known" | "other",
+  o: { offset?: number; pages?: number; db?: Db; agentHome?: string } = {},
+): string {
   const terms = query.split(/\s+/).map((t) => t.trim()).filter(Boolean);
   if (!terms.length) return "（空查询）";
-  try { syncPages(); } catch (e) { log("wiki", "sync failed", { err: String((e as Error)?.message ?? e) }); }
+  const root = o.agentHome ?? dir();
+  const conn = o.db ?? ambientDb();
+  try { syncPages({ db: conn, agentHome: root }); } catch (e) { log("wiki", "sync failed", { err: String((e as Error)?.message ?? e) }); }
   const vis = visibleTo(who);
   const long = terms.filter((t) => [...t].length >= 3), short = terms.filter((t) => [...t].length < 3);
   const where: string[] = [`visibility IN (${vis.map(() => "?").join(",")})`];
   const args: string[] = [...vis];
   if (long.length) { where.push("pages_fts MATCH ?"); args.push(long.map((t) => `"${t.replace(/"/g, '""')}"`).join(" AND ")); }
   for (const t of short) { where.push("(body LIKE ? OR title LIKE ?)"); args.push(`%${t}%`, `%${t}%`); }
-  const total = Number(one(`SELECT COUNT(*) n FROM pages_fts WHERE ${where.join(" AND ")}`, ...args)?.n ?? 0);
+  const total = Number(conn.one<{ n: number }>(`SELECT COUNT(*) n FROM pages_fts WHERE ${where.join(" AND ")}`, ...args)?.n ?? 0);
   if (!total) return "共 0 页命中。";
   const offset = Math.max(0, Math.floor(o.offset ?? 0)), size = Math.max(1, Math.min(o.pages ?? SEARCH_PAGES, 50));
   const order = long.length ? "ORDER BY rank" : "ORDER BY path DESC";
-  const pages = all(`SELECT path, title FROM pages_fts WHERE ${where.join(" AND ")} ${order} LIMIT ? OFFSET ?`, ...args, size, offset);
+  const pages = conn.all<{ path: string; title: string }>(`SELECT path, title FROM pages_fts WHERE ${where.join(" AND ")} ${order} LIMIT ? OFFSET ?`, ...args, size, offset);
   const low = terms.map((t) => t.toLowerCase());
   const hits: string[] = [];
   for (const p of pages) {
-    const f = join(dir(), p.path);
+    const f = join(root, p.path);
     if (!existsSync(f)) continue;
     const lines = readFileSync(f, "utf8").split("\n");
     let k = 0;

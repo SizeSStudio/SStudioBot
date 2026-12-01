@@ -4,6 +4,7 @@ import type {
   DreamRes,
   JobsRes,
   MemoryCommitRes,
+  MemoryKbStatusRes,
   MemoryLogRes,
   MemoryPageRes,
   MemoryPagesRes,
@@ -35,6 +36,7 @@ type MemoryLogData = z.infer<typeof MemoryLogRes>
 type MemorySearchData = z.infer<typeof MemorySearchRes>
 type MemoryPageData = z.infer<typeof MemoryPageRes>
 type MemoryCommitData = z.infer<typeof MemoryCommitRes>
+type MemoryKbStatusData = z.infer<typeof MemoryKbStatusRes>
 
 function JobRow({ job, onRan }: { job: JobsData['jobs'][number]; onRan: () => void }) {
   const { busy, refusal } = useTarget(`job:${job.name}`)
@@ -173,6 +175,7 @@ export function MemoryPane() {
 
   const { data: pagesRes, reload: reloadPages } = useHubGet<MemoryPagesData>('/api/v1/memory/pages')
   const { data: logRes, reload: reloadLog } = useHubGet<MemoryLogData>('/api/v1/memory/log')
+  const { data: kbRes, reload: reloadKb } = useHubGet<MemoryKbStatusData>('/api/v1/memory/kb-status')
   const { busy: rollbackBusy, refusal: rollbackRefusal } = useTarget(
     openCommit ? `commit:${openCommit.sha}` : null,
   )
@@ -239,7 +242,7 @@ export function MemoryPane() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => { reloadPages(); reloadLog() }}
+              onClick={() => { reloadPages(); reloadLog(); reloadKb() }}
               className="ut-btn-ghost px-2.5 py-1.5 text-xs inline-flex items-center gap-1"
             >
               <Icon name="refresh" size={12} />
@@ -265,6 +268,49 @@ export function MemoryPane() {
           </button>
         </div>
       ) : null}
+
+      {/* Built-in federated Knowledge Base Node status card (single crisp summary, preserves 4-partition IA) */}
+      <SettingsSection
+        title="内置联邦知识库节点"
+        description="节点按需提供跨仓库、文档与会话的渐进式只读检索；节点离线时主进程自动回落至 agent-home 记忆检索。"
+      >
+        <SettingsRow
+          icon="server"
+          title={
+            kbRes?.connected
+              ? `已连接 · ${kbRes.nodeName || kbRes.nodeId || '节点'}`
+              : kbRes?.nodeId
+                ? `节点离线 · ${kbRes.nodeName || kbRes.nodeId}`
+                : '未连接知识库节点'
+          }
+          badge={
+            <StatusPill tone={kbRes?.connected ? 'ok' : 'neutral'} dot>
+              {kbRes?.connected ? '在线就绪' : '离线 / 未配置'}
+            </StatusPill>
+          }
+          description={
+            kbRes?.kb
+              ? `版本 ${kbRes.kb.version}${kbRes.kb.lastIngestAt ? ` · 最近同步 ${kbRes.kb.lastIngestAt.slice(0, 16).replace('T', ' ')}` : ''} · 权限遵循 §读5.1（工作区与定时任务强制 work_only，私密域仅本人私聊/客户端可见）`
+              : '在本机或已配对节点配置 ~/.config/sbot/kb.json 后自动上报能力；未连接时仍可通过常驻记忆库（agent-home）检索。'
+          }
+        />
+        {kbRes?.kb ? (
+          <div className="px-4 pb-4 grid grid-cols-3 gap-3">
+            <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/70">
+              <div className="text-[11px] text-[var(--ink-tertiary)]">已索引原件</div>
+              <div className="text-[16px] font-semibold ut-num mt-0.5">{kbRes.kb.artifacts.toLocaleString()}</div>
+            </div>
+            <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/70">
+              <div className="text-[11px] text-[var(--ink-tertiary)]">本体实体</div>
+              <div className="text-[16px] font-semibold ut-num mt-0.5">{kbRes.kb.entities.toLocaleString()}</div>
+            </div>
+            <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/70">
+              <div className="text-[11px] text-[var(--ink-tertiary)]">结构化主张</div>
+              <div className="text-[16px] font-semibold ut-num mt-0.5">{kbRes.kb.claims.toLocaleString()}</div>
+            </div>
+          </div>
+        ) : null}
+      </SettingsSection>
 
       {sub === 'pages' ? (
         <>

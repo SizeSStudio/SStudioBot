@@ -61,7 +61,7 @@ async function status(env = process.env): Promise<number> {
 }
 
 async function selftest(): Promise<number> {
-  await Promise.all(["./main.ts", "./sessions.ts", "./mcp.ts", "./git.ts", "./upgrade.ts", "./adapters/index.ts", "./adapters/claude.ts", "./adapters/codex.ts", "./adapters/pi.ts", "./adapters/acp.ts"].map((m) => import(m)));
+  await Promise.all(["./main.ts", "./kb.ts", "./sessions.ts", "./mcp.ts", "./git.ts", "./upgrade.ts", "./adapters/index.ts", "./adapters/claude.ts", "./adapters/codex.ts", "./adapters/pi.ts", "./adapters/acp.ts"].map((m) => import(m)));
   process.stdout.write("selftest ok\n");
   return 0;
 }

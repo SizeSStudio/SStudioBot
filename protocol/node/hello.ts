@@ -1,5 +1,6 @@
 // Node → hub hello and the local-node-only exec/fs (docs/tech/02 「/node/v1」, 05). First batch; grows per wave.
 import { z } from "zod";
+import { KbCapability } from "./kb.ts";
 
 export const AgentInfo = z.object({ kind: z.string(), version: z.string().optional() });
 export const Hello = z.object({
@@ -17,6 +18,8 @@ export const Hello = z.object({
   upgrade: z.object({ from: z.string(), to: z.string(), ok: z.boolean(), error: z.string().optional() }).optional(),
   /** sessions the node still holds after a restart (its state file), so the hub can tell lost ones from live ones */
   sessions: z.array(z.object({ ref: z.string(), task_id: z.string().optional(), attempt: z.number().int().optional(), agent: z.string(), state: z.string() })).optional(),
+  /** Optional local Knowledge Base capability when kb.json is configured on this node */
+  kb: KbCapability.optional(),
 });
 export const HelloRes = z.object({
   target_sha: z.string(),             // 05: differs from `sha` → the node upgrades itself

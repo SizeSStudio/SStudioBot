@@ -8,6 +8,7 @@ import { z } from "zod";
 import { ConfigChange, Item, Learned, Proposal, Run } from "./entities.ts";
 import { FormFieldError, FormPayload } from "./config-form.ts";
 import { Dismissal } from "./ledgers.ts";
+import { KbCapability } from "../node/kb.ts";
 
 const seq = z.number().int().nonnegative();
 const ms = z.number().int();
@@ -413,3 +414,11 @@ export const MemoryCommitRes = z.object({
 /** POST /api/v1/memory/rollback { sha } — undo that commit (a new revert commit). */
 export const MemoryRollbackReq = z.object({ sha: z.string().regex(/^[0-9a-f]{7,64}$/) });
 export const MemoryRollbackRes = z.object({ sha: z.string(), reverted: z.string() });
+/** GET /api/v1/memory/kb-status — live status of the connected Knowledge Base node (from online nodes.extra_json). */
+export const MemoryKbStatusRes = z.object({
+  connected: z.boolean(),
+  nodeId: z.string().nullable(),
+  nodeName: text.nullable().optional(),
+  kb: KbCapability.nullable(),
+});
+export type MemoryKbStatusRes = z.infer<typeof MemoryKbStatusRes>;

@@ -25,6 +25,7 @@ import { ensureConfigRepo } from "./config/seed.ts";
 import { home, type Home } from "./home.ts";
 import { loadOrCreateHubKey } from "./link/keys.ts";
 import { boot, type BootOpts, type Hub } from "./main.ts";
+import { nodeSocketPath } from "./node-link.ts";
 
 const DEFAULT_RELAY_PORT = 7840;
 const RELAY_READY_TIMEOUT_MS = 15_000;
@@ -42,6 +43,10 @@ export interface UpOpts {
   proxyPort?: number;
   /** Override path to relay/src/main.ts (for packaged desktop or tests). */
   relayEntry?: string;
+  /** Override path to node/src/main.ts (for packaged desktop or tests). */
+  nodeEntry?: string;
+  /** Skip auto-spawning the local node child even when a kb.json config exists. */
+  noLocalNode?: boolean;
   /** Additional boot options (tests only). */
   bootOpts?: BootOpts;
 }
@@ -54,6 +59,7 @@ export interface LocalUpHandle {
   relayPort: number;
   relayUrl: string;
   relayPid: number;
+  nodePid: number | null;
   pairLink: string | null;
   pairExpires: number | null;
   stop(): Promise<void>;
@@ -247,6 +253,46 @@ async function waitForRelayConnected(runDir: string, timeoutMs = RELAY_CONNECT_T
   throw new Error("主节点在限定时间内未连上本地中继");
 }
 
+function resolveLocalKbConfig(homeRoot: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env.UT_KB_DISABLE === "1" || env.SBOT_KB_DISABLE === "1") return null;
+  if ("UNTREAD_KB_CONFIG" in env) {
+    const raw = (env.UNTREAD_KB_CONFIG ?? "").trim();
+    if (!raw || raw === "off" || raw === "none") return null;
+    const abs = resolve(raw);
+    return existsSync(abs) ? abs : null;
+  }
+  const candidates = [
+    join(homeRoot, "kb.json"),
+    join(homedir(), ".config", "ut", "kb.json"),
+    join(homedir(), ".config", "sbot", "kb.json"),
+  ];
+  for (const c of candidates) {
+    if (existsSync(c)) return resolve(c);
+  }
+  return null;
+}
+
+/**
+ * Spawn the local node daemon over hub.sock so built-in KB tools are live out of the box in `ut up`.
+ * Boundary rule: never imports from `node/`; passes a minimal sanitized env without hub secrets.
+ */
+function spawnLocalNode(nodeEntry: string, h: Home, kbConfigPath: string): ChildProcess | undefined {
+  if (!existsSync(nodeEntry)) return undefined;
+  const env: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH ?? "/usr/bin:/bin",
+    HOME: process.env.HOME ?? homedir(),
+    NODE_ENV: process.env.NODE_ENV ?? "production",
+    UT_HOME: h.root,
+    UT_NODE_SOCK: nodeSocketPath(h.node),
+    UT_NODE_STATE: join(h.node, "state"),
+    UNTREAD_KB_CONFIG: kbConfigPath,
+    ...(process.env.UT_LOG ? { UT_LOG: process.env.UT_LOG } : {}),
+  };
+  const child = spawn(process.execPath, [nodeEntry], { env, stdio: ["ignore", "ignore", "ignore"] });
+  child.on("error", () => { /* non-fatal: hub falls back to agent-home memory_search */ });
+  return child;
+}
+
 /**
  * Start a complete zero-VPS local UnTread stack (loopback relay child + in-process hub).
  * Call `handle.stop()` to shut down the hub and relay child cleanly and remove lock/port files.
@@ -265,10 +311,12 @@ export async function startLocalUp(opts: UpOpts = {}): Promise<LocalUpHandle> {
   const portFile = join(h.run, "local-relay.port");
   const relayConfigPath = join(h.root, "local-relay.yaml");
   const relayEntry = opts.relayEntry ?? process.env.UT_RELAY_ENTRY ?? join(APP_ROOT, "relay", "src", "main.ts");
+  const nodeEntry = opts.nodeEntry ?? process.env.UT_NODE_ENTRY ?? join(APP_ROOT, "node", "src", "main.ts");
 
   acquireLock(lockFile);
 
   let relayChild: ChildProcess | undefined;
+  let nodeChild: ChildProcess | undefined;
   let hub: Hub | undefined;
 
   try {
@@ -314,6 +362,14 @@ export async function startLocalUp(opts: UpOpts = {}): Promise<LocalUpHandle> {
     // Wait until the hub registers on the loopback relay
     await waitForRelayConnected(h.run);
 
+    // Auto-start local node over hub.sock when a kb.json config exists so built-in KB tools connect automatically
+    if (!opts.noLocalNode) {
+      const kbConfigPath = resolveLocalKbConfig(h.root);
+      if (kbConfigPath) {
+        nodeChild = spawnLocalNode(nodeEntry, h, kbConfigPath);
+      }
+    }
+
     // Generate a one-time pairing link over hub-admin.sock unless --no-pair
     let pairLink: string | null = null;
     let pairExpires: number | null = null;
@@ -331,6 +387,7 @@ export async function startLocalUp(opts: UpOpts = {}): Promise<LocalUpHandle> {
     const stop = () => {
       if (stopPromise) return stopPromise;
       stopPromise = (async () => {
+        if (nodeChild) await stopChild(nodeChild);
         try { await hub?.close(); } catch { /* best effort */ }
         if (relayChild) await stopChild(relayChild);
         removeIfExists(portFile);
@@ -347,11 +404,13 @@ export async function startLocalUp(opts: UpOpts = {}): Promise<LocalUpHandle> {
       relayPort,
       relayUrl,
       relayPid: relayChild.pid ?? -1,
+      nodePid: nodeChild?.pid ?? null,
       pairLink,
       pairExpires,
       stop,
     };
   } catch (err) {
+    if (nodeChild) await stopChild(nodeChild);
     try { await hub?.close(); } catch { /* best effort */ }
     if (relayChild) await stopChild(relayChild);
     removeIfExists(portFile);

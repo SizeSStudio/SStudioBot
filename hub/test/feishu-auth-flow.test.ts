@@ -10,6 +10,7 @@ import {
   maskAppId,
   type SpawnedFlow,
 } from "../src/channels/feishu/auth-flow.ts";
+import { augmentedPath, readLarkAuthStatus } from "../src/channels/feishu/user.ts";
 import { secret } from "../src/secrets.ts";
 
 class FakeFlowChild extends EventEmitter implements SpawnedFlow {
@@ -159,5 +160,124 @@ describe("feishu auth-flow (QR onboarding & lark-cli auth)", () => {
     assert.equal(child.killed, true);
     const applied = await mgr.applyQr(started.res.flow_id, { db, secretsFile: h.secrets, keysDir: h.keys, actor: "device:d1" });
     assert.equal(applied.status, 410);
+  });
+
+  it("augmentedPath deduplicates and appends standard macOS/Linux bin directories", () => {
+    const p = augmentedPath("/usr/local/bin:/usr/bin", "/Users/fakeuser");
+    const parts = p.split(":");
+    assert.equal(parts[0], "/usr/local/bin");
+    assert.equal(parts[1], "/usr/bin");
+    for (const expected of [
+      "/opt/ut/bin",
+      "/opt/sbot/bin",
+      "/opt/homebrew/bin",
+      "/Users/fakeuser/.local/bin",
+      "/Users/fakeuser/.npm-global/bin",
+      "/bin",
+    ]) {
+      assert.ok(parts.includes(expected), `expected ${expected} in ${p}`);
+    }
+    assert.equal(new Set(parts).size, parts.length, "augmentedPath must deduplicate entries");
+  });
+
+  it("readLarkAuthStatus extracts non-sensitive metadata and ignores tokens/secrets", async () => {
+    const futureIso = new Date(Date.now() + 3_600_000).toISOString();
+    const status = await readLarkAuthStatus(async () => JSON.stringify({
+      appId: "cli_fakehost4321",
+      brand: "feishu",
+      accessToken: "must-never-leak-token",
+      identities: {
+        bot: { status: "ready", available: true },
+        user: {
+          status: "needs_refresh",
+          refreshExpiresAt: futureIso,
+          openId: "ou_fakehost001",
+          userName: "测试用户",
+          tokenStatus: "secret-should-ignore",
+        },
+      },
+    }));
+    assert.deepEqual(status, {
+      appId: "cli_fakehost4321",
+      brand: "feishu",
+      botReady: true,
+      userReady: true,
+      openId: "ou_fakehost001",
+      userName: "测试用户",
+    });
+    assert.ok(!JSON.stringify(status).includes("must-never-leak-token"));
+
+    const broken = await readLarkAuthStatus(async () => "not-json");
+    assert.deepEqual(broken, { botReady: false, userReady: false });
+  });
+
+  it("status() exposes host lark-cli login metadata & reuse hint, and syncLark enforces WidenAck without leaking secrets", async () => {
+    const { h, db } = await ambientHome("feishu-sync-lark", {
+      "channels.yaml": "feishu:\n  mode: shadow\n",
+      "people.yaml": "owner:\n  name: 主人\n  ids: {}\n",
+    });
+    const fakeStatusJson = JSON.stringify({
+      appId: "cli_fakehost4321",
+      brand: "feishu",
+      identities: {
+        bot: { status: "ready", available: true },
+        user: { status: "ready", openId: "ou_fakehost001", userName: "测试主人" },
+      },
+    });
+    const mgr = new FeishuAuthFlowManager({
+      bin: () => "/fake/lark-cli",
+      checkInstalled: async () => true,
+      reusedHostHome: () => true,
+      lark: () => async () => fakeStatusJson,
+    });
+
+    const st = await mgr.status();
+    assert.equal(st.app_configured, false);
+    assert.equal(st.lark_cli_installed, true);
+    assert.equal(st.lark_user_ready, true);
+    assert.equal(st.lark_bot_ready, true);
+    assert.equal(st.lark_app_id_masked, "cli_****4321");
+    assert.equal(st.lark_open_id, "ou_fakehost001");
+    assert.equal(st.lark_user_name, "测试主人");
+    assert.equal(st.lark_reused_host_home, true);
+    assert.match(st.lark_hint ?? "", /一键同步本机飞书身份/);
+    assert.match(st.lark_hint ?? "", /App Secret/);
+    assert.ok(!JSON.stringify(st).includes("cli_fakehost4321"), "status must NEVER expose raw appId");
+
+    // 1. First sync without ack -> 409 need_ack; nothing written yet
+    const r409 = await mgr.syncLark({ db, secretsFile: h.secrets, keysDir: h.keys, actor: "device:d1" });
+    assert.equal(r409.status, 409);
+    const ack = (r409.body as { need_ack?: string[] }).need_ack ?? [];
+    assert.equal(ack.length, 1);
+    assert.equal(secret("FEISHU_APP_ID"), undefined, "must not write FEISHU_APP_ID before WidenAck");
+    assert.equal(secret("FEISHU_APP_SECRET"), undefined);
+
+    // 2. Confirmed sync with ack -> updates people.yaml + FEISHU_APP_ID, never fabricates FEISHU_APP_SECRET
+    const r200 = await mgr.syncLark({ db, secretsFile: h.secrets, keysDir: h.keys, actor: "device:d1", ack });
+    assert.equal(r200.status, 200);
+    assert.deepEqual(r200.body, {
+      ok: true,
+      app_id_synced: true,
+      app_id_masked: "cli_****4321",
+      open_id_synced: true,
+      open_id: "ou_fakehost001",
+      needs_app_secret: true,
+    });
+    assert.ok(!JSON.stringify(r200.body).includes("cli_fakehost4321"), "sync response must NEVER expose raw appId");
+    assert.equal(secret("FEISHU_APP_ID"), "cli_fakehost4321");
+    assert.equal(secret("FEISHU_APP_SECRET"), undefined, "syncLark must never touch or fabricate FEISHU_APP_SECRET");
+    assert.match(readFileSync(`${h.config}/people.yaml`, "utf8"), /ou_fakehost001/);
+
+    // 3. Idempotent second sync (no ack needed because nothing widens anymore)
+    const rAgain = await mgr.syncLark({ db, secretsFile: h.secrets, keysDir: h.keys, actor: "device:d1" });
+    assert.equal(rAgain.status, 200);
+    assert.deepEqual(rAgain.body, {
+      ok: true,
+      app_id_synced: false,
+      app_id_masked: "cli_****4321",
+      open_id_synced: false,
+      open_id: "ou_fakehost001",
+      needs_app_secret: true,
+    });
   });
 });

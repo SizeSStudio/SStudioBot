@@ -258,8 +258,29 @@ export const FeishuConnectorStatusRes = z.object({
   lark_cli_installed: z.boolean(),
   lark_user_ready: z.boolean(),
   lark_hint: text.nullable().optional(),
+  lark_bot_ready: z.boolean().optional(),
+  lark_app_id_masked: z.string().nullable().optional(),
+  lark_open_id: z.string().nullable().optional(),
+  lark_user_name: z.string().nullable().optional(),
+  lark_reused_host_home: z.boolean().optional(),
 });
 export type FeishuConnectorStatusRes = z.infer<typeof FeishuConnectorStatusRes>;
+
+/** POST /api/v1/connectors/feishu/sync-lark — sync existing lark-cli login (open_id + App ID) into hub config/secrets. */
+export const FeishuSyncLarkReq = z.object({
+  ack: z.array(z.string().min(1).max(400)).max(50).optional(),
+});
+export type FeishuSyncLarkReq = z.infer<typeof FeishuSyncLarkReq>;
+
+export const FeishuSyncLarkRes = z.object({
+  ok: z.literal(true),
+  app_id_synced: z.boolean(),
+  app_id_masked: z.string().nullable(),
+  open_id_synced: z.boolean(),
+  open_id: z.string().nullable(),
+  needs_app_secret: z.boolean(),
+});
+export type FeishuSyncLarkRes = z.infer<typeof FeishuSyncLarkRes>;
 
 export const FeishuQrMode = z.enum(["lark-login", "app-register"]);
 export type FeishuQrMode = z.infer<typeof FeishuQrMode>;

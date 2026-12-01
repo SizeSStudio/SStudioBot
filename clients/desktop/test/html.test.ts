@@ -140,6 +140,7 @@ test('preload.cjs keeps the bridge narrow (device, pair, link, html, notify, upd
     'html.open',
     'link.open',
     'localHub.restart', 'localHub.startAndPair', 'localHub.status', 'localHub.stop',
+    'modelVault.list', 'modelVault.remove', 'modelVault.revealForRestore', 'modelVault.save',
     'models.probe',
     'notify.badge', 'notify.show',
     'pair.accept', 'pair.cancel', 'pair.current', 'pair.forget', 'pair.pending', 'pair.save', 'pair.takeLink',

@@ -7,6 +7,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import net from 'node:net'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { encodeFrame, parseFrame, type Req, type Res } from '../../protocol/frames.ts'
@@ -17,6 +18,49 @@ import type { LocalHubProgressStep, LocalHubState } from '../app/src/bridge.ts'
 
 export const DEFAULT_LOCAL_RELAY_PORT = 17840
 export const DEFAULT_LOCAL_PROXY_PORT = 17811
+
+/** Ensure Finder-launched `.app` child processes can locate `lark-cli` and common Homebrew/user CLIs. */
+export function augmentedPath(base = process.env.PATH, userHome = os.homedir()): string {
+  const sep = path.delimiter
+  const extras = [
+    '/opt/ut/bin',
+    '/opt/sbot/bin',
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    path.join(userHome, '.local', 'bin'),
+    path.join(userHome, '.npm-global', 'bin'),
+  ]
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const part of [...(base ? base.split(sep) : []), ...extras]) {
+    const trimmed = part.trim()
+    if (!trimmed || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    out.push(trimmed)
+  }
+  return out.join(sep)
+}
+
+/**
+ * Pick the lark-cli home directory for local Hub:
+ * 1. If local-hub already has its own `lark/.lark-cli/config.json`, keep using isolated `dataDir/lark`.
+ * 2. Otherwise, if the host user already logged into `~/.lark-cli/config.json`, reuse `userHome` directly so
+ *    macOS Keychain tokens and existing lark-cli auth work out of the box without re-scanning.
+ * 3. Otherwise default to isolated `dataDir/lark`.
+ */
+export function resolveLocalLarkHome(
+  dataDir: string,
+  userHome = os.homedir(),
+): { larkHome: string; reusedHostHome: boolean } {
+  const isolated = path.join(dataDir, 'lark')
+  if (existsSync(path.join(isolated, '.lark-cli', 'config.json'))) {
+    return { larkHome: isolated, reusedHostHome: false }
+  }
+  if (existsSync(path.join(userHome, '.lark-cli', 'config.json'))) {
+    return { larkHome: userHome, reusedHostHome: true }
+  }
+  return { larkHome: isolated, reusedHostHome: false }
+}
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
@@ -426,6 +470,7 @@ export class LocalHubManager {
       this.#emitProgress('relay')
       const baseEnv: NodeJS.ProcessEnv = {
         ...process.env,
+        PATH: augmentedPath(process.env.PATH),
         ELECTRON_RUN_AS_NODE: '1',
         NODE_ENV: 'production',
       }
@@ -465,6 +510,7 @@ export class LocalHubManager {
 
       // 2) Start Hub pointing at UT_HOME = dataDir
       this.#emitProgress('hub')
+      const { larkHome, reusedHostHome } = resolveLocalLarkHome(this.#dataDir)
       const hubErr: string[] = []
       let hubSpawnErr: Error | null = null
       const hubProc = spawn(this.#nodeExec, [hubEntry], {
@@ -475,8 +521,9 @@ export class LocalHubManager {
           SBOT_HOME: this.#dataDir,
           UT_PORT: String(proxyPort),
           SBOT_PORT: String(proxyPort),
-          UT_LARK_HOME: path.join(this.#dataDir, 'lark'),
-          SBOT_LARK_HOME: path.join(this.#dataDir, 'lark'),
+          UT_LARK_HOME: larkHome,
+          SBOT_LARK_HOME: larkHome,
+          ...(reusedHostHome ? { UT_LARK_REUSED_HOST: '1' } : {}),
         },
         stdio: ['ignore', 'ignore', 'pipe'],
       })

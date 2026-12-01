@@ -14,13 +14,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PAIR_LINK_PREFIXES, type PairCode } from '../../protocol/pair.ts'
-import type { Pairing, ProgressStep } from '../app/src/bridge.ts'
+import type { Pairing, ProgressStep, SaveModelProfileReq } from '../app/src/bridge.ts'
 import { PAIR_ERROR_TEXT, readPairCode } from '../app/src/conn/pairCode.ts'
 import { classifyLink } from '../app/src/render/links.ts'
 import { initializeEmpty, migrateLocal, pairExisting, preflight, provisionEmpty, restartHub, upgradeHub } from './bootstrap.ts'
 import { cleanupHtmlCache, HTML_DIR_NAME, openHtmlFile } from './html.ts'
 import { backendOf, BackendRefused, canHoldKeys, DeviceKeys } from './keys.ts'
 import { LocalHubManager } from './local-hub.ts'
+import { ModelVault } from './model-vault.ts'
 import { probeModelDirect, type DesktopProbeReq } from './probe.ts'
 import { buildCsp, makeHandler, ORIGIN, relayOrigin, SCHEME } from './protocol.ts'
 import { DEFAULT_RELAY_PORT, ManagedTunnel } from './tunnel.ts'
@@ -71,6 +72,9 @@ const csp = () => buildCsp({ relayUrl: pending?.relay ?? readPairing()?.relay, u
 let keys: DeviceKeys | null = null
 let backend = 'unknown'
 const getKeys = () => (keys ??= new DeviceKeys(path.join(app.getPath('userData'), 'device.key'), safeStorage, backend))
+
+let modelVault: ModelVault | null = null
+const getModelVault = () => (modelVault ??= new ModelVault(path.join(app.getPath('userData'), 'model-vault.enc'), safeStorage, backend))
 
 let tunnel: ManagedTunnel | null = null
 const getTunnel = () => (tunnel ??= new ManagedTunnel(path.join(app.getPath('userData'), 'tunnel.json'), {
@@ -422,6 +426,18 @@ function registerBridge() {
       api_key: String(req.api_key ?? ''),
     })
   })
+
+  // Encrypted OS-keychain model provider & tier archive (never writes plaintext, returns masked summaries on list)
+  handle('modelVault.list', () => (SELFTEST ? [] : getModelVault().list()))
+  handle('modelVault.save', (raw: unknown) =>
+    SELFTEST
+      ? { ok: false as const, error: 'selftest disabled' }
+      : getModelVault().save((raw && typeof raw === 'object' ? raw : { endpoints: [], tiers: {} }) as SaveModelProfileReq),
+  )
+  handle('modelVault.revealForRestore', (id: unknown) =>
+    SELFTEST ? { ok: false as const, error: 'selftest disabled' } : getModelVault().revealForRestore(String(id ?? '')),
+  )
+  handle('modelVault.remove', (id: unknown) => (SELFTEST ? { ok: true as const } : getModelVault().remove(String(id ?? ''))))
 }
 
 // ── start ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -429,6 +445,8 @@ app.whenReady().then(async () => {
   backend = await backendOf(safeStorage, process.platform)
   if (!SELFTEST) {
     void cleanupHtmlCache(path.join(app.getPath('temp'), HTML_DIR_NAME))
+    // One-time read-only snapshot of existing local-hub model config into encrypted model-vault.enc
+    await getModelVault().seedFromLocalHub(path.join(app.getPath('userData'), 'local-hub')).catch(() => {})
     const current = readPairing()
     if (current?.mode === 'local') {
       try {

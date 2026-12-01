@@ -2,10 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { z } from 'zod'
 import type { FormPayload } from '../../../../protocol/api/config-form.ts'
 import type { Approval, Input, Item, Task, Thread } from '../../../../protocol/api/entities.ts'
-import type { ModelsRes } from '../../../../protocol/api/itself.ts'
+import type { ConfigRefused, ModelsRes } from '../../../../protocol/api/itself.ts'
 import { ThreadItemsRes } from '../../../../protocol/api/read.ts'
-import { bridge, type LocalHubProgressStep, type LocalHubState } from '../../../app/src/bridge.ts'
-import { actions, conn, defaultName, pair, store, useConn, useHubMeta, usePairing } from '../../../app/src/conn/client.ts'
+import {
+  bridge,
+  type LocalHubProgressStep,
+  type LocalHubState,
+  type SavedModelProfileSummary,
+} from '../../../app/src/bridge.ts'
+import { actions, conn, defaultName, pair, store, useConn, useHubMeta, usePairing, w5, writes } from '../../../app/src/conn/client.ts'
 import { htmlRefOf, pullAndOpenHtml } from '../../../app/src/html/pull.ts'
 import { isComposingKey } from '../../../app/src/render/ime.ts'
 import { parseMarkdown, StreamingMarkdown } from '../../../app/src/render/md.ts'
@@ -37,6 +42,7 @@ import { useHubGet, type InspectorSelection, type SettingsPane } from '../lib/wo
 import { Markdown } from '../render/Markdown.tsx'
 
 type ModelsData = z.infer<typeof ModelsRes>
+type ConfigRefusedData = z.infer<typeof ConfigRefused>
 
 /** Module-level per-thread draft store so switching threads never leaks or loses unsent input. */
 const draftByThread = new Map<string, string>()
@@ -559,9 +565,15 @@ export function ChatView({
   useViewing(thread ? `thread:${thread.id}` : null)
 
   // Live Hub data for TierSwitcher & SetupBanner
-  const { data: modelsData } = useHubGet<ModelsData>(pairing ? '/api/v1/models' : null)
+  const { data: modelsData, reload: reloadModels } = useHubGet<ModelsData>(pairing ? '/api/v1/models' : null)
   const { data: peopleForm } = useHubGet<FormPayload>(pairing ? '/api/v1/config/people.yaml/form' : null)
   const { error: feishuStatusErr } = useHubGet<unknown>(pairing ? '/api/v1/connectors/feishu/status' : null)
+
+  // Local Keychain Model Vault summary for one-click restore in SetupBanner (never holds secrets in React state)
+  const [savedModelProfile, setSavedModelProfile] = useState<SavedModelProfileSummary | null>(null)
+  const [restoringModels, setRestoringModels] = useState(false)
+  const [restoreModelsErr, setRestoreModelsErr] = useState<string | null>(null)
+  const [restoreAck, setRestoreAck] = useState<{ keys: string[]; values: Record<string, unknown>; hash: string } | null>(null)
 
   const draftKey = threadId ?? '__default__'
   const [draft, setDraftState] = useState(() => draftByThread.get(draftKey) ?? '')
@@ -616,6 +628,110 @@ export function ChatView({
     const chat = modelsData.tiers.find((t) => t.name === 'chat')
     return modelsData.endpoints.length === 0 || !chat?.endpoint || !chat?.model
   }, [modelsData])
+
+  // Check local Keychain Model Vault when current Hub has no model configured
+  useEffect(() => {
+    const vault = bridge?.modelVault
+    if (!vault || !pairing || !missingModels) {
+      setSavedModelProfile(null)
+      return
+    }
+    let alive = true
+    void vault.list().then((items) => {
+      if (!alive) return
+      setSavedModelProfile(items.find((p) => p.endpoints.length > 0) ?? null)
+    }).catch(() => {})
+    return () => { alive = false }
+  }, [pairing, missingModels])
+
+  const savedModelLabel = useMemo(() => {
+    if (!savedModelProfile) return null
+    const firstEp = savedModelProfile.endpoints[0]?.name || savedModelProfile.label
+    const tierCount = Object.keys(savedModelProfile.tiers).length
+    return tierCount > 0 ? `${firstEp} · ${tierCount} 档` : firstEp
+  }, [savedModelProfile])
+
+  const restoreModelsFromVault = async () => {
+    const vault = bridge?.modelVault
+    if (!vault || !savedModelProfile || restoringModels) return
+    setRestoringModels(true)
+    setRestoreModelsErr(null)
+    setRestoreAck(null)
+    try {
+      const revealed = await vault.revealForRestore(savedModelProfile.id)
+      if (!revealed.ok) {
+        setRestoreModelsErr(revealed.error || '读取本机模型档案失败')
+        return
+      }
+      // Write secrets directly to Hub's write-only secret store and drop them from local scope
+      for (const s of revealed.payload.secrets) {
+        if (!s.value) continue
+        const sr = await w5.setSecret(s.name, s.value)
+        if (!sr.ok) {
+          setRestoreModelsErr(`写入密钥 ${s.name} 失败：${sr.error}`)
+          return
+        }
+      }
+      const formResp = await conn.request('GET', '/api/v1/config/models.yaml/form')
+      if (formResp.status !== 200) {
+        setRestoreModelsErr(`读取 models.yaml 失败（HTTP ${formResp.status}）`)
+        return
+      }
+      const formBody = formResp.body as FormPayload
+      const baseValues =
+        formBody.values && typeof formBody.values === 'object' && !Array.isArray(formBody.values)
+          ? ({ ...(formBody.values as Record<string, unknown>) })
+          : {}
+      const nextEndpoints: Record<string, { base_url: string; auth: 'bearer' | 'x-api-key'; key_ref: string }> = {}
+      for (const ep of revealed.payload.endpoints) {
+        nextEndpoints[ep.name] = { base_url: ep.base_url, auth: ep.auth, key_ref: ep.key_ref }
+      }
+      const nextValues: Record<string, unknown> = {
+        ...baseValues,
+        endpoints: nextEndpoints,
+        tiers: revealed.payload.tiers,
+      }
+      const saveRes = await w5.saveConfigForm('models.yaml', nextValues, formBody.hash)
+      if (saveRes.ok) {
+        const stale = writes.refusal('config:models.yaml')
+        if (stale) writes.dismiss(stale.id)
+        reloadModels()
+        return
+      }
+      const body = saveRes.body as ConfigRefusedData | undefined
+      if (body?.need_ack?.length) {
+        const stale = writes.refusal('config:models.yaml')
+        if (stale) writes.dismiss(stale.id)
+        setRestoreAck({ keys: body.need_ack, values: nextValues, hash: formBody.hash })
+        return
+      }
+      setRestoreModelsErr(body?.errors?.[0]?.message || body?.error || saveRes.error || '恢复 models.yaml 失败')
+    } catch (e) {
+      setRestoreModelsErr(e instanceof Error ? e.message : '恢复模型配置失败')
+    } finally {
+      setRestoringModels(false)
+    }
+  }
+
+  const confirmRestoreAck = async () => {
+    if (!restoreAck || restoringModels) return
+    setRestoringModels(true)
+    setRestoreModelsErr(null)
+    try {
+      const saveRes = await w5.saveConfigForm('models.yaml', restoreAck.values, restoreAck.hash, restoreAck.keys)
+      if (saveRes.ok) {
+        const stale = writes.refusal('config:models.yaml')
+        if (stale) writes.dismiss(stale.id)
+        setRestoreAck(null)
+        reloadModels()
+      } else {
+        const body = saveRes.body as ConfigRefusedData | undefined
+        setRestoreModelsErr(body?.errors?.[0]?.message || body?.error || saveRes.error || '恢复 models.yaml 失败')
+      }
+    } finally {
+      setRestoringModels(false)
+    }
+  }
 
   const missingProfile = useMemo(() => {
     if (!peopleForm) return false
@@ -854,8 +970,15 @@ export function ChatView({
       {/* Proactive Onboarding & Hub Drift Banner */}
       <SetupBanner
         missingModels={missingModels && !dismissedBanners.has('missing_models')}
+        savedModelLabel={savedModelLabel}
+        restoringModels={restoringModels}
+        restoreError={restoreModelsErr}
+        restoreAckKeys={restoreAck?.keys ?? null}
         missingProfile={missingProfile && !dismissedBanners.has('missing_profile')}
         hubDrift={hubDrift && !dismissedBanners.has('hub_drift') ? hubDrift : null}
+        onRestoreModels={savedModelProfile ? () => void restoreModelsFromVault() : undefined}
+        onConfirmRestoreAck={() => void confirmRestoreAck()}
+        onCancelRestoreAck={() => setRestoreAck(null)}
         onConfigureModels={() => onOpenSettings('models')}
         onConfigureProfile={() => onOpenSettings('profile')}
         onUpgradeHub={() => onOpenSettings('devices')}

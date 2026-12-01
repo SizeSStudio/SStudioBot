@@ -99,4 +99,31 @@ contextBridge.exposeInMainWorld('ut', {
         api_key: String(req?.api_key ?? ''),
       }),
   },
+  modelVault: {
+    list: () => ipcRenderer.invoke('modelVault.list'),
+    save: (profile) =>
+      ipcRenderer.invoke('modelVault.save', {
+        ...(typeof profile?.label === 'string' ? { label: profile.label } : {}),
+        endpoints: Array.isArray(profile?.endpoints)
+          ? profile.endpoints.map((ep) => ({
+              name: String(ep?.name ?? ''),
+              base_url: String(ep?.base_url ?? ''),
+              auth: ep?.auth === 'x-api-key' ? 'x-api-key' : 'bearer',
+              key_ref: String(ep?.key_ref ?? ''),
+              ...(typeof ep?.api_key === 'string' && ep.api_key ? { api_key: ep.api_key } : {}),
+            }))
+          : [],
+        tiers:
+          profile?.tiers && typeof profile.tiers === 'object'
+            ? Object.fromEntries(
+                Object.entries(profile.tiers).map(([k, v]) => [
+                  String(k),
+                  { endpoint: String(v?.endpoint ?? ''), model: String(v?.model ?? '') },
+                ]),
+              )
+            : {},
+      }),
+    revealForRestore: (id) => ipcRenderer.invoke('modelVault.revealForRestore', String(id ?? '')),
+    remove: (id) => ipcRenderer.invoke('modelVault.remove', String(id ?? '')),
+  },
 })

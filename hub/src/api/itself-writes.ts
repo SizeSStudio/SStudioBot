@@ -10,7 +10,7 @@
 //   - proposals: approve / reject go through approvals.decide (the card's own path); rollback is improve/proposals.ts
 import type { z } from "zod";
 import {
-  ConfigChangesQuery, ConfigPutReq, ConfigRollbackReq, FeishuQrApplyReq, FormPreviewReq, FormSaveReq, GroupModeReq, LearnedQuery,
+  ConfigChangesQuery, ConfigPutReq, ConfigRollbackReq, FeishuQrApplyReq, FeishuSyncLarkReq, FormPreviewReq, FormSaveReq, GroupModeReq, LearnedQuery,
   ProposalDecideReq, ProposalsQuery, SecretPutReq, TierModelReq, VetoReq,
 } from "../../../protocol/api/itself.ts";
 import type { Req } from "../../../protocol/frames.ts";
@@ -192,11 +192,16 @@ export function itselfWriteRoutes(d: ItselfWriteDeps): { method: Req["method"]; 
       return { status: 200, body: { id, mode: b.mode, widened: r.widened.length > 0 } };
     })) },
 
-    // ── connectors: Feishu QR apply (user-confirmed persist with WidenAck + writeSecret + hot-reload) ──
+    // ── connectors: Feishu QR apply & lark-cli sync (user-confirmed persist with WidenAck + writeSecret + hot-reload) ──
     { method: "POST", path: "/api/v1/connectors/feishu/qr/([A-Za-z0-9_-]{4,64})/apply", fn: (req, c, m) => withOpAsync(db, c, req, "feishu.qr.apply", async () => {
       const b = parse(FeishuQrApplyReq, req.body);
       if (!b) return bad("body: { ack?: string[] }");
       return feishuAuthFlows.applyQr(m[1]!, { db, secretsFile: d.secretsFile, keysDir: d.keysDir, actor: via(c), ack: b.ack });
+    }) },
+    { method: "POST", path: "/api/v1/connectors/feishu/sync-lark", fn: (req, c) => withOpAsync(db, c, req, "feishu.sync_lark", async () => {
+      const b = parse(FeishuSyncLarkReq, req.body ?? {});
+      if (!b) return bad("body: { ack?: string[] }");
+      return feishuAuthFlows.syncLark({ db, secretsFile: d.secretsFile, keysDir: d.keysDir, actor: via(c), ack: b.ack });
     }) },
   ];
 }

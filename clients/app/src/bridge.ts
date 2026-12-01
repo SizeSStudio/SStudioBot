@@ -55,6 +55,26 @@ export type UpdateState = {
   error: string | null
 }
 
+export type SavedModelProfileSummary = {
+  id: string
+  label: string
+  savedAt: number
+  endpoints: Array<{ name: string; base_url: string; auth: 'bearer' | 'x-api-key'; key_ref: string; has_secret: boolean }>
+  tiers: Record<string, { endpoint: string; model: string }>
+}
+
+export type SaveModelProfileReq = {
+  label?: string
+  endpoints: Array<{ name: string; base_url: string; auth: 'bearer' | 'x-api-key'; key_ref: string; api_key?: string }>
+  tiers: Record<string, { endpoint: string; model: string }>
+}
+
+export type RestorableModelPayload = {
+  endpoints: Array<{ name: string; base_url: string; auth: 'bearer' | 'x-api-key'; key_ref: string }>
+  tiers: Record<string, { endpoint: string; model: string }>
+  secrets: Array<{ name: string; value: string }>
+}
+
 export type UtBridge = {
   device: { publicKey(): Promise<string>; sign(handshakeHash: string, challenge: string, purpose: SigPurpose): Promise<string> }
   pair: {
@@ -117,6 +137,13 @@ export type UtBridge = {
       error: string | null
       via?: 'desktop'
     }>
+  }
+  /** Encrypted OS-keychain model provider & tier archive for one-click restore across hub switches/reinstalls. */
+  modelVault?: {
+    list(): Promise<SavedModelProfileSummary[]>
+    save(profile: SaveModelProfileReq): Promise<{ ok: true; summary: SavedModelProfileSummary } | { ok: false; error: string }>
+    revealForRestore(id: string): Promise<{ ok: true; payload: RestorableModelPayload } | { ok: false; error: string }>
+    remove(id: string): Promise<{ ok: true }>
   }
 }
 

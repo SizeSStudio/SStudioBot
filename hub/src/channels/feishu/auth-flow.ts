@@ -18,6 +18,7 @@ import type {
   FeishuQrMode,
   FeishuQrPollRes,
   FeishuQrStartRes,
+  FeishuSyncLarkRes,
 } from "../../../../protocol/api/itself.ts";
 import { channelsConf, parseText } from "../../config/load.ts";
 import { widening } from "../../config/widening.ts";
@@ -30,7 +31,7 @@ import { SecretRefused, writeSecret } from "../../secrets-edit.ts";
 import { redact } from "../../tools/redact.ts";
 import { channel } from "../registry.ts";
 import { FeishuChannel, feishuConfigured } from "./plugin.ts";
-import { larkCli, userIdentityReady, type Lark } from "./user.ts";
+import { augmentedPath, larkCli, readLarkAuthStatus, type Lark } from "./user.ts";
 
 const FLOW_TTL_MS = 10 * 60_000;
 const START_URL_TIMEOUT_MS = 10_000;
@@ -88,6 +89,7 @@ export interface AuthFlowDeps {
   now?: () => number;
   urlTimeoutMs?: number;
   flowTtlMs?: number;
+  reusedHostHome?: () => boolean;
 }
 
 interface FlowState {
@@ -109,10 +111,14 @@ export type ApplyOutcome =
   | { status: 200; body: FeishuQrApplyRes }
   | { status: number; body: { error: string; need_ack?: string[] } };
 
+export type SyncLarkOutcome =
+  | { status: 200; body: FeishuSyncLarkRes }
+  | { status: number; body: { error: string; need_ack?: string[] } };
+
 async function defaultCheckInstalled(bin: string): Promise<boolean> {
   if (bin.includes("/") && !existsSync(bin)) return false;
   return new Promise((ok) => {
-    execFile(bin, ["--version"], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", LANG: "en_US.UTF-8" }, timeout: 5_000 }, (err) => {
+    execFile(bin, ["--version"], { env: { PATH: augmentedPath(), LANG: "en_US.UTF-8" }, timeout: 5_000 }, (err) => {
       ok(!err || (err as NodeJS.ErrnoException).code !== "ENOENT");
     });
   });
@@ -141,7 +147,7 @@ function safeLark(deps: AuthFlowDeps): Lark {
 }
 
 function minimalLarkEnv(larkHome: string): NodeJS.ProcessEnv {
-  return { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: larkHome, LANG: "en_US.UTF-8" };
+  return { PATH: augmentedPath(), HOME: larkHome, LANG: "en_US.UTF-8" };
 }
 
 function wipeSecrets(f: FlowState) {
@@ -199,11 +205,17 @@ export class FeishuAuthFlowManager {
     const bin = safeBin(this.#deps);
     const check = this.#deps.checkInstalled ?? defaultCheckInstalled;
     const larkInstalled = await check(bin);
-    const larkReady = larkInstalled ? await userIdentityReady(safeLark(this.#deps)) : false;
+    const larkAuth = larkInstalled ? await readLarkAuthStatus(safeLark(this.#deps)) : { botReady: false, userReady: false };
+    const larkReady = larkAuth.userReady;
+    const reusedHostHome = this.#deps.reusedHostHome
+      ? this.#deps.reusedHostHome()
+      : process.env.UT_LARK_REUSED_HOST === "1";
 
     let larkHint: string | null = null;
     if (!larkInstalled) {
       larkHint = `主节点未安装 lark-cli（找不到 ${bin}），请在主节点安装 @larksuite/cli 后再扫码授权。`;
+    } else if (larkReady && !appConfigured) {
+      larkHint = "已检测到本机 lark-cli 登录（个人身份与邮箱/只读群已就绪）。点「一键同步本机飞书身份」即可自动同步 App ID 与个人身份；如需启用机器人长连接实时收消息，仅需在手动凭据中补充 App Secret，无需重扫创建新应用。";
     } else if (!larkReady) {
       larkHint = "主节点已安装 lark-cli，点击「生成扫码授权二维码」即可用手机飞书完成登录授权。";
     }
@@ -215,6 +227,103 @@ export class FeishuAuthFlowManager {
       lark_cli_installed: larkInstalled,
       lark_user_ready: larkReady,
       lark_hint: larkHint,
+      lark_bot_ready: larkAuth.botReady,
+      lark_app_id_masked: maskAppId(larkAuth.appId),
+      lark_open_id: larkAuth.openId ?? null,
+      lark_user_name: larkAuth.userName ?? null,
+      lark_reused_host_home: reusedHostHome,
+    };
+  }
+
+  /**
+   * Sync existing host/local `lark-cli` login metadata (`openId` -> people.yaml, `appId` -> FEISHU_APP_ID)
+   * with full WidenAck enforcement. Never touches or fabricates FEISHU_APP_SECRET.
+   */
+  async syncLark(
+    o: { db: Db; secretsFile: string; keysDir: string; actor: string; ack?: readonly string[] },
+  ): Promise<SyncLarkOutcome> {
+    const bin = safeBin(this.#deps);
+    const check = this.#deps.checkInstalled ?? defaultCheckInstalled;
+    if (!(await check(bin))) {
+      return {
+        status: 503,
+        body: { error: `主节点未安装 lark-cli（找不到 ${bin}），请先安装 @larksuite/cli` },
+      };
+    }
+
+    const auth = await readLarkAuthStatus(safeLark(this.#deps));
+    if (!auth.userReady && !auth.appId && !auth.openId) {
+      return {
+        status: 409,
+        body: { error: "未检测到已登录的 lark-cli 会话，请先在终端或通过扫码完成 lark-cli auth login" },
+      };
+    }
+
+    const ack = o.ack ?? [];
+    let peopleEdit: { hash: string; text: string } | undefined;
+    const neededAck: string[] = [];
+
+    if (auth.openId) {
+      const cur = readConfigFile("people.yaml");
+      const doc = parseDocument(cur.text || "owner:\n  name: 主人\n  ids: {}\n");
+      const currentOwnerFeishu = doc.getIn(["owner", "ids", "feishu"]);
+      if (currentOwnerFeishu !== auth.openId) {
+        if (!doc.has("owner")) doc.set("owner", doc.createNode({ name: "主人", ids: { feishu: auth.openId } }));
+        else doc.setIn(["owner", "ids", "feishu"], auth.openId);
+        const nextText = doc.toString();
+        const before = cur.exists ? parseText("people.yaml", cur.text) : {};
+        const after = parseText("people.yaml", nextText);
+        for (const w of widening("people.yaml", before, after)) {
+          if (!ack.includes(w) && !neededAck.includes(w)) neededAck.push(w);
+        }
+        peopleEdit = { hash: cur.hash, text: nextText };
+      }
+    }
+
+    if (neededAck.length > 0) {
+      return { status: 409, body: { error: "这次改动放宽了限制，要先确认。", need_ack: neededAck } };
+    }
+
+    let openIdSynced = false;
+    let appIdSynced = false;
+    try {
+      if (peopleEdit) {
+        await saveConfigText(o.db, "people.yaml", peopleEdit.text, peopleEdit.hash, {
+          source: "console",
+          actor: o.actor,
+          what: "feishu lark-cli sync",
+          ack,
+        });
+        openIdSynced = true;
+      }
+
+      if (auth.appId && !secret("FEISHU_APP_ID")) {
+        const r = writeSecret(o.db, {
+          file: o.secretsFile,
+          keysDir: o.keysDir,
+          name: "FEISHU_APP_ID",
+          value: auth.appId,
+          actor: o.actor,
+        });
+        r.after();
+        appIdSynced = true;
+      }
+    } catch (e) {
+      if (e instanceof NeedAck) return { status: 409, body: { error: e.message, need_ack: e.need } };
+      if (e instanceof ConfigError || e instanceof SecretRefused) return { status: e.status, body: { error: e.message } };
+      throw e;
+    }
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        app_id_synced: appIdSynced,
+        app_id_masked: maskAppId(auth.appId ?? secret("FEISHU_APP_ID")),
+        open_id_synced: openIdSynced,
+        open_id: auth.openId ?? null,
+        needs_app_secret: !secret("FEISHU_APP_SECRET"),
+      },
     };
   }
 

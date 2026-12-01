@@ -8,6 +8,11 @@ import type {
   ModelProbeRes,
   ModelsRes,
 } from '../../../../../protocol/api/itself.ts'
+import {
+  bridge,
+  type SavedModelProfileSummary,
+  type SaveModelProfileReq,
+} from '../../../../app/src/bridge.ts'
 import { conn, w5, writes } from '../../../../app/src/conn/client.ts'
 import { isComposingKey } from '../../../../app/src/render/ime.ts'
 import { classifyLink } from '../../../../app/src/render/links.ts'
@@ -30,7 +35,7 @@ import {
   setCachedProbe,
   type ProviderRegion,
 } from '../../lib/providerPresets.ts'
-import { RefusalBanner, useTarget } from '../../lib/runtime.tsx'
+import { fmtTime, RefusalBanner, useTarget } from '../../lib/runtime.tsx'
 import { useHubGet } from '../../lib/workbench.ts'
 import { useLinkGate } from '../../shell/LinkGate.tsx'
 
@@ -150,6 +155,11 @@ export function ModelsPane({
   const [dailyCostInput, setDailyCostInput] = useState('')
   const [runTokensInput, setRunTokensInput] = useState('')
 
+  // Local Keychain Model Vault (only non-secret summaries ever live in React state)
+  const [vaultProfiles, setVaultProfiles] = useState<SavedModelProfileSummary[]>([])
+  const [vaultBusy, setVaultBusy] = useState(false)
+  const [vaultManageOpen, setVaultManageOpen] = useState(false)
+
   // Shared save state & WidenAck
   const [saving, setSaving] = useState(false)
   const [localErr, setLocalErr] = useState<string | null>(null)
@@ -159,6 +169,49 @@ export function ModelsPane({
     values: ModelsFormVal
     onSuccess?: () => void
   } | null>(null)
+
+  const reloadVault = useCallback(async () => {
+    const vault = bridge?.modelVault
+    if (!vault) return
+    try {
+      const items = await vault.list()
+      setVaultProfiles(items)
+    } catch {
+      // ignore vault read error in older builds
+    }
+  }, [])
+
+  useEffect(() => {
+    void reloadVault()
+  }, [reloadVault])
+
+  const syncToModelVault = useCallback(
+    (nextValues: ModelsFormVal, addedSecret?: { keyRef: string; apiKey: string }) => {
+      const vault = bridge?.modelVault
+      if (!vault) return
+      const endpointsObj = nextValues.endpoints ?? {}
+      const tiersObj = nextValues.tiers ?? {}
+      const endpoints: SaveModelProfileReq['endpoints'] = Object.entries(endpointsObj).map(([name, ep]) => ({
+        name,
+        base_url: ep.base_url,
+        auth: ep.auth === 'x-api-key' ? 'x-api-key' : 'bearer',
+        key_ref: ep.key_ref,
+        ...(addedSecret && addedSecret.apiKey && ep.key_ref === addedSecret.keyRef ? { api_key: addedSecret.apiKey } : {}),
+      }))
+      if (endpoints.length === 0) return
+      const tiers: SaveModelProfileReq['tiers'] = {}
+      for (const [k, t] of Object.entries(tiersObj)) {
+        if (t?.endpoint && t?.model) tiers[k] = { endpoint: t.endpoint, model: t.model }
+      }
+      const firstEp = endpoints[0]?.name || '默认模型档案'
+      const tierCount = Object.keys(tiers).length
+      const label = tierCount > 0 ? `${firstEp} · ${tierCount} 档` : firstEp
+      void vault.save({ label, endpoints, tiers }).then((r) => {
+        if (r.ok) void reloadVault()
+      }).catch(() => {})
+    },
+    [reloadVault],
+  )
 
   const formValues = useMemo<ModelsFormVal>(() => {
     const v = formRes?.values
@@ -355,17 +408,19 @@ export function ModelsPane({
       if (!prevTiers.light?.endpoint) prevTiers.light = { endpoint: cleanName, model: mLight }
     }
 
+    const nextValues: ModelsFormVal = { ...formValues, endpoints: prevEndpoints, tiers: prevTiers }
     const onDone = () => {
       if (modalProbe.res?.ok) {
         setCachedProbe(cleanName, modalProbe.res)
         setProbeMap((prev) => ({ ...prev, [cleanName]: { busy: false, res: modalProbe.res } }))
         if (modalProbe.res.models.length > 0) setExpandedCatalog(cleanName)
       }
+      syncToModelVault(nextValues, secretVal ? { keyRef: cleanKeyRef, apiKey: secretVal } : undefined)
       setProviderModal('closed')
       setToast(secretVal ? `已保存供应商 ${cleanName} 并安全写入密钥 ${cleanKeyRef}` : `已保存供应商 ${cleanName}`)
     }
 
-    await saveModelsValues({ ...formValues, endpoints: prevEndpoints, tiers: prevTiers }, undefined, onDone)
+    await saveModelsValues(nextValues, undefined, onDone)
     setSaving(false)
   }
 
@@ -377,11 +432,15 @@ export function ModelsPane({
     }
     const nextEndpoints = { ...(formValues.endpoints ?? {}) }
     delete nextEndpoints[name]
+    const nextValues: ModelsFormVal = { ...formValues, endpoints: nextEndpoints }
     setSaving(true)
     setLocalErr(null)
-    const ok = await saveModelsValues({ ...formValues, endpoints: nextEndpoints })
+    const ok = await saveModelsValues(nextValues)
     setSaving(false)
-    if (ok) setToast(`已移除供应商 ${name}`)
+    if (ok) {
+      syncToModelVault(nextValues)
+      setToast(`已移除供应商 ${name}`)
+    }
   }
 
   const quickAssignModelToTier = async (
@@ -400,11 +459,70 @@ export function ModelsPane({
         model: modelId,
       },
     }
-    await saveModelsValues({ ...formValues, tiers: nextTiers }, undefined, () => {
+    const nextValues: ModelsFormVal = { ...formValues, tiers: nextTiers }
+    await saveModelsValues(nextValues, undefined, () => {
+      syncToModelVault(nextValues)
       setToast(`已将 ${tierName} 档位设为 ${endpointName} / ${modelId}`)
       afterSave?.()
     })
     setSaving(false)
+  }
+
+  const restoreFromVault = async (profileId: string) => {
+    const vault = bridge?.modelVault
+    if (!vault || vaultBusy) return
+    setVaultBusy(true)
+    setLocalErr(null)
+    try {
+      const revealed = await vault.revealForRestore(profileId)
+      if (!revealed.ok) {
+        setLocalErr(revealed.error || '读取本机模型档案失败')
+        return
+      }
+      // Write secrets directly to Hub write-only secret store and never persist them in React state/DOM
+      for (const s of revealed.payload.secrets) {
+        if (!s.value) continue
+        const sr = await w5.setSecret(s.name, s.value)
+        if (!sr.ok) {
+          setLocalErr(`写入密钥 ${s.name} 失败：${sr.error}`)
+          return
+        }
+      }
+      const nextEndpoints: Record<string, EndpointObj> = {}
+      for (const ep of revealed.payload.endpoints) {
+        nextEndpoints[ep.name] = {
+          base_url: ep.base_url,
+          auth: ep.auth,
+          key_ref: ep.key_ref,
+        }
+      }
+      const nextValues: ModelsFormVal = {
+        ...formValues,
+        endpoints: nextEndpoints,
+        tiers: revealed.payload.tiers,
+      }
+      await saveModelsValues(nextValues, undefined, () => {
+        setVaultManageOpen(false)
+        setToast('已恢复全部模型接入点与档位，无需重新填写')
+      })
+    } catch (e) {
+      setLocalErr(e instanceof Error ? e.message : '恢复本机模型档案失败')
+    } finally {
+      setVaultBusy(false)
+    }
+  }
+
+  const removeVaultProfile = async (profileId: string) => {
+    const vault = bridge?.modelVault
+    if (!vault || vaultBusy) return
+    setVaultBusy(true)
+    try {
+      await vault.remove(profileId)
+      await reloadVault()
+      setToast('已从本机 Keychain 档案库移除该模型档案')
+    } finally {
+      setVaultBusy(false)
+    }
   }
 
   const submitTier = async () => {
@@ -524,6 +642,139 @@ export function ModelsPane({
         />
       ) : (
         <>
+          {/* 0. Local Keychain Model Vault (One-Click Restore or Compact Saved Bar) */}
+          {vaultProfiles.length > 0 ? (
+            allEndpoints.length === 0 || needsInitialTiers ? (
+              (() => {
+                const top = vaultProfiles[0]!
+                const firstEp = top.endpoints[0]?.name || top.label
+                const tierCount = Object.keys(top.tiers).length
+                return (
+                  <div
+                    data-testid="model-vault-restore-card"
+                    className="rounded-[var(--r-card)] border border-[var(--accent)]/35 bg-[var(--accent-soft)]/40 p-4 flex flex-col gap-3"
+                  >
+                    <div className="flex items-start justify-between gap-3 flex-wrap">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Icon name="key" size={15} className="text-[var(--accent)] shrink-0" />
+                          <span className="text-[14px] font-semibold text-[var(--ink-primary)]">
+                            检测到本机已保存的模型档案（{firstEp}{tierCount > 0 ? ` · ${tierCount} 档` : ''}）
+                          </span>
+                          <StatusPill tone="accent">Keychain 加密</StatusPill>
+                        </div>
+                        <p className="text-xs text-[var(--ink-secondary)] mt-1 leading-relaxed">
+                          升级客户端、重装或切换主节点后无需重新填写供应商地址与 API Key，一键即可将全部接入点、档位与加密密钥恢复到当前主节点。
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          data-testid="model-vault-restore-btn"
+                          disabled={vaultBusy || saving}
+                          onClick={() => void restoreFromVault(top.id)}
+                          className="ut-btn-primary px-3.5 py-1.5 text-xs font-medium"
+                        >
+                          {vaultBusy ? '正在恢复…' : '一键恢复到当前主节点'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={vaultBusy}
+                          onClick={() => void removeVaultProfile(top.id)}
+                          className="ut-btn-ghost px-2.5 py-1.5 text-xs text-[var(--ink-tertiary)] hover:text-[var(--status-danger)]"
+                        >
+                          移除
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--ink-secondary)]">
+                      {top.endpoints.map((ep) => (
+                        <span
+                          key={ep.name}
+                          className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono"
+                        >
+                          {ep.name} · {ep.base_url}{ep.has_secret ? ' · 含密钥' : ''}
+                        </span>
+                      ))}
+                      {Object.entries(top.tiers).map(([tier, cfg]) => (
+                        <span
+                          key={tier}
+                          className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)] font-mono"
+                        >
+                          {tier}: {cfg.model}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )
+              })()
+            ) : (
+              <div
+                data-testid="model-vault-saved-bar"
+                className="rounded-[var(--r-card)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 flex flex-col gap-2.5"
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 text-xs text-[var(--ink-secondary)] min-w-0">
+                    <Icon name="shield" size={14} className="text-[var(--status-ok)] shrink-0" />
+                    <span>本机已加密记住这套模型配置（升级或切主节点可一键恢复）</span>
+                    <StatusPill tone="neutral">{vaultProfiles.length} 份档案</StatusPill>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setVaultManageOpen((v) => !v)}
+                    className="ut-btn-ghost px-2.5 py-1 text-xs inline-flex items-center gap-1 shrink-0"
+                  >
+                    <span>{vaultManageOpen ? '收起' : '管理档案'}</span>
+                    <Icon name={vaultManageOpen ? 'chevronDown' : 'chevron'} size={12} />
+                  </button>
+                </div>
+                {vaultManageOpen ? (
+                  <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-col gap-2">
+                    {vaultProfiles.map((p) => {
+                      const tierCount = Object.keys(p.tiers).length
+                      return (
+                        <div
+                          key={p.id}
+                          className="px-3 py-2 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/65 flex items-center justify-between gap-3 flex-wrap text-xs"
+                        >
+                          <div className="min-w-0 flex flex-col gap-0.5">
+                            <div className="font-medium text-[var(--ink-primary)] flex items-center gap-2 flex-wrap">
+                              <span>{p.label}</span>
+                              <span className="text-[11px] font-normal text-[var(--ink-tertiary)]">
+                                {p.endpoints.length} 端点 · {tierCount} 档 · 更新于 {fmtTime(p.savedAt)}
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-mono text-[var(--ink-tertiary)] truncate">
+                              {p.endpoints.map((ep) => `${ep.name} (${ep.base_url})`).join(' · ')}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={vaultBusy || saving}
+                              onClick={() => void restoreFromVault(p.id)}
+                              className="ut-btn-sec px-2.5 py-1 text-[11px]"
+                            >
+                              覆盖恢复
+                            </button>
+                            <button
+                              type="button"
+                              disabled={vaultBusy}
+                              onClick={() => void removeVaultProfile(p.id)}
+                              className="ut-btn-ghost px-2 py-1 text-[11px] text-[var(--status-danger)]"
+                            >
+                              删除
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            )
+          ) : null}
+
           {/* 1. Providers / Endpoints with live Test + Fetch Models + Catalog */}
           <SettingsSection
             title={`供应商端点（${allEndpoints.length}）`}

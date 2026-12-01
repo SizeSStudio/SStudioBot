@@ -34,6 +34,20 @@ type FeishuStatusRes = {
   lark_cli_installed: boolean
   lark_user_ready: boolean
   lark_hint?: string | null
+  lark_bot_ready?: boolean
+  lark_app_id_masked?: string | null
+  lark_open_id?: string | null
+  lark_user_name?: string | null
+  lark_reused_host_home?: boolean
+}
+
+type FeishuSyncLarkRes = {
+  ok: true
+  app_id_synced: boolean
+  app_id_masked: string | null
+  open_id_synced: boolean
+  open_id: string | null
+  needs_app_secret: boolean
 }
 
 type FeishuQrStartRes = {
@@ -283,12 +297,15 @@ export function ConnectorsPane({
   const [groupSheetChannel, setGroupSheetChannel] = useState<string | null>(null)
   const [groupQuery, setGroupQuery] = useState('')
   const [feishuSetupOpen, setFeishuSetupOpen] = useState(false)
-  const [feishuSetupTab, setFeishuSetupTab] = useState<'qr' | 'manual'>('qr')
+  const [feishuSetupTab, setFeishuSetupTab] = useState<'reuse' | 'qr' | 'manual'>('qr')
   const [qrMode, setQrMode] = useState<'app-register' | 'lark-login'>('app-register')
   const [qrFlow, setQrFlow] = useState<FeishuQrStartRes | null>(null)
   const [qrPoll, setQrPoll] = useState<FeishuQrPollRes | null>(null)
   const [qrBusy, setQrBusy] = useState(false)
   const [qrAckKeys, setQrAckKeys] = useState<string[] | null>(null)
+  const [syncBusy, setSyncBusy] = useState(false)
+  const [syncAckKeys, setSyncAckKeys] = useState<string[] | null>(null)
+  const [syncRes, setSyncRes] = useState<FeishuSyncLarkRes | null>(null)
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000))
   const [appIdVal, setAppIdVal] = useState('')
   const [appSecretVal, setAppSecretVal] = useState('')
@@ -430,6 +447,43 @@ export function ConnectorsPane({
       setFeishuErr(e instanceof Error ? e.message : '应用授权失败')
     } finally {
       setQrBusy(false)
+    }
+  }
+
+  const syncLarkIdentity = async (ack?: string[]) => {
+    setSyncBusy(true)
+    setFeishuErr(null)
+    setFeishuMsg(null)
+    try {
+      const res = await conn.request('POST', '/api/v1/connectors/feishu/sync-lark', {
+        body: ack?.length ? { ack } : {},
+        client_op_id: newClientOpId(),
+      })
+      if (res.status === 200) {
+        const body = res.body as FeishuSyncLarkRes
+        setSyncAckKeys(null)
+        setSyncRes(body)
+        setFeishuMsg(
+          body.needs_app_secret
+            ? '已同步本机飞书个人身份与 App ID；飞书邮箱与只读群已可直接使用。如需开启机器人长连接，切到「手动填入凭据」仅补充一次 App Secret 即可。'
+            : '已同步本机飞书个人身份与应用凭据，飞书通道已就绪。',
+        )
+        reloadSecrets()
+        reloadOv()
+        reloadFeishuStatus()
+      } else if (res.status === 409) {
+        const body = res.body as ConfigRefusedData | undefined
+        if (body?.need_ack?.length) setSyncAckKeys(body.need_ack)
+        else setFeishuErr(body?.error || '同步本机飞书身份需要确认（409）')
+      } else if (res.status === 404 || res.status === 405) {
+        setFeishuErr('当前主节点版本尚未支持一键同步 lark-cli 接口，请先升级主节点或手动填入凭据。')
+      } else {
+        setFeishuErr((res.body as { error?: string } | null)?.error || `同步本机飞书身份失败（HTTP ${res.status}）`)
+      }
+    } catch (e) {
+      setFeishuErr(e instanceof Error ? e.message : '同步本机飞书身份失败')
+    } finally {
+      setSyncBusy(false)
     }
   }
 
@@ -685,7 +739,10 @@ export function ConnectorsPane({
                 onClick={() => {
                   setFeishuErr(null)
                   setFeishuMsg(null)
-                  setFeishuSetupTab('qr')
+                  setSyncAckKeys(null)
+                  setFeishuSetupTab(
+                    feishuStatus?.lark_user_ready && !feishuStatus.app_configured ? 'reuse' : 'qr',
+                  )
                   setFeishuSetupOpen(true)
                 }}
                 className="ut-btn-primary px-2.5 py-1.5 text-xs font-medium"
@@ -702,7 +759,105 @@ export function ConnectorsPane({
               </button>
             </div>
           }
-        />
+        >
+          {feishuStatus?.lark_user_ready ? (
+            <div
+              data-testid="feishu-lark-detected-card"
+              className="rounded-[var(--r-inset)] border border-[var(--accent)]/30 bg-[var(--accent-soft)]/35 p-3.5 flex flex-col gap-2.5"
+            >
+              <div className="flex items-start justify-between gap-2.5 flex-wrap">
+                <div className="min-w-0 flex flex-col gap-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs font-semibold text-[var(--ink-primary)]">
+                      已自动识别本机 lark-cli 登录
+                    </span>
+                    <StatusPill tone="ok" dot>个人身份已就绪</StatusPill>
+                    <StatusPill tone={feishuStatus.bot_connected || feishuStatus.lark_bot_ready ? 'ok' : 'warn'} dot>
+                      Bot {feishuStatus.bot_connected ? '已连通' : feishuStatus.lark_bot_ready ? '应用已就绪' : '待补 App Secret'}
+                    </StatusPill>
+                    {feishuStatus.lark_reused_host_home ? (
+                      <StatusPill tone="accent">已复用 ~/.lark-cli</StatusPill>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-[var(--ink-secondary)]">
+                    {feishuStatus.lark_user_name ? <span>用户：{feishuStatus.lark_user_name}</span> : null}
+                    {feishuStatus.lark_open_id ? (
+                      <span className="font-mono">open_id: {feishuStatus.lark_open_id}</span>
+                    ) : null}
+                    {feishuStatus.lark_app_id_masked ? (
+                      <span className="font-mono">App ID: {feishuStatus.lark_app_id_masked}</span>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                  <button
+                    type="button"
+                    data-testid="feishu-sync-lark-btn"
+                    disabled={syncBusy}
+                    onClick={() => void syncLarkIdentity()}
+                    className="ut-btn-primary px-3 py-1.5 text-xs font-medium"
+                  >
+                    {syncBusy ? '同步中…' : '一键同步本机飞书身份'}
+                  </button>
+                  {!feishuStatus.app_configured ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFeishuErr(null)
+                        setFeishuSetupTab('manual')
+                        setFeishuSetupOpen(true)
+                      }}
+                      className="ut-btn-sec px-2.5 py-1.5 text-xs"
+                    >
+                      补充 App Secret
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+
+              {!feishuStatus.app_configured ? (
+                <p className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed">
+                  {feishuStatus.lark_hint ||
+                    '飞书邮箱、只读群分拣与个人身份工具已经可以直接使用；如需启用飞书机器人长连接实时收发消息，点「一键同步本机飞书身份」后再切到「手动填入凭据」仅补充一次 App Secret 即可，无需再扫码创建第二个飞书应用。'}
+                </p>
+              ) : null}
+
+              {syncAckKeys?.length && !feishuSetupOpen ? (
+                <div className="p-2.5 rounded-[var(--r-inset)] border border-[var(--status-warn)]/35 bg-[var(--status-pending-bg)] flex flex-col gap-2">
+                  <div className="text-[11.5px] text-[var(--ink-primary)]">
+                    绑定主人飞书 open_id 属于放宽认人边界，请确认后同步：
+                  </div>
+                  <div className="font-mono text-[11px] text-[var(--ink-secondary)]">{syncAckKeys.join(', ')}</div>
+                  <div className="flex justify-end gap-1.5">
+                    <button type="button" onClick={() => setSyncAckKeys(null)} className="ut-btn-ghost px-2.5 py-1 text-xs">
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="feishu-sync-ack-confirm"
+                      disabled={syncBusy}
+                      onClick={() => void syncLarkIdentity(syncAckKeys)}
+                      className="ut-btn-primary px-3 py-1 text-xs font-medium"
+                    >
+                      确认并同步
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {!feishuSetupOpen && feishuMsg ? (
+                <div className="px-3 py-2 rounded-[var(--r-inset)] bg-[var(--status-online-bg)] text-xs text-[var(--status-ok)]">
+                  {feishuMsg}
+                </div>
+              ) : null}
+              {!feishuSetupOpen && feishuErr ? (
+                <div className="px-3 py-2 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] text-xs text-[var(--status-danger)]">
+                  {feishuErr}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </SettingsRow>
 
         <SettingsRow
           icon="plug"
@@ -795,14 +950,84 @@ export function ConnectorsPane({
             </div>
           ) : null}
 
+          {feishuStatus?.lark_user_ready ? (
+            <div
+              data-testid="feishu-modal-lark-card"
+              className="rounded-[var(--r-card)] border border-[var(--accent)]/35 bg-[var(--accent-soft)]/35 p-3.5 flex flex-col gap-2.5"
+            >
+              <div className="flex items-start justify-between gap-2.5 flex-wrap">
+                <div className="min-w-0 flex flex-col gap-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs font-semibold text-[var(--ink-primary)]">
+                      已自动识别本机 lark-cli 登录
+                    </span>
+                    <StatusPill tone="ok" dot>个人身份已就绪</StatusPill>
+                    <StatusPill tone={feishuStatus.bot_connected || feishuStatus.lark_bot_ready ? 'ok' : 'warn'} dot>
+                      Bot {feishuStatus.bot_connected ? '已连通' : feishuStatus.lark_bot_ready ? '应用已就绪' : '待补 App Secret'}
+                    </StatusPill>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-[var(--ink-secondary)]">
+                    {feishuStatus.lark_user_name ? <span>用户：{feishuStatus.lark_user_name}</span> : null}
+                    {feishuStatus.lark_open_id ? <span className="font-mono">open_id: {feishuStatus.lark_open_id}</span> : null}
+                    {feishuStatus.lark_app_id_masked ? (
+                      <span className="font-mono">App ID: {feishuStatus.lark_app_id_masked}</span>
+                    ) : null}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="feishu-modal-sync-lark-btn"
+                  disabled={syncBusy}
+                  onClick={() => void syncLarkIdentity()}
+                  className="ut-btn-primary px-3 py-1.5 text-xs font-medium shrink-0"
+                >
+                  {syncBusy ? '同步中…' : '一键同步本机飞书身份'}
+                </button>
+              </div>
+
+              {syncAckKeys?.length ? (
+                <div className="p-2.5 rounded-[var(--r-inset)] border border-[var(--status-warn)]/35 bg-[var(--status-pending-bg)] flex flex-col gap-2">
+                  <div className="text-[11.5px] text-[var(--ink-primary)]">
+                    绑定主人飞书 open_id 属于放宽认人边界，请二次确认：
+                  </div>
+                  <ul className="list-disc pl-4 font-mono text-[11px] text-[var(--ink-secondary)]">
+                    {syncAckKeys.map((k) => <li key={k}>{k}</li>)}
+                  </ul>
+                  <div className="flex justify-end gap-1.5">
+                    <button type="button" onClick={() => setSyncAckKeys(null)} className="ut-btn-ghost px-2.5 py-1 text-xs">
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="feishu-modal-sync-ack-confirm"
+                      disabled={syncBusy}
+                      onClick={() => void syncLarkIdentity(syncAckKeys)}
+                      className="ut-btn-primary px-3 py-1 text-xs font-medium"
+                    >
+                      确认并同步
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <SegmentedControl<'qr' | 'manual'>
+            <SegmentedControl<'reuse' | 'qr' | 'manual'>
               value={feishuSetupTab}
               onChange={(t) => { setFeishuSetupTab(t); setFeishuErr(null) }}
-              options={[
-                { value: 'qr', label: '扫码一键接入 / lark-cli 授权' },
-                { value: 'manual', label: '手动填入凭据' },
-              ]}
+              options={
+                feishuStatus?.lark_user_ready
+                  ? [
+                      { value: 'reuse', label: '复用本机 lark-cli' },
+                      { value: 'manual', label: '手动填入凭据' },
+                      { value: 'qr', label: '扫码新建 / 重登' },
+                    ]
+                  : [
+                      { value: 'qr', label: '扫码一键接入 / lark-cli 授权' },
+                      { value: 'manual', label: '手动填入凭据' },
+                    ]
+              }
             />
             {feishuStatus ? (
               <div className="flex items-center gap-1.5 text-[11px]">
@@ -816,7 +1041,48 @@ export function ConnectorsPane({
             ) : null}
           </div>
 
-          {feishuSetupTab === 'qr' ? (
+          {feishuSetupTab === 'reuse' ? (
+            <div
+              data-testid="feishu-reuse-panel"
+              className="p-4 rounded-[var(--r-card)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/35 flex flex-col gap-3.5 text-xs"
+            >
+              <div className="font-medium text-[var(--ink-primary)]">本机已有飞书登录，无需再扫码创建第二个应用</div>
+              <p className="text-[var(--ink-secondary)] leading-relaxed">
+                <strong>飞书邮箱、只读群分拣与个人身份工具已经可以直接使用</strong>。点击上方「一键同步本机飞书身份」会自动把你的个人 open_id 和 App ID 同步给主节点；若还想启用飞书机器人长连接实时收发消息，同步后只需切到「手动填入凭据」补充一次 <code className="font-mono">FEISHU_APP_SECRET</code> 即可，无需重扫创建第二个飞书应用。
+              </p>
+              {syncRes ? (
+                <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex flex-wrap gap-3 text-[11px] text-[var(--ink-secondary)]">
+                  <span>App ID：{syncRes.app_id_masked ?? '未同步'}</span>
+                  <span>open_id：{syncRes.open_id ?? '未同步'}</span>
+                  <span>App Secret：{syncRes.needs_app_secret ? '待补充' : '已就绪'}</span>
+                </div>
+              ) : null}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={syncBusy}
+                  onClick={() => void syncLarkIdentity()}
+                  className="ut-btn-primary px-3.5 py-1.5 text-xs font-medium"
+                >
+                  {syncBusy ? '同步中…' : '一键同步本机飞书身份'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFeishuSetupTab('manual')}
+                  className="ut-btn-sec px-3 py-1.5 text-xs"
+                >
+                  去「手动填入凭据」补充 App Secret
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFeishuSetupTab('qr')}
+                  className="ut-btn-ghost px-2.5 py-1.5 text-xs text-[var(--ink-tertiary)]"
+                >
+                  仍要扫码新建应用
+                </button>
+              </div>
+            </div>
+          ) : feishuSetupTab === 'qr' ? (
             <div
               data-testid="feishu-qr-panel"
               className="p-4 rounded-[var(--r-card)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/35 flex flex-col gap-4"

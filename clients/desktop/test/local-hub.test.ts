@@ -7,8 +7,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { decodePairCode, UT_PAIR_LINK_PREFIX } from '../../../protocol/pair.ts'
 import {
+  augmentedPath,
   ensureLocalHubKey,
   LocalHubManager,
+  resolveLocalLarkHome,
   resolveRuntimeRoot,
   updateConsoleRelayYaml,
   upsertRelayToken,
@@ -59,6 +61,56 @@ test('updateConsoleRelayYaml creates quiet defaults and preserves existing keys 
   assert.match(updated, /owners:\n  - me/)
   assert.match(updated, /relay:\n  enabled: true\n  url: ws:\/\/127\.0\.0\.1:18888\/v1\/hub/)
   assert.match(updated, /fcm:\n  enabled: true/)
+})
+
+test('resolveLocalLarkHome handles isolated, host reuse, and default branches; augmentedPath dedupes CLI dirs', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'ut-lh-lark-'))
+  try {
+    const dataDir = path.join(root, 'local-hub')
+    const userHome = path.join(root, 'host-home')
+    mkdirSync(dataDir, { recursive: true })
+    mkdirSync(userHome, { recursive: true })
+
+    // Branch 3: neither isolated nor host ~/.lark-cli/config.json exists → isolated dataDir/lark
+    assert.deepEqual(resolveLocalLarkHome(dataDir, userHome), {
+      larkHome: path.join(dataDir, 'lark'),
+      reusedHostHome: false,
+    })
+
+    // Branch 2: host ~/.lark-cli/config.json exists, isolated does not → reuse userHome
+    mkdirSync(path.join(userHome, '.lark-cli'), { recursive: true })
+    writeFileSync(path.join(userHome, '.lark-cli', 'config.json'), '{}')
+    assert.deepEqual(resolveLocalLarkHome(dataDir, userHome), {
+      larkHome: userHome,
+      reusedHostHome: true,
+    })
+
+    // Branch 1: isolated dataDir/lark/.lark-cli/config.json exists → prefer isolated even when host exists
+    mkdirSync(path.join(dataDir, 'lark', '.lark-cli'), { recursive: true })
+    writeFileSync(path.join(dataDir, 'lark', '.lark-cli', 'config.json'), '{}')
+    assert.deepEqual(resolveLocalLarkHome(dataDir, userHome), {
+      larkHome: path.join(dataDir, 'lark'),
+      reusedHostHome: false,
+    })
+
+    // augmentedPath preserves existing PATH, adds all expected dirs, and deduplicates
+    const p = augmentedPath(`/usr/bin${path.delimiter}/opt/homebrew/bin${path.delimiter}/usr/bin`, userHome)
+    const parts = p.split(path.delimiter)
+    assert.equal(parts.filter((x) => x === '/usr/bin').length, 1)
+    assert.equal(parts.filter((x) => x === '/opt/homebrew/bin').length, 1)
+    for (const expected of [
+      '/opt/ut/bin',
+      '/opt/sbot/bin',
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+      path.join(userHome, '.local', 'bin'),
+      path.join(userHome, '.npm-global', 'bin'),
+    ]) {
+      assert.ok(parts.includes(expected), `expected ${expected} in PATH: ${p}`)
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('resolveRuntimeRoot rejects app.asar without unpacked twin, falls back to app.asar.unpacked, and package:mac disables asar', () => {

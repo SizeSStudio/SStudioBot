@@ -320,6 +320,13 @@ export function initSchema(db: DatabaseSync): void {
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_events_key ON events(event_key) WHERE event_key IS NOT NULL;`);
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_claims_key ON claims(claim_key) WHERE claim_key IS NOT NULL;`);
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_views_key ON views(view_key) WHERE view_key IS NOT NULL;`);
+  // Ingest deletes claims/views/events by source artifact for every re-indexed or vanished artifact; without these
+  // each of those deletes was a full table scan (#93).
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_claims_source ON claims(source_artifact);
+    CREATE INDEX IF NOT EXISTS idx_views_source ON views(source_artifact);
+    CREATE INDEX IF NOT EXISTS idx_events_artifact ON events(artifact_id);
+  `);
 }
 
 export function deleteArtifactAndChunks(db: DatabaseSync, artifactId: string): void {

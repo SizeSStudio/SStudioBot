@@ -146,6 +146,10 @@ export function ApprovalCard({
       const saved = await actions.saveDraft(a.id, draftText, a.draft_version)
       if (!saved.ok) return
       setEditing(false)
+      const nextVersion =
+        (saved.body as { approval?: { draft_version?: number } } | null)?.approval?.draft_version ??
+        a.draft_version + 1
+      await actions.decide(a, nextVersion, { action: 'approve' })
       return
     }
     await actions.decide(a, a.draft_version, { action: 'approve' })
@@ -336,7 +340,7 @@ export function ApprovalCard({
               className="ut-btn-primary px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1.5"
             >
               <Icon name="check" size={13} />
-              <span>{busy ? '处理中…' : isAsk ? '提交回答' : '批准通过'}</span>
+              <span>{busy ? '处理中…' : isAsk ? '提交回答' : editing && draftText !== (a.draft ?? '') ? '保存并批准' : '批准通过'}</span>
             </button>
 
             {a.draft !== null && !editing ? (

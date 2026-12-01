@@ -3,7 +3,8 @@ import type { FormPayload } from '../../../../protocol/api/config-form.ts'
 import type { Event, Matter, Tidy } from '../../../../protocol/api/entities.ts'
 import type { FeishuConnectorStatusRes } from '../../../../protocol/api/itself.ts'
 import type { EventsRes, MattersRes } from '../../../../protocol/api/ledgers.ts'
-import { actions, reviewFeishuGroups, store, w5 } from '../../../app/src/conn/client.ts'
+import { bridge, type LocalHubState } from '../../../app/src/bridge.ts'
+import { actions, reviewFeishuGroups, store, useConn, w5 } from '../../../app/src/conn/client.ts'
 import { isComposingKey } from '../../../app/src/render/ime.ts'
 import { useList } from '../../../app/src/store/hooks.ts'
 import { agentsOf, isEnded, nodeStatusText, quotaLines, taskLine, taskRank } from '../../../app/src/task/status.ts'
@@ -48,16 +49,26 @@ export function WorkView({
   const [selectedAgent, setSelectedAgent] = useState('')
   const [customAgent, setCustomAgent] = useState(false)
   const [eventView, setEventView] = useState<'auto' | 'open' | 'all'>('auto')
+  const [eventSourceFilter, setEventSourceFilter] = useState<'all' | 'feishu' | 'mail' | 'other'>('all')
+  const [localStatus, setLocalStatus] = useState<LocalHubState | null>(null)
   const [feishuReviewBusy, setFeishuReviewBusy] = useState(false)
   const [feishuReviewMsg, setFeishuReviewMsg] = useState<string | null>(null)
   const [feishuReviewErr, setFeishuReviewErr] = useState<string | null>(null)
   const [linkingEventId, setLinkingEventId] = useState<string | null>(null)
   const [linkTargetMatterId, setLinkTargetMatterId] = useState<string>('')
 
+  const connState = useConn()
   const approvals = useList(store, 'approval')
   const tasks = useList(store, 'task')
   const nodes = useList(store, 'node')
   const reads = useList(store, 'read')
+
+  useEffect(() => {
+    const lh = bridge?.localHub
+    if (!lh) return
+    void lh.status().then(setLocalStatus).catch(() => {})
+    return lh.onStatus(setLocalStatus)
+  }, [])
 
   // Fetch Matters, Tidy, all recent Events (including fyi/seen), Feishu Observer status, and registered Repos
   const { data: mattersRes, reload: reloadMatters } = useHubGet<MattersRes>('/api/v1/matters', { status: matterFilter })
@@ -134,7 +145,22 @@ export function WorkView({
   const openEvents: Event[] = useMemo(() => allEvents.filter((e) => e.state === 'open'), [allEvents])
   const effectiveEventView: 'open' | 'all' =
     eventView === 'auto' ? (openEvents.length === 0 && allEvents.length > 0 ? 'all' : 'open') : eventView
-  const shownEvents: Event[] = effectiveEventView === 'all' ? allEvents : openEvents
+  const eventBaseList: Event[] = effectiveEventView === 'all' ? allEvents : openEvents
+  const shownEvents: Event[] = useMemo(() => {
+    if (eventSourceFilter === 'all') return eventBaseList
+    return eventBaseList.filter((ev) => {
+      const src = (ev.source || '').toLowerCase()
+      if (eventSourceFilter === 'feishu') return src.includes('feishu') || src.includes('lark')
+      if (eventSourceFilter === 'mail') return src.includes('mail') || src.includes('email') || src.includes('imap')
+      return !src.includes('feishu') && !src.includes('lark') && !src.includes('mail') && !src.includes('email') && !src.includes('imap')
+    })
+  }, [eventBaseList, eventSourceFilter])
+  const feishuEventCount = useMemo(
+    () => eventBaseList.filter((ev) => /feishu|lark/i.test(ev.source || '')).length,
+    [eventBaseList],
+  )
+  const onlineNodesCount = useMemo(() => nodes.filter((n) => n.data.status === 'online').length, [nodes])
+  const localKbOnline = useMemo(() => nodes.some((n) => n.data.id === 'local' && n.data.status === 'online'), [nodes])
   const showFeishuReviewBanner = Boolean(
     feishuStatus?.lark_user_ready && feishuStatus.groups && !feishuStatus.groups.reviewed,
   )
@@ -235,6 +261,63 @@ export function WorkView({
               </button>
             ))}
           </div>
+        </div>
+
+        {/* Always-on local backend, connected nodes & Feishu observer status strip */}
+        <div
+          data-testid="work-runtime-strip"
+          className="mt-3 flex items-center gap-2 flex-wrap text-[11.5px]"
+        >
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)]">
+            <span className={`w-1.5 h-1.5 rounded-full ${connState.s === 'live' ? 'bg-[var(--status-ok)]' : 'bg-[var(--status-warn)] animate-pulse'}`} />
+            <span className="font-medium text-[var(--ink-primary)]">
+              {localStatus?.managedBy === 'launchd'
+                ? 'Mac launchd 常驻后端'
+                : localStatus?.state === 'running'
+                  ? '本机内置后端'
+                  : '主节点'}
+            </span>
+            {localStatus?.port ? <span className="font-mono text-[10.5px] text-[var(--ink-tertiary)]">:{localStatus.port}</span> : null}
+          </span>
+          <button
+            type="button"
+            onClick={() => setTab('tasks')}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)]/40 text-[var(--ink-secondary)] transition-colors"
+          >
+            <Icon name="server" size={11} className={onlineNodesCount > 0 ? 'text-[var(--status-ok)]' : 'text-[var(--ink-tertiary)]'} />
+            <span>节点 {onlineNodesCount}/{nodes.length} 在线</span>
+            {localKbOnline ? <span className="text-[10.5px] text-[var(--accent)]">· KB 已挂载</span> : null}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab('tidy')
+              setEventSourceFilter('feishu')
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)]/40 text-[var(--ink-secondary)] transition-colors"
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                feishuStatus?.lark_user_ready && feishuStatus.groups?.reviewed
+                  ? 'bg-[var(--status-ok)]'
+                  : feishuStatus?.lark_user_ready
+                    ? 'bg-[var(--status-warn)]'
+                    : 'bg-[var(--ink-tertiary)]'
+              }`}
+            />
+            <span>
+              {feishuStatus?.lark_user_ready
+                ? feishuStatus.groups?.reviewed
+                  ? `飞书监听中（${feishuStatus.groups.total} 群）`
+                  : '飞书待确认监听'
+                : '飞书未接入'}
+            </span>
+            {feishuEventCount > 0 ? (
+              <span className="px-1.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[10px] ut-num">
+                {feishuEventCount}
+              </span>
+            ) : null}
+          </button>
         </div>
       </div>
 
@@ -728,6 +811,27 @@ export function WorkView({
                     >
                       全部近期抓取 ({allEvents.length})
                     </button>
+                    <span className="h-3.5 w-px bg-[var(--border-subtle)] mx-0.5" />
+                    {([
+                      { id: 'all', label: '全部来源' },
+                      { id: 'feishu', label: `飞书${feishuEventCount ? ` (${feishuEventCount})` : ''}` },
+                      { id: 'mail', label: '邮件' },
+                      { id: 'other', label: '其他' },
+                    ] as const).map((sf) => (
+                      <button
+                        key={sf.id}
+                        type="button"
+                        data-testid={`events-source-${sf.id}`}
+                        onClick={() => setEventSourceFilter(sf.id)}
+                        className={`px-2 py-0.5 rounded-full text-[11px] border transition-colors ${
+                          eventSourceFilter === sf.id
+                            ? 'bg-[var(--bg-surface)] border-[var(--border-strong)] text-[var(--ink-primary)] font-medium shadow-[var(--shadow-sm)]'
+                            : 'border-transparent text-[var(--ink-tertiary)] hover:text-[var(--ink-secondary)]'
+                        }`}
+                      >
+                        {sf.label}
+                      </button>
+                    ))}
                   </div>
                   <button type="button" onClick={reloadEvents} className="text-xs text-[var(--accent)] hover:underline">刷新</button>
                 </div>
@@ -747,11 +851,12 @@ export function WorkView({
                       const canPromoteWatch = ev.state === 'seen' || ev.level === 'fyi'
                       const canLinkTopic = Boolean(ev.topic && !ev.matter_id && shownMatters.length > 0)
                       const isLinking = linkingEventId === ev.id
+                      const isUrgent = ev.state === 'open' && (ev.level === 'decide' || ev.level === 'reply')
                       return (
                         <div
                           key={ev.id}
                           data-testid={`work-event-${ev.id}`}
-                          className="ut-card p-3.5 flex flex-col gap-2"
+                          className={`ut-card p-3.5 flex flex-col gap-2 ${isUrgent ? 'border-l-2 border-l-[var(--status-warn)]' : ''}`}
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0 flex-1">
@@ -771,6 +876,15 @@ export function WorkView({
                                   <span className="text-[10.5px] text-[var(--ink-tertiary)]">
                                     · {STATE_ZH[ev.state] ?? ev.state}
                                   </span>
+                                ) : null}
+                                {ev.matter_id ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onSelect({ kind: 'matter', id: String(ev.matter_id) })}
+                                    className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] text-[10.5px] hover:underline"
+                                  >
+                                    所属事项 #{ev.matter_id}
+                                  </button>
                                 ) : null}
                                 {ev.actor ? <span className="text-[var(--ink-secondary)]">· {ev.actor}</span> : null}
                                 {ev.place ? <span className="truncate max-w-[180px]">@ {ev.place}</span> : null}

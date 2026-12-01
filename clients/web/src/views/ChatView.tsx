@@ -565,6 +565,22 @@ export function ChatView({
   const easeOn = ease?.on === true
   const { rows, live } = useTimeline(store, thread?.lane)
   const laneRuns = useList(store, 'run', (r) => r.data.lane === thread?.lane)
+  const allPendingApprovals = useList(store, 'approval', (r) => r.data.status === 'pending')
+  const [approvalDockOpen, setApprovalDockOpen] = useState(false)
+  const crossLanePendingApprovals = useMemo(() => {
+    const inTimeline = new Set(
+      rows
+        .filter((r) => r.entity === 'approval')
+        .map((r) => (r.rec.data as Approval).id),
+    )
+    return allPendingApprovals
+      .map((r) => r.data)
+      .filter((a) => !inTimeline.has(a.id))
+      .sort((a, b) => b.ts - a.ts)
+  }, [allPendingApprovals, rows])
+  useEffect(() => {
+    if (crossLanePendingApprovals.length === 0 && approvalDockOpen) setApprovalDockOpen(false)
+  }, [crossLanePendingApprovals.length, approvalDockOpen])
   const activeRun = useMemo(
     () => laneRuns.find((r) => r.data.status === 'running')?.data,
     [laneRuns],
@@ -989,6 +1005,46 @@ export function ChatView({
         onUpgradeHub={() => onOpenSettings('devices')}
         onDismiss={(kind) => setDismissedBanners((prev) => new Set(prev).add(kind))}
       />
+
+      {/* Zero-Jump Pending Approval Dock (handle Feishu/node/background approvals without leaving ChatView) */}
+      {crossLanePendingApprovals.length > 0 ? (
+        <div
+          data-testid="chat-pending-approval-dock"
+          className="mx-5 mt-2.5 shrink-0 rounded-[var(--r-card)] border border-[var(--status-warn)]/30 bg-[var(--status-pending-bg)]/75 overflow-hidden"
+        >
+          <div className="px-3.5 py-2 flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-[var(--status-warn)] shrink-0" />
+              <span className="font-medium text-[var(--ink-primary)] shrink-0">
+                等你点头（{crossLanePendingApprovals.length}）
+              </span>
+              <span className="text-[var(--ink-secondary)] truncate">
+                {crossLanePendingApprovals[0]!.title || '待确认事项'}
+              </span>
+            </div>
+            <button
+              type="button"
+              data-testid="toggle-approval-dock"
+              onClick={() => setApprovalDockOpen((v) => !v)}
+              className="ut-btn-primary px-2.5 py-1 text-[11px] font-medium shrink-0"
+            >
+              {approvalDockOpen ? '收起' : '就地处理'}
+            </button>
+          </div>
+          {approvalDockOpen ? (
+            <div className="px-3 pb-3 pt-1 max-h-[340px] overflow-y-auto flex flex-col gap-2 border-t border-[var(--status-warn)]/20 bg-[var(--bg-canvas)]/95">
+              {crossLanePendingApprovals.slice(0, 3).map((a) => (
+                <ApprovalCard
+                  key={a.id}
+                  approval={a}
+                  compact
+                  onInspect={() => onSelect({ kind: 'approval', id: a.id })}
+                />
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Scrollable Timeline */}
       <div

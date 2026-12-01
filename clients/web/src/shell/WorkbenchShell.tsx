@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { bridge, type Pairing as BridgePairing, type TunnelStatus } from '../../../app/src/bridge.ts'
+import { bridge, type LocalHubState, type Pairing as BridgePairing, type TunnelStatus } from '../../../app/src/bridge.ts'
 import { actions, conn, store, useConn, useHubMeta, usePairing } from '../../../app/src/conn/client.ts'
 import { isComposingKey } from '../../../app/src/render/ime.ts'
 import { useList } from '../../../app/src/store/hooks.ts'
@@ -93,9 +93,10 @@ export function WorkbenchShell({
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
 
-  // Connection diagnostics popover + live SSH tunnel status + pairing mode + retry countdown
+  // Connection diagnostics popover + live SSH tunnel status + local launchd status + pairing mode + retry countdown
   const [diagOpen, setDiagOpen] = useState(false)
   const [tunnel, setTunnel] = useState<TunnelStatus | null>(null)
+  const [localStatus, setLocalStatus] = useState<LocalHubState | null>(null)
   const [pairMeta, setPairMeta] = useState<BridgePairing | null>(null)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const diagRef = useRef<HTMLDivElement>(null)
@@ -103,7 +104,9 @@ export function WorkbenchShell({
 
   const allThreads = useList(store, 'thread')
   const reads = useList(store, 'read')
+  const nodes = useList(store, 'node')
   const pendingApprovals = useList(store, 'approval', (r) => r.data.status === 'pending')
+  const onlineNodesCount = useMemo(() => nodes.filter((n) => n.data.status === 'online').length, [nodes])
 
   const readMap = useMemo(() => {
     const m = new Map<string, number>()
@@ -135,6 +138,14 @@ export function WorkbenchShell({
     if (!bs) return
     void bs.tunnelStatus().then(setTunnel).catch(() => {})
     return bs.onTunnelStatus?.(setTunnel)
+  }, [])
+
+  // Subscribe to local Hub / launchd daemon state from Electron main
+  useEffect(() => {
+    const lh = bridge?.localHub
+    if (!lh) return
+    void lh.status().then(setLocalStatus).catch(() => {})
+    return lh.onStatus(setLocalStatus)
   }, [])
 
   // Read current pairing metadata (mode: 'local' | 'remote', host) from Electron bridge
@@ -548,13 +559,50 @@ export function WorkbenchShell({
         </div>
       </div>
 
-      {/* Footer: Settings */}
-      <div className="p-2 border-t border-[var(--border-subtle)] flex items-center gap-1">
+      {/* Footer: Local Always-On Service & Node Strip + Settings */}
+      <div className="p-2 border-t border-[var(--border-subtle)] flex flex-col gap-1.5">
+        {pairing ? (
+          <button
+            type="button"
+            data-testid="sidebar-service-card"
+            onClick={() => {
+              onNavigate('work')
+              setHoverPeek(false)
+            }}
+            title="查看本机后端、常驻服务与节点在线状态"
+            className="w-full px-2.5 py-2 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 hover:border-[var(--accent)]/40 text-left flex flex-col gap-1 transition-colors"
+          >
+            <div className="flex items-center justify-between gap-1.5 text-[11px]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ink-primary)] truncate">
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${connMeta.dot}`} />
+                <span className="truncate">
+                  {pairMeta?.mode === 'local'
+                    ? localStatus?.managedBy === 'launchd'
+                      ? 'Mac launchd 常驻'
+                      : '本机内置主节点'
+                    : '远端常驻主节点'}
+                </span>
+              </span>
+              <span className="text-[10px] font-mono ut-num text-[var(--ink-tertiary)] shrink-0">
+                {onlineNodesCount}/{nodes.length} 节点
+              </span>
+            </div>
+            <div className="text-[10.5px] text-[var(--ink-tertiary)] truncate">
+              {pairMeta?.mode === 'local' && localStatus?.managedBy === 'launchd'
+                ? '后台 7×24 独立运行 · 关窗不断线'
+                : nodes.some((n) => n.data.id === 'local' && n.data.status === 'online')
+                  ? '本地知识库节点已就绪'
+                  : c.s === 'live'
+                    ? '主节点已连通'
+                    : connMeta.label}
+            </div>
+          </button>
+        ) : null}
         <button
           type="button"
           data-testid="nav-settings"
           onClick={() => { onNavigate('settings'); setHoverPeek(false) }}
-          className={`flex-1 flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--r-inset)] text-xs transition-colors ${
+          className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--r-inset)] text-xs transition-colors ${
             activeTab === 'settings'
               ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
               : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]'
@@ -640,7 +688,11 @@ export function WorkbenchShell({
                           : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)] border-[var(--border-subtle)]',
                       ].join(' ')}
                     >
-                      {isLocalMode ? '本机运行' : 'VPS 常驻'}
+                      {isLocalMode
+                        ? localStatus?.managedBy === 'launchd'
+                          ? 'Mac 常驻'
+                          : '本机运行'
+                        : 'VPS 常驻'}
                     </span>
                   ) : null}
                 </button>
@@ -668,7 +720,7 @@ export function WorkbenchShell({
                         <div className="rounded-[var(--r-inset)] border border-[var(--accent)]/25 bg-[var(--accent-soft)]/45 p-2.5 flex flex-col gap-1.5">
                           <div className="flex items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)]">
-                              本机运行
+                              {localStatus?.managedBy === 'launchd' ? 'Mac launchd 常驻服务' : '本机内置运行'}
                             </span>
                             <button
                               type="button"
@@ -676,11 +728,13 @@ export function WorkbenchShell({
                               onClick={() => { setDiagOpen(false); onOpenSettings('devices') }}
                               className="text-[11px] font-medium text-[var(--accent)] hover:underline"
                             >
-                              迁移到 VPS 常驻 →
+                              服务与迁移 →
                             </button>
                           </div>
                           <div className="text-[11px] text-[var(--ink-secondary)] leading-snug">
-                            仅本机开机时在线 · 本地回环 Noise NK
+                            {localStatus?.managedBy === 'launchd'
+                              ? '独立于客户端生命周期，关闭窗口后后端仍持续在线 · 回环 Noise NK'
+                              : '随桌面端启动 · 可运行 scripts/install-mac-services.sh 升级为 launchd 常驻'}
                           </div>
                         </div>
                       ) : (

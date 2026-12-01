@@ -10,9 +10,9 @@
 | **M0** | 消除 `--selftest` 钥匙串弹窗（`use-mock-keychain`）并补单测 | `cd clients && npm run typecheck && node --test desktop/test/*.test.ts` + 限时 15s `--selftest` | `done` | `2b24f9c` |
 | **M1** | Mac `launchd` 独立常驻后端（`relay`/`hub`/`node` 拆出 Electron）+ `scripts/install-mac-services.sh` + 客户端自动发现并复用本机常驻服务 | `bash -n scripts/install-mac-services.sh` + `node --test clients/desktop/test/local-hub.test.ts` + `npm run typecheck` | `done` | `a929080` |
 | **M2** | 全仓清退 `sbot` 历史包名/CLI/配置默认路径/可见文案（保留平滑回退兼容与迁移说明） | `npm run typecheck` + `UT_SKIP_AGY_PROBE=1 node --test hub/test/*.test.ts` + `cd clients && npm run typecheck && npm test` + `import-check` + `protocol-check` + `leak-guard` | `done` | `175db66` |
-| **M3** | 客户端第 1 刀：主对话多模态图片/文件附件透传至 `agy acp`（`image`/`embeddedContext`）、工具折叠与流式排版打磨、清理非必要设置横幅 | `npm run typecheck` + `node --test hub/test/harness-agy.test.ts` + `cd clients && npm run typecheck && npm test && npm run web` | `done` | M3 |
-| **M4** | 客户端第 2 刀：WorkView 与侧栏呈现本机常驻服务/节点状态、飞书事件流与零跳转审批卡 | `cd clients && npm run typecheck && npm test && npm run web` | `in_progress` | — |
-| **M5** | 客户端第 3 刀：ReflectView / SelfView 惯性小环卡（看见→认可想改→送一程→放下）、多视角互参对照与 `kb/` 联邦知识库查验面板 | `cd clients && npm run typecheck && npm test && npm run web` | `pending` | — |
+| **M3** | 客户端第 1 刀：主对话多模态图片/文件附件透传至 `agy acp`（`image`/`embeddedContext`）、工具折叠与流式排版打磨、清理非必要设置横幅 | `npm run typecheck` + `node --test hub/test/harness-agy.test.ts` + `cd clients && npm run typecheck && npm test && npm run web` | `done` | `c9fc61a` |
+| **M4** | 客户端第 2 刀：WorkView 与侧栏呈现本机常驻服务/节点状态、飞书事件流与零跳转审批卡 | `cd clients && npm run typecheck && npm test && npm run web` | `done` | M4 |
+| **M5** | 客户端第 3 刀：ReflectView / SelfView 惯性小环卡（看见→认可想改→送一程→放下）、多视角互参对照与 `kb/` 联邦知识库查验面板 | `cd clients && npm run typecheck && npm test && npm run web` | `in_progress` | — |
 | **M6** | 最终验收交付：本地 Vite 无头浏览器逐页截图盲检 M3–M5 + 临时目录零 API Key 真 `agy acp + Hydrogen` E2E + 最终打包签名 `--selftest` + 本机一键切换安装与回滚说明 | 全量门禁 + 无头截图自查 + 真机 E2E + `package:mac` / `sign:mac` / `--selftest` | `pending` | — |
 
 ## 进度与阻塞日志
@@ -22,6 +22,7 @@
 - `2026-12-01 22:07`：完成 M1（新增 `deploy/macos/com.untread.{relay,hub,node}.plist.in` 与 `scripts/install-mac-services.sh`，`LocalHubManager` 支持自动发现并复用外部 `launchd` 后端且退出桌面端绝不杀常驻进程，`local-hub.test.ts` 8/8 + `plutil -lint` + `typecheck` + `import-check` + `leak-guard` 全过）；进入 M2。
 - `2026-12-01 22:14`：完成 M2（统一全仓包名 `@ut/*` / `@ut-clients/*`、`ut`/`ut-node`/`ut-relay` CLI、新实例默认 `db/ut.db` / `~/.config/ut-node` / `.ut-wt/` / `ut-YYYY-MM-DD.tar.age` 与用户可见文案；平滑兼容既有 `sbot.db` / `SBOT_*` / `.sbot-wt/` / `sbot-*.tar.age`，并按 wire v1 协议冻结规则保留 Noise 握手域标签 `sbot-noise/1` 免强制重配；服务端 440/440 + 客户端 173/173 + `lock-check` + `import-check` + `protocol-check` + `leak-guard` 全过）；进入 M3。
 - `2026-12-01 22:22`：完成 M3（新增协议加法字段 `MessageReq.attachments` 与 `Input.attachments`，Hub 将附件落盘至 `blobs/` 并由 `AgyAcpRunner` 编码为原生 ACP `image`/`resource` 块；前端 `ChatView` 支持选图/粘贴截图/拖拽与客户端自动压缩，优化 `ToolActionsGroup` 中文语义与实时运行态，并去除主对话非必要设置横幅；服务端 67/67 + 客户端 173/173 + `npm run web` + 全量门禁全过）；进入 M4。
+- `2026-12-01 22:25`：完成 M4（侧栏、标题栏诊断与 `WorkView` 顶部呈现本机 `launchd` 常驻/节点/飞书监听状态；收件事件流补齐飞书/邮件/其他来源筛选、高优高亮与所属事项跳转；`ChatView` 新增跨会话零跳转待审批条，并完善 `ApprovalCard` 编辑草稿后一键「保存并批准」；客户端 173/173 + `npm run web` + `import-check` + `leak-guard` 全过）；进入 M5。
 
 ## M2 命名清退与平滑迁移说明
 

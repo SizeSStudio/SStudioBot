@@ -587,10 +587,13 @@ function isValidProvisionConfirm(v: string): boolean {
   return t === PROVISION_CONFIRM_PHRASE || t === PROVISION_CONFIRM_LEGACY
 }
 
-function localStateLabel(st: LocalHubState['state'] | undefined): { label: string; tone: 'ok' | 'warn' | 'danger' | 'neutral' } {
+function localStateLabel(
+  st: LocalHubState['state'] | undefined,
+  managedBy?: LocalHubState['managedBy'],
+): { label: string; tone: 'ok' | 'warn' | 'danger' | 'neutral' } {
   switch (st) {
     case 'running':
-      return { label: '运行中', tone: 'ok' }
+      return { label: managedBy === 'launchd' ? 'launchd 常驻中' : '运行中', tone: 'ok' }
     case 'starting':
       return { label: '启动中…', tone: 'warn' }
     case 'error':
@@ -862,7 +865,7 @@ export function DevicesPane() {
     else setPairInput('')
   }
 
-  const localBadge = localStateLabel(localStatus?.state)
+  const localBadge = localStateLabel(localStatus?.state, localStatus?.managedBy)
   const activeMigIdx = migStep ? MIGRATE_STEPS.findIndex((s) => s.id === migStep) : -1
 
   return (

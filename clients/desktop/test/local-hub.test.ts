@@ -7,8 +7,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { decodePairCode, UT_PAIR_LINK_PREFIX } from '../../../protocol/pair.ts'
 import {
+  adminSocketRequest,
   augmentedPath,
   ensureLocalHubKey,
+  ensureLocalKbConfig,
   LocalHubManager,
   resolveLocalLarkHome,
   resolveRuntimeRoot,
@@ -135,14 +137,17 @@ test('resolveRuntimeRoot rejects app.asar without unpacked twin, falls back to a
   }
 })
 
-test('LocalHubManager boots real loopback relay + hub, mints untread:// pair link, reuses hub_pk on restart, stops cleanly', async () => {
-  // Keep tmp path short so macOS Unix socket path (hub-admin.sock) stays well below 104 bytes
+test('LocalHubManager boots real loopback relay + hub + built-in KB node, mints untread:// pair link, mounts/ingests KB, stops cleanly with zero orphans', async () => {
+  // Keep tmp path short so macOS Unix socket paths (hub-admin.sock / ctl.sock) stay well below 104 bytes
   const userData = mkdtempSync(path.join(os.tmpdir(), 'ut-lh-'))
   const dataDir = path.join(userData, 'local-hub')
+  const fakeHome = path.join(userData, 'h')
+  mkdirSync(fakeHome, { recursive: true })
   const progress: string[] = []
   const mgr = new LocalHubManager({
     dataDir,
     nodeExec: process.execPath,
+    userHome: fakeHome,
     preferredPort: 0,
     onProgress: (s) => progress.push(s),
   })
@@ -161,22 +166,53 @@ test('LocalHubManager boots real loopback relay + hub, mints untread:// pair lin
     assert.equal(mgr.status().hasExistingData, true)
     assert.deepEqual(progress.slice(0, 4), ['init', 'relay', 'hub', 'pair'])
 
-    // Restart must preserve the exact same hub_pk
+    // Built-in local node with KB (PR #89) should auto-boot and advertise Hello.kb to Hub
+    const kbInfo = mgr.kbInfo()
+    assert.equal(kbInfo.nodeRunning, true)
+    assert.equal(kbInfo.hasInspector, true)
+    assert.equal(kbInfo.configPath, path.join(dataDir, 'kb.json'))
+    assert.equal(existsSync(kbInfo.configPath), true)
+    const kbStatusRes = await adminSocketRequest(path.join(dataDir, 'run'), 'GET', '/api/v1/memory/kb-status', undefined, 3000)
+    assert.equal(kbStatusRes.status, 200)
+    const kbBody = kbStatusRes.body as { connected?: boolean; kb?: { version?: string; tools?: string[] } }
+    assert.equal(kbBody?.connected, true)
+    assert.ok(Array.isArray(kbBody?.kb?.tools) && kbBody.kb.tools.length === 10)
+
+    // Local KB mount + ingest + remove round-trip
+    const docsDir = path.join(userData, 'docs')
+    mkdirSync(docsDir, { recursive: true })
+    writeFileSync(path.join(docsDir, 'note.md'), '# Wave 5 Note\nBuilt-in federated KB works.\n')
+    const mounted = await mgr.addKbMount(docsDir, 'work:main')
+    assert.equal(mounted.ok, true)
+    assert.equal(mounted.info.mounts.some((m) => m.path === docsDir), true)
+
+    const ingested = await mgr.ingestKbNow()
+    assert.equal(ingested.ok, true)
+    assert.ok(ingested.summary.length > 0)
+
+    const unmounted = await mgr.removeKbMount(docsDir)
+    assert.equal(unmounted.ok, true)
+    assert.equal(unmounted.info.mounts.some((m) => m.path === docsDir), false)
+
+    // Restart must preserve the exact same hub_pk and bring local KB node back up
     const restarted = await mgr.restart()
     assert.equal(restarted.ok, true)
     assert.equal(mgr.status().state, 'running')
     assert.equal(mgr.status().hubPk, hubPk)
+    assert.equal(mgr.kbInfo().nodeRunning, true)
 
-    // Stop cleanly
+    // Stop cleanly (zero orphans: relay + hub + node all stopped)
     await mgr.stop()
     assert.equal(mgr.status().state, 'stopped')
     assert.equal(mgr.status().port, null)
+    assert.equal(mgr.kbInfo().nodeRunning, false)
 
     // Archive migrated backup
     const backup = mgr.archiveMigrated(new Date(2026, 11, 1, 16, 30, 0))
     assert.ok(existsSync(backup))
     assert.equal(existsSync(dataDir), false)
     assert.deepEqual(mgr.status().migratedBackups, [backup])
+    void ensureLocalKbConfig
   } finally {
     await mgr.stop().catch(() => {})
     rmSync(userData, { recursive: true, force: true })

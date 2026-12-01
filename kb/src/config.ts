@@ -30,27 +30,37 @@ export function resolvePluginScriptPath(script: string, configDir: string, kbRoo
  * Priority:
  *   1. explicit path argument
  *   2. process.env.UNTREAD_KB_CONFIG
- *   3. join(process.env.SBOT_HOME, "kb.json")
- *   4. ~/.config/sbot/kb.json
+ *   3. join(process.env.UT_HOME, "kb.json")
+ *   4. ~/.config/ut/kb.json
+ *   5. join(process.env.SBOT_HOME, "kb.json")   (legacy fallback)
+ *   6. ~/.config/sbot/kb.json                   (legacy fallback)
  * Returns null when no config file exists (so callers such as node/ can report unconfigured cleanly).
  */
-export function resolveKbConfigPath(explicit?: string): string | null {
+export function resolveKbConfigPath(explicit?: string, env: NodeJS.ProcessEnv = process.env): string | null {
   if (explicit && explicit.trim()) {
     const p = resolve(expandHome(explicit.trim()));
     return existsSync(p) ? p : null;
   }
-  const envCfg = process.env.UNTREAD_KB_CONFIG?.trim();
+  const envCfg = env.UNTREAD_KB_CONFIG?.trim();
   if (envCfg) {
     const p = resolve(expandHome(envCfg));
     return existsSync(p) ? p : null;
   }
-  const sbotHome = process.env.SBOT_HOME?.trim();
+  const utHome = env.UT_HOME?.trim();
+  if (utHome) {
+    const p = join(resolve(expandHome(utHome)), "kb.json");
+    if (existsSync(p)) return p;
+  }
+  const userHome = env.HOME?.trim() ? resolve(env.HOME.trim()) : homedir();
+  const utUserCfg = join(userHome, ".config", "ut", "kb.json");
+  if (existsSync(utUserCfg)) return utUserCfg;
+  const sbotHome = env.SBOT_HOME?.trim();
   if (sbotHome) {
     const p = join(resolve(expandHome(sbotHome)), "kb.json");
     if (existsSync(p)) return p;
   }
-  const defaultUserCfg = join(homedir(), ".config", "sbot", "kb.json");
-  if (existsSync(defaultUserCfg)) return defaultUserCfg;
+  const sbotUserCfg = join(userHome, ".config", "sbot", "kb.json");
+  if (existsSync(sbotUserCfg)) return sbotUserCfg;
   return null;
 }
 

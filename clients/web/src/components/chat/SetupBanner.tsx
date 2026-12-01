@@ -11,15 +11,11 @@ export type SetupBannerProps = {
   restoringModels?: boolean
   /** Error message if one-click model restore failed. */
   restoreError?: string | null
-  /** WidenAck keys if saving restored models.yaml requires explicit confirmation. */
-  restoreAckKeys?: string[] | null
   /** Owner name/identity not initialized in people.yaml. */
   missingProfile?: boolean
   /** Connected Hub SHA lags behind desktop client expectations. */
   hubDrift?: { currentSha: string; expectedSha?: string | null } | null
   onRestoreModels?: () => void
-  onConfirmRestoreAck?: () => void
-  onCancelRestoreAck?: () => void
   onConfigureModels?: () => void
   onConfigureProfile?: () => void
   onUpgradeHub?: () => void
@@ -45,12 +41,9 @@ export function SetupBanner({
   savedModelLabel = null,
   restoringModels = false,
   restoreError = null,
-  restoreAckKeys = null,
   missingProfile = false,
   hubDrift = null,
   onRestoreModels,
-  onConfirmRestoreAck,
-  onCancelRestoreAck,
   onConfigureModels,
   onConfigureProfile,
   onUpgradeHub,
@@ -151,32 +144,6 @@ export function SetupBanner({
           ) : null}
         </div>
       </div>
-
-      {active.kind === 'missing_models' && restoreAckKeys?.length ? (
-        <div className="pt-2 border-t border-[var(--status-warn)]/25 flex items-center justify-between gap-2 flex-wrap">
-          <span className="text-[11px] text-[var(--ink-primary)]">
-            主节点安全闸门需要确认新增端点：<span className="font-mono">{restoreAckKeys.join(', ')}</span>
-          </span>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={onCancelRestoreAck}
-              className="ut-btn-ghost px-2 py-0.5 text-[11px]"
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              data-testid="setup-banner-restore-ack"
-              disabled={restoringModels}
-              onClick={onConfirmRestoreAck}
-              className="ut-btn-primary px-2.5 py-0.5 text-[11px] font-medium"
-            >
-              {restoringModels ? '恢复中…' : '确认并恢复'}
-            </button>
-          </div>
-        </div>
-      ) : null}
 
       {active.kind === 'missing_models' && restoreError ? (
         <div className="text-[11px] text-[var(--status-danger)]">{restoreError}</div>

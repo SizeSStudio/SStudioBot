@@ -20,10 +20,19 @@ type ProposalsRes = { seq: number; proposals: Proposal[] }
 
 const LIFECYCLE = [
   { key: 'candidate', label: '看见' },
-  { key: 'endorsed', label: '愿改' },
+  { key: 'endorsed', label: '认可，我想改' },
   { key: 'seeing_off', label: '送一程' },
   { key: 'let_go', label: '放下' },
 ]
+
+const STATUS_HINT: Record<string, string> = {
+  candidate: '刚被观察到的线索，等待你判断是否属实',
+  endorsed: '正在刻意留意 · 开启场景轻提',
+  seeing_off: '已能自己察觉 · 系统停止主动提醒，进入静默陪伴',
+  let_go: '已放下，不再攒证据或主动提起',
+  faded: '很久未再出现，已淡出提醒',
+  dropped: '已标记为「不是这样」，写入抑制指纹不再重提',
+}
 
 function stepIndexOf(status: string): number {
   if (status === 'candidate') return 0
@@ -82,6 +91,9 @@ function HabitLoopCard({
       </div>
 
       <div className="text-[14.5px] font-medium text-[var(--ink-primary)] leading-snug">{item.text}</div>
+      {STATUS_HINT[item.status] ? (
+        <div className="text-[11px] text-[var(--ink-tertiary)]">{STATUS_HINT[item.status]}</div>
+      ) : null}
       {item.note ? <div className="text-xs text-[var(--ink-secondary)]">备注：{item.note}</div> : null}
 
       {/* 4-Stage Lifecycle Rail: 看见 — 愿改 — 送一程 — 放下 */}
@@ -125,7 +137,7 @@ function HabitLoopCard({
 
       {/* Direct Lifecycle Actions */}
       {!isOptimistic && item.status !== 'let_go' && item.status !== 'dropped' ? (
-        <div className="flex items-center gap-1.5 pt-1 border-t border-[var(--border-subtle)]" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-[var(--border-subtle)]" onClick={(e) => e.stopPropagation()}>
           {item.status === 'candidate' ? (
             <button
               type="button"
@@ -133,7 +145,7 @@ function HabitLoopCard({
               onClick={() => void w5.markSelfItem(item.id, { status: 'endorsed' })}
               className="ut-btn-primary px-2.5 py-1 text-xs font-medium"
             >
-              认下来
+              认可，我想改
             </button>
           ) : null}
           {item.status === 'endorsed' ? (
@@ -142,24 +154,36 @@ function HabitLoopCard({
               disabled={Boolean(busy)}
               onClick={() => void w5.markSelfItem(item.id, { status: 'seeing_off' })}
               className="ut-btn-primary px-2.5 py-1 text-xs font-medium"
+              title="连续多次已能自己察觉后，停止主动提醒进入静默陪伴"
             >
-              送一程
+              送一程（停提醒）
             </button>
           ) : null}
           {item.status === 'seeing_off' || item.status === 'faded' ? (
-            <button
-              type="button"
-              disabled={Boolean(busy)}
-              onClick={() => void w5.markSelfItem(item.id, { status: 'let_go' })}
-              className="ut-btn-primary px-2.5 py-1 text-xs font-medium"
-            >
-              已放下
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                onClick={() => void w5.markSelfItem(item.id, { status: 'let_go' })}
+                className="ut-btn-primary px-2.5 py-1 text-xs font-medium"
+              >
+                放下
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                onClick={() => void w5.markSelfItem(item.id, { status: 'endorsed' })}
+                className="ut-btn-sec px-2.5 py-1 text-xs"
+              >
+                恢复轻提
+              </button>
+            </>
           ) : null}
           <button
             type="button"
+            data-testid={`habit-dismiss-${item.id}`}
             disabled={Boolean(busy)}
-            onClick={() => void w5.markSelfItem(item.id, { status: 'dropped' })}
+            onClick={() => void w5.dismiss(`self_item:${item.id}`)}
             className="ut-btn-ghost px-2.5 py-1 text-xs ml-auto"
           >
             不是这样
@@ -188,6 +212,7 @@ export function SelfView({
   const [pageDraft, setPageDraft] = useState('')
   const [filter, setFilter] = useState<'all' | 'habit' | 'rhythm' | 'drain' | 'nourish'>('all')
   const [showArchive, setShowArchive] = useState(false)
+  const [showDismissed, setShowDismissed] = useState(false)
   const [newKind, setNewKind] = useState<'habit' | 'rhythm'>('habit')
   const [newSide, setNewSide] = useState<'drain' | 'nourish' | ''>('drain')
   const [newText, setNewText] = useState('')
@@ -196,7 +221,7 @@ export function SelfView({
   const { data: pageRes, reload: reloadPage } = useHubGet<SelfPageRes>('/api/v1/self/page', { path: pagePath })
   const { data: itemsRes } = useHubGet<SelfItemsRes>('/api/v1/self/items')
   const { data: learnedRes, reload: reloadLearned } = useHubGet<LearnedRes>('/api/v1/learned')
-  const { data: proposalsRes, reload: reloadProposals } = useHubGet<ProposalsRes>('/api/v1/proposals', { status: 'open' })
+  const { data: proposalsRes, reload: reloadProposals } = useHubGet<ProposalsRes>('/api/v1/proposals')
 
   useEffect(() => {
     if (itemsRes?.items) for (const it of itemsRes.items) store.current('self_item', it, itemsRes.seq)
@@ -237,7 +262,12 @@ export function SelfView({
   }, [storeItems, filter])
 
   const archivedItems = useMemo(
-    () => storeItems.map((r) => r.data).filter((it) => it.status === 'let_go' || it.status === 'faded' || it.status === 'dropped'),
+    () => storeItems.map((r) => r.data).filter((it) => it.status === 'let_go' || it.status === 'faded'),
+    [storeItems],
+  )
+
+  const dismissedItems = useMemo(
+    () => storeItems.map((r) => r.data).filter((it) => it.status === 'dropped'),
     [storeItems],
   )
 
@@ -262,7 +292,7 @@ export function SelfView({
   }
 
   const liveLearned: Learned[] = (learnedRes?.items ?? []).filter((l) => l.status === 'live')
-  const openProposals: Proposal[] = proposalsRes?.proposals ?? []
+  const proposals: Proposal[] = (proposalsRes?.proposals ?? []).filter((p) => p.status !== 'rejected')
 
   return (
     <div className="h-full overflow-y-auto px-6 py-5">
@@ -462,16 +492,41 @@ export function SelfView({
               ) : null}
             </div>
           ) : null}
+
+          {dismissedItems.length > 0 ? (
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowDismissed((v) => !v)}
+                className="text-xs text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1"
+              >
+                <Icon name={showDismissed ? 'chevronDown' : 'chevron'} size={13} />
+                <span>已标记「不是这样」（不认 · {dismissedItems.length}）</span>
+              </button>
+              {showDismissed ? (
+                <div className="mt-2.5 grid grid-cols-1 md:grid-cols-2 gap-3 opacity-70">
+                  {dismissedItems.map((it) => (
+                    <HabitLoopCard
+                      key={it.id}
+                      item={it}
+                      selected={selection?.kind === 'self_item' && selection.id === it.id}
+                      onSelect={() => onSelect({ kind: 'self_item', id: it.id })}
+                    />
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </section>
 
         {/* It Learned & Self-Improvement Proposals */}
         <section className="flex flex-col gap-3">
           <h2 className="text-[15px] font-semibold text-[var(--ink-primary)]">
-            它学到的 & 自我改进提案
+            学到的风格 & B/C 级改法提案
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="ut-card p-4 flex flex-col gap-2.5">
-              <div className="text-xs font-semibold text-[var(--ink-secondary)]">正在生效的习惯与记忆（{liveLearned.length}）</div>
+              <div className="text-xs font-semibold text-[var(--ink-secondary)]">学到的风格与偏好（A 级 · {liveLearned.length}）</div>
               {liveLearned.length === 0 ? (
                 <div className="text-xs text-[var(--ink-tertiary)]">暂无已学规则</div>
               ) : (
@@ -494,11 +549,16 @@ export function SelfView({
             </div>
 
             <div className="ut-card p-4 flex flex-col gap-2.5">
-              <div className="text-xs font-semibold text-[var(--ink-secondary)]">改法提案（{openProposals.length}）</div>
-              {openProposals.length === 0 ? (
-                <div className="text-xs text-[var(--ink-tertiary)]">暂无待定或生效中的提案</div>
+              <div className="flex flex-col gap-0.5">
+                <div className="text-xs font-semibold text-[var(--ink-secondary)]">B/C 级改法提案（{proposals.length}）</div>
+                <div className="text-[11px] text-[var(--ink-tertiary)]">
+                  A 级风格归属左侧「学到的风格」，B/C 级改法可在此批准、拒绝或对已保留提案一键回滚。
+                </div>
+              </div>
+              {proposals.length === 0 ? (
+                <div className="text-xs text-[var(--ink-tertiary)]">暂无待定或生效中的 B/C 级提案</div>
               ) : (
-                openProposals.slice(0, 10).map((p) => (
+                proposals.slice(0, 12).map((p) => (
                   <div key={p.id} className="p-2.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/60 flex flex-col gap-2 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-mono font-medium text-[var(--ink-primary)]">{p.target}</span>
@@ -516,8 +576,13 @@ export function SelfView({
                           </button>
                         </>
                       ) : p.status === 'live' || p.status === 'kept' ? (
-                        <button type="button" onClick={() => void w5.decideProposal(p.id, { action: 'rollback' }).then(() => reloadProposals())} className="ut-btn-ghost px-2.5 py-0.5 text-[11px] text-[var(--status-danger)]">
-                          回滚
+                        <button
+                          type="button"
+                          data-testid={`proposal-rollback-${p.id}`}
+                          onClick={() => void w5.decideProposal(p.id, { action: 'rollback' }).then(() => reloadProposals())}
+                          className="ut-btn-ghost px-2.5 py-0.5 text-[11px] text-[var(--status-danger)]"
+                        >
+                          一键回滚
                         </button>
                       ) : null}
                     </div>

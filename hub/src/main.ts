@@ -11,7 +11,7 @@ import { PROTOCOL } from "../../protocol/version.ts";
 import { StatusRes } from "../../protocol/api/status.ts";
 import type { Req } from "../../protocol/frames.ts";
 import { openDb, type Db } from "./db/db.ts";
-import { home as homeOf, type Home } from "./home.ts";
+import { home as homeOf, larkHomeEnv, type Home } from "./home.ts";
 import { log } from "./log.ts";
 import * as notify from "./notify.ts";
 import { backupConf, loadAll, useConfigDir } from "./config/load.ts";
@@ -44,7 +44,7 @@ import { ensureMainThread } from "./api/writes.ts";
 import { FeishuChannel, feishuConfigured } from "./channels/feishu/plugin.ts";
 import { feishuAuthFlows } from "./channels/feishu/auth-flow.ts";
 import { observerHooks } from "./channels/feishu/observer.ts";
-import { userIdentityReady } from "./channels/feishu/user.ts";
+import { larkCli, userIdentityReady } from "./channels/feishu/user.ts";
 import { Scheduler } from "./timers/schedule.ts";
 import { Sentinel } from "./timers/sentinel.ts";
 import { Sources, configureSources } from "./sources/index.ts";
@@ -154,8 +154,9 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
   observerHooks.ownerMessage = (chat, ts) => { invalidateForOwnerMessage(db, { chat, after_ts: ts }); };
   await startChannels(host);
   const f = feishu();
+  const fallbackLark = larkCli(undefined, larkHomeEnv() ?? join(h.root, "lark"));
   // a command plugin runs as its own user on Linux (worker-exec plugin mode, not built yet) — never as the hub ※
-  configureSources({ lark: f?.lark, runner: process.platform === "linux" ? undefined : localPluginRunner });
+  configureSources({ lark: f?.lark ?? fallbackLark, runner: process.platform === "linux" ? undefined : localPluginRunner });
   // Hot-reload Feishu channel when channels.yaml or FEISHU_APP_ID/FEISHU_APP_SECRET changes (no hub restart needed).
   let stopped = false;
   let feishuSync: Promise<void> = Promise.resolve();
@@ -179,7 +180,7 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
           await cur.stop();
           unregisterChannel("feishu");
           ours = false;
-          configureSources({ lark: undefined });
+          configureSources({ lark: fallbackLark });
         }
       }
     };

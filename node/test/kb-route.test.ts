@@ -197,3 +197,30 @@ test("POST /node/v1/kb/query: unconfigured node omits Hello.kb, returns 503 on v
 
   await s.end();
 });
+
+test("KB config discovery prioritizes $UT_HOME/kb.json -> ~/.config/ut/kb.json -> $SBOT_HOME/kb.json -> ~/.config/sbot/kb.json", async () => {
+  const { resolveKbConfigPath } = await import("../../kb/src/config.ts");
+  const { resolveNodeKbConfig } = await import("../src/kb.ts");
+  const base = mkdtempSync(join(tmpdir(), "kb-brand-paths-"));
+  const utHome = join(base, "ut-home");
+  const sbotHome = join(base, "sbot-home");
+  const fakeHome = join(base, "home");
+  const utCfg = join(fakeHome, ".config", "ut");
+  const sbotCfg = join(fakeHome, ".config", "sbot");
+  for (const d of [utHome, sbotHome, utCfg, sbotCfg]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(sbotCfg, "kb.json"), "{}");
+  assert.equal(resolveKbConfigPath(undefined, { HOME: fakeHome }), join(sbotCfg, "kb.json"));
+  assert.equal(resolveNodeKbConfig(undefined, { HOME: fakeHome }), join(sbotCfg, "kb.json"));
+
+  writeFileSync(join(sbotHome, "kb.json"), "{}");
+  assert.equal(resolveKbConfigPath(undefined, { HOME: fakeHome, SBOT_HOME: sbotHome }), join(sbotHome, "kb.json"));
+  assert.equal(resolveNodeKbConfig(undefined, { HOME: fakeHome, SBOT_HOME: sbotHome }), join(sbotHome, "kb.json"));
+
+  writeFileSync(join(utCfg, "kb.json"), "{}");
+  assert.equal(resolveKbConfigPath(undefined, { HOME: fakeHome, SBOT_HOME: sbotHome }), join(utCfg, "kb.json"));
+  assert.equal(resolveNodeKbConfig(undefined, { HOME: fakeHome, SBOT_HOME: sbotHome }), join(utCfg, "kb.json"));
+
+  writeFileSync(join(utHome, "kb.json"), "{}");
+  assert.equal(resolveKbConfigPath(undefined, { HOME: fakeHome, UT_HOME: utHome, SBOT_HOME: sbotHome }), join(utHome, "kb.json"));
+  assert.equal(resolveNodeKbConfig(undefined, { HOME: fakeHome, UT_HOME: utHome, SBOT_HOME: sbotHome }), join(utHome, "kb.json"));
+});

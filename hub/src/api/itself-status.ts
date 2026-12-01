@@ -598,7 +598,9 @@ export function itselfStatusRoutes(d: StatusDeps): { method: Req["method"]; path
     { method: "POST", path: "/api/v1/models/probe", fn: async (req) => {
       const b = parse(ModelProbeReq, req.body);
       if (!b) return bad("body: { endpoint?, base_url?, auth?, key_ref?, api_key? }");
-      return ok(await probeModelEndpoint(b));
+      const r = await probeModelEndpoint(b);
+      if (!r.ok && r.path === null && r.status === 403) return { status: 403, body: r };
+      return ok(r);
     } },
     { method: "GET", path: "/api/v1/groups", fn: () => ok(groups(db)) },
 

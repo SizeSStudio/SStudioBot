@@ -40,7 +40,11 @@ function expandTilde(p: string, baseDir: string): string {
   return resolve(baseDir, p);
 }
 
-/** Resolve kb.json respecting test/process env overrides without leaking host ~/.config/sbot/kb.json when isolated. */
+/**
+ * Resolve kb.json respecting test/process env overrides without leaking host ~/.config when isolated.
+ * Discovery order: explicit -> UNTREAD_KB_CONFIG -> UT/SBOT_NODE_CONFIG/kb.json ->
+ * $UT_HOME/kb.json -> ~/.config/ut/kb.json -> $SBOT_HOME/kb.json -> ~/.config/sbot/kb.json.
+ */
 export function resolveNodeKbConfig(explicit?: string, env: NodeJS.ProcessEnv = process.env): string | null {
   if (env.UT_KB_DISABLE === "1" || env.SBOT_KB_DISABLE === "1") return null;
   if (explicit !== undefined) {
@@ -60,19 +64,32 @@ export function resolveNodeKbConfig(explicit?: string, env: NodeJS.ProcessEnv = 
     const candidate = join(resolve(nodeCfgOverride), "kb.json");
     return existsSync(candidate) ? candidate : null;
   }
-  const homeOverride = env.UT_HOME || env.SBOT_HOME;
-  if (homeOverride) {
-    const candidate = join(resolve(homeOverride), "kb.json");
-    return existsSync(candidate) ? candidate : null;
+  const utHome = env.UT_HOME?.trim();
+  if (utHome) {
+    const candidate = join(resolve(expandHome(utHome)), "kb.json");
+    if (existsSync(candidate)) return candidate;
   }
-  const envHome = env.HOME;
+  const envHome = env.HOME?.trim();
   if (envHome && resolve(envHome) !== resolve(homedir())) {
     const utCand = join(resolve(envHome), ".config", "ut", "kb.json");
     if (existsSync(utCand)) return utCand;
+    const sbotHome = env.SBOT_HOME?.trim();
+    if (sbotHome) {
+      const sc = join(resolve(expandHome(sbotHome)), "kb.json");
+      if (existsSync(sc)) return sc;
+    }
     const sbotCand = join(resolve(envHome), ".config", "sbot", "kb.json");
     return existsSync(sbotCand) ? sbotCand : null;
   }
-  return resolveKbConfigPath();
+  if (utHome || env.SBOT_HOME?.trim()) {
+    const sbotHome = env.SBOT_HOME?.trim();
+    if (sbotHome) {
+      const sc = join(resolve(expandHome(sbotHome)), "kb.json");
+      if (existsSync(sc)) return sc;
+    }
+    return null;
+  }
+  return resolveKbConfigPath(undefined, env);
 }
 
 export function createNodeKb(opts: NodeKbOpts = {}): NodeKb {

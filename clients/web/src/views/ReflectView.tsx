@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { z } from 'zod'
-import type { Crosscheck, Outlook, Reading } from '../../../../protocol/api/entities.ts'
-import type { LensesRes as LensesResSchema, TimelineRes } from '../../../../protocol/api/ledgers.ts'
+import type { Body, Crosscheck, Outlook, Reading, Review } from '../../../../protocol/api/entities.ts'
+import type {
+  BodyRes as BodyResSchema,
+  LensesRes as LensesResSchema,
+  ReviewsRes as ReviewsResSchema,
+  TimelineRes,
+} from '../../../../protocol/api/ledgers.ts'
 import { store, w5 } from '../../../app/src/conn/client.ts'
 import { isComposingKey } from '../../../app/src/render/ime.ts'
 import { useList } from '../../../app/src/store/hooks.ts'
@@ -10,9 +15,51 @@ import { fmtTime, RefusalBanner, useTarget, useViewing } from '../lib/runtime.ts
 import { localDateStr, useHubGet, type InspectorSelection, type SettingsPane } from '../lib/workbench.ts'
 
 type LensesRes = z.infer<typeof LensesResSchema>
+type ReviewsRes = z.infer<typeof ReviewsResSchema>
+type BodyRes = z.infer<typeof BodyResSchema>
 type OutlooksRes = { seq: number; outlooks: Outlook[] }
 type CrosschecksRes = { seq: number; crosschecks: Crosscheck[] }
 type ReadingsRes = { seq: number; readings: Reading[] }
+
+const REVIEW_KIND_ZH: Record<string, string> = {
+  day: '每日复盘',
+  week: '每周复盘',
+  month: '每月复盘',
+  matter: '事项复盘',
+}
+
+const BODY_KIND_ZH: Record<string, string> = {
+  daily_summary: '每日指标',
+  checkup: '体检报告',
+  symptom: '不适症状',
+  note: '身体状态',
+}
+
+function fmtSleepMin(v: unknown): string | null {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return null
+  const h = Math.floor(v / 60)
+  const m = Math.round(v % 60)
+  return m > 0 ? `${h}h ${m}m` : `${h}h`
+}
+
+function formatBodyMetrics(metrics: Record<string, unknown> | null): string[] {
+  if (!metrics) return []
+  const out: string[] = []
+  const sleep = fmtSleepMin(metrics.sleep_min)
+  if (sleep) out.push(`睡眠 ${sleep}`)
+  if (typeof metrics.steps === 'number' && Number.isFinite(metrics.steps)) {
+    out.push(`步数 ${Math.round(metrics.steps).toLocaleString()}`)
+  }
+  if (typeof metrics.hr_rest === 'number' && Number.isFinite(metrics.hr_rest)) {
+    out.push(`静息心率 ${Math.round(metrics.hr_rest)} bpm`)
+  }
+  for (const [k, v] of Object.entries(metrics)) {
+    if (k === 'sleep_min' || k === 'steps' || k === 'hr_rest') continue
+    if (typeof v === 'number' || typeof v === 'string') out.push(`${k}: ${v}`)
+    if (out.length >= 5) break
+  }
+  return out
+}
 
 const KIND_ZH: Record<string, string> = {
   said: '我说',
@@ -38,6 +85,7 @@ export function ReflectView({
 }) {
   useViewing('reflect')
   const [horizon, setHorizon] = useState<'all' | 'day' | 'week' | 'month'>('all')
+  const [reviewKind, setReviewKind] = useState<'all' | 'day' | 'week' | 'month' | 'matter'>('all')
   const [days, setDays] = useState<7 | 14 | 30>(7)
   const [kindFilter, setKindFilter] = useState<string>('all')
   const [askOpen, setAskOpen] = useState(false)
@@ -45,10 +93,18 @@ export function ReflectView({
   const [askQuestion, setAskQuestion] = useState('')
   const [noteText, setNoteText] = useState('')
   const [noteDomain, setNoteDomain] = useState<'work' | 'mind' | 'body' | 'family' | 'friends'>('mind')
+  const [bodyKind, setBodyKind] = useState<'note' | 'symptom'>('note')
+  const [bodyDate, setBodyDate] = useState(() => localDateStr(0))
+  const [bodySummary, setBodySummary] = useState('')
 
   const fromDate = useMemo(() => localDateStr(-(days - 1)), [days])
   const toDate = useMemo(() => localDateStr(0), [])
 
+  const { data: reviewsRes } = useHubGet<ReviewsRes>('/api/v1/reviews')
+  const { data: bodyRes, reload: reloadBody } = useHubGet<BodyRes>('/api/v1/body', {
+    from: fromDate,
+    to: toDate,
+  })
   const { data: outlooksRes } = useHubGet<OutlooksRes>('/api/v1/outlooks')
   const { data: crosschecksRes } = useHubGet<CrosschecksRes>('/api/v1/crosschecks')
   const { data: readingsRes, reload: reloadReadings } = useHubGet<ReadingsRes>('/api/v1/readings')
@@ -59,6 +115,12 @@ export function ReflectView({
   })
 
   useEffect(() => {
+    if (reviewsRes?.reviews) for (const r of reviewsRes.reviews) store.current('review', r, reviewsRes.seq)
+  }, [reviewsRes])
+  useEffect(() => {
+    if (bodyRes?.entries) for (const b of bodyRes.entries) store.current('body', b, bodyRes.seq)
+  }, [bodyRes])
+  useEffect(() => {
     if (outlooksRes?.outlooks) for (const o of outlooksRes.outlooks) store.current('outlook', o, outlooksRes.seq)
   }, [outlooksRes])
   useEffect(() => {
@@ -68,9 +130,44 @@ export function ReflectView({
     if (readingsRes?.readings) for (const r of readingsRes.readings) store.current('reading', r, readingsRes.seq)
   }, [readingsRes])
 
+  const storeReviews = useList(store, 'review')
+  const storeBody = useList(store, 'body')
   const storeOutlooks = useList(store, 'outlook')
   const storeCrosschecks = useList(store, 'crosscheck')
   const storeReadings = useList(store, 'reading')
+
+  const reviews: Review[] = useMemo(() => {
+    const list = storeReviews.map((r) => r.data)
+    return list
+      .filter((r) => reviewKind === 'all' || r.kind === reviewKind)
+      .sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0) || b.period.localeCompare(a.period))
+  }, [storeReviews, reviewKind])
+
+  const openReviews = reviewsRes?.open ?? []
+
+  const bodyEntries: Body[] = useMemo(() => {
+    const byId = new Map<string, Body>()
+    for (const b of bodyRes?.entries ?? []) byId.set(b.id, b)
+    for (const r of storeBody) {
+      if (r.data.date >= fromDate && r.data.date <= toDate) byId.set(r.data.id, r.data)
+    }
+    return [...byId.values()].sort((a, b) => b.ts - a.ts || b.date.localeCompare(a.date))
+  }, [bodyRes, storeBody, fromDate, toDate])
+
+  const bodyStats = useMemo(() => {
+    let sleepMin: number | null = null
+    let steps: number | null = null
+    let hrRest: number | null = null
+    for (const e of bodyEntries) {
+      const m = e.metrics
+      if (!m) continue
+      if (sleepMin === null && typeof m.sleep_min === 'number' && m.sleep_min > 0) sleepMin = m.sleep_min
+      if (steps === null && typeof m.steps === 'number' && m.steps >= 0) steps = m.steps
+      if (hrRest === null && typeof m.hr_rest === 'number' && m.hr_rest > 0) hrRest = m.hr_rest
+      if (sleepMin !== null && steps !== null && hrRest !== null) break
+    }
+    return { sleepMin, steps, hrRest }
+  }, [bodyEntries])
 
   const outlooks = useMemo(() => {
     const list = storeOutlooks.map((r) => r.data)
@@ -97,6 +194,7 @@ export function ReflectView({
 
   const { busy: askBusy, refusal: askRefusal } = useTarget('reading-ask')
   const { busy: noteBusy, refusal: noteRefusal } = useTarget('notes')
+  const { busy: bodyBusy, refusal: bodyRefusal } = useTarget('body')
 
   const submitAsk = async () => {
     if (!askLens || !askQuestion.trim()) return
@@ -114,6 +212,17 @@ export function ReflectView({
     const r = await w5.addNote({ text: t, domain: noteDomain })
     if (r.ok) {
       setNoteText('')
+      reloadTimeline()
+    }
+  }
+
+  const submitBody = async () => {
+    const s = bodySummary.trim()
+    if (!s) return
+    const r = await w5.bodyNote({ kind: bodyKind, summary: s, date: bodyDate || toDate }, toDate)
+    if (r.ok) {
+      setBodySummary('')
+      reloadBody()
       reloadTimeline()
     }
   }
@@ -147,22 +256,26 @@ export function ReflectView({
         {/* Truthful KPI Strip (100% real data from Hub) */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="ut-card p-3.5">
-            <div className="text-[11px] text-[var(--ink-tertiary)]">冻结前瞻</div>
-            <div className="text-[20px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">{storeOutlooks.length}</div>
+            <div className="text-[11px] text-[var(--ink-tertiary)]">复盘留档</div>
+            <div className="text-[20px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">{storeReviews.length}</div>
             <div className="text-[11px] text-[var(--ink-tertiary)] mt-0.5">
-              已回看 {storeOutlooks.filter((o) => o.data.revisits.length > 0).length} 条
+              {openReviews.length > 0 ? `待聊 ${openReviews.length} 份` : '每日 / 每周复盘'}
             </div>
           </div>
           <div className="ut-card p-3.5">
-            <div className="text-[11px] text-[var(--ink-tertiary)]">多视角互参</div>
-            <div className="text-[20px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">{crosschecks.length}</div>
-            <div className="text-[11px] text-[var(--ink-tertiary)] mt-0.5">冻结对照留档</div>
+            <div className="text-[11px] text-[var(--ink-tertiary)]">身体与精力</div>
+            <div className="text-[20px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">{bodyEntries.length}</div>
+            <div className="text-[11px] text-[var(--ink-tertiary)] mt-0.5">
+              {bodyStats.sleepMin ? `最近睡眠 ${fmtSleepMin(bodyStats.sleepMin)}` : `近 ${days} 天记录`}
+            </div>
           </div>
           <div className="ut-card p-3.5">
-            <div className="text-[11px] text-[var(--ink-tertiary)]">视角读盘</div>
-            <div className="text-[20px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">{readings.length}</div>
+            <div className="text-[11px] text-[var(--ink-tertiary)]">前瞻 & 互参</div>
+            <div className="text-[20px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">
+              {storeOutlooks.length + crosschecks.length}
+            </div>
             <div className="text-[11px] text-[var(--ink-tertiary)] mt-0.5">
-              可用视角 {enabledLenses.length} / {lenses.length} 个
+              读盘 {readings.length} · 视角 {enabledLenses.length}/{lenses.length}
             </div>
           </div>
           <div className="ut-card p-3.5">
@@ -238,6 +351,226 @@ export function ReflectView({
             <RefusalBanner op={askRefusal} />
           </div>
         ) : null}
+
+        {/* Section 0A: Daily / Weekly Reviews */}
+        <section data-testid="reflect-reviews-section" className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <h2 className="text-[14px] font-semibold text-[var(--ink-primary)]">每日 / 每周复盘</h2>
+              <p className="text-[11.5px] text-[var(--ink-tertiary)]">
+                点击任意复盘条目在右侧检查器查看完整事实、你的原话与对照记录
+              </p>
+            </div>
+            <div className="flex gap-1 flex-wrap">
+              {[
+                { id: 'all', label: '全部' },
+                { id: 'day', label: '每日' },
+                { id: 'week', label: '每周' },
+                { id: 'month', label: '每月' },
+                { id: 'matter', label: '事项' },
+              ].map((k) => (
+                <button
+                  key={k.id}
+                  type="button"
+                  onClick={() => setReviewKind(k.id as typeof reviewKind)}
+                  className={`px-2.5 py-1 rounded-[var(--r-inset)] text-xs border transition-colors ${
+                    reviewKind === k.id
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
+                      : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
+                  }`}
+                >
+                  {k.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {openReviews.length > 0 ? (
+            <div className="flex flex-col gap-1.5">
+              {openReviews.map((op) => (
+                <div
+                  key={`${op.kind}-${op.period}`}
+                  className="px-3.5 py-2.5 rounded-[var(--r-inset)] border border-[var(--accent)]/30 bg-[var(--accent-soft)]/35 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium text-[11px] shrink-0">
+                      待聊 · {REVIEW_KIND_ZH[op.kind] ?? op.kind}
+                    </span>
+                    <span className="font-mono text-[var(--ink-primary)]">{op.period}</span>
+                  </div>
+                  <span className="text-[11px] text-[var(--ink-tertiary)] ut-num shrink-0">
+                    截止 {fmtTime(op.deadline)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          {reviews.length === 0 ? (
+            <div className="ut-card p-6 text-center text-xs text-[var(--ink-tertiary)]">
+              暂无复盘留档。开启「每日复盘 (review_day)」或「每周复盘」后，每次复盘对话与事实都会沉淀于此。
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {reviews.slice(0, 8).map((rv) => {
+                const selected = selection?.kind === 'review' && selection.id === rv.id
+                const excerpt = rv.owner_words[0] || rv.facts || rv.agent_notes || '点击查看复盘详情'
+                return (
+                  <button
+                    key={rv.id}
+                    type="button"
+                    data-testid={`review-card-${rv.id}`}
+                    onClick={() => onSelect({ kind: 'review', id: rv.id })}
+                    className={`ut-card ut-card-hover p-4 text-left flex flex-col gap-2 ${
+                      selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/30' : ''
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium">
+                          {REVIEW_KIND_ZH[rv.kind] ?? rv.kind}
+                        </span>
+                        <span className="font-mono text-[var(--ink-secondary)]">{rv.period}</span>
+                      </div>
+                      <span className="text-[var(--ink-tertiary)]">
+                        {rv.status === 'chatted' ? '已聊' : '未聊'}
+                      </span>
+                    </div>
+                    <div className="text-[13px] text-[var(--ink-primary)] line-clamp-2 leading-relaxed">
+                      {excerpt}
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-[var(--ink-tertiary)]">
+                      <span>你的原话 {rv.owner_words.length} 句</span>
+                      <span className="ut-num">{rv.ts ? fmtTime(rv.ts) : rv.period}</span>
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Section 0B: Structured Body & Energy Overview */}
+        <section data-testid="reflect-body-section" className="flex flex-col gap-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <h2 className="text-[14px] font-semibold text-[var(--ink-primary)]">身体与精力概况</h2>
+              <p className="text-[11.5px] text-[var(--ink-tertiary)]">
+                结构化记录睡眠、步数、精力与身体信号，仅本人客户端与私聊可见（§读5.2）
+              </p>
+            </div>
+            <span className="text-[11px] px-2 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)]">
+              Health Connect：{bodyRes?.sync?.on ? `已开启${bodyRes.sync.last_date ? ` · 至 ${bodyRes.sync.last_date}` : ''}` : '仅手动记录'}
+            </span>
+          </div>
+
+          {/* Structured Body Metrics Summary */}
+          <div className="grid grid-cols-3 gap-3">
+            <div className="ut-card p-3.5">
+              <div className="text-[11px] text-[var(--ink-tertiary)]">最近睡眠</div>
+              <div className="text-[18px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">
+                {fmtSleepMin(bodyStats.sleepMin) ?? '—'}
+              </div>
+              <div className="text-[11px] text-[var(--ink-tertiary)]">来自近期身体指标</div>
+            </div>
+            <div className="ut-card p-3.5">
+              <div className="text-[11px] text-[var(--ink-tertiary)]">最近步数</div>
+              <div className="text-[18px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">
+                {bodyStats.steps !== null ? Math.round(bodyStats.steps).toLocaleString() : '—'}
+              </div>
+              <div className="text-[11px] text-[var(--ink-tertiary)]">每日活动量</div>
+            </div>
+            <div className="ut-card p-3.5">
+              <div className="text-[11px] text-[var(--ink-tertiary)]">静息心率</div>
+              <div className="text-[18px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">
+                {bodyStats.hrRest !== null ? `${Math.round(bodyStats.hrRest)} bpm` : '—'}
+              </div>
+              <div className="text-[11px] text-[var(--ink-tertiary)]">近 {days} 天 {bodyEntries.length} 条记录</div>
+            </div>
+          </div>
+
+          {/* Structured Body Recording Form */}
+          <div data-testid="body-record-form" className="ut-card p-3 flex items-center gap-2 flex-wrap sm:flex-nowrap">
+            <select
+              aria-label="身体记录类型"
+              value={bodyKind}
+              onChange={(e) => setBodyKind(e.target.value as 'note' | 'symptom')}
+              className="px-2 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-xs text-[var(--ink-secondary)]"
+            >
+              <option value="note">身体状态</option>
+              <option value="symptom">不适症状</option>
+            </select>
+            <input
+              type="date"
+              aria-label="记录日期"
+              value={bodyDate}
+              onChange={(e) => setBodyDate(e.target.value)}
+              className="px-2 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-xs text-[var(--ink-secondary)]"
+            />
+            <input
+              type="text"
+              data-testid="body-summary-input"
+              value={bodySummary}
+              onChange={(e) => setBodySummary(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !isComposingKey(e.nativeEvent)) void submitBody()
+              }}
+              placeholder="记录睡眠质量、精力起伏、运动或身体信号（写入 /api/v1/body）…"
+              className="flex-1 min-w-[200px] bg-transparent text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none"
+            />
+            <button
+              type="button"
+              data-testid="body-submit-btn"
+              disabled={Boolean(bodyBusy) || !bodySummary.trim()}
+              onClick={() => void submitBody()}
+              className="ut-btn-primary px-3 py-1.5 text-xs font-medium shrink-0"
+            >
+              {bodyBusy ? '记录中…' : '记入身体账'}
+            </button>
+          </div>
+          <RefusalBanner op={bodyRefusal} />
+
+          {bodyEntries.length === 0 ? (
+            <div className="ut-card p-5 text-center text-xs text-[var(--ink-tertiary)]">
+              近 {days} 天暂无身体状态记录。在上方输入一句睡眠、精力或体感状态即可结构化入账。
+            </div>
+          ) : (
+            <div className="ut-card divide-y divide-[var(--border-subtle)]">
+              {bodyEntries.slice(0, 8).map((entry) => {
+                const metricChips = formatBodyMetrics(entry.metrics)
+                return (
+                  <div key={entry.id} className="px-4 py-2.5 flex items-start gap-3 text-xs">
+                    <span
+                      className={`px-2 py-0.5 rounded-[var(--r-micro)] text-[10.5px] font-medium shrink-0 mt-0.5 ${
+                        entry.kind === 'symptom'
+                          ? 'bg-[var(--status-warn)]/12 text-[var(--status-warn)]'
+                          : 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      }`}
+                    >
+                      {BODY_KIND_ZH[entry.kind] ?? entry.kind}
+                    </span>
+                    <div className="flex-1 min-w-0 flex flex-col gap-1">
+                      <div className="text-[var(--ink-primary)] leading-relaxed break-words">{entry.summary}</div>
+                      {metricChips.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {metricChips.map((chip) => (
+                            <span
+                              key={chip}
+                              className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-[10.5px] font-mono text-[var(--ink-secondary)]"
+                            >
+                              {chip}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                    <span className="text-[11px] font-mono text-[var(--ink-tertiary)] shrink-0">{entry.date}</span>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </section>
 
         {/* Section 1: Frozen Outlooks */}
         <section className="flex flex-col gap-2.5">

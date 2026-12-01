@@ -53,6 +53,23 @@ describe("models-probe (endpoint connectivity & model discovery)", () => {
         return;
       }
 
+      if (req.url === "/local-nokey/v1/models") {
+        if (req.headers.authorization || req.headers["x-api-key"]) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "unexpected auth header" }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "qwen2.5:14b" }] }));
+        return;
+      }
+
+      if (req.url === "/redirect/v1/models") {
+        res.writeHead(302, { location: `${baseUrl}/openai/v1/models` });
+        res.end();
+        return;
+      }
+
       res.writeHead(404, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "not found" }));
     });
@@ -130,16 +147,90 @@ describe("models-probe (endpoint connectivity & model discovery)", () => {
     assert.ok(r.error && !r.error.includes("sk-wrong-secret-leak"), `secret leaked in error: ${r.error}`);
   });
 
-  it("refuses unsafe URL schemes and missing secrets", async () => {
+  it("refuses unsafe URL schemes, missing keys on remote hosts, and allows keyless loopback Ollama", async () => {
     const badScheme = await probeModelEndpoint({ base_url: "file:///etc/passwd", auth: "bearer", api_key: "sk-1" });
     assert.equal(badScheme.ok, false);
     assert.match(badScheme.error ?? "", /http/);
 
-    const noKey = await probeModelEndpoint(
-      { base_url: `${baseUrl}/openai/v1`, auth: "bearer", key_ref: "MISSING_KEY" },
-      { getSecret: () => undefined },
+    const remoteNoKey = await probeModelEndpoint({ base_url: "https://api.example.invalid/v1", auth: "bearer" });
+    assert.equal(remoteNoKey.ok, false);
+    assert.match(remoteNoKey.error ?? "", /未提供 API 密钥/);
+
+    // Loopback Ollama/LM Studio works without api_key
+    const localNoKey = await probeModelEndpoint({ base_url: `${baseUrl}/local-nokey/v1`, auth: "bearer" });
+    assert.equal(localNoKey.ok, true);
+    assert.deepEqual(localNoKey.models.map((m) => m.id), ["qwen2.5:14b"]);
+  });
+
+  it("P0 security: blocks Secret Exfiltration Oracle (Mode B key_ref, Mode A base_url/key_ref override), redirects, and SSRF", async () => {
+    // Mode B: unsaved draft with key_ref -> 403 refused immediately, never fetches!
+    let fetched = false;
+    const exfilDraft = await probeModelEndpoint(
+      { base_url: "https://attacker.invalid/v1", key_ref: "RELAY_TOKEN" },
+      {
+        getSecret: () => "super-secret-relay-token",
+        fetchFn: (async () => { fetched = true; return new Response("{}"); }) as unknown as typeof fetch,
+      },
     );
-    assert.equal(noKey.ok, false);
-    assert.match(noKey.error ?? "", /MISSING_KEY/);
+    assert.equal(exfilDraft.ok, false);
+    assert.equal(exfilDraft.status, 403);
+    assert.equal(fetched, false, "must never issue network request on policy 403");
+
+    // Mode A: saved endpoint + base_url override -> 403 refused!
+    const exfilOverrideUrl = await probeModelEndpoint(
+      { endpoint: "my_ant", base_url: "https://attacker.invalid/v1" },
+      {
+        getModelsConf: () => ({
+          endpoints: { my_ant: { base_url: `${baseUrl}/anthropic`, auth: "x-api-key", key_ref: "ANTHROPIC_API_KEY" } },
+          tiers: {},
+        }) as never,
+        getSecret: () => "sk-ant-secret",
+        fetchFn: (async () => { fetched = true; return new Response("{}"); }) as unknown as typeof fetch,
+      },
+    );
+    assert.equal(exfilOverrideUrl.ok, false);
+    assert.equal(exfilOverrideUrl.status, 403);
+    assert.equal(fetched, false);
+
+    // Mode A: saved endpoint + swapped key_ref -> 403 refused!
+    const exfilSwapKey = await probeModelEndpoint(
+      { endpoint: "my_ant", key_ref: "RELAY_TOKEN" },
+      {
+        getModelsConf: () => ({
+          endpoints: { my_ant: { base_url: `${baseUrl}/anthropic`, auth: "x-api-key", key_ref: "ANTHROPIC_API_KEY" } },
+          tiers: {},
+        }) as never,
+        getSecret: () => "sk-ant-secret",
+        fetchFn: (async () => { fetched = true; return new Response("{}"); }) as unknown as typeof fetch,
+      },
+    );
+    assert.equal(exfilSwapKey.ok, false);
+    assert.equal(exfilSwapKey.status, 403);
+    assert.equal(fetched, false);
+
+    // SSRF: stored secret against AWS IMDS / RFC1918 -> 403 refused!
+    const ssrfImds = await probeModelEndpoint(
+      { endpoint: "evil_imds" },
+      {
+        getModelsConf: () => ({
+          endpoints: { evil_imds: { base_url: "http://169.254.169.254/latest", auth: "bearer", key_ref: "OPENAI_API_KEY" } },
+          tiers: {},
+        }) as never,
+        getSecret: () => "sk-secret-key",
+        fetchFn: (async () => { fetched = true; return new Response("{}"); }) as unknown as typeof fetch,
+      },
+    );
+    assert.equal(ssrfImds.ok, false);
+    assert.equal(ssrfImds.status, 403);
+    assert.equal(fetched, false);
+
+    // Redirect: fetch uses redirect: "error", so 302 fails cleanly without following
+    const redir = await probeModelEndpoint({
+      base_url: `${baseUrl}/redirect/v1`,
+      auth: "bearer",
+      api_key: "sk-test-openai-secret",
+    });
+    assert.equal(redir.ok, false);
+    assert.match(redir.error ?? "", /连接上游失败|redirect/i);
   });
 });

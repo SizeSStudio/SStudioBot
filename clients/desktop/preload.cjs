@@ -91,14 +91,6 @@ contextBridge.exposeInMainWorld('ut', {
       return () => ipcRenderer.removeListener('updater.status', fn)
     },
   },
-  models: {
-    probe: (req) =>
-      ipcRenderer.invoke('models.probe', {
-        base_url: String(req?.base_url ?? ''),
-        auth: req?.auth === 'x-api-key' ? 'x-api-key' : 'bearer',
-        api_key: String(req?.api_key ?? ''),
-      }),
-  },
   modelVault: {
     list: () => ipcRenderer.invoke('modelVault.list'),
     save: (profile) =>
@@ -110,6 +102,7 @@ contextBridge.exposeInMainWorld('ut', {
               base_url: String(ep?.base_url ?? ''),
               auth: ep?.auth === 'x-api-key' ? 'x-api-key' : 'bearer',
               key_ref: String(ep?.key_ref ?? ''),
+              ...(ep?.api === 'openai' || ep?.api === 'anthropic' ? { api: ep.api } : {}),
               ...(typeof ep?.api_key === 'string' && ep.api_key ? { api_key: ep.api_key } : {}),
             }))
           : [],
@@ -118,12 +111,24 @@ contextBridge.exposeInMainWorld('ut', {
             ? Object.fromEntries(
                 Object.entries(profile.tiers).map(([k, v]) => [
                   String(k),
-                  { endpoint: String(v?.endpoint ?? ''), model: String(v?.model ?? '') },
+                  {
+                    endpoint: String(v?.endpoint ?? ''),
+                    model: String(v?.model ?? ''),
+                    ...(v?.price && typeof v.price === 'object' ? { price: v.price } : {}),
+                    ...(typeof v?.thinking_budget === 'number' ? { thinking_budget: v.thinking_budget } : {}),
+                  },
                 ]),
               )
             : {},
       }),
-    revealForRestore: (id) => ipcRenderer.invoke('modelVault.revealForRestore', String(id ?? '')),
+    restoreToLocalHub: (id) => ipcRenderer.invoke('modelVault.restoreToLocalHub', String(id ?? '')),
     remove: (id) => ipcRenderer.invoke('modelVault.remove', String(id ?? '')),
+  },
+  localKb: {
+    info: () => ipcRenderer.invoke('localKb.info'),
+    addMount: (domain) => ipcRenderer.invoke('localKb.addMount', typeof domain === 'string' ? domain : undefined),
+    removeMount: (dirPath) => ipcRenderer.invoke('localKb.removeMount', String(dirPath ?? '')),
+    ingestNow: () => ipcRenderer.invoke('localKb.ingestNow'),
+    openInspector: () => ipcRenderer.invoke('localKb.openInspector'),
   },
 })

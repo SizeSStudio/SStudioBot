@@ -14,11 +14,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PAIR_LINK_PREFIXES, type PairCode } from '../../protocol/pair.ts'
+import type { Pairing, ProgressStep } from '../app/src/bridge.ts'
 import { PAIR_ERROR_TEXT, readPairCode } from '../app/src/conn/pairCode.ts'
 import { classifyLink } from '../app/src/render/links.ts'
-import { initializeEmpty, pairExisting, preflight, provisionEmpty, restartHub, upgradeHub, type ProgressStep } from './bootstrap.ts'
+import { initializeEmpty, migrateLocal, pairExisting, preflight, provisionEmpty, restartHub, upgradeHub } from './bootstrap.ts'
 import { cleanupHtmlCache, HTML_DIR_NAME, openHtmlFile } from './html.ts'
 import { backendOf, BackendRefused, canHoldKeys, DeviceKeys } from './keys.ts'
+import { LocalHubManager } from './local-hub.ts'
 import { probeModelDirect, type DesktopProbeReq } from './probe.ts'
 import { buildCsp, makeHandler, ORIGIN, relayOrigin, SCHEME } from './protocol.ts'
 import { DEFAULT_RELAY_PORT, ManagedTunnel } from './tunnel.ts'
@@ -39,17 +41,27 @@ protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: 
 if (SELFTEST) app.setPath('userData', mkdtempSync(path.join(os.tmpdir(), 'ut-selftest-')))
 
 // ── pairing ───────────────────────────────────────────────────────────────────────────────────────────────────
-// What stays on disk: hub key, relay, device id, role (07: no secrets). The code's secret is single-use and only kept
-// in memory until the hub took it.
-type Pairing = { hub_pk: string; relay: string; device_id: string; role: 'client' | 'node' }
+// What stays on disk: hub key, relay, device id, role, optional mode/host (07: no secrets). The code's secret is
+// single-use and only kept in memory until the hub took it.
 const pairingFile = () => path.join(app.getPath('userData'), 'pairing.json')
 function readPairing(): Pairing | null {
   try {
-    const p = JSON.parse(readFileSync(pairingFile(), 'utf8')) as Pairing
-    return typeof p.hub_pk === 'string' && typeof p.relay === 'string' && typeof p.device_id === 'string' ? p : null
+    const p = JSON.parse(readFileSync(pairingFile(), 'utf8')) as Partial<Pairing>
+    if (typeof p.hub_pk !== 'string' || typeof p.relay !== 'string' || typeof p.device_id !== 'string' || (p.role !== 'client' && p.role !== 'node')) {
+      return null
+    }
+    return {
+      hub_pk: p.hub_pk,
+      relay: p.relay,
+      device_id: p.device_id,
+      role: p.role,
+      ...(p.mode === 'local' || p.mode === 'remote' ? { mode: p.mode } : {}),
+      ...(typeof p.host === 'string' && p.host ? { host: p.host } : {}),
+    }
   } catch { return null }
 }
 let pending: PairCode | null = null
+let pendingMeta: { mode?: 'local' | 'remote'; host?: string } | null = null
 let incomingLink: string | null = null
 
 // connect-src gets exactly the relay origin of the pairing (or of the code being paired); the bundle holds no address
@@ -65,6 +77,13 @@ const getTunnel = () => (tunnel ??= new ManagedTunnel(path.join(app.getPath('use
   onChange: (st) => { win?.webContents.send('bootstrap.tunnelStatus', st) },
 }))
 
+let localHub: LocalHubManager | null = null
+const getLocalHub = () => (localHub ??= new LocalHubManager({
+  dataDir: path.join(app.getPath('userData'), 'local-hub'),
+  onStatus: (st) => { win?.webContents.send('localHub.statusChanged', st) },
+  onProgress: (step) => { win?.webContents.send('localHub.progress', step) },
+}))
+
 let updater: DesktopUpdater | null = null
 const getUpdater = () => (updater ??= new DesktopUpdater({
   currentVersion: app.getVersion(),
@@ -74,13 +93,18 @@ const getUpdater = () => (updater ??= new DesktopUpdater({
   quitApp: () => { quitting = true; tunnel?.stop(false); app.quit() },
 }))
 
-async function acceptPairLink(link: string, navigateHome = false): Promise<{ ok: true } | { ok: false; error: string }> {
+async function acceptPairLink(
+  link: string,
+  navigateHome = false,
+  meta?: { mode?: 'local' | 'remote'; host?: string },
+): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!canHoldKeys(backend)) return { ok: false, error: new BackendRefused(backend).message }
   if (readPairing()) return { ok: false, error: '这台已经配对了：要换一个主，先在设备页「解除配对」' }
   const p = readPairCode(link)
   if (!p.ok) return { ok: false, error: PAIR_ERROR_TEXT[p.error] }
   await getKeys().renew() // every pairing gets a fresh key (06)
   pending = p.code
+  pendingMeta = meta ?? null
   incomingLink = null
   // Reload (or load /) so the CSP's connect-src picks up this relay and boot() finishes pairing automatically.
   setTimeout(() => { if (navigateHome) void win?.loadURL(ORIGIN + '/'); else win?.webContents.reload() }, 50)
@@ -201,21 +225,37 @@ function registerBridge() {
     if (pending && pending.exp <= Date.now()) pending = null
     return pending
   })
-  handle('pair.cancel', () => { pending = null })
+  handle('pair.cancel', () => { pending = null; pendingMeta = null })
   handle('pair.save', async (raw: unknown) => {
     const p = raw as Pairing
     // only the pairing of the code being paired, with this device's own id
     if (!pending || p?.hub_pk !== pending.hub_pk || p.relay !== pending.relay || p.role !== pending.role) throw new Error('no such pairing')
     if (p.device_id !== (await getKeys().deviceId())) throw new Error('not this device')
-    const out: Pairing = { hub_pk: p.hub_pk, relay: p.relay, device_id: p.device_id, role: p.role }
+    const mode = pendingMeta?.mode ?? (p.mode === 'local' || p.mode === 'remote' ? p.mode : undefined)
+    const host = pendingMeta?.host ?? (typeof p.host === 'string' && p.host ? p.host : undefined)
+    const out: Pairing = {
+      hub_pk: p.hub_pk,
+      relay: p.relay,
+      device_id: p.device_id,
+      role: p.role,
+      ...(mode ? { mode } : {}),
+      ...(host ? { host } : {}),
+    }
     await writeFile(pairingFile(), JSON.stringify(out), { mode: 0o600 })
     pending = null
+    pendingMeta = null
   })
   handle('pair.current', () => readPairing())
   handle('pair.forget', async () => {
+    const was = readPairing()
     rmSync(pairingFile(), { force: true })
     pending = null
+    pendingMeta = null
     getTunnel().stop(true)
+    if (was?.mode === 'local' && localHub) {
+      // Stop managed local hub cleanly, but NEVER delete local-hub/ user data so the user can reconnect or migrate later.
+      await localHub.stop()
+    }
     await getKeys().forget()
     setTimeout(() => win?.webContents.reload(), 50)
   })
@@ -249,7 +289,7 @@ function registerBridge() {
       if (ts.state !== 'up') return { ok: false, error: ts.error ?? 'SSH 隧道未能连通远端中继' }
     }
     emitStep('connecting')
-    return acceptPairLink(pairLink, true)
+    return acceptPairLink(pairLink, true, { mode: 'remote', host })
   }
 
   handle('bootstrap.preflight', (target: unknown) => preflight({ host: String((target as { host?: unknown })?.host ?? '') }))
@@ -272,9 +312,74 @@ function registerBridge() {
     if (!res.ok) return res
     return startTunnelAndPair(host, res.pairLink)
   })
+  handle('bootstrap.migrateLocal', async (target: unknown): Promise<{ ok: true; backupDir: string } | { ok: false; error: string }> => {
+    if (SELFTEST) return { ok: false, error: 'selftest disabled' }
+    const host = String((target as { host?: unknown })?.host ?? '').trim()
+    const current = readPairing()
+    const mgr = getLocalHub()
+    const st = mgr.status()
+    const expectedHubPk = current?.hub_pk ?? st.hubPk
+    if (!expectedHubPk || !st.hasExistingData) {
+      return { ok: false, error: '未检测到可迁移的本机主节点数据' }
+    }
+    const wasLocalRunning = st.state === 'running' || current?.mode === 'local'
+    emitStep('stop_local')
+    await mgr.stop()
+
+    const restoreLocal = async () => {
+      if (wasLocalRunning) {
+        await mgr.ensureStarted().catch(() => {})
+      }
+    }
+
+    const res = await migrateLocal({ host }, mgr.dataDir, expectedHubPk, emitStep)
+    if (!res.ok) {
+      await restoreLocal()
+      return res
+    }
+
+    emitStep('tunnel')
+    const ts = await getTunnel().start(host, DEFAULT_RELAY_PORT, DEFAULT_RELAY_PORT)
+    if (ts.state !== 'up') {
+      await restoreLocal()
+      return { ok: false, error: ts.error ?? 'SSH 隧道未能连通远端中继（已恢复本机主节点）' }
+    }
+
+    emitStep('connecting')
+    if (current) {
+      const nextPairing: Pairing = {
+        ...current,
+        hub_pk: res.hubPk,
+        relay: `ws://127.0.0.1:${DEFAULT_RELAY_PORT}/v1/peer`,
+        mode: 'remote',
+        host,
+      }
+      await writeFile(pairingFile(), JSON.stringify(nextPairing), { mode: 0o600 })
+    }
+    const backupDir = mgr.archiveMigrated()
+    setTimeout(() => void win?.loadURL(ORIGIN + '/'), 50)
+    return { ok: true, backupDir }
+  })
   handle('bootstrap.upgrade', (target: unknown) => upgradeHub({ host: String((target as { host?: unknown })?.host ?? '') }))
   handle('bootstrap.restart', (target: unknown) => restartHub({ host: String((target as { host?: unknown })?.host ?? '') }))
   handle('bootstrap.tunnelStatus', () => getTunnel().status())
+
+  // Built-in zero-VPS local Hub + loopback Relay
+  handle('localHub.status', () => getLocalHub().status())
+  handle('localHub.startAndPair', async () => {
+    if (SELFTEST) return { ok: false, error: 'selftest disabled' }
+    if (!canHoldKeys(backend)) return { ok: false, error: new BackendRefused(backend).message }
+    if (readPairing()) return { ok: false, error: '这台设备已经配对，请先解除配对后再切换' }
+    try {
+      const { link } = await getLocalHub().requestPairLink()
+      win?.webContents.send('localHub.progress', 'connecting')
+      return await acceptPairLink(link, true, { mode: 'local' })
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : '启动本机主节点失败' }
+    }
+  })
+  handle('localHub.restart', () => (SELFTEST ? { ok: false as const, error: 'selftest disabled' } : getLocalHub().restart()))
+  handle('localHub.stop', () => (SELFTEST ? { ok: true as const } : getLocalHub().stop()))
 
   // Native OS notifications & macOS Dock badge (disabled in --selftest)
   handle('notify.show', (raw: unknown) => {
@@ -325,7 +430,19 @@ app.whenReady().then(async () => {
   if (!SELFTEST) {
     void cleanupHtmlCache(path.join(app.getPath('temp'), HTML_DIR_NAME))
     const current = readPairing()
-    if (current?.relay?.startsWith('ws://')) getTunnel().resume()
+    if (current?.mode === 'local') {
+      try {
+        const started = await getLocalHub().ensureStarted()
+        if (started.relayUrl !== current.relay) {
+          const updated: Pairing = { ...current, relay: started.relayUrl }
+          await writeFile(pairingFile(), JSON.stringify(updated), { mode: 0o600 })
+        }
+      } catch {
+        // Error state is captured in localHub.status() for the UI
+      }
+    } else if (current?.relay?.startsWith('ws://')) {
+      getTunnel().resume()
+    }
     // Silent background update check a few seconds after launch (never runs during --selftest)
     setTimeout(() => { void getUpdater().check() }, 4000).unref()
   }
@@ -434,7 +551,16 @@ app.on('activate', () => {
     void w.loadURL(ORIGIN + '/')
   }
 })
-app.on('before-quit', () => { quitting = true; tunnel?.stop(false) })
+let localStopped = false
+app.on('before-quit', (e) => {
+  quitting = true
+  tunnel?.stop(false)
+  if (localHub && !localStopped) {
+    e.preventDefault()
+    localStopped = true
+    void localHub.stop().finally(() => app.quit())
+  }
+})
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin' || SELFTEST) app.quit()
 })

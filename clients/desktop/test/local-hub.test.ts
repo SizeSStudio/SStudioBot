@@ -1,0 +1,132 @@
+// Real loopback tests for built-in zero-VPS LocalHubManager (Wave 3).
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { decodePairCode, UT_PAIR_LINK_PREFIX } from '../../../protocol/pair.ts'
+import {
+  ensureLocalHubKey,
+  LocalHubManager,
+  resolveRuntimeRoot,
+  updateConsoleRelayYaml,
+  upsertRelayToken,
+} from '../local-hub.ts'
+
+test('ensureLocalHubKey creates 0600 x25519 key once and stays stable across calls', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'ut-lh-key-'))
+  try {
+    const keysDir = path.join(root, 'keys')
+    const a = ensureLocalHubKey(keysDir)
+    const b = ensureLocalHubKey(keysDir)
+    assert.match(a.hubPk, /^[A-Za-z0-9_-]{43}$/)
+    assert.equal(b.hubPk, a.hubPk)
+    const f = path.join(keysDir, 'hub.key')
+    assert.equal(statSync(f).mode & 0o777, 0o600)
+    assert.match(readFileSync(f, 'utf8'), /^x25519:[A-Za-z0-9_-]{43}\n$/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('upsertRelayToken preserves existing user secrets and returns exact sha256 hash', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'ut-lh-sec-'))
+  try {
+    const file = path.join(root, 'secrets.env')
+    writeFileSync(file, 'MY_LLM_KEY="demo-placeholder-001"\nRELAY_TOKEN="old-value"\nOTHER=1\n', { mode: 0o600 })
+    const { tokenHash } = upsertRelayToken(file)
+    assert.match(tokenHash, /^[0-9a-f]{64}$/)
+    const content = readFileSync(file, 'utf8')
+    assert.match(content, /^MY_LLM_KEY="demo-placeholder-001"$/m)
+    assert.match(content, /^OTHER=1$/m)
+    assert.doesNotMatch(content, /old-value/)
+    const m = /^RELAY_TOKEN="([^"]+)"$/m.exec(content)
+    assert.ok(m)
+    assert.equal(createHash('sha256').update(m[1]!).digest('hex'), tokenHash)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('updateConsoleRelayYaml creates quiet defaults and preserves existing keys on update', () => {
+  const fresh = updateConsoleRelayYaml(null, 'ws://127.0.0.1:17840/v1/hub')
+  assert.match(fresh, /relay:\n  enabled: true\n  url: ws:\/\/127\.0\.0\.1:17840\/v1\/hub/)
+  assert.match(fresh, /mcp_open: false/)
+
+  const existing = 'owners:\n  - me\nrelay:\n  enabled: false\n  url: ws://127.0.0.1:7840/v1/hub\nfcm:\n  enabled: true\n'
+  const updated = updateConsoleRelayYaml(existing, 'ws://127.0.0.1:18888/v1/hub')
+  assert.match(updated, /owners:\n  - me/)
+  assert.match(updated, /relay:\n  enabled: true\n  url: ws:\/\/127\.0\.0\.1:18888\/v1\/hub/)
+  assert.match(updated, /fcm:\n  enabled: true/)
+})
+
+test('resolveRuntimeRoot rejects app.asar without unpacked twin, falls back to app.asar.unpacked, and package:mac disables asar', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+    scripts?: Record<string, string>
+  }
+  assert.match(pkg.scripts?.['package:mac'] ?? '', /--no-asar\b/)
+
+  const root = mkdtempSync(path.join(os.tmpdir(), 'ut-lh-asar-'))
+  try {
+    const asarFrom = path.join(root, 'app.asar', 'clients', 'desktop')
+    assert.throws(() => resolveRuntimeRoot(asarFrom), /app\.asar/)
+
+    const unpacked = path.join(root, 'app.asar.unpacked')
+    mkdirSync(path.join(unpacked, 'hub', 'src'), { recursive: true })
+    mkdirSync(path.join(unpacked, 'relay', 'src'), { recursive: true })
+    writeFileSync(path.join(unpacked, 'hub', 'src', 'main.ts'), '')
+    writeFileSync(path.join(unpacked, 'relay', 'src', 'main.ts'), '')
+    assert.equal(resolveRuntimeRoot(asarFrom), unpacked)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('LocalHubManager boots real loopback relay + hub, mints untread:// pair link, reuses hub_pk on restart, stops cleanly', async () => {
+  // Keep tmp path short so macOS Unix socket path (hub-admin.sock) stays well below 104 bytes
+  const userData = mkdtempSync(path.join(os.tmpdir(), 'ut-lh-'))
+  const dataDir = path.join(userData, 'local-hub')
+  const progress: string[] = []
+  const mgr = new LocalHubManager({
+    dataDir,
+    nodeExec: process.execPath,
+    preferredPort: 0,
+    onProgress: (s) => progress.push(s),
+  })
+
+  try {
+    assert.equal(mgr.status().state, 'stopped')
+    assert.equal(mgr.status().hasExistingData, false)
+
+    const { link, port, hubPk } = await mgr.requestPairLink()
+    assert.ok(link.startsWith(UT_PAIR_LINK_PREFIX), `expected untread://pair# link, got ${link}`)
+    const parsed = decodePairCode(link)
+    assert.equal(parsed.hub_pk, hubPk)
+    assert.equal(parsed.role, 'client')
+    assert.equal(parsed.relay, `ws://127.0.0.1:${port}/v1/peer`)
+    assert.equal(mgr.status().state, 'running')
+    assert.equal(mgr.status().hasExistingData, true)
+    assert.deepEqual(progress.slice(0, 4), ['init', 'relay', 'hub', 'pair'])
+
+    // Restart must preserve the exact same hub_pk
+    const restarted = await mgr.restart()
+    assert.equal(restarted.ok, true)
+    assert.equal(mgr.status().state, 'running')
+    assert.equal(mgr.status().hubPk, hubPk)
+
+    // Stop cleanly
+    await mgr.stop()
+    assert.equal(mgr.status().state, 'stopped')
+    assert.equal(mgr.status().port, null)
+
+    // Archive migrated backup
+    const backup = mgr.archiveMigrated(new Date(2026, 11, 1, 16, 30, 0))
+    assert.ok(existsSync(backup))
+    assert.equal(existsSync(dataDir), false)
+    assert.deepEqual(mgr.status().migratedBackups, [backup])
+  } finally {
+    await mgr.stop().catch(() => {})
+    rmSync(userData, { recursive: true, force: true })
+  }
+})

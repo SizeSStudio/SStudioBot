@@ -12,7 +12,14 @@ contextBridge.exposeInMainWorld('ut', {
     accept: (link) => ipcRenderer.invoke('pair.accept', String(link)),
     pending: () => ipcRenderer.invoke('pair.pending'),
     cancel: () => ipcRenderer.invoke('pair.cancel'),
-    save: (p) => ipcRenderer.invoke('pair.save', { hub_pk: String(p.hub_pk), relay: String(p.relay), device_id: String(p.device_id), role: String(p.role) }),
+    save: (p) => ipcRenderer.invoke('pair.save', {
+      hub_pk: String(p.hub_pk),
+      relay: String(p.relay),
+      device_id: String(p.device_id),
+      role: String(p.role),
+      ...(p.mode === 'local' || p.mode === 'remote' ? { mode: p.mode } : {}),
+      ...(typeof p.host === 'string' && p.host ? { host: p.host } : {}),
+    }),
     current: () => ipcRenderer.invoke('pair.current'),
     forget: () => ipcRenderer.invoke('pair.forget'),
     // an untread://pair or sstudiobot://pair link from the OS: main keeps it until the page takes it
@@ -29,6 +36,7 @@ contextBridge.exposeInMainWorld('ut', {
     initialize: (target, confirmation) => ipcRenderer.invoke('bootstrap.initialize', { host: String(target?.host ?? '') }, String(confirmation ?? '')),
     provision: (target, confirmation) => ipcRenderer.invoke('bootstrap.provision', { host: String(target?.host ?? '') }, String(confirmation ?? '')),
     connectExisting: (target) => ipcRenderer.invoke('bootstrap.connectExisting', { host: String(target?.host ?? '') }),
+    migrateLocal: (target) => ipcRenderer.invoke('bootstrap.migrateLocal', { host: String(target?.host ?? '') }),
     upgrade: (target) => ipcRenderer.invoke('bootstrap.upgrade', { host: String(target?.host ?? '') }),
     restart: (target) => ipcRenderer.invoke('bootstrap.restart', { host: String(target?.host ?? '') }),
     tunnelStatus: () => ipcRenderer.invoke('bootstrap.tunnelStatus'),
@@ -41,6 +49,22 @@ contextBridge.exposeInMainWorld('ut', {
       const fn = (_e, step) => cb(String(step))
       ipcRenderer.on('bootstrap.progress', fn)
       return () => ipcRenderer.removeListener('bootstrap.progress', fn)
+    },
+  },
+  localHub: {
+    status: () => ipcRenderer.invoke('localHub.status'),
+    startAndPair: () => ipcRenderer.invoke('localHub.startAndPair'),
+    restart: () => ipcRenderer.invoke('localHub.restart'),
+    stop: () => ipcRenderer.invoke('localHub.stop'),
+    onStatus: (cb) => {
+      const fn = (_e, st) => cb(st)
+      ipcRenderer.on('localHub.statusChanged', fn)
+      return () => ipcRenderer.removeListener('localHub.statusChanged', fn)
+    },
+    onProgress: (cb) => {
+      const fn = (_e, step) => cb(String(step))
+      ipcRenderer.on('localHub.progress', fn)
+      return () => ipcRenderer.removeListener('localHub.progress', fn)
     },
   },
   notify: {

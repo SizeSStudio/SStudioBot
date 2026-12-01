@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { bridge, type TunnelStatus } from '../../../app/src/bridge.ts'
+import { bridge, type Pairing as BridgePairing, type TunnelStatus } from '../../../app/src/bridge.ts'
 import { actions, conn, store, useConn, useHubMeta, usePairing } from '../../../app/src/conn/client.ts'
 import { isComposingKey } from '../../../app/src/render/ime.ts'
 import { useList } from '../../../app/src/store/hooks.ts'
@@ -93,9 +93,10 @@ export function WorkbenchShell({
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
 
-  // Connection diagnostics popover + live SSH tunnel status + retry countdown
+  // Connection diagnostics popover + live SSH tunnel status + pairing mode + retry countdown
   const [diagOpen, setDiagOpen] = useState(false)
   const [tunnel, setTunnel] = useState<TunnelStatus | null>(null)
+  const [pairMeta, setPairMeta] = useState<BridgePairing | null>(null)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const diagRef = useRef<HTMLDivElement>(null)
   const newMenuRef = useRef<HTMLDivElement>(null)
@@ -135,6 +136,21 @@ export function WorkbenchShell({
     void bs.tunnelStatus().then(setTunnel).catch(() => {})
     return bs.onTunnelStatus?.(setTunnel)
   }, [])
+
+  // Read current pairing metadata (mode: 'local' | 'remote', host) from Electron bridge
+  useEffect(() => {
+    if (!pairing) {
+      setPairMeta(null)
+      return
+    }
+    setPairMeta(pairing)
+    if (!bridge?.pair) return
+    let alive = true
+    void bridge.pair.current().then((p) => {
+      if (alive && p) setPairMeta(p)
+    }).catch(() => {})
+    return () => { alive = false }
+  }, [pairing?.device_id, pairing?.relay])
 
   // Countdown tick while Diagnostics popover is open and connection is waiting to retry
   useEffect(() => {
@@ -600,96 +616,146 @@ export function WorkbenchShell({
         {/* Right cluster */}
         <div className="flex items-center gap-1.5 ut-no-drag shrink-0">
           {/* Connection Status Pill + Diagnostics Popover */}
-          <div ref={diagRef} className="relative">
-            <button
-              type="button"
-              data-testid="conn-status-pill"
-              onClick={() => setDiagOpen((v) => !v)}
-              title="查看连接诊断、SSH 隧道与主节点版本"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 hover:border-[var(--border-strong)] text-[11px] text-[var(--ink-secondary)] transition-colors"
-            >
-              <span className={`w-1.5 h-1.5 rounded-full ${connMeta.dot}`} />
-              <span>{connMeta.label}</span>
-            </button>
-
-            {diagOpen ? (
-              <div
-                data-testid="conn-diag-popover"
-                className="absolute right-0 top-full mt-1.5 z-40 w-[300px] ut-card shadow-[var(--shadow-lg)] p-3.5 flex flex-col gap-2.5 text-xs select-text"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 font-semibold text-[var(--ink-primary)]">
-                    <span className={`w-2 h-2 rounded-full ${connMeta.dot}`} />
-                    <span>{connMeta.label}</span>
-                  </div>
-                  {hubMeta?.hub_sha ? (
-                    <span className="font-mono text-[10.5px] px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)]">
-                      hub {hubMeta.hub_sha.slice(0, 7)}
+          {(() => {
+            const isLocalMode = Boolean(pairing && pairMeta?.mode === 'local')
+            const remoteHost = pairMeta?.host || tunnel?.host || null
+            return (
+              <div ref={diagRef} className="relative">
+                <button
+                  type="button"
+                  data-testid="conn-status-pill"
+                  onClick={() => setDiagOpen((v) => !v)}
+                  title="查看连接诊断、运行形态与主节点版本"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 hover:border-[var(--border-strong)] text-[11px] text-[var(--ink-secondary)] transition-colors"
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full ${connMeta.dot}`} />
+                  <span>{connMeta.label}</span>
+                  {pairing ? (
+                    <span
+                      data-testid="run-mode-badge"
+                      className={[
+                        'ml-0.5 px-1.5 py-px rounded-full text-[10px] font-medium border',
+                        isLocalMode
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/25'
+                          : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)] border-[var(--border-subtle)]',
+                      ].join(' ')}
+                    >
+                      {isLocalMode ? '本机运行' : 'VPS 常驻'}
                     </span>
                   ) : null}
-                </div>
+                </button>
 
-                {c.s === 'retry' || c.s === 'pair_failed' ? (
-                  <div className="px-2.5 py-1.5 rounded-[var(--r-micro)] bg-[var(--status-danger-bg)] text-[11px] text-[var(--status-danger)] break-words">
-                    {c.why}
+                {diagOpen ? (
+                  <div
+                    data-testid="conn-diag-popover"
+                    className="absolute right-0 top-full mt-1.5 z-40 w-[316px] ut-card shadow-[var(--shadow-lg)] p-3.5 flex flex-col gap-2.5 text-xs select-text"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 font-semibold text-[var(--ink-primary)]">
+                        <span className={`w-2 h-2 rounded-full ${connMeta.dot}`} />
+                        <span>{connMeta.label}</span>
+                      </div>
+                      {hubMeta?.hub_sha ? (
+                        <span className="font-mono text-[10.5px] px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)]">
+                          hub {hubMeta.hub_sha.slice(0, 7)}
+                        </span>
+                      ) : null}
+                    </div>
+
+                    {/* Run Mode Banner (Local vs Remote VPS) */}
+                    {pairing ? (
+                      isLocalMode ? (
+                        <div className="rounded-[var(--r-inset)] border border-[var(--accent)]/25 bg-[var(--accent-soft)]/45 p-2.5 flex flex-col gap-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)]">
+                              本机运行
+                            </span>
+                            <button
+                              type="button"
+                              data-testid="diag-migrate-vps"
+                              onClick={() => { setDiagOpen(false); onOpenSettings('devices') }}
+                              className="text-[11px] font-medium text-[var(--accent)] hover:underline"
+                            >
+                              迁移到 VPS 常驻 →
+                            </button>
+                          </div>
+                          <div className="text-[11px] text-[var(--ink-secondary)] leading-snug">
+                            仅本机开机时在线 · 本地回环 Noise NK
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/65 px-2.5 py-2 flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-medium text-[var(--ink-primary)]">VPS 常驻</span>
+                          <span className="font-mono text-[var(--ink-secondary)] truncate max-w-[180px]">
+                            {remoteHost ? remoteHost : '7×24 云端主节点'}
+                          </span>
+                        </div>
+                      )
+                    ) : null}
+
+                    {c.s === 'retry' || c.s === 'pair_failed' ? (
+                      <div className="px-2.5 py-1.5 rounded-[var(--r-micro)] bg-[var(--status-danger-bg)] text-[11px] text-[var(--status-danger)] break-words">
+                        {c.why}
+                      </div>
+                    ) : null}
+
+                    {retryCountdownSec !== null ? (
+                      <div className="text-[11px] text-[var(--ink-tertiary)] ut-num">
+                        预计 {retryCountdownSec}s 后自动重连…
+                      </div>
+                    ) : null}
+
+                    <div className="border-t border-[var(--border-subtle)] pt-2 flex flex-col gap-1 text-[11px] text-[var(--ink-secondary)]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[var(--ink-tertiary)]">配对中继</span>
+                        <span className="font-mono truncate max-w-[185px]">{pairing?.relay ?? '未配对'}</span>
+                      </div>
+                      {!isLocalMode && tunnel ? (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[var(--ink-tertiary)]">SSH 隧道</span>
+                          <span className="font-mono">
+                            {tunnel.state}{tunnel.host ? ` · ${tunnel.host}` : ''}
+                          </span>
+                        </div>
+                      ) : null}
+                      {hubMeta ? (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[var(--ink-tertiary)]">协议版本</span>
+                          <span className="font-mono ut-num">v{hubMeta.protocol.current} (min v{hubMeta.protocol.min})</span>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="pt-1 flex items-center gap-1.5 flex-wrap">
+                      {connMeta.clickable ? (
+                        <button
+                          type="button"
+                          onClick={() => { conn.retryNow(); setDiagOpen(false) }}
+                          className="ut-btn-primary px-2.5 py-1 text-[11px] font-medium"
+                        >
+                          立即重连
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => { setDiagOpen(false); onOpenSettings('devices') }}
+                        className="ut-btn-sec px-2.5 py-1 text-[11px]"
+                      >
+                        主节点与迁移
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setDiagOpen(false); onOpenSettings('status') }}
+                        className="ut-btn-ghost px-2.5 py-1 text-[11px]"
+                      >
+                        运行状态
+                      </button>
+                    </div>
                   </div>
                 ) : null}
-
-                {retryCountdownSec !== null ? (
-                  <div className="text-[11px] text-[var(--ink-tertiary)] ut-num">
-                    预计 {retryCountdownSec}s 后自动重连…
-                  </div>
-                ) : null}
-
-                <div className="border-t border-[var(--border-subtle)] pt-2 flex flex-col gap-1 text-[11px] text-[var(--ink-secondary)]">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[var(--ink-tertiary)]">配对中继</span>
-                    <span className="font-mono truncate max-w-[180px]">{pairing?.relay ?? '未配对'}</span>
-                  </div>
-                  {tunnel ? (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[var(--ink-tertiary)]">SSH 隧道</span>
-                      <span className="font-mono">
-                        {tunnel.state}{tunnel.host ? ` · ${tunnel.host}` : ''}
-                      </span>
-                    </div>
-                  ) : null}
-                  {hubMeta ? (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[var(--ink-tertiary)]">协议版本</span>
-                      <span className="font-mono ut-num">v{hubMeta.protocol.current} (min v{hubMeta.protocol.min})</span>
-                    </div>
-                  ) : null}
-                </div>
-
-                <div className="pt-1 flex items-center gap-1.5 flex-wrap">
-                  {connMeta.clickable ? (
-                    <button
-                      type="button"
-                      onClick={() => { conn.retryNow(); setDiagOpen(false) }}
-                      className="ut-btn-primary px-2.5 py-1 text-[11px] font-medium"
-                    >
-                      立即重连
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    onClick={() => { setDiagOpen(false); onOpenSettings('devices') }}
-                    className="ut-btn-sec px-2.5 py-1 text-[11px]"
-                  >
-                    设备与隧道
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setDiagOpen(false); onOpenSettings('status') }}
-                    className="ut-btn-ghost px-2 py-1 text-[11px]"
-                  >
-                    运行状态
-                  </button>
-                </div>
               </div>
-            ) : null}
-          </div>
+            )
+          })()}
 
           <button
             type="button"

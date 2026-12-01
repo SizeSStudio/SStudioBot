@@ -32,7 +32,7 @@ const PANES: PaneDef[] = [
   { id: 'jobs', group: '接入与能力', label: '定时任务与整理', keywords: '定时 jobs cron dream 做梦 夜间整理 早报', icon: 'clock' },
   { id: 'memory', group: '接入与能力', label: '记忆库与审计', keywords: '记忆 memory wiki search 搜索 git diff 回滚', icon: 'book' },
   { id: 'secrets', group: '安全与主节点', label: '密钥管理', keywords: '密钥 secret api key token 只写', icon: 'key' },
-  { id: 'devices', group: '安全与主节点', label: '设备、节点与配对', keywords: '设备 device node 节点 配对 pair vps ssh 隧道 邀请', icon: 'shield' },
+  { id: 'devices', group: '安全与主节点', label: '主节点与常驻迁移', keywords: '主节点 本机 开箱 迁移 常驻 vps ssh 隧道 设备 device node 节点 配对 pair 邀请', icon: 'shield' },
   { id: 'status', group: '安全与主节点', label: '运行状态与周体检', keywords: '状态 status overview 用量 usage 费用 健康 health', icon: 'server' },
   { id: 'config', group: '安全与主节点', label: '高级配置 (YAML)', keywords: '配置 config yaml models.yaml self.yaml sources.yaml jobs.yaml 命盘 视角', icon: 'sliders' },
 ]

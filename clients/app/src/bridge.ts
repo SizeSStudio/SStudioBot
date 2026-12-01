@@ -1,7 +1,28 @@
 // What Electron's preload gives the page (07 bridge; desktop/preload.cjs). Android has no bridge: it uses the
 // device-key module directly. The private key never crosses: the page gets a public key and signatures.
 import type { PairCode } from '../../../protocol/pair.ts'
-import type { Pairing, SigPurpose } from './conn/machine.ts'
+import type { Pairing as BasePairing, SigPurpose } from './conn/machine.ts'
+
+export type Pairing = BasePairing & {
+  mode?: 'local' | 'remote'
+  host?: string
+}
+
+export type LocalHubState = {
+  state: 'stopped' | 'starting' | 'running' | 'error'
+  dataDir: string
+  port: number | null
+  hubPk: string | null
+  hasExistingData: boolean
+  migratedBackups: string[]
+  error?: string
+}
+
+export type LocalHubProgressStep = 'init' | 'relay' | 'hub' | 'pair' | 'connecting'
+
+export type ProgressStep =
+  | 'clone' | 'hub' | 'relay' | 'link' | 'pair' | 'tunnel' | 'connecting'
+  | 'stop_local' | 'preflight' | 'upload' | 'verify'
 
 export type BootstrapPreflight = {
   ok: boolean
@@ -56,11 +77,21 @@ export type UtBridge = {
     initialize(target: { host: string }, confirmation: string): Promise<BootstrapResult>
     provision(target: { host: string }, confirmation: string): Promise<BootstrapActionResult>
     connectExisting(target: { host: string }): Promise<BootstrapActionResult>
+    migrateLocal?: (target: { host: string }) => Promise<{ ok: true; backupDir: string } | { ok: false; error: string }>
     upgrade?: (target: { host: string }) => Promise<BootstrapActionResult>
     restart?: (target: { host: string }) => Promise<BootstrapActionResult>
     tunnelStatus(): Promise<TunnelStatus>
     onTunnelStatus?: (cb: (st: TunnelStatus) => void) => () => void
-    onProgress(cb: (step: string) => void): () => void
+    onProgress(cb: (step: ProgressStep) => void): () => void
+  }
+  /** Built-in zero-VPS local Hub + loopback Relay managed by Electron main process. */
+  localHub?: {
+    status(): Promise<LocalHubState>
+    startAndPair(): Promise<{ ok: true } | { ok: false; error: string }>
+    restart(): Promise<{ ok: true } | { ok: false; error: string }>
+    stop(): Promise<{ ok: true }>
+    onStatus(cb: (state: LocalHubState) => void): () => void
+    onProgress(cb: (step: LocalHubProgressStep) => void): () => void
   }
   /** Desktop native OS notifications & dock badge (Electron main process). */
   notify?: {

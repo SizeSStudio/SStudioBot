@@ -363,7 +363,7 @@ test("sbot status and sbot pair show the fingerprint and the link, never the key
   const text = out.join("\n");
   assert.ok(text.includes(shortFingerprint(hubKey.fingerprint)));
   assert.ok(text.includes(`hub_pk: ${hubKey.publicB64u}`), "the public key, for relay.yaml");
-  assert.match(text, /sstudiobot:\/\/pair#v1\./);
+  assert.match(text, /untread:\/\/pair#v1\./);
   const secret = /^x25519:(\S+)/.exec(readFileSync(join(h.keys, "hub.key"), "utf8"))![1]!;
   assert.ok(!text.includes(secret));
   assert.ok(!relayLog.join("\n").includes(secret));

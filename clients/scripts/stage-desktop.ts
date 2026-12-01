@@ -1,6 +1,8 @@
 // Assemble a self-contained staging directory (clients/desktop/stage/) for electron-packager.
-// Preserves the exact relative directory depth so main.ts's imports (../../protocol/pair.ts, ../app/src/…)
-// and its two runtime npm packages (zod, @noble/hashes) resolve cleanly inside the packaged .app bundle.
+// Preserves the exact relative directory depth so Electron's main.ts AND embedded Node 24 child processes
+// (`hub/src/main.ts`, `relay/src/main.ts`) resolve all relative imports (`../../protocol/…`) and transitive
+// production dependencies cleanly inside the packaged .app bundle, while automatically excluding heavy dev/worker
+// packages like @anthropic-ai/claude-agent-sdk*, typescript, and electron.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -10,6 +12,12 @@ const clientsDir = path.resolve(here, '..')
 const repoDir = path.resolve(clientsDir, '..')
 const desktopDir = path.join(clientsDir, 'desktop')
 const stageDir = path.join(desktopDir, 'stage')
+
+const EXCLUDED_PKG = (name: string) =>
+  name === 'electron' ||
+  name === 'typescript' ||
+  name.startsWith('@typescript/') ||
+  name.startsWith('@anthropic-ai/claude-agent-sdk')
 
 const pkg = JSON.parse(readFileSync(path.join(desktopDir, 'package.json'), 'utf8')) as {
   name: string
@@ -34,29 +42,89 @@ function copyFile(relFromRepo: string) {
   cpSync(src, dst)
 }
 
-// 1) Shared protocol & app helpers imported by desktop main process
+function copyDir(relFromRepo: string, filter?: (srcPath: string) => boolean) {
+  const src = path.join(repoDir, relFromRepo)
+  const dst = path.join(stageDir, relFromRepo)
+  if (!existsSync(src)) throw new Error(`stage-desktop: missing dir ${relFromRepo}`)
+  mkdirSync(path.dirname(dst), { recursive: true })
+  cpSync(src, dst, { recursive: true, ...(filter ? { filter } : {}) })
+}
+
+// 1) Full shared protocol (excluding test/) + embedded hub/ and relay/ runtime trees
+copyDir('protocol', (p) => path.basename(p) !== 'test')
+copyDir('hub/src')
+copyDir('hub/seed')
+copyFile('hub/package.json')
+copyDir('relay/src')
+copyFile('relay/package.json')
+
+// 2) Client helpers imported by desktop main process
 for (const rel of [
-  'protocol/pair.ts',
   'clients/app/src/conn/pairCode.ts',
   'clients/app/src/render/links.ts',
 ]) copyFile(rel)
 
-// 2) Desktop main/preload sources (no tests, no tsconfig) + built web assets
+// 3) Desktop main/preload sources (no tests, no tsconfig) + built web assets
 for (const name of readdirSync(desktopDir)) {
   if (name.endsWith('.ts') || name === 'preload.cjs') copyFile(`clients/desktop/${name}`)
 }
 cpSync(webDir, path.join(stageDir, 'clients/desktop/web'), { recursive: true })
 
-// 3) Only the two runtime npm packages imported by protocol/pair.ts (zod + @noble/hashes)
-for (const dep of ['zod', '@noble/hashes']) {
-  const src = path.join(clientsDir, 'node_modules', dep)
-  const dst = path.join(stageDir, 'node_modules', dep)
-  if (!existsSync(src)) throw new Error(`stage-desktop: missing dependency ${dep} in clients/node_modules`)
-  mkdirSync(path.dirname(dst), { recursive: true })
-  cpSync(src, dst, { recursive: true, dereference: true })
+// 4) Resolve transitive production dependencies for hub + relay + protocol from root node_modules
+//    (automatically excludes devDependencies and @anthropic-ai/claude-agent-sdk*)
+const rootNm = path.join(repoDir, 'node_modules')
+const clientsNm = path.join(clientsDir, 'node_modules')
+const seedPkgs = new Set<string>(['zod', '@noble/hashes'])
+for (const manifestRel of ['protocol/package.json', 'hub/package.json', 'relay/package.json']) {
+  const m = JSON.parse(readFileSync(path.join(repoDir, manifestRel), 'utf8')) as {
+    dependencies?: Record<string, string>
+    optionalDependencies?: Record<string, string>
+  }
+  for (const dep of [...Object.keys(m.dependencies ?? {}), ...Object.keys(m.optionalDependencies ?? {})]) {
+    if (!EXCLUDED_PKG(dep)) seedPkgs.add(dep)
+  }
 }
 
-// 4) Minimal stage package.json pointing main at the mirrored desktop entry
+const resolved = new Set<string>()
+const queue = [...seedPkgs]
+while (queue.length > 0) {
+  const dep = queue.shift()!
+  if (resolved.has(dep) || EXCLUDED_PKG(dep)) continue
+  const srcRoot = path.join(rootNm, dep)
+  const srcClient = path.join(clientsNm, dep)
+  const src = existsSync(srcRoot) ? srcRoot : existsSync(srcClient) ? srcClient : null
+  if (!src) continue
+  resolved.add(dep)
+  const pkgJsonPath = path.join(src, 'package.json')
+  if (existsSync(pkgJsonPath)) {
+    try {
+      const meta = JSON.parse(readFileSync(pkgJsonPath, 'utf8')) as {
+        dependencies?: Record<string, string>
+        optionalDependencies?: Record<string, string>
+      }
+      for (const next of [...Object.keys(meta.dependencies ?? {}), ...Object.keys(meta.optionalDependencies ?? {})]) {
+        if (!resolved.has(next) && !EXCLUDED_PKG(next)) queue.push(next)
+      }
+    } catch { /* malformed package.json */ }
+  }
+}
+
+const keepRuntimeNodeModuleFile = (srcPath: string): boolean => {
+  const base = path.basename(srcPath)
+  if (base === 'dist-types' || base === '.bin') return false
+  if (/\.(?:d\.[cm]?ts|map|md)$/i.test(base)) return false
+  return true
+}
+
+for (const dep of resolved) {
+  const srcRoot = path.join(rootNm, dep)
+  const src = existsSync(srcRoot) ? srcRoot : path.join(clientsNm, dep)
+  const dst = path.join(stageDir, 'node_modules', dep)
+  mkdirSync(path.dirname(dst), { recursive: true })
+  cpSync(src, dst, { recursive: true, dereference: true, filter: keepRuntimeNodeModuleFile })
+}
+
+// 5) Minimal stage package.json pointing main at the mirrored desktop entry
 writeFileSync(
   path.join(stageDir, 'package.json'),
   JSON.stringify(
@@ -73,4 +141,4 @@ writeFileSync(
   ) + '\n',
 )
 
-console.log(`stage-desktop: staged ${pkg.productName ?? 'UnTread'} v${pkg.version} into ${path.relative(repoDir, stageDir)}`)
+console.log(`stage-desktop: staged ${pkg.productName ?? 'UnTread'} v${pkg.version} (${resolved.size} prod packages) into ${path.relative(repoDir, stageDir)}`)

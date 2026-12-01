@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// `sbot` (03 「cli」). Talks to the running hub over hub-admin.sock. Exit codes: 0 ok, 1 failed, 2 bad arguments,
+// `ut` (03 「cli」). Talks to the running hub over hub-admin.sock. Exit codes: 0 ok, 1 failed, 2 bad arguments,
 // 3 not built yet (the wave that brings it is named).
 //
-// ※ `restore` is the one command that does not go through the socket: it runs with the hub stopped (it replaces the
-// DB under it), and it refuses when a hub answers on the socket.
+// ※ `restore` and `up` do not go through an already-running hub socket: `restore` runs with the hub stopped (it replaces
+// the DB under it), and `up` starts a local loopback relay + hub in one command.
 import { home } from "./home.ts";
 import { adminRequest } from "./admin-socket.ts";
 import { BackupError, restore } from "./backup.ts";
@@ -11,10 +11,13 @@ import { renderUnicodeCompact } from "uqr";
 import { shortFingerprint } from "./link/keys.ts";
 import type { InviteRes } from "../../protocol/api/devices.ts";
 import type { Device } from "../../protocol/api/entities.ts";
+import { UT_PAIR_LINK_PREFIX } from "../../protocol/pair.ts";
 import { importCmd, parseImport, type ImportCmd, type ImportIo } from "./import/cli.ts";
 import { configCmd, parseConfig, type ConfigCmd } from "./config/cli.ts";
+import { startLocalUp } from "./up.ts";
 
 export type Cmd =
+  | { cmd: "up"; home?: string; port?: number; noPair: boolean }
   | { cmd: "status" }
   | { cmd: "restore"; file: string; identity: string; force: boolean }
   | { cmd: "pair"; role: "client" | "node" }
@@ -27,9 +30,10 @@ export type Cmd =
 
 export class Usage extends Error {}
 
-const USAGE = `sbot <命令>
+const USAGE = `ut <命令>
+  up [--home <目录>] [--port <n>] [--no-pair]  本机一键启动（回环中继 + 主节点 + 一次性配对链接）
   status                                    版本、提交、协议、主公钥指纹、中继、数据库版本
-  restore <文件> --identity <私钥文件> [--force]  从备份恢复到 $SBOT_HOME（hub 要先停）
+  restore <文件> --identity <私钥文件> [--force]  从备份恢复到 $UT_HOME（hub 要先停）
   pair [--node]                             配对码（二维码 + 链接，10 分钟、用一次）
   devices [rm <id>]                         列出设备；删一台（id 前 6 位以上）
   chat                                      W3
@@ -48,6 +52,28 @@ const LATER: Record<string, string> = { chat: "W3", upgrade: "W4" };
 export function parseArgs(argv: string[]): Cmd {
   const [cmd, ...rest] = argv;
   if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") return { cmd: "help" };
+  if (cmd === "up") {
+    let dir: string | undefined;
+    let port: number | undefined;
+    let noPair = false;
+    for (let i = 0; i < rest.length; i++) {
+      const a = rest[i]!;
+      if (a === "--no-pair") noPair = true;
+      else if (a === "--home") {
+        dir = rest[++i];
+        if (!dir || dir.startsWith("-")) throw new Usage("--home 后面要跟目录路径");
+      } else if (a === "--port") {
+        const raw = rest[++i];
+        if (!raw || !/^\d+$/.test(raw)) throw new Usage("--port 后面要跟 0–65535 的端口号");
+        const n = Number(raw);
+        if (!Number.isInteger(n) || n < 0 || n > 65535) throw new Usage("--port 必须在 0–65535 之间");
+        port = n;
+      } else {
+        throw new Usage(`up 不认识的参数 ${a}`);
+      }
+    }
+    return { cmd: "up", ...(dir !== undefined ? { home: dir } : {}), ...(port !== undefined ? { port } : {}), noPair };
+  }
   if (cmd === "status") {
     if (rest.length) throw new Usage("status 不带参数");
     return { cmd: "status" };
@@ -109,9 +135,44 @@ export async function run(argv: string[], out: Print = (s) => process.stdout.wri
   }
   switch (c.cmd) {
     case "help": out(USAGE); return 0;
-    case "later": err(`sbot ${c.name}: not yet (${c.wave})`); return 3;
+    case "later": err(`ut ${c.name}: not yet (${c.wave})`); return 3;
     case "import": return importCmd(c, { out, err, admin: (m, p, b) => admin(err, m, p, b), io });
     case "config": return configCmd(c, { out, err, ...(io ? { io } : {}) });
+    case "up": {
+      let handle;
+      try {
+        handle = await startLocalUp({ home: c.home, port: c.port, noPair: c.noPair });
+      } catch (e) {
+        err(`ut up 启动失败：${String((e as Error)?.message ?? e)}`);
+        return 1;
+      }
+      out([
+        "UnTread 本机主节点已启动（纯回环模式，免服务器）：",
+        `  数据目录  ${handle.home.root}`,
+        `  本地中继  ${handle.relayUrl}`,
+        `  主公钥    ${shortFingerprint(handle.hubFingerprint)}`,
+      ].join("\n"));
+      if (handle.pairLink) {
+        out("");
+        out(renderUnicodeCompact(handle.pairLink, { border: 2 }));
+        out(handle.pairLink);
+        const until = handle.pairExpires ? `（到 ${new Date(handle.pairExpires).toLocaleString()}）` : "";
+        out(`\n打开 UnTread 桌面端或 App，扫码或粘贴上方链接即可配对连接。10 分钟内有效${until}，只能用一次。`);
+      }
+      out("运行中，按 Ctrl+C 优雅停止。");
+      await new Promise<void>((resolve) => {
+        const onSig = () => {
+          process.off("SIGINT", onSig);
+          process.off("SIGTERM", onSig);
+          resolve();
+        };
+        process.on("SIGINT", onSig);
+        process.on("SIGTERM", onSig);
+      });
+      out("正在停止 UnTread 本机主节点与本地中继…");
+      await handle.stop();
+      return 0;
+    }
     case "status": {
       try {
         const r = await adminRequest(home().run, "GET", "/api/v1/status");
@@ -134,10 +195,11 @@ export async function run(argv: string[], out: Print = (s) => process.stdout.wri
       const r = await admin(err, "POST", "/api/v1/devices/invites", { role: c.role });
       if (!r) return 1;
       const inv = r as InviteRes;
+      const link = `${UT_PAIR_LINK_PREFIX}${inv.code}`;
       // the QR is the link itself; the link is a password for 10 minutes, so it goes to this terminal and nowhere else
-      out(renderUnicodeCompact(inv.link, { border: 2 }));
-      out(inv.link);
-      out(`\n${c.role === "node" ? "节点：sbot-node pair '<链接>'。" : "用 App 扫码，或在 App 里粘贴链接。"}10 分钟内有效（到 ${new Date(inv.expires).toLocaleString()}），只能用一次。`);
+      out(renderUnicodeCompact(link, { border: 2 }));
+      out(link);
+      out(`\n${c.role === "node" ? "节点：ut-node pair '<链接>'。" : "用 UnTread 桌面端或 App 扫码，或直接粘贴链接。"}10 分钟内有效（到 ${new Date(inv.expires).toLocaleString()}），只能用一次。`);
       if (!inv.relay_enabled) out("注意：中继还没开（console.yaml relay.enabled），现在用这个码连不上。");
       return 0;
     }
@@ -145,7 +207,7 @@ export async function run(argv: string[], out: Print = (s) => process.stdout.wri
       const r = await admin(err, "GET", "/api/v1/devices");
       if (!r) return 1;
       const list = (r as { devices: Device[] }).devices;
-      if (!list.length) { out("还没有配对过的设备。sbot pair 出一个码。"); return 0; }
+      if (!list.length) { out("还没有配对过的设备。ut pair 出一个码。"); return 0; }
       out("id        名字（自称）            平台      角色    最近");
       for (const d of list) out(`${d.id.slice(0, 8)}  ${d.name.padEnd(20).slice(0, 20)}  ${(d.platform ?? "").padEnd(8)}  ${d.role.padEnd(6)}  ${d.last_seen ? new Date(d.last_seen).toLocaleString() : "没连过"}${d.last_ip_masked ? `  ${d.last_ip_masked}` : ""}`);
       return 0;

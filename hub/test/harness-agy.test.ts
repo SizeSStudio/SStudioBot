@@ -123,7 +123,16 @@ rl.on("line", async (line) => {
   if (msg.method === "initialize") {
     send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } } });
   } else if (msg.method === "session/new") {
-    if (msg.params?.mcpServers?.[0]) startMcp(msg.params.mcpServers[0]);
+    if (msg.params?.mcpServers?.[0]) {
+      startMcp(msg.params.mcpServers[0]);
+      // Preload MCP tools/list DURING session/new (before session/prompt), matching real agy acp behavior
+      await callMcp("initialize", {});
+      const preloaded = await callMcp("tools/list", {});
+      if (!(preloaded?.tools || []).some((t) => t.name === "demo_echo")) {
+        send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "preloaded tools/list was empty" } });
+        return;
+      }
+    }
     send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "fake-sess-1" } });
   } else if (msg.method === "session/resume") {
     resumed = true;
@@ -138,6 +147,14 @@ rl.on("line", async (line) => {
       send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
       return;
     }
+    if (txt === "deny-only") {
+      await askClient("session/request_permission", {
+        toolCall: { title: "rm -rf /tmp/demo", kind: "execute" },
+        options: [{ optionId: "allow", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }],
+      });
+      send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+      return;
+    }
     // 1. Ask permission for native shell command -> must be DENIED by AgyAcpRunner
     const nativePerm = await askClient("session/request_permission", {
       toolCall: { title: "rm -rf /tmp/demo", kind: "execute" },
@@ -149,7 +166,6 @@ rl.on("line", async (line) => {
       options: [{ optionId: "allow", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }],
     });
     // 3. Call Hub MCP bridge tools/list and tools/call
-    await callMcp("initialize", {});
     const listed = await callMcp("tools/list", {});
     const called = await callMcp("tools/call", { name: "demo_echo", arguments: { msg: txt } });
     const out = [
@@ -197,6 +213,15 @@ rl.on("line", async (line) => {
   assert.deepEqual(r1.tools, ["demo_echo"]);
   assert.equal(r1.output, "native=deny;mcp=allow;tools=demo_echo;res=ECHO:hello-ut");
   assert.equal(deltas.join(""), r1.output);
+
+  // Verify a denied native tool with empty model output surfaces an explicit notice instead of silent freeze
+  const rDeny = await runner.run({
+    lane: "console:main", role: "main", tier: "chat", session_ref: r1.session_ref,
+    system: "SOUL TEST", input: "deny-only", tools: [demoTool], ctx, token: "t",
+    signal: new AbortController().signal, onItem: () => {},
+  });
+  assert.equal(rDeny.stop, "done");
+  assert.match(rDeny.output, /安全边界拦截.*rm -rf/);
 
   // Close warm process and verify session/resume works on restart
   runner.close();

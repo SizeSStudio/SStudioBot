@@ -148,6 +148,7 @@ interface ActiveTurn {
   ctx: ToolCtx;
   signal: AbortSignal;
   called: string[];
+  denied: string[];
   onItem: RunOpts["onItem"];
   stream: StreamRedactor;
   textBuf: string;
@@ -165,6 +166,8 @@ interface AcpLane {
   bridge: Server;
   bridgeUrl: string;
   bridgeToken: string;
+  declaredTools: ToolDef[];
+  declaredToolSig: string;
   sessionId: string;
   appliedModel?: string;
   appliedThought?: ThoughtLevel;
@@ -266,20 +269,32 @@ export class AgyAcpRunner implements Runner {
       output: "", fullText: "", session_ref: o.session_ref ?? "", stop: "error", error, usage, tools: called, undelivered: [],
     });
 
+    const toolSig = o.tools.map((t) => t.name).sort().join(",");
+    const existingLane = this.#lanes.get(laneKey);
+    // If a lane's toolset changed (e.g. a system timer opened the lane first and now an owner turn runs),
+    // cycle the warm ACP process and session/resume so agy reloads the exact fresh MCP tools/list.
+    let resumeRef = keepWarm ? o.session_ref : undefined;
+    if (existingLane && !existingLane.closed && existingLane.declaredToolSig !== toolSig) {
+      if (existingLane.sessionId) resumeRef = `${SESSION_PREFIX}${existingLane.sessionId}`;
+      this.#dropLane(laneKey);
+    }
+
     let lane: AcpLane;
     try {
-      lane = await this.#ensureLane(laneKey, workspaceDir, cfg, keepWarm ? o.session_ref : undefined);
+      lane = await this.#ensureLane(laneKey, workspaceDir, cfg, o.tools, toolSig, resumeRef);
     } catch (e) {
       return fail(`Antigravity (agy acp) 启动失败：${String((e as Error)?.message ?? e)}`);
     }
 
     if (lane.idleTimer) { clearTimeout(lane.idleTimer); lane.idleTimer = undefined; }
+    lane.declaredTools = o.tools;
+    lane.declaredToolSig = toolSig;
 
     const emit = (e: Parameters<RunOpts["onItem"]>[0]) => {
       try { o.onItem(e); } catch (err) { log("agy-acp", "onItem failed", { err: String((err as Error)?.message ?? err).slice(0, 200) }); }
     };
     const stream = new StreamRedactor((text) => emit({ k: "delta", text }));
-    const turn: ActiveTurn = { tools: o.tools, ctx: o.ctx, signal: o.signal, called, onItem: emit, stream, textBuf: "", fullText: "", steered: [], usage };
+    const turn: ActiveTurn = { tools: o.tools, ctx: o.ctx, signal: o.signal, called, denied: [], onItem: emit, stream, textBuf: "", fullText: "", steered: [], usage };
     lane.turn = turn;
     lane.running = true;
 
@@ -314,6 +329,17 @@ export class AgyAcpRunner implements Runner {
       const stopReason = String(r?.stopReason ?? "end_turn");
       if (stopReason === "cancelled") aborted = true;
       else if (stopReason !== "end_turn" && stopReason !== "max_tokens") error = `agy acp 停止：${stopReason}`;
+      // Never swallow an empty turn silently (e.g. when a permission denial aborted generation):
+      // surface a clear message or error so the chat UI never looks frozen.
+      if (!aborted && !error && !turn.fullText.trim()) {
+        if (turn.denied.length > 0) {
+          const notice = `这一轮有操作被 UnTread 安全边界拦截（${[...new Set(turn.denied)].slice(0, 3).join("、")}），因此未继续生成。如需改文件或跑命令，请让我通过 UnTread 的节点任务或受控工具来办。`;
+          turn.fullText = notice;
+          emit({ k: "message", text: notice });
+        } else {
+          error = "Antigravity 本轮未返回文本内容，请重试";
+        }
+      }
       if (r?.usage) {
         usage.input += Number(r.usage.inputTokens ?? r.usage.input_tokens ?? 0);
         usage.output += Number(r.usage.outputTokens ?? r.usage.output_tokens ?? 0);
@@ -359,7 +385,7 @@ export class AgyAcpRunner implements Runner {
     for (const key of [...this.#lanes.keys()]) this.#dropLane(key);
   }
 
-  async #ensureLane(key: string, workspaceDir: string, cfg: HarnessConf, prevRef?: string): Promise<AcpLane> {
+  async #ensureLane(key: string, workspaceDir: string, cfg: HarnessConf, initialTools: ToolDef[], toolSig: string, prevRef?: string): Promise<AcpLane> {
     const existing = this.#lanes.get(key);
     if (existing && !existing.closed) return existing;
 
@@ -375,8 +401,10 @@ export class AgyAcpRunner implements Runner {
         const msg = JSON.parse(raw || "{}");
         const turn = laneRef?.turn;
         if (msg.method === "tools/list") {
+          // Critical: `agy acp` preloads MCP tools/list DURING session/new & session/resume, before lane.turn is bound!
+          const list = turn?.tools ?? laneRef?.declaredTools ?? initialTools;
           res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ tools: turn ? mcpSchemaOf(turn.tools) : [] }));
+          res.end(JSON.stringify({ tools: mcpSchemaOf(list) }));
           return;
         }
         if (msg.method === "tools/call") {
@@ -449,6 +477,8 @@ export class AgyAcpRunner implements Runner {
       bridge,
       bridgeUrl,
       bridgeToken,
+      declaredTools: initialTools,
+      declaredToolSig: toolSig,
       sessionId: "",
       caps: {},
       running: false,
@@ -583,9 +613,19 @@ export class AgyAcpRunner implements Runner {
 
     if (msg.method === "session/request_permission") {
       const title = String(msg.params?.toolCall?.title ?? "");
-      const allow = isOwnHubToolTitle(title, lane.turn);
+      const kind = String(msg.params?.toolCall?.kind ?? "");
+      const isOwnerTurn = lane.turn?.ctx.col === "typed";
+      // Allow: (1) all Hub-gated untread MCP tools; (2) on owner-typed turns only, read-only native inspection/search/kb queries.
+      // Never allow native execute/edit/delete host commands to bypass UnTread's Hub guards & L2 approvals.
+      const allowReadOnlyOwner =
+        isOwnerTurn &&
+        (kind === "read" || kind === "search" || kind === "fetch" || /^(?:run\s+)?mcp\s+tool\s+kb_/i.test(title.trim()));
+      const allow = isOwnHubToolTitle(title, lane.turn) || allowReadOnlyOwner;
       const reply = selectPermissionOption(msg.params?.options, allow);
-      if (!allow) log("agy-acp", "denied native permission request", { lane: lane.lane, title: title.slice(0, 120) });
+      if (!allow) {
+        lane.turn?.denied.push(title.slice(0, 80) || kind || "unknown");
+        log("agy-acp", "denied native permission request", { lane: lane.lane, kind, title: title.slice(0, 120) });
+      }
       try { lane.proc.stdin?.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: reply }) + "\n"); } catch { /* ignore */ }
       return;
     }

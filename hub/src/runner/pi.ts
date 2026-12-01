@@ -143,7 +143,19 @@ export class PiRunner implements Runner {
       }
     });
     try {
-      await session.prompt(o.input);
+      let promptText = o.input;
+      if (o.attachments && o.attachments.length > 0) {
+        const parts: string[] = [o.input];
+        for (const att of o.attachments) {
+          if (att.mime.startsWith("text/") || att.mime === "application/json" || att.mime === "application/xml" || att.mime.includes("yaml")) {
+            parts.push(`\n[附件: ${att.name} (${att.mime})]\n${att.data.toString("utf8").slice(0, 24_000)}`);
+          } else {
+            parts.push(`\n[附件: ${att.name} (${att.mime}, ${att.data.byteLength} bytes；当前 Pi 引擎不直接解析二进制图像，切换至 Antigravity agy 订阅即可原生多模态识图)]`);
+          }
+        }
+        promptText = parts.join("\n");
+      }
+      await session.prompt(promptText);
     } catch (e) {
       error = String((e as Error)?.message ?? e);
     } finally {

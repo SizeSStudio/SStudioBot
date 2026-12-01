@@ -30,7 +30,7 @@ import { mainlineOf } from "./api/views.ts";
 import { promptFiles, systemPrompt, liveSourcesSection } from "./runner/prompt.ts";
 import { learnedSection } from "./improve/learned.ts";
 import { submitApproval, invalidateForOwnerMessage } from "./approvals.ts";
-import { putBlob } from "./blobs.ts";
+import { getBlob, putBlob } from "./blobs.ts";
 import { localStamp } from "./time.ts";
 import { redact } from "./tools/redact.ts";
 import type { StreamHandle } from "./channels/types.ts";
@@ -411,13 +411,25 @@ export class Dispatcher {
     let shownDone = "", shownCur = "", emittedAssistant = false;
     const show = () => card?.update([shownDone, shownCur].filter(Boolean).join("\n\n"));
     let res: RunResult;
+    const attachments: Array<{ name: string; mime: string; data: Buffer; blobRef?: string }> = [];
+    for (const r of p.rows) {
+      const rawAtt = payloadOf(r).attachments;
+      if (!Array.isArray(rawAtt)) continue;
+      for (const a of rawAtt) {
+        if (!a || typeof a !== "object") continue;
+        const { name, mime, blob_ref } = a as { name?: unknown; mime?: unknown; blob_ref?: unknown };
+        if (typeof name !== "string" || typeof mime !== "string" || typeof blob_ref !== "string") continue;
+        const data = getBlob(h.blobs, blob_ref);
+        if (data) attachments.push({ name, mime, data, blobRef: blob_ref });
+      }
+    }
     try {
       res = await runner.run({
         lane, role: p.role, tier: p.tier, thinking: p.thinking, session_ref: p.session_ref,
         system: systemPrompt({ files: promptFiles(h.agentHome, col, lane), turn, src: p.src, col, lane, matter: matterContext(db, h.agentHome, lane),
           learned: learnedSection(db, { mine: col !== "others", personal: col === "typed" && seesPersonal(lane) }),
           sources: liveSourcesSection(db, col, lane) }),
-        input: turnText(p.rows), tools: toolsFor(col), ctx, token, signal: a.ac.signal,
+        input: turnText(p.rows), ...(attachments.length > 0 ? { attachments } : {}), tools: toolsFor(col), ctx, token, signal: a.ac.signal,
         onItem: (e) => {
           if (e.k === "message") {
             emittedAssistant = true;

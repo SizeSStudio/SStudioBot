@@ -14,7 +14,65 @@ import { harnessConf, type HarnessConf, type ThoughtLevel, type Tier } from "../
 import { log } from "../log.ts";
 import { StreamRedactor } from "../tools/redact.ts";
 import { callTool, type ToolCtx, type ToolDef } from "../tools/registry.ts";
-import type { RunOpts, RunResult, Runner } from "./types.ts";
+import type { RunAttachment, RunOpts, RunResult, Runner } from "./types.ts";
+
+const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const TEXT_MIMES = new Set([
+  "text/plain", "text/markdown", "text/csv", "text/html", "text/css",
+  "text/javascript", "text/typescript", "text/yaml", "text/x-yaml",
+  "application/json", "application/xml", "application/x-yaml", "application/yaml",
+]);
+
+export type AcpPromptBlock =
+  | { type: "text"; text: string }
+  | { type: "image"; mimeType: string; data: string }
+  | { type: "resource"; resource: { uri: string; mimeType: string; text?: string; blob?: string } };
+
+/**
+ * Convert a user turn + optional multimodal attachments into ACP `session/prompt` blocks:
+ * - Images (`image/png|jpeg|webp|gif`) → native ACP `{ type: "image", mimeType, data }`
+ * - Text/code/markdown/json/csv/yaml → ACP embeddedContext `{ type: "resource", resource: { uri, mimeType, text } }`
+ * - Binary docs (e.g. PDF) → saved safely inside lane workspace `attachments/` + `{ type: "resource", resource: { uri, mimeType, blob } }`
+ */
+export function buildAcpPromptBlocks(
+  input: string,
+  attachments: readonly RunAttachment[] | undefined,
+  workspaceDir: string,
+): AcpPromptBlock[] {
+  const blocks: AcpPromptBlock[] = [{ type: "text", text: input }];
+  if (!attachments || attachments.length === 0) return blocks;
+  const attDir = join(workspaceDir, "attachments");
+  for (let i = 0; i < attachments.length; i++) {
+    const att = attachments[i]!;
+    const mime = att.mime.toLowerCase().split(";")[0]!.trim();
+    const safeName =
+      att.name
+        .replace(/\.{2,}/g, "_")
+        .replace(/[^A-Za-z0-9._\-\u4e00-\u9fff]+/g, "_")
+        .replace(/^[._-]+/, "")
+        .slice(0, 80) || `file_${i + 1}`;
+    if (IMAGE_MIMES.has(mime)) {
+      blocks.push({ type: "image", mimeType: mime, data: att.data.toString("base64") });
+      continue;
+    }
+    mkdirSync(attDir, { recursive: true, mode: 0o700 });
+    const filePath = join(attDir, `${Date.now().toString(36)}-${i}-${safeName}`);
+    writeFileSync(filePath, att.data, { mode: 0o600 });
+    const uri = `file://${filePath}`;
+    if (TEXT_MIMES.has(mime) || mime.startsWith("text/")) {
+      blocks.push({
+        type: "resource",
+        resource: { uri, mimeType: mime, text: att.data.toString("utf8").slice(0, 64_000) },
+      });
+    } else {
+      blocks.push({
+        type: "resource",
+        resource: { uri, mimeType: mime, blob: att.data.toString("base64") },
+      });
+    }
+  }
+  return blocks;
+}
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MCP_SHIM = join(HERE, "mcp-shim.ts");
@@ -315,9 +373,10 @@ export class AgyAcpRunner implements Runner {
     else o.signal.addEventListener("abort", onAbort, { once: true });
 
     try {
+      const prompt = buildAcpPromptBlocks(o.input, o.attachments, workspaceDir);
       const r = await this.#rpc(lane, "session/prompt", {
         sessionId: lane.sessionId,
-        prompt: [{ type: "text", text: o.input }],
+        prompt,
       }, 15 * 60_000);
       stream.flush();
       const tail = turn.textBuf.trim();

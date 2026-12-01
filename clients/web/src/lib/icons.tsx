@@ -8,6 +8,7 @@ export type IconName =
   | 'key' | 'server' | 'refresh' | 'external' | 'alert' | 'sparkle'
   | 'arrowDown' | 'sliders' | 'pin' | 'edit' | 'trash'
   | 'plug' | 'cpu' | 'clock' | 'book' | 'play' | 'globe' | 'mail' | 'git' | 'terminal' | 'keyboard' | 'heart'
+  | 'paperclip' | 'file' | 'image'
 
 const PATHS: Record<IconName, string[]> = {
   chat: ['M21 12a8.5 8.5 0 0 1-12.5 7.5L3 21l1.5-5.2A8.5 8.5 0 1 1 21 12Z'],
@@ -54,6 +55,9 @@ const PATHS: Record<IconName, string[]> = {
   terminal: ['M4 17l6-5-6-5', 'M12 19h8'],
   keyboard: ['M3 6h18a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z', 'M7 10h.01M11 10h.01M15 10h.01M19 10h.01M7 14h10'],
   heart: ['M19.5 12.6 12 20l-7.5-7.4a5 5 0 0 1 7.5-6.6 5 5 0 0 1 7.5 6.6Z'],
+  paperclip: ['M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48'],
+  file: ['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z', 'M14 2v6h6'],
+  image: ['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z', 'M8.5 8.5a1.5 1.5 0 1 0 0 .01', 'M21 15l-5-5L5 21'],
 }
 
 export function Icon({ name, size = 16, strokeWidth = 1.7, className }: {

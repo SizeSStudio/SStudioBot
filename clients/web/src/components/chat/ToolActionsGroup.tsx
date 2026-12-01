@@ -9,9 +9,44 @@ const KEY_ARG_BY_TOOL: Record<string, readonly string[]> = {
   write_file: ['path', 'file_path'],
   memory_read: ['path'],
   memory_search: ['q', 'query'],
+  kb_search: ['query', 'q'],
+  kb_claims: ['query', 'entity', 'status'],
+  kb_read_chunk: ['artifact_id', 'path'],
+  kb_outline: ['artifact_id', 'path'],
+  kb_browse: ['domain', 'kind'],
   bash: ['cmd', 'command'],
   send: ['to', 'channel'],
   reply: ['text'],
+  dispatch_task: ['goal', 'repo'],
+}
+
+const TOOL_LABEL_ZH: Record<string, string> = {
+  memory_read: '读记忆',
+  memory_write: '写记忆',
+  memory_search: '查记忆',
+  kb_overview: '看知识库概览',
+  kb_search: '搜知识库',
+  kb_browse: '浏览知识库',
+  kb_claims: '核对事实声明',
+  kb_read_chunk: '读知识片段',
+  kb_outline: '看文档大纲',
+  kb_timeline: '看知识时间线',
+  kb_people: '查人物脉络',
+  kb_recent: '看近期更新',
+  kb_views: '看知识视图',
+  read_file: '读文件',
+  write_file: '写文件',
+  bash: '执行命令',
+  dispatch_task: '派活给节点',
+  matter_list: '查事项列表',
+  matter_update: '更新事项',
+  send: '起草外发',
+  reply: '回复',
+}
+
+function friendlyToolName(name: string): string {
+  const bare = name.replace(/^mcp_untread_/, '')
+  return TOOL_LABEL_ZH[bare] ?? bare
 }
 
 function asObj(v: unknown): Record<string, unknown> | null {
@@ -92,12 +127,17 @@ function ToolRow({
         className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left hover:bg-[var(--bg-subtle)]/65 transition-colors rounded-[var(--r-micro)]"
       >
         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotCls}`} />
-        <span className="font-mono text-[11.5px] font-medium text-[var(--ink-primary)] shrink-0">
-          {head.name}
+        <span className="text-[12px] font-medium text-[var(--ink-primary)] shrink-0">
+          {friendlyToolName(head.name)}
         </span>
+        {friendlyToolName(head.name) !== head.name ? (
+          <span className="font-mono text-[10.5px] text-[var(--ink-tertiary)] shrink-0">
+            {head.name}
+          </span>
+        ) : null}
         {head.arg ? (
           <span className="font-mono text-[11px] text-[var(--ink-tertiary)] truncate min-w-0 flex-1">
-            ({head.arg})
+            {head.arg}
           </span>
         ) : (
           <span className="flex-1" />
@@ -152,18 +192,20 @@ export function ToolActionsGroup({
   const [expanded, setExpanded] = useState(defaultExpanded)
 
   const summary = useMemo(() => {
-    const running = items.some((it) => it.status === 'running')
+    const runningItem = [...items].reverse().find((it) => it.status === 'running')
+    const running = Boolean(runningItem)
     const failed = items.filter((it) => it.status === 'error').length
     const names: string[] = []
     for (const it of items) {
-      const n = it.name || '工具'
+      const n = friendlyToolName(it.name || '工具')
       if (!names.includes(n)) names.push(n)
     }
     const firstStart = items.reduce((m, it) => Math.min(m, it.ts), items[0]?.ts ?? 0)
     const lastEnd = items.reduce((m, it) => Math.max(m, it.ended ?? 0), 0)
     const totalDur = running ? null : fmtDurationMs(firstStart, lastEnd || null)
-    const shownNames = names.slice(0, 3).join('、') + (names.length > 3 ? ` 等 ${names.length} 类` : '')
-    return { running, failed, shownNames, totalDur }
+    const shownNames = names.slice(0, 3).join(' · ') + (names.length > 3 ? ` 等 ${names.length} 项` : '')
+    const runningHead = runningItem ? toolHeadline(runningItem) : null
+    return { running, failed, shownNames, totalDur, runningHead }
   }, [items])
 
   if (items.length === 0) return null
@@ -175,19 +217,37 @@ export function ToolActionsGroup({
       : 'bg-[var(--status-ok)]'
 
   return (
-    <div data-testid="tool-actions-group" className="my-1.5">
+    <div data-testid="tool-actions-group" className="my-2">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
-        className="w-full flex items-center gap-2 px-1 py-1 text-left rounded-[var(--r-inset)] text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]/50 transition-colors"
+        className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-left rounded-[var(--r-inset)] border text-xs transition-colors ${
+          summary.running
+            ? 'border-[var(--accent)]/30 bg-[var(--accent-soft)]/35 text-[var(--ink-primary)]'
+            : 'border-[var(--border-subtle)]/80 bg-[var(--bg-subtle)]/40 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]/80'
+        }`}
       >
         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotCls}`} />
-        <Icon name="terminal" size={13} className="text-[var(--ink-tertiary)] shrink-0" />
+        <Icon name="terminal" size={12} className="text-[var(--ink-tertiary)] shrink-0" />
         <span className="truncate min-w-0 flex-1">
-          {summary.running ? '正在执行' : '已执行'} {items.length} 步工具
-          {summary.shownNames ? ` · ${summary.shownNames}` : ''}
-          {summary.failed > 0 ? `（${summary.failed} 步出错）` : ''}
+          {summary.running && summary.runningHead ? (
+            <>
+              正在{friendlyToolName(summary.runningHead.name)}
+              {summary.runningHead.arg ? (
+                <span className="ml-1.5 font-mono text-[11px] text-[var(--ink-tertiary)]">
+                  {summary.runningHead.arg}
+                </span>
+              ) : null}
+              {items.length > 1 ? <span className="ml-1.5 text-[var(--ink-tertiary)]">（第 {items.length} 步）</span> : null}
+            </>
+          ) : (
+            <>
+              用了 {items.length} 步工具
+              {summary.shownNames ? ` · ${summary.shownNames}` : ''}
+              {summary.failed > 0 ? `（${summary.failed} 步异常）` : ''}
+            </>
+          )}
         </span>
         {summary.totalDur ? (
           <span className="text-[11px] font-mono ut-num text-[var(--ink-tertiary)] shrink-0">

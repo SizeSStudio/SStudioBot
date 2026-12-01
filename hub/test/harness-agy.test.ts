@@ -1,15 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import "./helpers.ts";
 import { tempHome } from "./helpers.ts";
 import { harnessConf, loadAll, parseText, useConfigDir } from "../src/config/load.ts";
 import { widening } from "../src/config/widening.ts";
-import { AgyAcpRunner, parseAgyModelsOutput, resolveAgyTierModel, splitAgyModel } from "../src/runner/agy-acp.ts";
+import { AgyAcpRunner, buildAcpPromptBlocks, parseAgyModelsOutput, resolveAgyTierModel, splitAgyModel } from "../src/runner/agy-acp.ts";
 import { AgyTriagePool, agyCommitChecker, agyComplete } from "../src/runner/agy-triage.ts";
+import { getBlob } from "../src/blobs.ts";
+import { writeRoutes } from "../src/api/writes.ts";
 import { openDb } from "../src/db/db.ts";
 import type { ToolCtx, ToolDef } from "../src/tools/registry.ts";
 
@@ -275,4 +277,90 @@ rl.on("line", (l) => {
 
   pool.close();
   useConfigDir(undefined);
+});
+
+test("buildAcpPromptBlocks encodes image & embeddedContext blocks, and POST /messages stores attachment blobs safely", () => {
+  const h = tempHome("agy-multimodal");
+  const db = openDb(h.db);
+  const ws = join(h.pi, "ws-att");
+
+  // 1) Pure ACP prompt block encoding: PNG -> image, Markdown -> embeddedContext text, PDF -> workspace file + blob
+  const pngBytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const mdBytes = Buffer.from("# Notes\nCheck item 1\n", "utf8");
+  const pdfBytes = Buffer.from("%PDF-1.4\n%test\n", "utf8");
+  const blocks = buildAcpPromptBlocks(
+    "帮我看这几个附件",
+    [
+      { name: "screen.png", mime: "image/png", data: pngBytes },
+      { name: "../weird/notes.md", mime: "text/markdown", data: mdBytes },
+      { name: "brief.pdf", mime: "application/pdf", data: pdfBytes },
+    ],
+    ws,
+  );
+  assert.equal(blocks.length, 4);
+  assert.deepEqual(blocks[0], { type: "text", text: "帮我看这几个附件" });
+  assert.equal(blocks[1]?.type, "image");
+  if (blocks[1]?.type === "image") {
+    assert.equal(blocks[1].mimeType, "image/png");
+    assert.equal(blocks[1].data, pngBytes.toString("base64"));
+  }
+  assert.equal(blocks[2]?.type, "resource");
+  if (blocks[2]?.type === "resource") {
+    assert.equal(blocks[2].resource.mimeType, "text/markdown");
+    assert.equal(blocks[2].resource.text, "# Notes\nCheck item 1\n");
+    assert.ok(!blocks[2].resource.uri.includes(".."), "path traversal must be sanitized");
+    assert.equal(existsSync(blocks[2].resource.uri.replace("file://", "")), true);
+  }
+  assert.equal(blocks[3]?.type, "resource");
+  if (blocks[3]?.type === "resource") {
+    assert.equal(blocks[3].resource.mimeType, "application/pdf");
+    assert.equal(blocks[3].resource.blob, pdfBytes.toString("base64"));
+  }
+
+  // 2) Hub write route stores attachments as content-addressed blobs & exposes metadata on Input
+  db.run(
+    "INSERT INTO threads(id, lane, kind, domain, title, created_by_device, created_at, last_item_at) VALUES ('t_mm', 'console:main', 'general', 'work', '主对话', 'dev1', ?, ?)",
+    Date.now(), Date.now(),
+  );
+  const routes = writeRoutes({ db, blobs: h.blobs });
+  const msgRoute = routes.find((r) => r.method === "POST" && r.path.includes("/messages"))!;
+  const caller = { device_id: "dev1", role: "client" as const };
+  const okRes = msgRoute.fn(
+    {
+      t: "req", id: 1, method: "POST", path: "/api/v1/threads/t_mm/messages", client_op_id: "op-mm-0001",
+      body: {
+        text: "看看截图",
+        attachments: [{ name: "shot.png", mime: "image/png", data_b64: pngBytes.toString("base64") }],
+      },
+    },
+    caller,
+    /^\/api\/v1\/threads\/([^/]{1,80})\/messages$/.exec("/api/v1/threads/t_mm/messages")!,
+  );
+  assert.equal(okRes.status, 200);
+  const inp = (okRes.body as { input: { attachments?: Array<{ name: string; mime: string; size: number; blob_ref?: string }> } }).input;
+  assert.equal(inp.attachments?.length, 1);
+  assert.equal(inp.attachments?.[0]?.name, "shot.png");
+  assert.equal(inp.attachments?.[0]?.size, pngBytes.byteLength);
+  assert.ok(inp.attachments?.[0]?.blob_ref?.startsWith("blob:"));
+  const stored = getBlob(h.blobs, inp.attachments![0]!.blob_ref!);
+  assert.deepEqual(stored, pngBytes);
+
+  // Disallowed MIME (e.g. executable) must be rejected with 400
+  const badRes = msgRoute.fn(
+    {
+      t: "req", id: 2, method: "POST", path: "/api/v1/threads/t_mm/messages", client_op_id: "op-mm-0002",
+      body: {
+        text: "bad",
+        attachments: [{ name: "evil.exe", mime: "application/x-msdownload", data_b64: Buffer.from("MZ").toString("base64") }],
+      },
+    },
+    caller,
+    /^\/api\/v1\/threads\/([^/]{1,80})\/messages$/.exec("/api/v1/threads/t_mm/messages")!,
+  );
+  assert.equal(badRes.status, 400);
+  void readFileSync;
+  db.close();
 });

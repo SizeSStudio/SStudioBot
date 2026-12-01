@@ -34,6 +34,7 @@ import {
   type TierOption,
 } from '../components/chat/TierSwitcher.tsx'
 import { ToolActionsGroup } from '../components/chat/ToolActionsGroup.tsx'
+import { fmtBytes, prepareDraftAttachments, type DraftAttachment } from '../components/chat/attachments.ts'
 import { BrandMark, Icon } from '../lib/icons.tsx'
 import { usePrefs } from '../lib/prefs.ts'
 import { fmtTime, RefusalBanner, useTarget, useViewing } from '../lib/runtime.tsx'
@@ -434,11 +435,11 @@ function AssistantMessage({ item }: { item: Item }) {
   const tree = useMemo(() => parseMarkdown(rawText), [rawText])
 
   return (
-    <article data-testid={`msg-assistant-${item.id}`} className="group py-2">
-      <div className="min-w-0">
+    <article data-testid={`msg-assistant-${item.id}`} className="group py-2.5">
+      <div className="min-w-0 leading-[1.7]">
         <Markdown tree={tree} />
       </div>
-      <div className="mt-1 flex items-center gap-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+      <div className="mt-1.5 flex items-center gap-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
         <CopyButton text={rawText} />
         <span className="text-[11px] text-[var(--ink-tertiary)] ut-num">{fmtTime(item.ts)}</span>
       </div>
@@ -452,20 +453,40 @@ function LiveStreamBubble({ text }: { text: string }) {
   const tree = useMemo(() => parserRef.current!.update(text), [text])
 
   return (
-    <article data-testid="live-stream" className="py-2">
-      <Markdown tree={tree} />
-      <span className="inline-block w-2 h-2 rounded-full bg-[var(--accent)] animate-pulse mt-1" />
+    <article data-testid="live-stream" className="py-2.5">
+      <div className="min-w-0 leading-[1.7]">
+        <Markdown tree={tree} />
+      </div>
+      <div className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-[var(--ink-tertiary)]">
+        <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse" />
+        <span>生成中…</span>
+      </div>
     </article>
   )
 }
 
 function UserMessage({ input }: { input: Input }) {
   const text = input.text ?? ''
+  const attachments = input.attachments ?? []
   const isOptimistic = input.id.startsWith('op:')
   const canWithdraw = !isOptimistic && input.status === 'received'
 
   return (
     <div data-testid={`msg-user-${input.id}`} className="group flex flex-col items-end my-2.5">
+      {attachments.length > 0 ? (
+        <div className="mb-1.5 flex flex-wrap justify-end gap-1.5 max-w-[78%]">
+          {attachments.map((att, idx) => (
+            <span
+              key={`${att.name}-${idx}`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11.5px] text-[var(--ink-secondary)] shadow-[var(--shadow-sm)]"
+            >
+              <Icon name={att.mime.startsWith('image/') ? 'image' : 'file'} size={12} className="text-[var(--accent)]" />
+              <span className="truncate max-w-[180px] text-[var(--ink-primary)]">{att.name}</span>
+              <span className="text-[10.5px] text-[var(--ink-tertiary)] ut-num">{fmtBytes(att.size)}</span>
+            </span>
+          ))}
+        </div>
+      ) : null}
       <div
         style={{
           background: 'var(--user-bubble-bg)',
@@ -580,6 +601,8 @@ export function ChatView({
   const [slashIdx, setSlashIdx] = useState(0)
   const [slashDismissed, setSlashDismissed] = useState(false)
   const [dismissedBanners, setDismissedBanners] = useState<Set<SetupIssueKind>>(() => new Set())
+  const [attachments, setAttachments] = useState<DraftAttachment[]>([])
+  const [dragActive, setDragActive] = useState(false)
   const [sendErr, setSendErr] = useState<string | null>(null)
   const [sticky, setSticky] = useState(true)
   const [paging, setPaging] = useState(false)
@@ -587,6 +610,15 @@ export function ChatView({
   const [titleDraft, setTitleDraft] = useState('')
   const scrollRef = useRef<HTMLDivElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const addAttachmentFiles = async (fileList: File[]) => {
+    if (fileList.length === 0) return
+    setSendErr(null)
+    const { added, error } = await prepareDraftAttachments(fileList, attachments)
+    if (added.length > 0) setAttachments((prev) => [...prev, ...added])
+    if (error) setSendErr(error)
+  }
 
   const setDraft = (next: string) => {
     draftByThread.set(draftKey, next)
@@ -809,7 +841,9 @@ export function ChatView({
   }
 
   const send = async (overrideText?: string, overrideTier?: ChatTier) => {
-    const text = (overrideText ?? draft).trim()
+    const pendingAtt = overrideText ? [] : attachments
+    const rawText = (overrideText ?? draft).trim()
+    const text = rawText || (pendingAtt.length > 0 ? '请看附件' : '')
     if (!text) return
     setSendErr(null)
     let targetThread: Thread | undefined = thread
@@ -826,10 +860,25 @@ export function ChatView({
       setSendErr('尚未就绪，请等待主节点同步对话列表后重试')
       return
     }
-    if (!overrideText) setDraft('')
+    if (!overrideText) {
+      setDraft('')
+      if (pendingAtt.length > 0) setAttachments([])
+    }
     setSticky(true)
     const useTier = overrideTier ?? selectedTier
-    await actions.sendMessage(targetThread, text, { tier: useTier, thinking })
+    await actions.sendMessage(targetThread, text, {
+      tier: useTier,
+      thinking,
+      ...(pendingAtt.length > 0
+        ? {
+            attachments: pendingAtt.map((a) => ({
+              name: a.name,
+              mime: a.mime,
+              data_b64: a.data_b64,
+            })),
+          }
+        : {}),
+    })
   }
 
   const executeSlash = (cmd: SlashCommand) => {
@@ -926,13 +975,13 @@ export function ChatView({
         </div>
       ) : null}
 
-      {/* Proactive Onboarding & Hub Drift Banner */}
+      {/* Keep top-of-chat uncluttered: surface only real blocking readiness issues (missingModels / hubDrift) */}
       <SetupBanner
         missingModels={missingModels && !dismissedBanners.has('missing_models')}
         savedModelLabel={savedModelLabel}
         restoringModels={restoringModels}
         restoreError={restoreModelsErr}
-        missingProfile={missingProfile && !dismissedBanners.has('missing_profile')}
+        missingProfile={false}
         hubDrift={hubDrift && !dismissedBanners.has('hub_drift') ? hubDrift : null}
         onRestoreModels={savedModelProfile ? () => void restoreModelsFromVault() : undefined}
         onConfigureModels={() => onOpenSettings('models')}
@@ -985,15 +1034,17 @@ export function ChatView({
                   </button>
                 ))}
               </div>
-              <button
-                type="button"
-                data-testid="empty-init-shortcut"
-                onClick={() => onOpenSettings('profile')}
-                className="mt-5 text-xs text-[var(--accent)] hover:underline underline-offset-4 inline-flex items-center gap-1"
-              >
-                <span>首次使用？先完成个人资料、模型与接入源初始化</span>
-                <Icon name="chevron" size={12} />
-              </button>
+              {missingModels || missingProfile ? (
+                <button
+                  type="button"
+                  data-testid="empty-init-shortcut"
+                  onClick={() => onOpenSettings(missingModels ? 'models' : 'profile')}
+                  className="mt-5 text-xs text-[var(--accent)] hover:underline underline-offset-4 inline-flex items-center gap-1"
+                >
+                  <span>{missingModels ? '先完成对话引擎与模型配置' : '补全个人资料与称呼'}</span>
+                  <Icon name="chevron" size={12} />
+                </button>
+              ) : null}
             </div>
           ) : (
             segments.map((seg) => {
@@ -1181,12 +1232,86 @@ export function ChatView({
             onClose={() => setSlashDismissed(true)}
           />
 
-          <div className="ut-composer px-3.5 py-2.5 flex flex-col gap-2">
+          <div
+            onDragOver={(e) => {
+              e.preventDefault()
+              if (!dragActive) setDragActive(true)
+            }}
+            onDragLeave={(e) => {
+              if (e.currentTarget === e.target) setDragActive(false)
+            }}
+            onDrop={(e) => {
+              e.preventDefault()
+              setDragActive(false)
+              const dropped = Array.from(e.dataTransfer?.files ?? [])
+              if (dropped.length > 0) void addAttachmentFiles(dropped)
+            }}
+            className={`ut-composer px-3.5 py-2.5 flex flex-col gap-2 transition-shadow ${
+              dragActive ? 'ring-2 ring-[var(--accent)]/60 border-[var(--accent)]' : ''
+            }`}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.markdown,.json,.csv,.yaml,.yml,.ts,.tsx,.js,.py,.log,.pdf"
+              className="hidden"
+              onChange={(e) => {
+                const picked = Array.from(e.currentTarget.files ?? [])
+                e.currentTarget.value = ''
+                if (picked.length > 0) void addAttachmentFiles(picked)
+              }}
+            />
+            {attachments.length > 0 ? (
+              <div data-testid="composer-attachments" className="flex flex-wrap items-center gap-2 pb-1">
+                {attachments.map((att) => (
+                  <div
+                    key={att.id}
+                    className="inline-flex items-center gap-2 pl-1.5 pr-2 py-1 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 text-xs max-w-[230px]"
+                  >
+                    {att.previewDataUrl ? (
+                      <img
+                        src={att.previewDataUrl}
+                        alt={att.name}
+                        className="w-7 h-7 rounded-[var(--r-micro)] object-cover border border-[var(--border-subtle)] shrink-0"
+                      />
+                    ) : (
+                      <div className="w-7 h-7 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
+                        <Icon name="file" size={14} />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[11.5px] font-medium text-[var(--ink-primary)]">{att.name}</div>
+                      <div className="text-[10px] text-[var(--ink-tertiary)] ut-num">{fmtBytes(att.size)}</div>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={`移除附件 ${att.name}`}
+                      onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== att.id))}
+                      className="p-0.5 rounded-[var(--r-micro)] text-[var(--ink-tertiary)] hover:text-[var(--status-danger)] shrink-0"
+                    >
+                      <Icon name="close" size={11} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
             <textarea
               ref={taRef}
               data-testid="chat-composer"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
+              onPaste={(e) => {
+                const items = Array.from(e.clipboardData?.items ?? [])
+                const files = items
+                  .filter((it) => it.kind === 'file')
+                  .map((it) => it.getAsFile())
+                  .filter((f): f is File => Boolean(f))
+                if (files.length > 0) {
+                  e.preventDefault()
+                  void addAttachmentFiles(files)
+                }
+              }}
               onKeyDown={(e) => {
                 if (
                   handleSlashKeyDown(e, {
@@ -1214,11 +1339,21 @@ export function ChatView({
                 }
               }}
               rows={1}
-              placeholder="说一句当下要办的事、想法，或输入 / 呼出快捷命令…"
+              placeholder="说一句当下要办的事、粘贴截图或拖入文件，输入 / 呼出快捷命令…"
               className="w-full bg-transparent text-[length:var(--text-body-size)] leading-[1.55] text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none resize-none max-h-[180px]"
             />
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-tertiary)] select-none flex-wrap">
+                <button
+                  type="button"
+                  data-testid="composer-attach"
+                  onClick={() => fileInputRef.current?.click()}
+                  title="附加图片或文本文件（也支持直接粘贴截图 / 拖入）"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--accent)]/40 transition-colors"
+                >
+                  <Icon name="paperclip" size={11} />
+                  <span>{attachments.length > 0 ? `附件 (${attachments.length})` : '附件'}</span>
+                </button>
                 <TierSwitcher
                   tier={selectedTier}
                   onChangeTier={setSelectedTier}
@@ -1252,14 +1387,6 @@ export function ChatView({
                   <span className={`w-1.5 h-1.5 rounded-full ${easeOn ? 'bg-[var(--status-ok)]' : 'bg-[var(--ink-tertiary)]'}`} />
                   <span>{easeOn ? '省心已开' : '省心'}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenSettings('connectors')}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors"
-                >
-                  <Icon name="plug" size={11} />
-                  <span>接入源</span>
-                </button>
                 <span className="hidden md:inline">{prefs.sendKey === 'enter' ? '↵ 发送' : '⌘↵ 发送'}</span>
                 {thread?.domain === 'personal' ? (
                   <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)]">
@@ -1282,7 +1409,7 @@ export function ChatView({
                 <button
                   type="button"
                   data-testid="chat-send"
-                  disabled={!draft.trim()}
+                  disabled={!draft.trim() && attachments.length === 0}
                   onClick={() => void send()}
                   className="ut-btn-primary w-8 h-8 rounded-[var(--r-inset)] flex items-center justify-center"
                   title="发送"

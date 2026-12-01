@@ -13,9 +13,16 @@ export type ItemEvent =
   | { k: "tool_start"; name: string; call_id: string }
   | { k: "tool_end"; name: string; call_id: string; error: boolean };
 
+export interface RunAttachment {
+  name: string;
+  mime: string;
+  data: Buffer;
+  blobRef?: string;
+}
+
 export interface RunOpts {
   lane: string; role: Role; tier: Tier; thinking?: boolean; session_ref?: string;
-  system: string; input: string; tools: ToolDef[];
+  system: string; input: string; attachments?: RunAttachment[]; tools: ToolDef[];
   ctx: ToolCtx;                                          // run_id, src, col, turn … for callTool
   token: string;                                         // this run's proxy token; held in memory only
   onItem: (e: ItemEvent) => void;

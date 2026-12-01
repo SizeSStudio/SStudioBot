@@ -68,12 +68,24 @@ export const threadView = (db: Db, r: Row): Thread => {
 export function inputView(r: Row): Input {
   const p = (json(r.payload_json) ?? {}) as Record<string, unknown>;
   const owner = (r.kind === "user" || r.kind === "command") && ((typeof r.device_id === "string" && r.device_id !== "") || p.owner === true);
+  const rawAtt = Array.isArray(p.attachments) ? p.attachments : [];
+  const attachments = rawAtt
+    .filter((a): a is { name: string; mime: string; size: number; blob_ref?: string } =>
+      Boolean(a && typeof a === "object" && typeof (a as { name?: unknown }).name === "string" && typeof (a as { mime?: unknown }).mime === "string" && typeof (a as { size?: unknown }).size === "number"),
+    )
+    .map((a) => ({
+      name: a.name,
+      mime: a.mime,
+      size: Math.max(0, Math.round(a.size)),
+      ...(typeof a.blob_ref === "string" && /^blob:[0-9a-f]{64}$/.test(a.blob_ref) ? { blob_ref: a.blob_ref } : {}),
+    }));
   return {
     id: String(r.id), lane: String(r.lane), kind: String(r.kind), source: String(r.source), status: String(r.status),
     run_id: str(r.run_id), device_id: str(r.device_id),
     text: typeof p.text === "string" ? p.text : null,
     sender_name: typeof p.sender_name === "string" ? p.sender_name : null,
     owner, ts: Number(r.ts),
+    ...(attachments.length > 0 ? { attachments } : {}),
   };
 }
 

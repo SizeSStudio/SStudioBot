@@ -1,6 +1,6 @@
 // The node's own files (05 「配置」). Instance data, never in the repo:
-//   config  ~/.config/sbot-node/   (SBOT_NODE_CONFIG)  node.yaml, hub.json (pairing: hub key, relay, device id), device.key
-//   state   ~/.local/state/sbot-node/ (SBOT_NODE_STATE) sessions.json, spool/, ctl.sock, upgrade.json, pi sessions
+//   config  ~/.config/ut-node/   (UT_NODE_CONFIG; legacy fallback ~/.config/sbot-node/)  node.yaml, hub.json, device.key
+//   state   ~/.local/state/ut-node/ (UT_NODE_STATE; legacy fallback ~/.local/state/sbot-node/) sessions.json, spool/, ctl.sock, upgrade.json, pi sessions
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -25,13 +25,15 @@ export const configDir = (env = process.env) => {
   const chosen = env.UT_NODE_CONFIG || env.SBOT_NODE_CONFIG;
   if (chosen) return resolve(chosen);
   const ut = join(homedir(), ".config", "ut-node");
-  return resolve(existsSync(ut) ? ut : join(homedir(), ".config", "sbot-node"));
+  const legacy = join(homedir(), ".config", "sbot-node");
+  return resolve(existsSync(ut) ? ut : existsSync(legacy) ? legacy : ut);
 };
 export const stateDir = (env = process.env) => {
   const chosen = env.UT_NODE_STATE || env.SBOT_NODE_STATE;
   if (chosen) return resolve(chosen);
   const ut = join(homedir(), ".local", "state", "ut-node");
-  return resolve(existsSync(ut) ? ut : join(homedir(), ".local", "state", "sbot-node"));
+  const legacy = join(homedir(), ".local", "state", "sbot-node");
+  return resolve(existsSync(ut) ? ut : existsSync(legacy) ? legacy : ut);
 };
 
 export function ensureDir(d: string, mode = 0o700) { mkdirSync(d, { recursive: true, mode }); return d; }

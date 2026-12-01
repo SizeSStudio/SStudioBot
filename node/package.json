@@ -1,10 +1,11 @@
 {
-  "name": "@sbot/node",
+  "name": "@ut/node",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "The node program (docs/tech/05). Imports only protocol/. Agents (Claude Code, Codex, pi, ACP), sessions, the sbot MCP, worktrees, CI, self-upgrade; the local node also serves exec, fs and check.",
+  "description": "The node program (docs/tech/05). Imports only protocol/ and kb/. Agents (Claude Code, Codex, pi, ACP), sessions, the UnTread MCP, worktrees, CI, self-upgrade; the local node also serves exec, fs, KB and check.",
   "bin": {
+    "ut-node": "src/cli.ts",
     "sbot-node": "src/cli.ts"
   },
   "dependencies": {

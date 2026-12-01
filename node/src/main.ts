@@ -65,7 +65,7 @@ export type Target = { kind: "local"; path: string } | { kind: "remote"; hub: Hu
 export function targetOf(env = process.env): Target {
   if (env.UT_NODE_SOCK || env.SBOT_NODE_SOCK || env.UT_HOME || env.SBOT_HOME || platform() === "win32" && (env.UT_NODE_LOCAL || env.SBOT_NODE_LOCAL)) return { kind: "local", path: sockPath(env) };
   const hub = readHubJson(configDir(env));
-  if (!hub) throw new Error("还没配对：先跑 sbot-node pair '<链接>'（本机节点设 UT_HOME/SBOT_HOME 或 UT_NODE_SOCK/SBOT_NODE_SOCK）");
+  if (!hub) throw new Error("还没配对：先跑 ut-node pair '<链接>'（本机节点设 UT_HOME 或 UT_NODE_SOCK）");
   return { kind: "remote", hub };
 }
 

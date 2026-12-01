@@ -18,18 +18,23 @@ import { tempHome } from "./helpers.ts";
 import { w1dHome } from "./w1d-helpers.ts";
 import { fakeLlm, fakeModelsYaml } from "./fake-llm.ts";
 
-test("home() and env helpers prefer UT_* and fall back to SBOT_*; db picks ut.db when present", () => {
+test("home() and env helpers prefer UT_* and fall back to SBOT_*; db defaults to ut.db and falls back to existing sbot.db", () => {
   const dir = mkdtempSync(join(tmpdir(), "ut-compat-home-"));
+  // Fresh home defaults to db/ut.db
+  const hFresh = home(undefined, { UT_HOME: dir, SBOT_HOME: "/ignored", UT_SECRETS: join(dir, "new.env"), SBOT_SECRETS: join(dir, "old.env") });
+  assert.equal(hFresh.root, dir);
+  assert.equal(hFresh.db, join(dir, "db", "ut.db"));
+  assert.equal(hFresh.secrets, join(dir, "new.env"));
+
+  // Existing legacy db/sbot.db is preserved automatically until migrated
+  mkdirSync(join(dir, "db"), { recursive: true });
+  writeFileSync(join(dir, "db", "sbot.db"), "");
   const hLegacy = home(undefined, { SBOT_HOME: dir, SBOT_SECRETS: join(dir, "old.env") });
   assert.equal(hLegacy.root, dir);
   assert.equal(hLegacy.db, join(dir, "db", "sbot.db"));
   assert.equal(hLegacy.secrets, join(dir, "old.env"));
 
-  const hUt = home(undefined, { UT_HOME: dir, SBOT_HOME: "/ignored", UT_SECRETS: join(dir, "new.env"), SBOT_SECRETS: join(dir, "old.env") });
-  assert.equal(hUt.root, dir);
-  assert.equal(hUt.secrets, join(dir, "new.env"));
-
-  mkdirSync(join(dir, "db"), { recursive: true });
+  // When ut.db exists alongside sbot.db, ut.db takes precedence
   writeFileSync(join(dir, "db", "ut.db"), "");
   assert.equal(home(dir).db, join(dir, "db", "ut.db"));
 

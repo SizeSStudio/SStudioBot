@@ -508,7 +508,8 @@ export class LocalHubManager {
 
   #hubDbPath(): string {
     const utDb = path.join(this.#dataDir, 'db', 'ut.db')
-    return existsSync(utDb) ? utDb : path.join(this.#dataDir, 'db', 'sbot.db')
+    const sbotDb = path.join(this.#dataDir, 'db', 'sbot.db')
+    return existsSync(utDb) ? utDb : existsSync(sbotDb) ? sbotDb : utDb
   }
 
   #appendLog(tag: string, raw: string) {

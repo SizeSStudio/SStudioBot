@@ -247,7 +247,7 @@ export function buildGitWikiView(
   const indexLines = [
     "# UnTread KB — 可读核本体总目录（L0）",
     "",
-    "> 由 `@sbot/kb` 根据 5 原语 SQLite 自动编译生成并入 Git 追踪，供人类查阅、Obsidian 打开及 `git diff` 审计演进。",
+    "> 由 `@ut/kb` 根据 5 原语 SQLite 自动编译生成并入 Git 追踪，供人类查阅、Obsidian 打开及 `git diff` 审计演进。",
     ...(totalPrivateArts > 0
       ? [
           `> 隐私保护：库内共有 ${totalPrivateArts} 份 \`private_self\` 原件（含私聊及个人私密记录），已自动从 Git 明文视图中过滤。`,

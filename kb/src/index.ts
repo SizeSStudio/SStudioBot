@@ -59,7 +59,7 @@ export function openKb(configPath?: string, opts?: { fallbackExample?: boolean }
   const loaded = loadKbConfig(configPath, opts);
   if (!loaded) {
     throw new Error(
-      "KB config not found. Set UNTREAD_KB_CONFIG, place kb.json in $SBOT_HOME or ~/.config/sbot/kb.json, or pass --config <path>.",
+      "KB config not found. Set UNTREAD_KB_CONFIG, place kb.json in $UT_HOME or ~/.config/ut/kb.json, or pass --config <path>.",
     );
   }
   const db = openDb(loaded.cfg.dbPath);

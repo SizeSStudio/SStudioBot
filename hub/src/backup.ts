@@ -23,7 +23,7 @@ import { pack, unpack, type TarEntry } from "./tar.ts";
 const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 const day = (ms: number) => new Intl.DateTimeFormat("sv-SE", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
 export const BACKUP_RE = /^(?:ut|sbot)-(\d{4}-\d{2}-\d{2})\.tar\.age$/;
-export const backupName = (d: string) => `sbot-${d}.tar.age`;
+export const backupName = (d: string) => `ut-${d}.tar.age`;
 
 export interface Manifest {
   format: 1;

@@ -1,5 +1,5 @@
 {
-  "name": "sbot-clients",
+  "name": "ut-clients",
   "private": true,
   "type": "module",
   "workspaces": ["app", "web", "desktop"],

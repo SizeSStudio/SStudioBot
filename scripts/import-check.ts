@@ -29,6 +29,11 @@ const ALLOWED: Record<Unit, readonly Unit[]> = {
   scripts: ["scripts", "protocol", "hub", "node", "relay", "kb"],  // tooling may look at everything server-side
 };
 const PKG: Record<string, Unit> = {
+  "@ut/protocol": "protocol",
+  "@ut/hub": "hub",
+  "@ut/node": "node",
+  "@ut/relay": "relay",
+  "@ut/kb": "kb",
   "@sbot/protocol": "protocol",
   "@sbot/hub": "hub",
   "@sbot/node": "node",

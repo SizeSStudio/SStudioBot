@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 
 export interface Home {
   root: string;
-  db: string;            // db/ut.db (if present) else db/sbot.db
+  db: string;            // db/ut.db (default for fresh homes; falls back to existing db/sbot.db)
   config: string;        // config/ (git)
   agentHome: string;     // agent-home/ (git)
   blobs: string;         // blobs/<sha256> (04 「大载荷不进表」)
@@ -26,7 +26,7 @@ export function home(root?: string, env: NodeJS.ProcessEnv = process.env): Home 
   const sbotDb = join(r, "db", "sbot.db");
   return {
     root: r,
-    db: existsSync(utDb) ? utDb : sbotDb,
+    db: existsSync(utDb) ? utDb : existsSync(sbotDb) ? sbotDb : utDb,
     config: join(r, "config"),
     agentHome: join(r, "agent-home"),
     blobs: join(r, "blobs"),

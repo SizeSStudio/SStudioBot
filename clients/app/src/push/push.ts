@@ -24,9 +24,9 @@ export const CHANNELS: readonly { id: PushChannel; name: string; importance: "hi
  */
 export function presentation(data: unknown, title: string | null, body: string | null): { title: string; body: string; ref: string | null; channel: PushChannel } {
   const d = PushData.safeParse(data);
-  if (!d.success) return { title: "SStudioBot", body: "有新的", ref: null, channel: "fyi" };
+  if (!d.success) return { title: "UnTread", body: "有新的", ref: null, channel: "fyi" };
   if (d.data.personal === "1" || privateRef(d.data.ref)) return { title: PRIVATE_TEXT, body: "", ref: d.data.ref, channel: d.data.channel };
-  return { title: title ?? "SStudioBot", body: body ?? "", ref: d.data.ref, channel: d.data.channel };
+  return { title: title ?? "UnTread", body: body ?? "", ref: d.data.ref, channel: d.data.channel };
 }
 
 /** Where a tap goes: the item page, which shows the hub's state for that ref, never the payload. */

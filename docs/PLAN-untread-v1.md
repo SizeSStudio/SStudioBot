@@ -8,9 +8,9 @@
 | 里程碑 | 目标 | 核心机器验收命令 | 状态 | 提交 |
 |---|---|---|---|---|
 | **M0** | 消除 `--selftest` 钥匙串弹窗（`use-mock-keychain`）并补单测 | `cd clients && npm run typecheck && node --test desktop/test/*.test.ts` + 限时 15s `--selftest` | `done` | `2b24f9c` |
-| **M1** | Mac `launchd` 独立常驻后端（`relay`/`hub`/`node` 拆出 Electron）+ `scripts/install-mac-services.sh` + 客户端自动发现并复用本机常驻服务 | `bash -n scripts/install-mac-services.sh` + `node --test clients/desktop/test/local-hub.test.ts` + `npm run typecheck` | `done` | M1 |
-| **M2** | 全仓清退 `sbot` 历史包名/CLI/配置默认路径/可见文案（保留平滑回退兼容与迁移说明） | `npm run typecheck` + `UT_SKIP_AGY_PROBE=1 node --test hub/test/*.test.ts` + `cd clients && npm run typecheck && npm test` + `import-check` + `protocol-check` + `leak-guard` | `in_progress` | — |
-| **M3** | 客户端第 1 刀：主对话多模态图片/文件附件透传至 `agy acp`（`image`/`embeddedContext`）、工具折叠与流式排版打磨、清理非必要设置横幅 | `npm run typecheck` + `node --test hub/test/harness-agy.test.ts` + `cd clients && npm run typecheck && npm test && npm run web` | `pending` | — |
+| **M1** | Mac `launchd` 独立常驻后端（`relay`/`hub`/`node` 拆出 Electron）+ `scripts/install-mac-services.sh` + 客户端自动发现并复用本机常驻服务 | `bash -n scripts/install-mac-services.sh` + `node --test clients/desktop/test/local-hub.test.ts` + `npm run typecheck` | `done` | `a929080` |
+| **M2** | 全仓清退 `sbot` 历史包名/CLI/配置默认路径/可见文案（保留平滑回退兼容与迁移说明） | `npm run typecheck` + `UT_SKIP_AGY_PROBE=1 node --test hub/test/*.test.ts` + `cd clients && npm run typecheck && npm test` + `import-check` + `protocol-check` + `leak-guard` | `done` | M2 |
+| **M3** | 客户端第 1 刀：主对话多模态图片/文件附件透传至 `agy acp`（`image`/`embeddedContext`）、工具折叠与流式排版打磨、清理非必要设置横幅 | `npm run typecheck` + `node --test hub/test/harness-agy.test.ts` + `cd clients && npm run typecheck && npm test && npm run web` | `in_progress` | — |
 | **M4** | 客户端第 2 刀：WorkView 与侧栏呈现本机常驻服务/节点状态、飞书事件流与零跳转审批卡 | `cd clients && npm run typecheck && npm test && npm run web` | `pending` | — |
 | **M5** | 客户端第 3 刀：ReflectView / SelfView 惯性小环卡（看见→认可想改→送一程→放下）、多视角互参对照与 `kb/` 联邦知识库查验面板 | `cd clients && npm run typecheck && npm test && npm run web` | `pending` | — |
 | **M6** | 最终验收交付：本地 Vite 无头浏览器逐页截图盲检 M3–M5 + 临时目录零 API Key 真 `agy acp + Hydrogen` E2E + 最终打包签名 `--selftest` + 本机一键切换安装与回滚说明 | 全量门禁 + 无头截图自查 + 真机 E2E + `package:mac` / `sign:mac` / `--selftest` | `pending` | — |
@@ -20,3 +20,10 @@
 - `2026-12-01 21:57`：初始化任务单，创建退路分支 `backup/pre-v1-goal-20261201`，启动 M0。
 - `2026-12-01 21:58`：完成 M0（`main.ts` `--selftest` 启用 `use-mock-keychain` 并跳过真实 `safeStorage`，47/47 桌面单测 + 无弹窗实测 `--selftest` 全过）；进入 M1。
 - `2026-12-01 22:07`：完成 M1（新增 `deploy/macos/com.untread.{relay,hub,node}.plist.in` 与 `scripts/install-mac-services.sh`，`LocalHubManager` 支持自动发现并复用外部 `launchd` 后端且退出桌面端绝不杀常驻进程，`local-hub.test.ts` 8/8 + `plutil -lint` + `typecheck` + `import-check` + `leak-guard` 全过）；进入 M2。
+- `2026-12-01 22:14`：完成 M2（统一全仓包名 `@ut/*` / `@ut-clients/*`、`ut`/`ut-node`/`ut-relay` CLI、新实例默认 `db/ut.db` / `~/.config/ut-node` / `.ut-wt/` / `ut-YYYY-MM-DD.tar.age` 与用户可见文案；平滑兼容既有 `sbot.db` / `SBOT_*` / `.sbot-wt/` / `sbot-*.tar.age`，并按 wire v1 协议冻结规则保留 Noise 握手域标签 `sbot-noise/1` 免强制重配；服务端 440/440 + 客户端 173/173 + `lock-check` + `import-check` + `protocol-check` + `leak-guard` 全过）；进入 M3。
+
+## M2 命名清退与平滑迁移说明
+
+- **包名与 CLI**：根包 `untread`，子包 `@ut/{protocol,hub,node,relay,kb}`、`ut-clients` / `@ut-clients/{app,web,desktop}`；CLI 以 `ut`、`ut-node`、`ut-relay` 为主，保留 `sbot` / `sbot-node` / `sbot-relay` 兼容别名。
+- **默认数据与配置路径**：新建实例默认落 `db/ut.db`、`~/.config/ut-node`、`~/.local/state/ut-node`、`<repo>/.ut-wt/<task>`、`ut-YYYY-MM-DD.tar.age`；既有 `db/sbot.db`、`~/.config/sbot-node`、`SBOT_*` 环境变量、`.sbot-wt/`、`sbot-*.tar.age` 继续自动识别，零数据丢失、无需手动迁库。
+- **协议底层不变项**：Noise 握手域标签（`sbot-noise/1`、`sbot-auth/1`、`sbot-pair/1`）属 v1 线协议不可变常量，继续保留以保证已配对设备免重配；`core/` 保持冻结不动。

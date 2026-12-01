@@ -1,0 +1,1235 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { z } from 'zod'
+import type { FormPayload } from '../../../../../protocol/api/config-form.ts'
+import type {
+  ConfigRefused,
+  DiscoveredModel,
+  ModelProbeReq,
+  ModelProbeRes,
+  ModelsRes,
+} from '../../../../../protocol/api/itself.ts'
+import { conn, w5, writes } from '../../../../app/src/conn/client.ts'
+import { isComposingKey } from '../../../../app/src/render/ime.ts'
+import { classifyLink } from '../../../../app/src/render/links.ts'
+import {
+  EmptyCard,
+  ModalSheet,
+  SegmentedControl,
+  SelectField,
+  SettingsPageHeader,
+  SettingsRow,
+  SettingsSection,
+  StatusPill,
+} from '../../components/ui.tsx'
+import { Icon } from '../../lib/icons.tsx'
+import {
+  findProviderPreset,
+  getCachedProbe,
+  probeCache,
+  PROVIDER_PRESETS,
+  setCachedProbe,
+  type ProviderRegion,
+} from '../../lib/providerPresets.ts'
+import { RefusalBanner, useTarget } from '../../lib/runtime.tsx'
+import { useHubGet } from '../../lib/workbench.ts'
+import { useLinkGate } from '../../shell/LinkGate.tsx'
+
+type ModelsData = z.infer<typeof ModelsRes>
+type ConfigRefusedData = z.infer<typeof ConfigRefused>
+
+type EndpointObj = { base_url: string; auth: 'bearer' | 'x-api-key'; key_ref: string; [k: string]: unknown }
+type TierObj = { endpoint: string; model: string; [k: string]: unknown }
+type ModelsFormVal = {
+  endpoints?: Record<string, EndpointObj>
+  tiers?: Record<string, TierObj>
+  budgets?: Record<string, unknown>
+  [k: string]: unknown
+}
+
+const TIER_DESC: Record<string, { label: string; short: string; desc: string }> = {
+  chat: { label: '主对话档 (chat)', short: 'chat', desc: '日常对话、主线思考与回复起草' },
+  work: { label: '干活档 (work)', short: 'work', desc: '任务编排、夜间整理与结构化总结' },
+  light: { label: '轻量档 (light)', short: 'light', desc: '高频消息分拣、初筛与快速摘要' },
+  expert: { label: '专家档 (expert)', short: 'expert', desc: '深度复盘、多视角互参与复杂判断' },
+  bulk: { label: '批量导入档 (bulk)', short: 'bulk', desc: '历史资料导入专用，未配置时回落到 light' },
+}
+
+const ASSIGNABLE_TIERS = ['chat', 'work', 'light', 'expert'] as const
+
+const BUDGET_LABEL: Record<string, string> = {
+  daily_cost: '每日总费用提醒线 (USD)',
+  daily: '每日总预算 (USD)',
+  monthly: '每月总预算 (USD)',
+  tier_daily: '各档每日提醒线',
+  run_output_tokens: '单轮最大输出 Token',
+}
+
+function formatBudgetVal(v: unknown): string {
+  if (v === null || v === undefined) return '未设上限'
+  if (typeof v !== 'object') return String(v)
+  if (Array.isArray(v)) return v.map(formatBudgetVal).join(', ')
+  const pairs = Object.entries(v as Record<string, unknown>)
+  if (pairs.length === 0) return '默认'
+  return pairs.map(([k, val]) => `${k}: ${val}`).join(' · ')
+}
+
+async function runProbe(body: ModelProbeReq): Promise<ModelProbeRes> {
+  try {
+    const res = await conn.request('POST', '/api/v1/models/probe', { body })
+    if (res.status === 404 || res.status === 405) {
+      return {
+        ok: false,
+        status: res.status,
+        latency_ms: 0,
+        path: null,
+        models: [],
+        error: `当前连接的主节点版本较旧（HTTP ${res.status}），尚未支持模型探测；请前往「设备、节点与配对」升级并重启主节点。`,
+      }
+    }
+    if (res.status !== 200) {
+      const msg = (res.body as { error?: string } | null)?.error
+      return { ok: false, status: res.status, latency_ms: 0, path: null, models: [], error: msg || `主节点返回 HTTP ${res.status}` }
+    }
+    return res.body as ModelProbeRes
+  } catch (e) {
+    return {
+      ok: false,
+      status: null,
+      latency_ms: 0,
+      path: null,
+      models: [],
+      error: e instanceof Error ? e.message : '连接主节点失败',
+    }
+  }
+}
+
+export function ModelsPane({
+  onJumpSecret,
+  onJumpConfig,
+}: {
+  onJumpSecret: (secretName: string) => void
+  onJumpConfig: (file: string) => void
+}) {
+  const askLink = useLinkGate()
+  const { data, loading, reload } = useHubGet<ModelsData>('/api/v1/models')
+  const { data: formRes, reload: reloadForm } = useHubGet<FormPayload>('/api/v1/config/models.yaml/form')
+  const { busy: cfgBusy, refusal: cfgRefusal } = useTarget('config:models.yaml')
+
+  // Live probe & discovered models cache hydrated from module-level probeCache so tab switches retain models
+  const [probeMap, setProbeMap] = useState<Record<string, { busy: boolean; res: ModelProbeRes | null }>>(() => {
+    const init: Record<string, { busy: boolean; res: ModelProbeRes | null }> = {}
+    for (const [k, v] of probeCache.entries()) init[k] = { busy: false, res: v.res }
+    return init
+  })
+  const [expandedCatalog, setExpandedCatalog] = useState<string | null>(null)
+  const [catalogSearch, setCatalogSearch] = useState('')
+
+  // Provider modal state (Add or Edit)
+  const [providerModal, setProviderModal] = useState<'closed' | 'add' | string>('closed')
+  const [presetRegion, setPresetRegion] = useState<'all' | ProviderRegion>('all')
+  const [presetSearch, setPresetSearch] = useState('')
+  const [presetId, setPresetId] = useState('anthropic')
+  const [epName, setEpName] = useState('anthropic')
+  const [epUrl, setEpUrl] = useState('https://api.anthropic.com')
+  const [epAuth, setEpAuth] = useState<'bearer' | 'x-api-key'>('x-api-key')
+  const [epKeyRef, setEpKeyRef] = useState('ANTHROPIC_API_KEY')
+  const [epApiKey, setEpApiKey] = useState('')
+  const [initTiers, setInitTiers] = useState(true)
+  const [initDefaultModel, setInitDefaultModel] = useState('claude-sonnet-4-5')
+  const [initLightModel, setInitLightModel] = useState('claude-haiku-4-5')
+  const [modalProbe, setModalProbe] = useState<{ busy: boolean; res: ModelProbeRes | null }>({ busy: false, res: null })
+
+  // Tier edit modal state
+  const [editTier, setEditTier] = useState<string | null>(null)
+  const [tierEp, setTierEp] = useState('')
+  const [tierModel, setTierModel] = useState('')
+  const [tierModelSearch, setTierModelSearch] = useState('')
+
+  // Budget edit modal state
+  const [budgetModal, setBudgetModal] = useState(false)
+  const [dailyCostInput, setDailyCostInput] = useState('')
+  const [runTokensInput, setRunTokensInput] = useState('')
+
+  // Shared save state & WidenAck
+  const [saving, setSaving] = useState(false)
+  const [localErr, setLocalErr] = useState<string | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
+  const [pendingAck, setPendingAck] = useState<{
+    keys: string[]
+    values: ModelsFormVal
+    onSuccess?: () => void
+  } | null>(null)
+
+  const formValues = useMemo<ModelsFormVal>(() => {
+    const v = formRes?.values
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as ModelsFormVal) : {}
+  }, [formRes])
+
+  const allEndpoints = useMemo(() => data?.endpoints ?? [], [data])
+  const needsInitialTiers = useMemo(() => {
+    const t = formValues.tiers ?? {}
+    return !t.chat?.endpoint || !t.work?.endpoint || !t.light?.endpoint
+  }, [formValues])
+
+  const refreshAll = () => {
+    reload()
+    reloadForm()
+  }
+
+  const probeSavedEndpoint = useCallback(async (endpointName: string, openCatalog = true) => {
+    setProbeMap((prev) => ({ ...prev, [endpointName]: { busy: true, res: prev[endpointName]?.res ?? null } }))
+    const res = await runProbe({ endpoint: endpointName })
+    if (res.ok) setCachedProbe(endpointName, res)
+    setProbeMap((prev) => ({ ...prev, [endpointName]: { busy: false, res } }))
+    if (res.ok && res.models.length > 0 && openCatalog) {
+      setExpandedCatalog(endpointName)
+      setCatalogSearch('')
+    }
+    return res
+  }, [])
+
+  // Auto-discover models when user opens Edit Tier modal and switches to an unprobed endpoint
+  useEffect(() => {
+    if (!editTier || !tierEp) return
+    if (probeMap[tierEp] || getCachedProbe(tierEp)) return
+    void probeSavedEndpoint(tierEp, false)
+  }, [editTier, tierEp, probeMap, probeSavedEndpoint])
+
+  const applyPreset = (id: string) => {
+    const p = PROVIDER_PRESETS.find((x) => x.id === id)
+    if (!p) return
+    setPresetId(id)
+    setEpName(p.endpointName)
+    setEpUrl(p.base_url)
+    setEpAuth(p.auth)
+    setEpKeyRef(p.key_ref)
+    setInitDefaultModel(p.defaultModel)
+    setInitLightModel(p.lightModel)
+    setModalProbe({ busy: false, res: null })
+  }
+
+  const openAddProvider = () => {
+    setLocalErr(null)
+    setEpApiKey('')
+    setPresetRegion('all')
+    setPresetSearch('')
+    setModalProbe({ busy: false, res: null })
+    applyPreset('anthropic')
+    setInitTiers(needsInitialTiers)
+    setProviderModal('add')
+  }
+
+  const openEditProvider = (ep: ModelsData['endpoints'][number]) => {
+    setLocalErr(null)
+    setEpApiKey('')
+    setModalProbe({ busy: false, res: probeMap[ep.name]?.res ?? null })
+    setPresetId('custom')
+    setEpName(ep.name)
+    setEpUrl(ep.base_url ?? '')
+    setEpAuth(ep.auth === 'x-api-key' ? 'x-api-key' : 'bearer')
+    setEpKeyRef(ep.key_ref ?? `${ep.name.toUpperCase().replace(/[^A-Z0-9_]/g, '_')}_API_KEY`)
+    setInitTiers(false)
+    setProviderModal(ep.name)
+  }
+
+  const openEditTier = (t: ModelsData['tiers'][number]) => {
+    setLocalErr(null)
+    setTierModelSearch('')
+    setEditTier(t.name)
+    setTierEp(t.endpoint ?? allEndpoints[0]?.name ?? '')
+    setTierModel(t.model ?? '')
+  }
+
+  const openBudgetModal = () => {
+    const b = (formValues.budgets ?? {}) as Record<string, unknown>
+    setDailyCostInput(b.daily_cost !== undefined ? String(b.daily_cost) : '')
+    setRunTokensInput(b.run_output_tokens !== undefined ? String(b.run_output_tokens) : '60000')
+    setLocalErr(null)
+    setBudgetModal(true)
+  }
+
+  const testDraftProvider = async () => {
+    const cleanUrl = epUrl.trim()
+    const cleanKeyRef = epKeyRef.trim().toUpperCase()
+    if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) {
+      setModalProbe({ busy: false, res: { ok: false, status: null, latency_ms: 0, path: null, models: [], error: '请先填写以 http:// 或 https:// 开头的 Base URL' } })
+      return
+    }
+    setModalProbe({ busy: true, res: null })
+    const body: ModelProbeReq = {
+      ...(providerModal !== 'add' && providerModal !== 'closed' ? { endpoint: providerModal } : {}),
+      base_url: cleanUrl,
+      auth: epAuth,
+      ...(/^[A-Z][A-Z0-9_]{1,63}$/.test(cleanKeyRef) ? { key_ref: cleanKeyRef } : {}),
+      ...(epApiKey.trim() ? { api_key: epApiKey.trim() } : {}),
+    }
+    const res = await runProbe(body)
+    setModalProbe({ busy: false, res })
+    if (res.ok && res.models.length > 0 && (initTiers || needsInitialTiers)) {
+      // Smart-pick main (sonnet/opus/gpt/pro) and light (haiku/mini/flash) models from upstream catalog
+      const ids = res.models.map((m) => m.id)
+      if (!initDefaultModel || !ids.includes(initDefaultModel)) {
+        const mainPick = ids.find((id) => /sonnet|opus|gpt-5|gpt-4|pro/i.test(id)) ?? ids[0]!
+        setInitDefaultModel(mainPick)
+      }
+      if (!initLightModel || !ids.includes(initLightModel)) {
+        const lightPick = ids.find((id) => /haiku|mini|flash|lite|small/i.test(id)) ?? ids[Math.min(1, ids.length - 1)]!
+        setInitLightModel(lightPick)
+      }
+    }
+  }
+
+  const saveModelsValues = async (
+    nextValues: ModelsFormVal,
+    ack?: string[],
+    onSuccess?: () => void,
+  ): Promise<boolean> => {
+    const hash = formRes?.hash ?? data?.hash ?? ''
+    const r = await w5.saveConfigForm('models.yaml', nextValues, hash, ack)
+    if (r.ok) {
+      const stale = writes.refusal('config:models.yaml')
+      if (stale) writes.dismiss(stale.id)
+      setPendingAck(null)
+      refreshAll()
+      onSuccess?.()
+      return true
+    }
+    const body = r.body as ConfigRefusedData | undefined
+    if (body?.need_ack?.length) {
+      // Handled explicitly in the WidenAck confirmation modal; don't show a duplicate refusal banner behind it
+      const stale = writes.refusal('config:models.yaml')
+      if (stale) writes.dismiss(stale.id)
+      setPendingAck({ keys: body.need_ack, values: nextValues, onSuccess })
+      return false
+    }
+    const fieldErr = body?.errors?.[0]?.message
+    setLocalErr(fieldErr || body?.error || r.error || '保存 models.yaml 失败')
+    return false
+  }
+
+  const submitProvider = async () => {
+    const cleanName = epName.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '')
+    const cleanUrl = epUrl.trim()
+    const cleanKeyRef = epKeyRef.trim().toUpperCase()
+    if (!cleanName) { setLocalErr('请填写供应商名称（小写字母、数字、- 或 _）'); return }
+    if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) { setLocalErr('请填写以 http:// 或 https:// 开头的 Base URL'); return }
+    if (!/^[A-Z][A-Z0-9_]{1,63}$/.test(cleanKeyRef)) { setLocalErr('密钥名称须为大写字母开头，仅含大写字母、数字与下划线'); return }
+
+    const shouldInitTiers = initTiers || needsInitialTiers
+    if (shouldInitTiers && !initDefaultModel.trim()) {
+      setLocalErr('请填写或点击上方拉取的模型作为主力模型（首次保存须同时初始化 chat / work / light 三档）')
+      return
+    }
+
+    setSaving(true)
+    setLocalErr(null)
+
+    const secretVal = epApiKey.trim()
+    if (secretVal) {
+      setEpApiKey('')
+      const sr = await w5.setSecret(cleanKeyRef, secretVal)
+      if (!sr.ok) {
+        setSaving(false)
+        setLocalErr(`写入密钥 ${cleanKeyRef} 失败：${sr.error}`)
+        return
+      }
+    }
+
+    const prevEndpoints = { ...(formValues.endpoints ?? {}) }
+    if (providerModal !== 'add' && providerModal !== 'closed' && providerModal !== cleanName) {
+      delete prevEndpoints[providerModal]
+    }
+    prevEndpoints[cleanName] = {
+      ...(prevEndpoints[cleanName] ?? {}),
+      base_url: cleanUrl,
+      auth: epAuth,
+      key_ref: cleanKeyRef,
+    }
+
+    const prevTiers = { ...(formValues.tiers ?? {}) }
+    if (shouldInitTiers) {
+      const mMain = initDefaultModel.trim()
+      const mLight = initLightModel.trim() || mMain
+      if (!prevTiers.chat?.endpoint) prevTiers.chat = { endpoint: cleanName, model: mMain }
+      if (!prevTiers.work?.endpoint) prevTiers.work = { endpoint: cleanName, model: mMain }
+      if (!prevTiers.light?.endpoint) prevTiers.light = { endpoint: cleanName, model: mLight }
+    }
+
+    const onDone = () => {
+      if (modalProbe.res?.ok) {
+        setCachedProbe(cleanName, modalProbe.res)
+        setProbeMap((prev) => ({ ...prev, [cleanName]: { busy: false, res: modalProbe.res } }))
+        if (modalProbe.res.models.length > 0) setExpandedCatalog(cleanName)
+      }
+      setProviderModal('closed')
+      setToast(secretVal ? `已保存供应商 ${cleanName} 并安全写入密钥 ${cleanKeyRef}` : `已保存供应商 ${cleanName}`)
+    }
+
+    await saveModelsValues({ ...formValues, endpoints: prevEndpoints, tiers: prevTiers }, undefined, onDone)
+    setSaving(false)
+  }
+
+  const deleteProvider = async (name: string) => {
+    const usedByTier = Object.entries(formValues.tiers ?? {}).find(([, t]) => t?.endpoint === name)
+    if (usedByTier) {
+      setLocalErr(`端点 ${name} 正被 ${usedByTier[0]} 档位使用，请先将该档位切换到其他端点。`)
+      return
+    }
+    const nextEndpoints = { ...(formValues.endpoints ?? {}) }
+    delete nextEndpoints[name]
+    setSaving(true)
+    setLocalErr(null)
+    const ok = await saveModelsValues({ ...formValues, endpoints: nextEndpoints })
+    setSaving(false)
+    if (ok) setToast(`已移除供应商 ${name}`)
+  }
+
+  const quickAssignModelToTier = async (
+    tierName: string,
+    endpointName: string,
+    modelId: string,
+    afterSave?: () => void,
+  ) => {
+    setSaving(true)
+    setLocalErr(null)
+    const nextTiers = {
+      ...(formValues.tiers ?? {}),
+      [tierName]: {
+        ...(formValues.tiers?.[tierName] ?? {}),
+        endpoint: endpointName,
+        model: modelId,
+      },
+    }
+    await saveModelsValues({ ...formValues, tiers: nextTiers }, undefined, () => {
+      setToast(`已将 ${tierName} 档位设为 ${endpointName} / ${modelId}`)
+      afterSave?.()
+    })
+    setSaving(false)
+  }
+
+  const submitTier = async () => {
+    if (!editTier) return
+    const m = tierModel.trim()
+    if (!tierEp) { setLocalErr('请先添加一个供应商端点'); return }
+    if (!m) { setLocalErr('请填写或选择模型名称'); return }
+    await quickAssignModelToTier(editTier, tierEp, m, () => setEditTier(null))
+  }
+
+  const submitBudgets = async () => {
+    const nextBudgets: Record<string, unknown> = { ...(formValues.budgets ?? {}) }
+    if (dailyCostInput.trim()) {
+      const n = Number(dailyCostInput)
+      if (!Number.isFinite(n) || n <= 0) { setLocalErr('每日费用提醒线须为正数'); return }
+      nextBudgets.daily_cost = n
+    } else {
+      delete nextBudgets.daily_cost
+    }
+    if (runTokensInput.trim()) {
+      const n = Number(runTokensInput)
+      if (!Number.isInteger(n) || n <= 0) { setLocalErr('单轮最大输出 Token 须为正整数'); return }
+      nextBudgets.run_output_tokens = n
+    }
+    setSaving(true)
+    setLocalErr(null)
+    await saveModelsValues({ ...formValues, budgets: nextBudgets }, undefined, () => {
+      setBudgetModal(false)
+      setToast('已更新预算边界')
+    })
+    setSaving(false)
+  }
+
+  const budgetsEntries =
+    data?.budgets && typeof data.budgets === 'object' && !Array.isArray(data.budgets)
+      ? Object.entries(data.budgets as Record<string, unknown>)
+      : []
+
+  const tierDiscoveredModels: DiscoveredModel[] = useMemo(() => {
+    const list = probeMap[tierEp]?.res?.models ?? []
+    const q = tierModelSearch.trim().toLowerCase()
+    if (!q) return list
+    return list.filter((m) => m.id.toLowerCase().includes(q) || (m.name?.toLowerCase().includes(q) ?? false))
+  }, [probeMap, tierEp, tierModelSearch])
+
+  const presetFallbackModels = useMemo(() => {
+    const matched = findProviderPreset(tierEp)
+    return matched?.models.length ? matched.models : ['claude-sonnet-4-5', 'gpt-5', 'gemini-2.5-pro', 'deepseek-chat']
+  }, [tierEp])
+
+  const activePreset = useMemo(() => PROVIDER_PRESETS.find((p) => p.id === presetId), [presetId])
+
+  const filteredPresets = useMemo(() => {
+    const q = presetSearch.trim().toLowerCase()
+    return PROVIDER_PRESETS.filter((p) => {
+      if (presetRegion !== 'all' && p.region !== presetRegion) return false
+      if (!q) return true
+      return (
+        p.label.toLowerCase().includes(q) ||
+        p.id.toLowerCase().includes(q) ||
+        p.endpointName.toLowerCase().includes(q)
+      )
+    })
+  }, [presetRegion, presetSearch])
+
+  return (
+    <div className="flex flex-col gap-6">
+      <SettingsPageHeader
+        title="模型与供应商"
+        description="添加供应商并实时测试连通性、在线拉取上游可用模型列表并一键分配给各角色档位；密钥只存在主节点 LLM 代理层。"
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={refreshAll}
+              className="ut-btn-ghost px-2.5 py-1.5 text-xs inline-flex items-center gap-1"
+            >
+              <Icon name="refresh" size={12} />
+              <span>刷新</span>
+            </button>
+            <button
+              type="button"
+              data-testid="add-provider-btn"
+              onClick={openAddProvider}
+              className="ut-btn-primary px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1"
+            >
+              <Icon name="plus" size={12} />
+              <span>添加供应商</span>
+            </button>
+          </>
+        }
+      />
+
+      {toast ? (
+        <div className="px-3.5 py-2.5 rounded-[var(--r-inset)] bg-[var(--status-online-bg)] border border-[var(--status-ok)]/25 text-xs text-[var(--status-ok)] flex items-center justify-between">
+          <span>{toast}</span>
+          <button type="button" onClick={() => setToast(null)} className="opacity-70 hover:opacity-100">
+            <Icon name="close" size={12} />
+          </button>
+        </div>
+      ) : null}
+
+      {localErr ? (
+        <div className="px-3.5 py-2.5 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] border border-[var(--status-danger)]/25 text-xs text-[var(--status-danger)]">
+          {localErr}
+        </div>
+      ) : null}
+      <RefusalBanner op={cfgRefusal} />
+
+      {loading && !data ? (
+        <div className="text-xs text-[var(--ink-tertiary)]">加载模型与供应商配置…</div>
+      ) : !data ? (
+        <EmptyCard
+          icon="cpu"
+          title="尚未连上主节点"
+          description="完成设备配对后，可直接在这里添加供应商、测试连通、拉取模型目录并一键分配给各档位。"
+        />
+      ) : (
+        <>
+          {/* 1. Providers / Endpoints with live Test + Fetch Models + Catalog */}
+          <SettingsSection
+            title={`供应商端点（${allEndpoints.length}）`}
+            description="点击「测试并拉取模型」由主节点用本地密钥直连上游验证连通性并获取可用模型列表。"
+            actions={
+              <button type="button" onClick={openAddProvider} className="ut-btn-sec px-2.5 py-1 text-xs inline-flex items-center gap-1">
+                <Icon name="plus" size={11} />
+                <span>新增端点</span>
+              </button>
+            }
+          >
+            {allEndpoints.length === 0 ? (
+              <div className="p-5">
+                <EmptyCard
+                  icon="server"
+                  title="还没有配置模型供应商"
+                  description="点击下方按钮添加供应商，支持保存前先测试连通性并直接从上游拉取模型列表。"
+                  action={
+                    <button type="button" onClick={openAddProvider} className="ut-btn-primary px-4 py-1.5 text-xs font-medium">
+                      + 添加第一个供应商
+                    </button>
+                  }
+                />
+              </div>
+            ) : (
+              allEndpoints.map((ep) => {
+                const probe = probeMap[ep.name]
+                const isCatalogOpen = expandedCatalog === ep.name && Boolean(probe?.res?.ok)
+                const filteredModels = (probe?.res?.models ?? []).filter((m) => {
+                  const q = catalogSearch.trim().toLowerCase()
+                  return !q || m.id.toLowerCase().includes(q) || (m.name?.toLowerCase().includes(q) ?? false)
+                })
+
+                return (
+                  <SettingsRow
+                    key={ep.name}
+                    icon="server"
+                    title={ep.name}
+                    badge={
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <StatusPill tone={ep.key_set ? 'ok' : 'warn'} dot>
+                          {ep.key_set ? '密钥就绪' : '缺少密钥'}
+                        </StatusPill>
+                        {ep.auth ? <StatusPill tone="neutral">{ep.auth}</StatusPill> : null}
+                        {probe?.res ? (
+                          probe.res.ok ? (
+                            <StatusPill tone="ok" dot>
+                              连通 · {probe.res.latency_ms}ms · {probe.res.models.length} 模型
+                            </StatusPill>
+                          ) : (
+                            <StatusPill tone="danger" dot>
+                              测试失败{probe.res.status ? ` (${probe.res.status})` : ''}
+                            </StatusPill>
+                          )
+                        ) : null}
+                      </div>
+                    }
+                    description={
+                      <span className="font-mono">
+                        {ep.base_url || '未填地址'}
+                        {ep.key_ref ? ` · 引用 ${ep.key_ref}` : ''}
+                      </span>
+                    }
+                    control={
+                      <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                        {!ep.key_set && ep.key_ref ? (
+                          <button
+                            type="button"
+                            onClick={() => onJumpSecret(ep.key_ref!)}
+                            className="ut-btn-primary px-2.5 py-1 text-xs font-medium"
+                          >
+                            填密钥
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          data-testid={`probe-endpoint-${ep.name}`}
+                          disabled={Boolean(probe?.busy)}
+                          onClick={() => void probeSavedEndpoint(ep.name, true)}
+                          className="ut-btn-sec px-2.5 py-1 text-xs inline-flex items-center gap-1"
+                        >
+                          <Icon name="refresh" size={11} className={probe?.busy ? 'animate-spin' : ''} />
+                          <span>{probe?.busy ? '探测中…' : '测试并拉取模型'}</span>
+                        </button>
+                        <button type="button" onClick={() => openEditProvider(ep)} className="ut-btn-ghost px-2 py-1 text-xs">
+                          编辑
+                        </button>
+                        <button
+                          type="button"
+                          disabled={saving || Boolean(cfgBusy)}
+                          onClick={() => void deleteProvider(ep.name)}
+                          className="ut-btn-ghost px-2 py-1 text-xs text-[var(--status-danger)]"
+                        >
+                          删除
+                        </button>
+                      </div>
+                    }
+                  >
+                    {/* Probe error feedback */}
+                    {probe?.res && !probe.res.ok && probe.res.error ? (
+                      <div className="px-3 py-2 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] text-xs text-[var(--status-danger)] break-words">
+                        {probe.res.error}
+                      </div>
+                    ) : null}
+
+                    {/* Expandable Discovered Models Catalog with Search & One-Click Tier Assign */}
+                    {probe?.res?.ok ? (
+                      <div className="rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 overflow-hidden">
+                        <div className="px-3 py-2 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/70">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedCatalog(isCatalogOpen ? null : ep.name)}
+                            className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ink-primary)]"
+                          >
+                            <Icon name={isCatalogOpen ? 'chevronDown' : 'chevron'} size={12} />
+                            <span>已拉取可用模型（{probe.res.models.length}）</span>
+                          </button>
+                          {isCatalogOpen ? (
+                            <div className="flex items-center gap-1.5 px-2 py-1 rounded-[var(--r-micro)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] w-52">
+                              <Icon name="search" size={11} className="text-[var(--ink-tertiary)]" />
+                              <input
+                                type="text"
+                                value={catalogSearch}
+                                onChange={(e) => setCatalogSearch(e.target.value)}
+                                placeholder="筛选模型 ID…"
+                                className="flex-1 min-w-0 bg-transparent text-[11px] focus:outline-none"
+                              />
+                            </div>
+                          ) : null}
+                        </div>
+
+                        {isCatalogOpen ? (
+                          filteredModels.length === 0 ? (
+                            <div className="px-3 py-4 text-xs text-[var(--ink-tertiary)] text-center">
+                              {probe.res.models.length === 0 ? '上游连通成功，但未返回模型目录（可在档位配置中手动输入模型名）' : '没有匹配的模型'}
+                            </div>
+                          ) : (
+                            <div className="max-h-[240px] overflow-y-auto divide-y divide-[var(--border-subtle)]">
+                              {filteredModels.slice(0, 80).map((m) => (
+                                <div key={m.id} className="px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-[var(--bg-surface)]/80">
+                                  <div className="min-w-0">
+                                    <div className="font-mono text-[var(--ink-primary)] truncate">{m.id}</div>
+                                    {m.name ? <div className="text-[11px] text-[var(--ink-tertiary)] truncate">{m.name}</div> : null}
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    {ASSIGNABLE_TIERS.map((tn) => {
+                                      const active = formValues.tiers?.[tn]?.endpoint === ep.name && formValues.tiers?.[tn]?.model === m.id
+                                      return (
+                                        <button
+                                          key={tn}
+                                          type="button"
+                                          disabled={saving}
+                                          onClick={() => void quickAssignModelToTier(tn, ep.name, m.id)}
+                                          className={`px-1.5 py-0.5 rounded-[var(--r-micro)] text-[10.5px] font-mono border transition-colors ${
+                                            active
+                                              ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-transparent'
+                                              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                                          }`}
+                                          title={`设为 ${tn} 档位模型`}
+                                        >
+                                          {tn}
+                                        </button>
+                                      )
+                                    })}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </SettingsRow>
+                )
+              })
+            )}
+          </SettingsSection>
+
+          {/* 2. Tier Model Routing */}
+          <SettingsSection
+            title="角色分档模型"
+            description="点击「配置」选择供应商并直接从上游实时拉取的模型列表中搜索选用。"
+          >
+            {data.tiers.map((t) => {
+              const info = TIER_DESC[t.name] ?? { label: t.name, short: t.name, desc: '自定义模型档位' }
+              return (
+                <SettingsRow
+                  key={t.name}
+                  icon="cpu"
+                  title={info.label}
+                  badge={
+                    <div className="flex items-center gap-1.5">
+                      {t.endpoint ? <StatusPill tone="accent">{t.endpoint}</StatusPill> : null}
+                      <span className="text-[11px] font-mono ut-num text-[var(--ink-tertiary)]">
+                        今日 ${t.today.toFixed(3)}
+                      </span>
+                    </div>
+                  }
+                  description={info.desc}
+                  control={
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs text-[var(--ink-primary)] px-2.5 py-1 rounded-[var(--r-inset)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
+                        {t.model || '未指定'}
+                      </span>
+                      <button
+                        type="button"
+                        data-testid={`edit-tier-${t.name}`}
+                        onClick={() => openEditTier(t)}
+                        className="ut-btn-sec px-2.5 py-1 text-xs"
+                      >
+                        配置
+                      </button>
+                    </div>
+                  }
+                />
+              )
+            })}
+          </SettingsSection>
+
+          {/* 3. Budgets */}
+          <SettingsSection
+            title="预算与输出边界"
+            description="触及提醒线时发出告警，仅由你本人修改。"
+            actions={
+              <div className="flex items-center gap-1.5">
+                <button type="button" onClick={openBudgetModal} className="ut-btn-sec px-2.5 py-1 text-xs">
+                  编辑预算
+                </button>
+                <button type="button" onClick={() => onJumpConfig('models.yaml')} className="ut-btn-ghost px-2.5 py-1 text-xs">
+                  打开 models.yaml
+                </button>
+              </div>
+            }
+          >
+            {budgetsEntries.length === 0 ? (
+              <SettingsRow title="暂无自定义预算线" description="点击右上角「编辑预算」可设定每日费用提醒线与单轮输出上限。" />
+            ) : (
+              budgetsEntries.map(([k, v]) => (
+                <SettingsRow
+                  key={k}
+                  title={BUDGET_LABEL[k] ?? k}
+                  badge={BUDGET_LABEL[k] ? <span className="font-mono text-[11px] text-[var(--ink-tertiary)]">{k}</span> : null}
+                  control={<span className="font-mono text-xs font-semibold ut-num text-[var(--ink-primary)]">{formatBudgetVal(v)}</span>}
+                />
+              ))
+            )}
+          </SettingsSection>
+        </>
+      )}
+
+      {/* Add / Edit Provider Modal (with LIVE pre-save Test Connection & Fetch Models!) */}
+      <ModalSheet
+        open={providerModal !== 'closed'}
+        title={providerModal === 'add' ? '添加模型供应商' : `编辑供应商 · ${providerModal}`}
+        subtitle="支持保存前先测试连通性并实时拉取上游可用模型；API Key 直接写入主节点只写密钥库"
+        width="640px"
+        onClose={() => setProviderModal('closed')}
+      >
+        <div className="flex flex-col gap-4">
+          {providerModal === 'add' ? (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="text-xs font-medium text-[var(--ink-secondary)]">
+                  选择供应商预设（{filteredPresets.length}）
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <SegmentedControl<'all' | ProviderRegion>
+                    size="xs"
+                    value={presetRegion}
+                    onChange={setPresetRegion}
+                    options={[
+                      { value: 'all', label: '全部' },
+                      { value: 'global', label: '国际' },
+                      { value: 'cn', label: '国内' },
+                      { value: 'local', label: '本地' },
+                    ]}
+                  />
+                  <input
+                    type="text"
+                    value={presetSearch}
+                    onChange={(e) => setPresetSearch(e.target.value)}
+                    placeholder="搜索预设…"
+                    className="w-28 px-2 py-1 rounded-[var(--r-micro)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] focus:outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5 max-h-[120px] overflow-y-auto pr-0.5">
+                {filteredPresets.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    data-testid={`provider-preset-${p.id}`}
+                    onClick={() => applyPreset(p.id)}
+                    className={`px-2.5 py-1 rounded-[var(--r-inset)] border text-xs transition-colors ${
+                      presetId === p.id
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              {activePreset?.docsUrl ? (
+                <div className="flex items-center justify-between text-[11px] text-[var(--ink-tertiary)]">
+                  <span>
+                    推荐主力：<code className="font-mono">{activePreset.defaultModel || '自定义'}</code>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => askLink(classifyLink(activePreset.docsUrl!), `${activePreset.label} API Key`)}
+                    className="text-[var(--accent)] hover:underline inline-flex items-center gap-1"
+                  >
+                    <span>去 {activePreset.label} 获取 API Key</span>
+                    <Icon name="external" size={11} />
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">端点名称（标识符）</label>
+              <input
+                type="text"
+                value={epName}
+                onChange={(e) => setEpName(e.target.value)}
+                placeholder="例如 anthropic / openrouter"
+                className="w-full px-3 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-xs focus:outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">认证方式</label>
+              <SegmentedControl<'bearer' | 'x-api-key'>
+                value={epAuth}
+                onChange={setEpAuth}
+                options={[
+                  { value: 'bearer', label: 'Bearer Token' },
+                  { value: 'x-api-key', label: 'x-api-key' },
+                ]}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">API Base URL</label>
+            <input
+              type="text"
+              data-testid="provider-url-input"
+              value={epUrl}
+              onChange={(e) => setEpUrl(e.target.value)}
+              placeholder="https://api.anthropic.com"
+              className="w-full px-3 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-xs focus:outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">引用密钥名（secrets.env）</label>
+              <input
+                type="text"
+                value={epKeyRef}
+                onChange={(e) => setEpKeyRef(e.target.value.toUpperCase())}
+                placeholder="ANTHROPIC_API_KEY"
+                className="w-full px-3 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-xs uppercase focus:outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
+                API Key 明文（填了用于测试并写入）
+              </label>
+              <input
+                type="password"
+                data-testid="provider-key-input"
+                autoComplete="off"
+                value={epApiKey}
+                onChange={(e) => setEpApiKey(e.target.value)}
+                placeholder="sk-…（留空则复用已存密钥）"
+                className="w-full px-3 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-xs focus:outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+          </div>
+
+          {/* Pre-Save Live Connectivity Test & Model Discovery Strip */}
+          <div className="p-3 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs text-[var(--ink-secondary)]">
+                保存前可先验证地址与 API Key，并从上游拉取真实模型列表
+              </div>
+              <button
+                type="button"
+                data-testid="modal-test-provider-btn"
+                disabled={modalProbe.busy}
+                onClick={() => void testDraftProvider()}
+                className="ut-btn-sec px-3 py-1 text-xs font-medium inline-flex items-center gap-1.5 shrink-0"
+              >
+                <Icon name="refresh" size={11} className={modalProbe.busy ? 'animate-spin' : ''} />
+                <span>{modalProbe.busy ? '正在测试…' : '测试连接并拉取模型'}</span>
+              </button>
+            </div>
+
+            {modalProbe.res ? (
+              modalProbe.res.ok ? (
+                <div data-testid="modal-probe-ok" className="text-xs text-[var(--status-ok)] flex flex-col gap-1.5">
+                  <div className="font-medium">
+                    ✓ 连接成功（HTTP {modalProbe.res.status} · {modalProbe.res.latency_ms}ms · 拉取到 {modalProbe.res.models.length} 个模型）
+                  </div>
+                  {modalProbe.res.models.length > 0 ? (
+                    <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto pt-0.5">
+                      {modalProbe.res.models.slice(0, 24).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setInitDefaultModel(m.id)}
+                          className={`px-2 py-0.5 rounded-[var(--r-micro)] font-mono text-[10.5px] border ${
+                            initDefaultModel === m.id
+                              ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-transparent'
+                              : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--accent)]'
+                          }`}
+                        >
+                          {m.id}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <div data-testid="modal-probe-err" className="text-xs text-[var(--status-danger)] break-words">
+                  ✕ {modalProbe.res.error}
+                </div>
+              )
+            ) : null}
+          </div>
+
+          {providerModal === 'add' ? (
+            <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/50 border border-[var(--border-subtle)] flex flex-col gap-2.5">
+              <label className="flex items-center gap-2 text-xs font-medium text-[var(--ink-primary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={initTiers || needsInitialTiers}
+                  disabled={needsInitialTiers}
+                  onChange={(e) => setInitTiers(e.target.checked)}
+                />
+                <span>
+                  {needsInitialTiers
+                    ? '同时初始化默认三档（chat / work / light，首次添加必填）'
+                    : '同时将未配置的默认档位（chat / work / light）指向该供应商'}
+                </span>
+              </label>
+              {initTiers || needsInitialTiers ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <div className="text-[10.5px] text-[var(--ink-tertiary)] mb-1">主力模型（chat / work）</div>
+                    <input
+                      type="text"
+                      value={initDefaultModel}
+                      onChange={(e) => setInitDefaultModel(e.target.value)}
+                      placeholder="点击上方拉取的模型或手填"
+                      className="w-full px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-xs focus:outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <div>
+                    <div className="text-[10.5px] text-[var(--ink-tertiary)] mb-1">轻量模型（light 分拣）</div>
+                    <input
+                      type="text"
+                      value={initLightModel}
+                      onChange={(e) => setInitLightModel(e.target.value)}
+                      placeholder="如 claude-haiku-4-5"
+                      className="w-full px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-xs focus:outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {localErr ? (
+            <div className="px-3 py-2 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] border border-[var(--status-danger)]/25 text-xs text-[var(--status-danger)]">
+              {localErr}
+            </div>
+          ) : null}
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
+            <button type="button" onClick={() => setProviderModal('closed')} className="ut-btn-ghost px-3 py-1.5 text-xs">
+              取消
+            </button>
+            <button
+              type="button"
+              data-testid="save-provider-btn"
+              disabled={saving || Boolean(cfgBusy)}
+              onClick={() => void submitProvider()}
+              className="ut-btn-primary px-4 py-1.5 text-xs font-medium"
+            >
+              {saving ? '保存中…' : '保存供应商'}
+            </button>
+          </div>
+        </div>
+      </ModalSheet>
+
+      {/* Edit Tier Routing Modal (with Auto-Fetch & Searchable Discovered Models!) */}
+      <ModalSheet
+        open={editTier !== null}
+        title={editTier ? `配置模型档位 · ${TIER_DESC[editTier]?.label ?? editTier}` : '配置模型档位'}
+        subtitle="选择供应商后自动拉取上游模型列表；若上游不支持 /models，仍可手填模型名"
+        width="580px"
+        onClose={() => setEditTier(null)}
+      >
+        <div className="flex flex-col gap-4">
+          <div className="flex items-end gap-2">
+            <div className="flex-1">
+              <label className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">供应商端点</label>
+              {allEndpoints.length === 0 ? (
+                <div className="text-xs text-[var(--status-warn)]">
+                  请先点击「添加供应商」创建一个端点，再给档位分配模型。
+                </div>
+              ) : (
+                <SelectField value={tierEp} onChange={setTierEp} className="w-full">
+                  {allEndpoints.map((ep) => (
+                    <option key={ep.name} value={ep.name}>
+                      {ep.name} ({ep.base_url || ep.auth})
+                    </option>
+                  ))}
+                </SelectField>
+              )}
+            </div>
+            {tierEp ? (
+              <button
+                type="button"
+                disabled={Boolean(probeMap[tierEp]?.busy)}
+                onClick={() => void probeSavedEndpoint(tierEp, false)}
+                className="ut-btn-sec px-3 py-1.5 text-xs inline-flex items-center gap-1 shrink-0"
+              >
+                <Icon name="refresh" size={11} className={probeMap[tierEp]?.busy ? 'animate-spin' : ''} />
+                <span>{probeMap[tierEp]?.busy ? '拉取中…' : '重新拉取模型'}</span>
+              </button>
+            ) : null}
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">当前选定模型 ID</label>
+            <input
+              type="text"
+              value={tierModel}
+              onChange={(e) => setTierModel(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !isComposingKey(e.nativeEvent)) void submitTier()
+              }}
+              placeholder="从下方列表点选，或手动输入模型 ID"
+              className="w-full px-3 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-xs focus:outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+
+          {/* Real Discovered Models Picker OR Graceful Fallback */}
+          {tierEp ? (
+            <div className="rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 overflow-hidden">
+              <div className="px-3 py-2 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 bg-[var(--bg-surface)]/70">
+                <span className="text-[11.5px] font-medium text-[var(--ink-secondary)]">
+                  {probeMap[tierEp]?.busy
+                    ? '正在从上游拉取可用模型…'
+                    : probeMap[tierEp]?.res?.ok
+                      ? `上游模型列表（${probeMap[tierEp]!.res!.models.length}）`
+                      : '推荐模型（拉取未返回时降级显示）'}
+                </span>
+                {probeMap[tierEp]?.res?.ok && (probeMap[tierEp]!.res!.models.length > 6) ? (
+                  <input
+                    type="text"
+                    value={tierModelSearch}
+                    onChange={(e) => setTierModelSearch(e.target.value)}
+                    placeholder="搜索模型…"
+                    className="w-40 px-2 py-0.5 rounded-[var(--r-micro)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] focus:outline-none focus:border-[var(--accent)]"
+                  />
+                ) : null}
+              </div>
+
+              {probeMap[tierEp]?.res && !probeMap[tierEp]!.res!.ok && probeMap[tierEp]!.res!.error ? (
+                <div className="px-3 py-2 text-[11px] text-[var(--status-warn)] border-b border-[var(--border-subtle)] bg-[var(--status-pending-bg)]/60">
+                  拉取提示：{probeMap[tierEp]!.res!.error}
+                </div>
+              ) : null}
+
+              <div className="max-h-[200px] overflow-y-auto p-2 flex flex-wrap gap-1.5">
+                {probeMap[tierEp]?.res?.ok && tierDiscoveredModels.length > 0
+                  ? tierDiscoveredModels.slice(0, 60).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setTierModel(m.id)}
+                        className={`px-2.5 py-1 rounded-[var(--r-micro)] border text-[11px] font-mono transition-colors ${
+                          tierModel === m.id
+                            ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-transparent'
+                            : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--ink-primary)] hover:border-[var(--accent)]'
+                        }`}
+                      >
+                        {m.id}
+                      </button>
+                    ))
+                  : presetFallbackModels.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setTierModel(m)}
+                        className={`px-2.5 py-1 rounded-[var(--r-micro)] border text-[11px] font-mono transition-colors ${
+                          tierModel === m
+                            ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-transparent'
+                            : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--accent)]'
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    ))}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
+            <button type="button" onClick={() => setEditTier(null)} className="ut-btn-ghost px-3 py-1.5 text-xs">
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={saving || Boolean(cfgBusy) || allEndpoints.length === 0 || !tierModel.trim()}
+              onClick={() => void submitTier()}
+              className="ut-btn-primary px-4 py-1.5 text-xs font-medium"
+            >
+              {saving ? '保存中…' : '保存档位'}
+            </button>
+          </div>
+        </div>
+      </ModalSheet>
+
+      {/* Budget Modal */}
+      <ModalSheet
+        open={budgetModal}
+        title="编辑预算与输出边界"
+        subtitle="触及提醒线时仅告警，不强制打断你的对话"
+        width="480px"
+        onClose={() => setBudgetModal(false)}
+      >
+        <div className="flex flex-col gap-3.5">
+          <div>
+            <label className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">每日总费用提醒线（USD，留空不提醒）</label>
+            <input
+              type="number"
+              step="0.5"
+              value={dailyCostInput}
+              onChange={(e) => setDailyCostInput(e.target.value)}
+              placeholder="例如 10"
+              className="w-full px-3 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-xs focus:outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">单轮最大输出 Token</label>
+            <input
+              type="number"
+              step="1000"
+              value={runTokensInput}
+              onChange={(e) => setRunTokensInput(e.target.value)}
+              placeholder="60000"
+              className="w-full px-3 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-xs focus:outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
+            <button type="button" onClick={() => setBudgetModal(false)} className="ut-btn-ghost px-3 py-1.5 text-xs">
+              取消
+            </button>
+            <button type="button" disabled={saving} onClick={() => void submitBudgets()} className="ut-btn-primary px-4 py-1.5 text-xs font-medium">
+              保存预算
+            </button>
+          </div>
+        </div>
+      </ModalSheet>
+
+      {/* WidenAck Modal */}
+      <ModalSheet
+        open={pendingAck !== null}
+        title="需要二次确认"
+        subtitle="主节点安全闸门要求你确认新增端点、切换端点或放宽预算"
+        width="500px"
+        onClose={() => setPendingAck(null)}
+      >
+        <div className="flex flex-col gap-4">
+          <ul className="list-disc pl-5 text-xs font-mono text-[var(--ink-primary)] space-y-1">
+            {(pendingAck?.keys ?? []).map((k) => <li key={k}>{k}</li>)}
+          </ul>
+          <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
+            <button type="button" onClick={() => setPendingAck(null)} className="ut-btn-ghost px-3 py-1.5 text-xs">
+              取消
+            </button>
+            <button
+              type="button"
+              data-testid="widen-ack-confirm"
+              disabled={saving}
+              onClick={async () => {
+                if (!pendingAck) return
+                setSaving(true)
+                await saveModelsValues(pendingAck.values, pendingAck.keys, pendingAck.onSuccess)
+                setSaving(false)
+              }}
+              className="ut-btn-primary px-4 py-1.5 text-xs font-medium"
+            >
+              {saving ? '保存中…' : '确认并保存'}
+            </button>
+          </div>
+        </div>
+      </ModalSheet>
+    </div>
+  )
+}

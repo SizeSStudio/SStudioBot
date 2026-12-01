@@ -83,7 +83,10 @@ test('cjk-friendly: the 4 bold cases all produce strong', () => {
 })
 
 test('IME: Enter while composing never sends', async () => {
-  const { shouldSend, keyInfo } = await import('../src/render/ime.ts')
+  const { shouldSend, isComposingKey, keyInfo } = await import('../src/render/ime.ts')
+  assert.equal(isComposingKey({ isComposing: true }), true)
+  assert.equal(isComposingKey({ isComposing: false, keyCode: 229 }), true)
+  assert.equal(isComposingKey({ isComposing: false, keyCode: 13 }), false)
   assert.equal(shouldSend({ key: 'Enter', isComposing: true, keyCode: 229 }), false)
   assert.equal(shouldSend({ key: 'Enter', isComposing: false, keyCode: 229 }), false)
   assert.equal(shouldSend({ key: 'Enter', isComposing: false, keyCode: 13, shiftKey: true }), false)

@@ -1,0 +1,628 @@
+import { useEffect, useMemo, useState } from 'react'
+import type { FormPayload } from '../../../../protocol/api/config-form.ts'
+import type { Event, Matter, Tidy } from '../../../../protocol/api/entities.ts'
+import type { EventsRes, MattersRes } from '../../../../protocol/api/ledgers.ts'
+import { actions, store, w5 } from '../../../app/src/conn/client.ts'
+import { isComposingKey } from '../../../app/src/render/ime.ts'
+import { useList } from '../../../app/src/store/hooks.ts'
+import { agentsOf, isEnded, nodeStatusText, quotaLines, taskLine, taskRank } from '../../../app/src/task/status.ts'
+import { ApprovalCard } from '../components/ApprovalCard.tsx'
+import { Icon } from '../lib/icons.tsx'
+import { fmtTime, RefusalBanner, useTarget, useViewing } from '../lib/runtime.tsx'
+import { useHubGet, type InspectorSelection } from '../lib/workbench.ts'
+
+type WorkTab = 'approvals' | 'matters' | 'tasks' | 'tidy'
+
+export function WorkView({
+  selection,
+  onSelect,
+}: {
+  selection: InspectorSelection
+  onSelect: (sel: InspectorSelection) => void
+}) {
+  useViewing('work')
+  const [tab, setTab] = useState<WorkTab>('approvals')
+  const [showHistoryApprovals, setShowHistoryApprovals] = useState(false)
+  const [matterFilter, setMatterFilter] = useState<'open' | 'all'>('open')
+  const [taskFilter, setTaskFilter] = useState<'all' | 'you' | 'run' | 'done'>('all')
+  const [dispatchOpen, setDispatchOpen] = useState(false)
+  const [goal, setGoal] = useState('')
+  const [repo, setRepo] = useState('')
+  const [customRepo, setCustomRepo] = useState(false)
+  const [selectedNode, setSelectedNode] = useState('')
+  const [selectedAgent, setSelectedAgent] = useState('')
+  const [customAgent, setCustomAgent] = useState(false)
+
+  const approvals = useList(store, 'approval')
+  const tasks = useList(store, 'task')
+  const nodes = useList(store, 'node')
+  const reads = useList(store, 'read')
+
+  // Fetch Matters, Tidy, Events, and registered Repos into store/local state
+  const { data: mattersRes, reload: reloadMatters } = useHubGet<MattersRes>('/api/v1/matters', { status: matterFilter })
+  const { data: tidyRes, reload: reloadTidy } = useHubGet<{ seq: number; items: Tidy[] }>('/api/v1/tidy')
+  const { data: eventsRes, reload: reloadEvents } = useHubGet<EventsRes>('/api/v1/events', { state: 'open' })
+  const { data: reposForm } = useHubGet<FormPayload>(dispatchOpen ? '/api/v1/config/repos.yaml/form' : null)
+  const storeMatters = useList(store, 'matter')
+
+  const repoChoices = useMemo(() => {
+    const v = reposForm?.values
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return []
+    return Object.keys(v as Record<string, unknown>).sort()
+  }, [reposForm])
+
+  const agentChoices = useMemo(() => {
+    const pickedNodes = selectedNode
+      ? nodes.filter((n) => n.data.id === selectedNode)
+      : nodes
+    const kinds = new Set<string>()
+    for (const n of pickedNodes) {
+      for (const a of agentsOf(n.data)) kinds.add(a.kind)
+    }
+    return [...kinds].sort()
+  }, [nodes, selectedNode])
+
+  useEffect(() => {
+    if (mattersRes?.matters) {
+      for (const m of mattersRes.matters) store.current('matter', m, mattersRes.seq)
+    }
+  }, [mattersRes])
+
+  useEffect(() => {
+    if (tidyRes?.items) {
+      for (const t of tidyRes.items) store.current('tidy', t, tidyRes.seq)
+    }
+  }, [tidyRes])
+
+  const pendingApprovals = useMemo(
+    () => approvals.filter((a) => a.data.status === 'pending').sort((a, b) => b.data.ts - a.data.ts),
+    [approvals],
+  )
+  const historyApprovals = useMemo(
+    () => approvals.filter((a) => a.data.status !== 'pending').sort((a, b) => b.data.ts - a.data.ts),
+    [approvals],
+  )
+
+  const shownMatters: Matter[] = useMemo(() => {
+    const list = mattersRes?.matters ?? storeMatters.map((r) => r.data)
+    const filtered = matterFilter === 'open' ? list.filter((m) => m.status !== 'done' && m.status !== 'dropped' && m.status !== 'merged') : list
+    return [...filtered].sort((a, b) => (b.last_activity_at ?? b.opened_at ?? 0) - (a.last_activity_at ?? a.opened_at ?? 0))
+  }, [mattersRes, storeMatters, matterFilter])
+
+  const sortedTasks = useMemo(() => {
+    const readMap = new Map(reads.map((r) => [r.data.ref, r.data.upto_ts ?? 0]))
+    return [...tasks]
+      .sort((a, b) => {
+        const ra = taskRank(a.data, readMap.get(`task:${a.data.id}`))
+        const rb = taskRank(b.data, readMap.get(`task:${b.data.id}`))
+        if (ra !== rb) return ra - rb
+        return b.data.ts - a.data.ts
+      })
+      .filter((r) => {
+        const tl = taskLine(r.data)
+        if (taskFilter === 'you') return tl.tone === 'you'
+        if (taskFilter === 'run') return tl.tone === 'run' || tl.tone === 'wait'
+        if (taskFilter === 'done') return isEnded(r.data)
+        return true
+      })
+  }, [tasks, reads, taskFilter])
+
+  const tidyItems: Tidy[] = tidyRes?.items ?? []
+  const openEvents: Event[] = eventsRes?.events ?? []
+  const { busy: dispatchBusy, refusal: dispatchRefusal } = useTarget('task-new')
+
+  const handleDispatch = async () => {
+    const g = goal.trim()
+    if (!g) return
+    const r = await actions.startTask({
+      goal: g,
+      ...(repo.trim() ? { repo: repo.trim() } : {}),
+      ...(selectedNode ? { node: selectedNode } : {}),
+      ...(selectedAgent ? { agent: selectedAgent } : {}),
+    })
+    if (r.ok) {
+      setGoal('')
+      setRepo('')
+      setDispatchOpen(false)
+      const createdId = (r.body as { task?: { id?: string } } | null)?.task?.id
+      if (createdId) onSelect({ kind: 'task', id: createdId })
+    }
+  }
+
+  const tabs: { id: WorkTab; label: string; count: number }[] = [
+    { id: 'approvals', label: '等你点头', count: pendingApprovals.length },
+    { id: 'matters', label: '在办的事', count: shownMatters.length },
+    { id: 'tasks', label: '任务与节点', count: tasks.filter((t) => !isEnded(t.data)).length },
+    { id: 'tidy', label: '整理与收件', count: tidyItems.length + openEvents.length },
+  ]
+
+  return (
+    <div className="h-full flex flex-col overflow-hidden">
+      {/* Header + Segmented Tabs */}
+      <div className="shrink-0 px-6 pt-5 pb-3 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+        <div className="flex items-center justify-between gap-4 flex-wrap">
+          <div>
+            <h1 className="text-[18px] font-semibold tracking-tight text-[var(--ink-primary)]">办事工作台</h1>
+            <p className="text-xs text-[var(--ink-tertiary)] mt-0.5">
+              审批授权、主线事项、节点派活与每日整理 · 点击任意条目在右侧检查器实时处理
+            </p>
+          </div>
+          <div className="flex items-center gap-1 p-1 rounded-[var(--r-card)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                data-testid={`work-tab-${t.id}`}
+                onClick={() => setTab(t.id)}
+                className={`px-3 py-1.5 rounded-[var(--r-inset)] text-xs font-medium transition-colors inline-flex items-center gap-1.5 ${
+                  tab === t.id
+                    ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-[var(--shadow-sm)]'
+                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                <span>{t.label}</span>
+                {t.count > 0 ? (
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] ut-num ${
+                      t.id === 'approvals'
+                        ? 'bg-[var(--status-warn)] text-white'
+                        : 'bg-[var(--bg-subtle)] text-[var(--ink-tertiary)]'
+                    }`}
+                  >
+                    {t.count}
+                  </span>
+                ) : null}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Main Content */}
+      <div className="flex-1 overflow-y-auto px-6 py-5">
+        <div className="max-w-[920px] flex flex-col gap-4">
+          {/* 1. Approvals */}
+          {tab === 'approvals' ? (
+            <>
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-medium text-[var(--ink-secondary)]">
+                  待处理审批（{pendingApprovals.length}）
+                </div>
+                {historyApprovals.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowHistoryApprovals((v) => !v)}
+                    className="text-xs text-[var(--accent)] hover:underline"
+                  >
+                    {showHistoryApprovals ? '隐藏历史记录' : `查看已处理记录（${historyApprovals.length}）`}
+                  </button>
+                ) : null}
+              </div>
+              {pendingApprovals.length === 0 ? (
+                <div className="ut-card p-8 text-center">
+                  <div className="text-sm font-medium text-[var(--ink-primary)]">眼下没有等你点头的审批</div>
+                  <div className="text-xs text-[var(--ink-tertiary)] mt-1">
+                    涉及对外发消息、节点授权或方案改动时，审批卡会自动出现在这里和对话流里。
+                  </div>
+                </div>
+              ) : (
+                pendingApprovals.map((r) => (
+                  <ApprovalCard
+                    key={r.data.id}
+                    approval={r.data}
+                    onInspect={() => onSelect({ kind: 'approval', id: r.data.id })}
+                  />
+                ))
+              )}
+
+              {showHistoryApprovals && historyApprovals.length > 0 ? (
+                <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-col gap-3">
+                  <div className="text-xs font-medium text-[var(--ink-tertiary)]">已处理审批</div>
+                  {historyApprovals.slice(0, 20).map((r) => (
+                    <ApprovalCard
+                      key={r.data.id}
+                      approval={r.data}
+                      compact
+                      onInspect={() => onSelect({ kind: 'approval', id: r.data.id })}
+                    />
+                  ))}
+                </div>
+              ) : null}
+            </>
+          ) : null}
+
+          {/* 2. Matters */}
+          {tab === 'matters' ? (
+            <>
+              <div className="flex items-center justify-between">
+                <div className="flex gap-1.5">
+                  {(['open', 'all'] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setMatterFilter(f)}
+                      className={`px-2.5 py-1 rounded-[var(--r-inset)] text-xs border transition-colors ${
+                        matterFilter === f
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
+                          : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
+                      }`}
+                    >
+                      {f === 'open' ? '进行中' : '全部事项'}
+                    </button>
+                  ))}
+                </div>
+                <button type="button" onClick={reloadMatters} className="ut-btn-ghost px-2.5 py-1 text-xs inline-flex items-center gap-1">
+                  <Icon name="refresh" size={12} />
+                  <span>刷新</span>
+                </button>
+              </div>
+
+              {shownMatters.length === 0 ? (
+                <div className="ut-card p-8 text-center text-xs text-[var(--ink-tertiary)]">暂无主线事项</div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {shownMatters.map((m) => {
+                    const selected = selection?.kind === 'matter' && selection.id === m.id
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        data-testid={`matter-card-${m.id}`}
+                        onClick={() => onSelect({ kind: 'matter', id: m.id })}
+                        className={`ut-card ut-card-hover p-4 text-left flex flex-col gap-2 ${
+                          selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/30' : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] font-medium bg-[var(--accent-soft)] text-[var(--accent)]">
+                            {m.status}
+                          </span>
+                          <span className="text-[11px] text-[var(--ink-tertiary)] ut-num">
+                            {fmtTime(m.last_activity_at ?? m.opened_at)}
+                          </span>
+                        </div>
+                        <div className="text-[14px] font-semibold text-[var(--ink-primary)] line-clamp-2 leading-snug">
+                          {m.title || `事项 #${m.id}`}
+                        </div>
+                        {m.close_condition ? (
+                          <div className="text-xs text-[var(--ink-secondary)] line-clamp-2">{m.close_condition}</div>
+                        ) : null}
+                        <div className="mt-auto pt-1 flex items-center gap-2 text-[11px] text-[var(--ink-tertiary)]">
+                          {m.open_events ? <span>{m.open_events} 条未处理事件</span> : null}
+                          {m.domain ? <span className="ml-auto">{m.domain}</span> : null}
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </>
+          ) : null}
+
+          {/* 3. Tasks & Nodes */}
+          {tab === 'tasks' ? (
+            <>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex gap-1.5">
+                  {[
+                    { id: 'all', label: '全部' },
+                    { id: 'you', label: '需要你处理' },
+                    { id: 'run', label: '运行/排队' },
+                    { id: 'done', label: '已结束' },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setTaskFilter(f.id as typeof taskFilter)}
+                      className={`px-2.5 py-1 rounded-[var(--r-inset)] text-xs border transition-colors ${
+                        taskFilter === f.id
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
+                          : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDispatchOpen((v) => !v)}
+                  className="ut-btn-primary px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1"
+                >
+                  <Icon name="plus" size={13} />
+                  <span>派个新活</span>
+                </button>
+              </div>
+
+              {dispatchOpen ? (
+                <div className="ut-card p-4 flex flex-col gap-3">
+                  <div className="text-xs font-semibold text-[var(--ink-primary)]">派活给节点 Agent</div>
+                  <textarea
+                    value={goal}
+                    onChange={(e) => setGoal(e.target.value)}
+                    rows={2}
+                    placeholder="清楚描述你要它完成的目标…"
+                    className="w-full px-3 py-2 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs focus:outline-none focus:border-[var(--accent)]"
+                  />
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {repoChoices.length > 0 && !customRepo ? (
+                      <select
+                        value={repo}
+                        onChange={(e) => {
+                          if (e.target.value === '__custom__') {
+                            setCustomRepo(true)
+                            setRepo('')
+                          } else {
+                            setRepo(e.target.value)
+                          }
+                        }}
+                        className="px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
+                      >
+                        <option value="">不指定仓库（可选）</option>
+                        {repoChoices.map((name) => (
+                          <option key={name} value={name}>{name}</option>
+                        ))}
+                        <option value="__custom__">手动填写路径…</option>
+                      </select>
+                    ) : (
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="text"
+                          value={repo}
+                          onChange={(e) => setRepo(e.target.value)}
+                          placeholder="仓库名或路径（可选）"
+                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs focus:outline-none focus:border-[var(--accent)]"
+                        />
+                        {repoChoices.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => { setCustomRepo(false); setRepo('') }}
+                            className="ut-btn-ghost px-1.5 py-1 text-[11px] shrink-0"
+                            title="从 repos.yaml 选择"
+                          >
+                            列表
+                          </button>
+                        ) : null}
+                      </div>
+                    )}
+                    <select
+                      value={selectedNode}
+                      onChange={(e) => setSelectedNode(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
+                    >
+                      <option value="">自动选择节点</option>
+                      {nodes.map((n) => (
+                        <option key={n.data.id} value={n.data.id}>
+                          {n.data.name} ({nodeStatusText(n.data.status)})
+                        </option>
+                      ))}
+                    </select>
+                    {agentChoices.length > 0 && !customAgent ? (
+                      <select
+                        value={selectedAgent}
+                        onChange={(e) => {
+                          if (e.target.value === '__custom__') {
+                            setCustomAgent(true)
+                            setSelectedAgent('')
+                          } else {
+                            setSelectedAgent(e.target.value)
+                          }
+                        }}
+                        className="px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
+                      >
+                        <option value="">自动选择 Agent</option>
+                        {agentChoices.map((kind) => (
+                          <option key={kind} value={kind}>{kind}</option>
+                        ))}
+                        <option value="__custom__">手动输入 Agent…</option>
+                      </select>
+                    ) : (
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="text"
+                          value={selectedAgent}
+                          onChange={(e) => setSelectedAgent(e.target.value)}
+                          placeholder="Agent（如 claude / codex，可选）"
+                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs focus:outline-none focus:border-[var(--accent)]"
+                        />
+                        {agentChoices.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => { setCustomAgent(false); setSelectedAgent('') }}
+                            className="ut-btn-ghost px-1.5 py-1 text-[11px] shrink-0"
+                            title="从节点 Agent 列表选择"
+                          >
+                            列表
+                          </button>
+                        ) : null}
+                      </div>
+                    )}
+                  </div>
+                  <RefusalBanner op={dispatchRefusal} />
+                  <div className="flex justify-end gap-2">
+                    <button type="button" onClick={() => setDispatchOpen(false)} className="ut-btn-ghost px-3 py-1.5 text-xs">
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(dispatchBusy) || !goal.trim()}
+                      onClick={() => void handleDispatch()}
+                      className="ut-btn-primary px-3.5 py-1.5 text-xs font-medium"
+                    >
+                      {dispatchBusy ? '正在派发…' : '确认派活'}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Connected Nodes Strip */}
+              {nodes.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {nodes.map((n) => {
+                    const nd = n.data
+                    const online = nd.status === 'online'
+                    const agents = agentsOf(nd)
+                    const quotas = quotaLines(nd)
+                    return (
+                      <div key={nd.id} className="ut-card p-3 flex flex-col gap-1.5">
+                        <div className="flex items-center gap-2">
+                          <span className={`w-2 h-2 rounded-full ${online ? 'bg-[var(--status-ok)]' : 'bg-[var(--ink-tertiary)]'}`} />
+                          <span className="text-xs font-semibold text-[var(--ink-primary)] truncate">{nd.name}</span>
+                          <span className="ml-auto text-[10.5px] text-[var(--ink-tertiary)]">{nodeStatusText(nd.status)}</span>
+                        </div>
+                        <div className="text-[11px] text-[var(--ink-secondary)] flex flex-wrap gap-1.5">
+                          <span>运行中 {nd.running}</span>
+                          {nd.cleanable > 0 ? <span>· 可清理 {nd.cleanable}</span> : null}
+                        </div>
+                        {agents.length > 0 ? (
+                          <div className="flex flex-wrap gap-1">
+                            {agents.map((a) => (
+                              <span key={a.kind} className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] font-mono text-[10px] text-[var(--ink-secondary)]">
+                                {a.kind}
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
+                        {quotas.length > 0 ? (
+                          <div className="text-[10.5px] text-[var(--ink-tertiary)]">{quotas[0]}</div>
+                        ) : null}
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : null}
+
+              {/* Task Rows */}
+              {sortedTasks.length === 0 ? (
+                <div className="ut-card p-8 text-center text-xs text-[var(--ink-tertiary)]">暂无符合条件的任务</div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {sortedTasks.map((r) => {
+                    const t = r.data
+                    const tl = taskLine(t, nodes.find((n) => n.data.id === t.node)?.data.name)
+                    const selected = selection?.kind === 'task' && selection.id === t.id
+                    const toneCls =
+                      tl.tone === 'you'
+                        ? 'bg-[var(--status-warn)]/12 text-[var(--status-warn)]'
+                        : tl.tone === 'bad'
+                          ? 'bg-[var(--status-danger)]/10 text-[var(--status-danger)]'
+                          : tl.tone === 'run'
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'bg-[var(--bg-subtle)] text-[var(--ink-tertiary)]'
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        data-testid={`task-row-${t.id}`}
+                        onClick={() => onSelect({ kind: 'task', id: t.id })}
+                        className={`ut-card ut-card-hover p-3.5 text-left flex items-center gap-3 ${
+                          selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/30' : ''
+                        }`}
+                      >
+                        <span className={`px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] font-medium shrink-0 ${toneCls}`}>
+                          {tl.label}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[13.5px] font-medium text-[var(--ink-primary)] truncate">{t.goal}</div>
+                          <div className="text-[11px] text-[var(--ink-tertiary)] flex items-center gap-2 mt-0.5">
+                            {t.agent ? <span className="font-mono">{t.agent}</span> : null}
+                            {t.repo ? <span className="font-mono truncate">{t.repo}</span> : null}
+                            {t.diff_stat ? (
+                              <span className="ut-num">
+                                {t.diff_stat.files.length} 文件 +{t.diff_stat.added} −{t.diff_stat.removed}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                        <span className="text-[11px] text-[var(--ink-tertiary)] ut-num shrink-0">{fmtTime(t.ts)}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </>
+          ) : null}
+
+          {/* 4. Tidy & Open Events */}
+          {tab === 'tidy' ? (
+            <div className="flex flex-col gap-5">
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-semibold text-[var(--ink-primary)]">每日整理（{tidyItems.length}）</span>
+                  <button type="button" onClick={reloadTidy} className="text-xs text-[var(--accent)] hover:underline">刷新</button>
+                </div>
+                {tidyItems.length === 0 ? (
+                  <div className="ut-card p-5 text-xs text-[var(--ink-tertiary)]">今日整理队列已清空。</div>
+                ) : (
+                  <div className="flex flex-col gap-2.5">
+                    {tidyItems.map((q) => (
+                      <div key={q.id} className="ut-card p-4 flex flex-col gap-2.5">
+                        <div className="text-[13.5px] font-medium text-[var(--ink-primary)] leading-snug">
+                          {q.text || q.why || `整理项 #${q.id}`}
+                        </div>
+                        {q.why && q.text ? <div className="text-xs text-[var(--ink-secondary)]">{q.why}</div> : null}
+                        <div className="flex flex-wrap gap-1.5">
+                          {q.options.map((opt) => (
+                            <button
+                              key={opt.a}
+                              type="button"
+                              onClick={() => void w5.answerTidy(q.id, opt.a).then(() => reloadTidy())}
+                              className="ut-btn-ghost px-3 py-1 text-xs"
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-semibold text-[var(--ink-primary)]">待收口事件（{openEvents.length}）</span>
+                  <button type="button" onClick={reloadEvents} className="text-xs text-[var(--accent)] hover:underline">刷新</button>
+                </div>
+                {openEvents.length === 0 ? (
+                  <div className="ut-card p-5 text-xs text-[var(--ink-tertiary)]">暂无未处理的收件事件。</div>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {openEvents.slice(0, 30).map((ev) => (
+                      <div key={ev.id} className="ut-card p-3.5 flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 text-[11px] text-[var(--ink-tertiary)]">
+                            <span className="font-medium text-[var(--ink-secondary)]">{ev.actor || ev.source}</span>
+                            <span>· {ev.level}</span>
+                            <span className="ut-num">{fmtTime(ev.ts)}</span>
+                          </div>
+                          <div className="text-[13px] text-[var(--ink-primary)] mt-1 leading-relaxed">{ev.summary}</div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void w5.patchEvent(ev.id, { state: 'done' }).then(() => reloadEvents())}
+                            className="ut-btn-primary px-2.5 py-1 text-[11px]"
+                          >
+                            已办
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void w5.patchEvent(ev.id, { state: 'seen' }).then(() => reloadEvents())}
+                            className="ut-btn-ghost px-2 py-1 text-[11px]"
+                          >
+                            已看
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  )
+}

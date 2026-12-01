@@ -6,7 +6,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 
-const dist = path.resolve(process.argv[2] ?? "app/dist");
+const dist = path.resolve(process.argv[2] ?? "web/dist");
 const BASE = { first: 1204 * 1024, all: 2.9 * 1024 * 1024 }; // P11 baseline, gzip
 const WARN = 1.2;
 

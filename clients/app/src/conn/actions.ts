@@ -41,9 +41,18 @@ export function makeActions(w: Writes, store: Store, me: () => string | null, no
       });
     },
     /** I typed this into a thread; it shows as sending (and 排队中 behind a running turn) until its row arrives. */
-    sendMessage(thread: Thread, text: string): Promise<WriteResult> {
+    sendMessage(
+      thread: Thread,
+      text: string,
+      opts?: { tier?: "chat" | "work" | "light" | "expert"; thinking?: boolean },
+    ): Promise<WriteResult> {
+      const body: { text: string; tier?: "chat" | "work" | "light" | "expert"; thinking?: boolean } = {
+        text,
+        ...(opts?.tier ? { tier: opts.tier } : {}),
+        ...(opts?.thinking !== undefined ? { thinking: opts.thinking } : {}),
+      };
       return w.write({
-        method: "POST", path: `/api/v1/threads/${enc(thread.id)}/messages`, body: { text }, target: refOf("lane", thread.lane),
+        method: "POST", path: `/api/v1/threads/${enc(thread.id)}/messages`, body, target: refOf("lane", thread.lane),
         patches: (op) => [{
           entity: "input", id: `op:${op}`,
           fn: (): Input => ({

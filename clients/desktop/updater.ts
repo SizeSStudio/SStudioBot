@@ -108,7 +108,9 @@ export function pickReleaseUpdate(
     if (cmp === null || cmp <= 0) continue
     if (best && (compareSemver(ver, best.version) ?? 0) <= 0) continue
     const assets = Array.isArray(r.assets) ? r.assets : []
-    const dmg = assets.find((a) => a.name === `SStudioBot-${ver}-unsigned.dmg` || (a.name.startsWith(`SStudioBot-${ver}`) && a.name.endsWith('.dmg')))
+    const dmg =
+      assets.find((a) => a.name === `UnTread-${ver}-unsigned.dmg` || (a.name.startsWith(`UnTread-${ver}`) && a.name.endsWith('.dmg'))) ??
+      assets.find((a) => a.name === `SStudioBot-${ver}-unsigned.dmg` || (a.name.startsWith(`SStudioBot-${ver}`) && a.name.endsWith('.dmg')))
     if (!dmg || !isAllowedDownloadUrl(dmg.browser_download_url)) continue
     const sums = assets.find((a) => a.name === 'SHA256SUMS.txt' && isAllowedDownloadUrl(a.browser_download_url))
     const releaseUrl = r.html_url && isAllowedDownloadUrl(r.html_url) ? r.html_url : `${RELEASES_PAGE}/tag/${encodeURIComponent(r.tag_name)}`
@@ -117,10 +119,10 @@ export function pickReleaseUpdate(
   return best
 }
 
-/** Detect if we are running from a packaged SStudioBot.app bundle (returns `/…/SStudioBot.app` or null in dev mode). */
+/** Detect if we are running from a packaged UnTread.app or legacy SStudioBot.app bundle (returns `/…/*.app` or null in dev mode). */
 export function detectAppBundlePath(execPath = process.execPath, platform: NodeJS.Platform = process.platform): string | null {
   if (platform !== 'darwin') return null
-  const m = /^(.+\/SStudioBot\.app)\/Contents\/MacOS\/[^/]+$/.exec(execPath)
+  const m = /^(.+\/(?:UnTread|SStudioBot)\.app)\/Contents\/MacOS\/[^/]+$/.exec(execPath)
   return m ? m[1]! : null
 }
 
@@ -134,7 +136,7 @@ export async function safeFetch(
     if (!isAllowedDownloadUrl(cur, opts?.extraHosts)) throw new Error('拒绝访问非允许域名的更新地址')
     const res = await fetch(cur, {
       redirect: 'manual',
-      headers: { 'user-agent': 'SStudioBot-Desktop', ...(opts?.headers ?? {}) },
+      headers: { 'user-agent': 'UnTread-Desktop', ...(opts?.headers ?? {}) },
     })
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get('location')
@@ -201,18 +203,20 @@ export async function downloadAndVerify(
 
 /** Mount a verified macOS DMG read-only and spawn a detached post-exit atomic swap + relaunch script. */
 export async function launchMacAppSwap(dmgPath: string, targetApp: string, parentPid = process.pid): Promise<void> {
-  const mountDir = mkdtempSync(path.join(os.tmpdir(), 'sbot-dmg-'))
+  const mountDir = mkdtempSync(path.join(os.tmpdir(), 'ut-dmg-'))
   try {
     await execFileAsync('hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mountDir, dmgPath])
   } catch {
     rmSync(mountDir, { recursive: true, force: true })
     throw new Error('无法挂载更新 DMG')
   }
-  const sourceApp = path.join(mountDir, 'SStudioBot.app')
+  const utApp = path.join(mountDir, 'UnTread.app')
+  const legacyApp = path.join(mountDir, 'SStudioBot.app')
+  const sourceApp = existsSync(path.join(utApp, 'Contents', 'Info.plist')) ? utApp : legacyApp
   if (!existsSync(path.join(sourceApp, 'Contents', 'Info.plist'))) {
     await execFileAsync('hdiutil', ['detach', mountDir, '-force']).catch(() => {})
     rmSync(mountDir, { recursive: true, force: true })
-    throw new Error('更新 DMG 中未找到有效的 SStudioBot.app')
+    throw new Error('更新 DMG 中未找到有效的 UnTread.app')
   }
 
   // Detached swap helper: waits for Electron to exit, copies verified .app via ditto, swaps atomically, detaches DMG, relaunches.
@@ -237,7 +241,7 @@ else
 fi
 open -a "$dst"
 `
-  const child = spawn('/bin/sh', ['-c', script, 'sbot-swap', String(parentPid), sourceApp, targetApp, mountDir], {
+  const child = spawn('/bin/sh', ['-c', script, 'ut-swap', String(parentPid), sourceApp, targetApp, mountDir], {
     detached: true,
     stdio: 'ignore',
   })

@@ -43,20 +43,21 @@ export function UpdateBanner() {
   else if (state.status === 'error') text = `更新失败：${state.error ?? '请稍后重试'}`
 
   return (
-    <View testID="update-banner" className="flex-row items-center gap-2 px-3 py-1 bg-secondary border-b border-border">
+    <View testID="update-banner" className="flex-row items-center gap-2.5 px-4 py-2 bg-card border-b border-border">
+      <View className="w-2 h-2 rounded-full bg-accent" />
       <Text className="text-foreground text-xs flex-1">{text}</Text>
       {state.status === 'available' ? (
         <>
-          <Pressable testID="update-now" onPress={download} className="px-2 py-0.5 rounded bg-primary">
-            <Text className="text-primary-foreground text-xs">一键更新并重启</Text>
+          <Pressable testID="update-now" onPress={download} className="px-2.5 py-1 rounded-lg bg-accent hover:opacity-90">
+            <Text className="text-accent-foreground text-xs font-medium">一键更新并重启</Text>
           </Pressable>
-          <Pressable onPress={() => setDismissed(state.latestVersion)} className="px-2 py-0.5 rounded border border-border">
+          <Pressable onPress={() => setDismissed(state.latestVersion)} className="px-2.5 py-1 rounded-lg border border-border bg-card hover:bg-muted">
             <Text className="text-foreground text-xs">稍后</Text>
           </Pressable>
         </>
       ) : null}
       {state.status === 'error' && state.releaseUrl ? (
-        <Pressable onPress={openRelease} className="px-2 py-0.5 rounded border border-border">
+        <Pressable onPress={openRelease} className="px-2.5 py-1 rounded-lg border border-border bg-card hover:bg-muted">
           <Text className="text-foreground text-xs">打开发布页</Text>
         </Pressable>
       ) : null}

@@ -1,11 +1,10 @@
-// One lane's conversation (07 「store」「渲染」): inputs, finished items, approvals and tasks from the store in time
-// order, then whatever is still streaming. W3: approvals are live cards, my inputs show 发送中 / 排队中 (withdrawable),
-// agent HTML opens in the system browser, and what I've seen is marked read. Everything shown is untrusted: text goes through the
-// markdown whitelist (src/render/), tool bodies as code, never HTML. Follows the bottom unless I scrolled up a screen;
-// then «有新消息». Older history pages in with threads/:id/items?before=.
+// One lane's conversation (07 「store」「渲染」): editorial centered reading column (Claude Desktop ergonomics),
+// borderless prose for assistant replies, warm bubbles for user messages, sleek collapsible tool pills,
+// live approval cards, and a welcoming empty state with quick starters.
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { Pressable, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 import type { LegendListRef } from '@legendapp/list/react-native'
+import { Link } from 'expo-router'
 import { ThreadItemsRes } from '../../../../protocol/api/read.ts'
 import type { Item, Task } from '../../../../protocol/api/entities.ts'
 import { actions, conn, store, useConn, writes } from '../conn/client.ts'
@@ -13,6 +12,8 @@ import { refOf } from '../conn/actions.ts'
 import { htmlRefOf, openHtml } from '../html/open.ts'
 import { useList, useTimeline, useWrites } from '../store/hooks.ts'
 import type { Live, Rec, TimelineRow } from '../store/store.ts'
+import { Icon } from '../ui/Icon'
+import { BrandMark } from '../ui/BrandMark'
 import { Btn, Refusal, Row as HRow } from '../ui/kit.tsx'
 import { useForeground } from '../ui/presence.tsx'
 import { ApprovalCard } from './ApprovalCard.tsx'
@@ -20,7 +21,6 @@ import { CodeBlock } from '../render/CodeBlock.tsx'
 import { Markdown } from '../render/Markdown.tsx'
 import { parseMarkdown, StreamingMarkdown } from '../render/md.ts'
 import { ChatList } from './ChatList'
-import { Link } from 'expo-router'
 import { DiffBlob, shaOf } from '../task/DiffBlob.tsx'
 import { DiffView } from '../task/DiffView'
 import { splitDiff } from '../task/diff.ts'
@@ -40,23 +40,51 @@ const Md = memo(function Md({ text }: { text: string }) {
 
 const INPUT_STATUS: Record<string, string> = { failed: '出错了', dropped: '撤回了', interrupted: '被打断了' }
 
+function Column({ children }: { children: ReactElement | (ReactElement | null)[] }) {
+  return <View className="w-full max-w-[780px] self-center px-4">{children}</View>
+}
+
 function InputRow({ rec, busyLane }: { rec: Rec<'input'>; busyLane: boolean }) {
   const d = rec.data
   const target = refOf('input', d.id)
   const { op, refusal, busy } = useWrites(writes, (w) => ({ op: rec.pending ? w.op(rec.pending) : undefined, refusal: w.refusal(target), busy: w.busy(target) }))
-  // waiting its turn behind a running one: it can still be withdrawn (DELETE inputs/:id)
   const queued = !rec.pending && d.status === 'received' && busyLane
   const state = rec.pending ? (op?.state === 'queued' ? '等连上' : '发送中') : queued ? '排队中' : INPUT_STATUS[d.status] ?? ''
   return (
-    <View testID="input-row" className={`mx-3 my-1 rounded-lg p-3 ${d.owner ? 'bg-muted self-end max-w-[85%]' : 'border border-border self-start max-w-[85%]'} ${rec.pending ? 'opacity-70' : ''}`}>
-      {!d.owner && d.sender_name ? <Text className="text-muted-foreground text-xs mb-1">{d.sender_name}</Text> : null}
-      <Text selectable className="text-foreground" style={{ lineHeight: 22 }}>{d.text ?? `（${d.kind}）`}</Text>
-      <HRow>
-        <Text className="text-muted-foreground text-[10px] mt-1">{time(d.ts)}{state ? ` · ${state}` : ''}</Text>
-        {queued && d.owner ? <Btn small variant="ghost" label="撤回" busy={busy} onPress={() => void actions.withdrawInput(d.id)} testID="input-withdraw" /> : null}
-      </HRow>
-      <Refusal op={refusal} onDismiss={(id) => writes.dismiss(id)} />
-    </View>
+    <Column>
+      <View
+        testID="input-row"
+        className={`my-2 rounded-xl px-4 py-3 ${
+          d.owner
+            ? 'bg-user-bubble border border-primary/20 self-end max-w-[82%] rounded-br-md'
+            : 'bg-card border border-border self-start max-w-[85%] rounded-bl-md'
+        } ${rec.pending ? 'opacity-70' : ''}`}
+      >
+        {!d.owner && d.sender_name ? <Text className="text-muted-foreground text-xs font-medium mb-1">{d.sender_name}</Text> : null}
+        <Text selectable className={`text-[14.5px] ${d.owner ? 'text-user-bubble-foreground' : 'text-foreground'}`} style={{ lineHeight: 23 }}>
+          {d.text ?? `（${d.kind}）`}
+        </Text>
+        <View className="flex-row items-center gap-2 mt-1.5">
+          <Text className={`text-[11px] ${d.owner ? 'text-user-bubble-foreground/75' : 'text-muted-foreground'}`}>
+            {time(d.ts)}{state ? ` · ${state}` : ''}
+          </Text>
+          {queued && d.owner ? (
+            <Pressable
+              testID="input-withdraw"
+              disabled={Boolean(busy)}
+              accessibilityRole="button"
+              onPress={() => void actions.withdrawInput(d.id)}
+              className={`px-1.5 py-0.5 rounded-md ${busy ? 'opacity-45' : 'hover:opacity-80'}`}
+            >
+              <Text className="text-user-bubble-foreground/90 text-[11px] underline">
+                {busy ? '撤回中…' : '撤回'}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+        <Refusal op={refusal} onDismiss={(id) => writes.dismiss(id)} />
+      </View>
+    </Column>
   )
 }
 
@@ -65,11 +93,11 @@ function HtmlOpen({ body }: { body: unknown }) {
   const [msg, setMsg] = useState('')
   if (!h) return null
   return (
-    <HRow>
+    <View className="mt-2 rounded-xl border border-border bg-secondary px-3 py-2 flex-row items-center gap-2">
       <Text className="text-muted-foreground text-xs flex-1" numberOfLines={1}>{h.name} · {Math.ceil(h.size / 1024)} KB</Text>
       <Btn small label="用浏览器打开" onPress={() => { setMsg('…'); void openHtml(h).then((r) => setMsg(r.ok ? '' : r.error), () => setMsg('没拉到，连上后再试')) }} testID="html-open" />
       {msg ? <Text className="text-muted-foreground text-xs">{msg}</Text> : null}
-    </HRow>
+    </View>
   )
 }
 
@@ -79,41 +107,62 @@ function ToolRow({ d, live }: { d: Item; live?: Live }) {
   const toggle = () => {
     const next = !open
     setOpen(next)
-    // tool output streams only to connections that expanded it (02)
     if (d.status === 'running') void (next ? conn.expand(key) : conn.collapse(key))
   }
   const body = d.body as { args?: unknown; result?: unknown; preview?: string; diff?: unknown } | null
-  // an edit tool's own diff (tool_end.diff): untrusted text, split and shown like any other diff
   const diff = useMemo(() => (open && typeof body?.diff === 'string' ? splitDiff(body.diff) : null), [open, body?.diff])
+  const running = d.status === 'running'
+  const failed = d.status === 'error'
   return (
-    <View className="mx-3 my-0.5">
-      <Pressable onPress={toggle} accessibilityRole="button">
-        <Text className="text-muted-foreground text-xs">{open ? '▾' : '▸'} 工具 {d.name ?? ''} · {d.status}{d.truncated ? ' · 截断了' : ''}</Text>
-      </Pressable>
-      {open ? (
-        <View>
-          {body?.preview !== undefined ? <CodeBlock text={body.preview} lang="" open={false} /> : null}
-          {body?.args !== undefined ? <CodeBlock text={json(body.args)} lang="json" open={false} /> : null}
-          {live?.text ? <CodeBlock text={live.text} lang="" open /> : body?.result !== undefined ? <CodeBlock text={typeof body.result === 'string' ? body.result : json(body.result)} lang="" open={false} /> : null}
-          {diff ? <DiffView diff={diff} testID="tool-diff" /> : null}
-          <HtmlOpen body={d.body} />
-          {d.blob ? <Text className="text-muted-foreground text-xs">全文 {Math.ceil(d.blob.size / 1024)} KB 在主上</Text> : null}
-        </View>
-      ) : null}
-    </View>
+    <Column>
+      <View className="my-1 rounded-xl border border-border bg-secondary/70 px-3 py-2">
+        <Pressable onPress={toggle} accessibilityRole="button" className="flex-row items-center gap-2">
+          <View className={`w-1.5 h-1.5 rounded-full ${running ? 'bg-accent' : failed ? 'bg-destructive' : 'bg-success'}`} />
+          <Text className="text-muted-foreground text-xs font-medium flex-1">
+            {open ? '▾' : '▸'} 工具 · {d.name ?? '执行'}{running ? '（运行中…）' : failed ? '（出错）' : ''}{d.truncated ? ' · 已截断' : ''}
+          </Text>
+        </Pressable>
+        {open ? (
+          <View className="mt-2 gap-1.5">
+            {body?.preview !== undefined ? <CodeBlock text={body.preview} lang="" open={false} /> : null}
+            {body?.args !== undefined ? <CodeBlock text={json(body.args)} lang="json" open={false} /> : null}
+            {live?.text ? <CodeBlock text={live.text} lang="" open /> : body?.result !== undefined ? <CodeBlock text={typeof body.result === 'string' ? body.result : json(body.result)} lang="" open={false} /> : null}
+            {diff ? <DiffView diff={diff} testID="tool-diff" /> : null}
+            <HtmlOpen body={d.body} />
+            {d.blob ? <Text className="text-muted-foreground text-xs">全文 {Math.ceil(d.blob.size / 1024)} KB 存于主实例</Text> : null}
+          </View>
+        ) : null}
+      </View>
+    </Column>
   )
 }
 
 function ItemRow({ d }: { d: Item }) {
   if (d.kind === 'tool') return <ToolRow d={d} />
   if (d.kind === 'notice' && d.name === 'diff') return <DiffNotice body={d.body} />
-  if (d.kind === 'notice') return <View className="mx-3 my-1"><Text className="text-muted-foreground text-xs">{textOf(d.body)}</Text><HtmlOpen body={d.body} /></View>
+  if (d.kind === 'notice') {
+    return (
+      <Column>
+        <View className="my-1.5 px-3 py-1.5 rounded-lg bg-secondary/60 self-start">
+          <Text className="text-muted-foreground text-xs">{textOf(d.body)}</Text>
+          <HtmlOpen body={d.body} />
+        </View>
+      </Column>
+    )
+  }
   return (
-    <View className="mx-3 my-1 rounded-lg p-3 border border-border">
-      <Md text={textOf(d.body) || ((d.body as { preview?: string } | null)?.preview ?? '')} />
-      {d.truncated ? <Text className="text-muted-foreground text-xs">（太长，截断了）</Text> : null}
-      <HtmlOpen body={d.body} />
-    </View>
+    <Column>
+      <View className="my-2.5 flex-row items-start gap-3">
+        <View className="mt-0.5 shrink-0">
+          <BrandMark size={24} />
+        </View>
+        <View className="flex-1 min-w-0">
+          <Md text={textOf(d.body) || ((d.body as { preview?: string } | null)?.preview ?? '')} />
+          {d.truncated ? <Text className="text-muted-foreground text-xs mt-1">（内容较长，已截断）</Text> : null}
+          <HtmlOpen body={d.body} />
+        </View>
+      </View>
+    </Column>
   )
 }
 
@@ -121,33 +170,57 @@ function ItemRow({ d }: { d: Item }) {
 function DiffNotice({ body }: { body: unknown }) {
   const b = (body && typeof body === 'object' ? body : {}) as { diff_ref?: unknown; stat?: unknown }
   const sha = shaOf(b.diff_ref)
-  if (!sha) return <Text className="mx-3 text-muted-foreground text-xs">（改动，没有内容）</Text>
-  return <View className="mx-3 my-0.5"><DiffBlob sha={sha} stat={b.stat as never} label="改动" /></View>
+  if (!sha) return <Column><Text className="my-1 text-muted-foreground text-xs">（改动，没有内容）</Text></Column>
+  return <Column><View className="my-1"><DiffBlob sha={sha} stat={b.stat as never} label="改动" /></View></Column>
 }
 
 /** a task in the lane that started it: where it stands, and a way into its own thread */
 function TaskCard({ t }: { t: Task }) {
   const line = taskLine(t)
   return (
-    <Link href={{ pathname: '/task/[id]', params: { id: t.id } }} asChild>
-      <Pressable testID="task-card" accessibilityRole="link" className="mx-3 my-1 rounded-lg p-3 border border-border bg-card">
-        <Text className={`text-xs ${line.tone === 'you' ? 'text-destructive' : 'text-muted-foreground'}`}>任务 · {line.label}{t.agent ? ` · ${t.agent}` : ''}</Text>
-        <Text selectable className="text-foreground" numberOfLines={4}>{t.goal}</Text>
-        {line.detail ? <Text className="text-muted-foreground text-xs" numberOfLines={2}>{line.detail}</Text> : null}
-      </Pressable>
-    </Link>
+    <Column>
+      <Link href={{ pathname: '/task/[id]', params: { id: t.id } }} asChild>
+        <Pressable testID="task-card" accessibilityRole="link" className="my-1.5 rounded-2xl p-4 border border-border bg-card hover:bg-muted/40 gap-1">
+          <View className="flex-row items-center gap-2">
+            <View className={line.tone === 'you' ? 'text-warning' : 'text-muted-foreground'}><Icon name="tasks" size={14} /></View>
+            <Text className={`text-xs font-medium flex-1 ${line.tone === 'you' ? 'text-warning' : 'text-muted-foreground'}`}>
+              任务 · {line.label}{t.agent ? ` · ${t.agent}` : ''}
+            </Text>
+            <View className="text-muted-foreground"><Icon name="chevron" size={14} /></View>
+          </View>
+          <Text selectable className="text-foreground text-[14px] leading-6" numberOfLines={4}>{t.goal}</Text>
+          {line.detail ? <Text className="text-muted-foreground text-xs" numberOfLines={2}>{line.detail}</Text> : null}
+        </Pressable>
+      </Link>
+    </Column>
   )
 }
 
 function LiveRow({ l }: { l: Live }) {
   const sm = useRef(new StreamingMarkdown()).current
   const tree = useMemo(() => sm.update(l.text), [l.text, sm])
-  if (l.tool !== undefined) return <Text className="mx-3 text-muted-foreground text-xs">▸ 工具 {l.tool} 在跑…</Text>
+  if (l.tool !== undefined) {
+    return (
+      <Column>
+        <View className="my-1 rounded-xl border border-border bg-secondary/70 px-3 py-2 flex-row items-center gap-2">
+          <View className="w-1.5 h-1.5 rounded-full bg-accent" />
+          <Text className="text-muted-foreground text-xs">工具 {l.tool} 正在执行…</Text>
+        </View>
+      </Column>
+    )
+  }
   return (
-    <View className="mx-3 my-1 rounded-lg p-3 border border-border">
-      <Markdown tree={tree} />
-      {l.stale ? <Text className="text-muted-foreground text-xs">（接上中…）</Text> : <Text className="text-muted-foreground text-xs">▍</Text>}
-    </View>
+    <Column>
+      <View className="my-2.5 flex-row items-start gap-3">
+        <View className="mt-0.5 shrink-0">
+          <BrandMark size={24} />
+        </View>
+        <View className="flex-1 min-w-0">
+          <Markdown tree={tree} />
+          {l.stale ? <Text className="text-muted-foreground text-xs mt-1">（正在续接…）</Text> : <Text className="text-accent text-xs mt-0.5">▍</Text>}
+        </View>
+      </View>
+    </Column>
   )
 }
 
@@ -157,7 +230,7 @@ function renderRow(item: Row, busyLane: boolean): ReactElement {
   switch (row.entity) {
     case 'input': return <InputRow rec={row.rec as Rec<'input'>} busyLane={busyLane} />
     case 'item': return <ItemRow d={row.rec.data as Item} />
-    case 'approval': return <ApprovalCard rec={row.rec as Rec<'approval'>} />
+    case 'approval': return <Column><ApprovalCard rec={row.rec as Rec<'approval'>} /></Column>
     case 'task': return <TaskCard t={row.rec.data as Task} />
   }
 }
@@ -167,7 +240,6 @@ export function Timeline({ lane, threadId }: { lane: string; threadId: string | 
   const runs = useList(store, 'run')
   const busyLane = useMemo(() => runs.some((r) => r.data.lane === lane && r.data.status === 'running'), [runs, lane])
   const render = useCallback(({ item }: { item: Row }) => renderRow(item, busyLane), [busyLane])
-  // read up to the newest line the hub has (my own pending lines don't count); only while the app is in front and live
   const liveConn = useConn().s === 'live'
   const fg = useForeground()
   const newest = useMemo(() => rows.reduce((m, r) => (r.rec.pending ? m : Math.max(m, r.ts)), 0), [rows])
@@ -189,7 +261,6 @@ export function Timeline({ lane, threadId }: { lane: string; threadId: string | 
 
   const onScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent
-    // more than a screen from the bottom: stop following (07)
     atBottom.current = contentSize.height - contentOffset.y - layoutMeasurement.height < layoutMeasurement.height
     if (atBottom.current) setUnseen(false)
   }, [])
@@ -198,7 +269,7 @@ export function Timeline({ lane, threadId }: { lane: string; threadId: string | 
   const before = threadId ? store.nextBefore(threadId) : null
   const older = async () => {
     if (!threadId || !before || paging) return
-    setPaging('…')
+    setPaging('正在加载更早的消息…')
     try {
       const r = await conn.request('GET', `/api/v1/threads/${encodeURIComponent(threadId)}/items`, { query: { before, limit: '50' } })
       if (r.status !== 200) throw new Error(String(r.status))
@@ -207,18 +278,38 @@ export function Timeline({ lane, threadId }: { lane: string; threadId: string | 
     } catch { setPaging('没拉到，连上后再试') }
   }
   const header = before ? (
-    <Pressable onPress={() => void older()} className="self-center my-2 px-3 py-1 rounded-lg border border-border">
-      <Text className="text-muted-foreground text-xs">{paging ?? '更早的'}</Text>
+    <Pressable onPress={() => void older()} className="self-center my-3 px-3.5 py-1.5 rounded-full border border-border bg-card hover:bg-muted">
+      <Text className="text-muted-foreground text-xs font-medium">{paging ?? '加载更早的消息'}</Text>
     </Pressable>
-  ) : null
+  ) : <View className="h-3" />
 
-  if (!data.length) return <View className="flex-1 items-center justify-center"><Text className="text-muted-foreground">还没有内容</Text></View>
+  if (!data.length) {
+    return (
+      <View className="flex-1 items-center justify-center px-6">
+        <View className="w-full max-w-[440px] items-center gap-3">
+          <View className="w-11 h-11 rounded-2xl bg-accent/15 items-center justify-center">
+            <View className="text-accent"><Icon name="sparkle" size={20} /></View>
+          </View>
+          <Text className="text-foreground text-[17px] font-semibold tracking-tight">随时可以开始</Text>
+          <Text className="text-muted-foreground text-[13px] text-center leading-5">
+            {lane === 'console:main'
+              ? '在下方输入框直接和你的主实例对话；也可以前往左侧「它自己 · 设置」配置模型与密钥。'
+              : '还没有内容，在下方说点什么开始这个线程。'}
+          </Text>
+        </View>
+      </View>
+    )
+  }
+
   return (
     <View className="flex-1">
       <ChatList ref={listRef} data={data} renderItem={render as never} onScroll={onScroll} ListHeaderComponent={header} />
       {unseen ? (
-        <Pressable onPress={() => { setUnseen(false); void listRef.current?.scrollToEnd({ animated: true }) }} className="absolute bottom-4 self-center px-3 py-1 rounded-lg bg-primary">
-          <Text className="text-primary-foreground text-xs">有新消息</Text>
+        <Pressable
+          onPress={() => { setUnseen(false); void listRef.current?.scrollToEnd({ animated: true }) }}
+          className="absolute bottom-4 self-center px-3.5 py-1.5 rounded-full bg-primary"
+        >
+          <Text className="text-primary-foreground text-xs font-medium">↓ 有新消息</Text>
         </Pressable>
       ) : null}
     </View>

@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UnTread — 替你干活，也帮你走出惯性</title>
+  <meta name="description" content="UnTread (CLI: ut) 是一个只属于你一个人的自托管 Agent。它先替你扛下日常杂事，再从做事的痕迹里帮你看清老习惯，所有对外动作都要你点头。">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const saved = localStorage.getItem('color-scheme');
+      if (saved === 'light' || saved === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch {}
+    document.documentElement.classList.add('js');
+  </script>
+  <link rel="icon" type="image/svg+xml" href="assets/logo-light.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#top" aria-label="UnTread 首页">
+        <img class="brand-mark theme-light-only" src="assets/logo-light.svg" width="30" height="30" alt="" decoding="async">
+        <img class="brand-mark theme-dark-only" src="assets/logo-dark.svg" width="30" height="30" alt="" decoding="async">
+        <span class="brand-name">UnTread</span>
+      </a>
+
+      <nav class="topnav" aria-label="主导航">
+        <a class="nav-link" href="#loops">双环进化</a>
+        <a class="nav-link" href="#flow">日常演示</a>
+        <a class="nav-link" href="#workbench">审批与分寸</a>
+        <a class="nav-link" href="#deploy">私有底座</a>
+        <a class="nav-link" href="https://github.com/SizeSStudio/SStudioBot" target="_blank" rel="noopener">GitHub</a>
+        <button type="button" class="theme-btn" id="theme-toggle" aria-label="切换浅色或深色主题">
+          <span class="theme-light-only">切换夜间</span>
+          <span class="theme-dark-only">切换日间</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- 1. HERO: Crisp 2-col architectural split + Contemporary Ink-Wash Artwork -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <h1 id="hero-title" class="hero-title" data-rise style="--i:0">
+            替你干活，<br>也帮你走出惯性。
+          </h1>
+          <p class="hero-sub" data-rise style="--i:1">
+            一个只为你一个人运行的自托管 Agent。它先替你扛下日常杂事，再从做事的痕迹里帮你看清反复踩过的坑——该提醒时说一句，不该打扰时安静退开。
+          </p>
+          <div class="hero-actions" data-rise style="--i:2">
+            <a class="btn btn-primary" href="#workbench">亲手试一下审批卡</a>
+            <a class="btn btn-sec" href="#deploy">部署 <code>ut</code></a>
+          </div>
+          <div class="hero-status" data-rise style="--i:3">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span>单人自托管 · Noise 端到端加密 · 对外必经你点头</span>
+          </div>
+        </div>
+
+        <figure class="art-stage" data-rise style="--i:2">
+          <div class="art-frame">
+            <img class="art-img theme-light-only" src="assets/ink-hero-light.jpg" width="1408" height="768" alt="花青水墨概念画：左下淡墨圆环中顺势生出一道花青靛蓝笔触，向右上留白处舒展扬出" decoding="async">
+            <img class="art-img theme-dark-only" src="assets/ink-hero-dark.jpg" width="1408" height="768" alt="寒山夜墨概念画：左下暗墨水纹中生出一笔月白兼清霁蓝的水墨流线，破夜向右上舒展" decoding="async">
+          </div>
+          <figcaption class="art-meta">
+            <span>先看清反复走过的旧辙，再借势走出一条新路</span>
+            <span class="art-cli"><code>$ ut status --hub</code></span>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- 2. DUAL LOOPS: Agent RSI vs Human RSI + Companion Cross-check Ink-Wash -->
+    <section class="section" id="loops" aria-labelledby="loops-title">
+      <div class="container">
+        <div class="sec-head" data-reveal>
+          <h2 id="loops-title" class="sec-title">模型靠循环变强，人靠看见走出循环</h2>
+          <p class="sec-desc">AI 行业都在追逐模型的自我迭代（RSI）；UnTread 把系统的迭代当作底座，真正用来陪人完成自己的迭代。</p>
+        </div>
+
+        <div class="dual-grid">
+          <article class="card" data-reveal>
+            <div class="card-badge badge-neutral">系统的循环 · 越用越会办事</div>
+            <h3 class="card-title">从你每一次批、改、拒里默默学习</h3>
+            <p class="card-body">
+              你把草稿改短、拒绝一条建议、或者让节点重跑一次任务，都会沉淀为纯代码记录的反馈信号。系统会定期做回放评测、提优化提案，甚至派节点开 PR 改进自己。
+            </p>
+            <div class="card-note">
+              死红线（D 级）：它只能越来越会干活，永远不能自己放宽权限、预算或审批规则。
+            </div>
+          </article>
+
+          <article class="card" data-reveal>
+            <div class="card-badge badge-wood">人的循环 · 越用越少原地打转</div>
+            <h3 class="card-title">不逼你写日记，从真实做事痕迹里照见</h3>
+            <p class="card-body">
+              消息一催就让步、难啃的任务反复顺延、什么时段最清明、和谁聊完最耗神——全都自然留在你日常做事的轨迹里。夜间整理只摆带出处的事实，绝不下「你是个怎样的人」的结论。
+            </p>
+            <div class="card-note">
+              终极刻度：不打分、不搞打卡 KPI，只看是不是越来越常由你自己先看见；改顺了就放下。
+            </div>
+          </article>
+        </div>
+
+        <!-- Companion Ink-Wash Plate: Cross-checking without judgment -->
+        <div class="cross-feature" data-reveal>
+          <div class="cross-art">
+            <img class="art-img theme-light-only" src="assets/ink-cross-light.jpg" width="1408" height="768" alt="两道淡墨圆晕柔和交叠，交汇处沉淀出一抹清澈的花青靛蓝" loading="lazy" decoding="async">
+            <img class="art-img theme-dark-only" src="assets/ink-cross-dark.jpg" width="1408" height="768" alt="夜色水墨中两道雾灰圆弧轻轻重叠，交汇处亮出柔和的月白与清霁微光" loading="lazy" decoding="async">
+          </div>
+          <div class="cross-copy">
+            <h3 class="card-title">把不同视角摆在一起对照，不让任何一种看法替你做主</h3>
+            <p class="card-body">
+              同一件事，可以并排看事实记录、日常节律、身体精力，以及你按需开启的离线个人参考视角。对得上的地方心里更有底，对不上的地方原样留给你自己看——不做裁决，只补齐盲区。
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. LIVE SCENARIO SWITCHER (Accessible Tabs) -->
+    <section class="section" id="flow" aria-labelledby="flow-title">
+      <div class="container">
+        <div class="sec-head" data-reveal>
+          <h2 id="flow-title" class="sec-title">一件事，怎么流过 UnTread</h2>
+          <p class="sec-desc">点选下面三个最常见的日常切片，看看它怎样先把事办好，再克制地留住线索。</p>
+        </div>
+
+        <div class="stage-box" data-reveal>
+          <div class="tablist-wrap">
+            <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="日常工作与习惯切片">
+              <button type="button" role="tab" id="tab-draft" aria-selected="true" focusgroupstart>改了三遍的消息草稿</button>
+              <button type="button" role="tab" id="tab-delay" aria-selected="false">拖了一周的跟进</button>
+              <button type="button" role="tab" id="tab-review" aria-selected="false">周五晚上的复盘</button>
+            </div>
+          </div>
+
+          <div class="tabpanels">
+            <div role="tabpanel" aria-labelledby="tab-draft" tabindex="0">
+              <div class="trace-grid">
+                <div class="trace-card">
+                  <span class="trace-kicker">先替你干活</span>
+                  <p class="trace-text">飞书收到临时加需求。UnTread 按过往项目边界先起草好一版温和但明确的婉拒回复，稳稳停在审批闸门前等你点头。</p>
+                </div>
+                <div class="trace-card">
+                  <span class="trace-kicker">多视角对照</span>
+                  <p class="trace-text">你连续第三次把草稿改得更客气、又顺手答应了额外工作。夜间整理记下 3 条原文出处，对照你这周 23:30 后密集回消息的节奏，标出「疲惫时易让步」候选观察。</p>
+                </div>
+                <div class="trace-card trace-card-focus">
+                  <span class="trace-kicker">分寸与行动</span>
+                  <p class="trace-text">当下不说教、不追问。只在下次类似审批卡弹出时轻提一句：「前两次类似让步后你都多加班了两晚，这次先留点缓冲吗？」决定永远归你。</p>
+                </div>
+              </div>
+            </div>
+
+            <div role="tabpanel" aria-labelledby="tab-delay" hidden="until-found">
+              <div class="trace-grid">
+                <div class="trace-card">
+                  <span class="trace-kicker">先替你干活</span>
+                  <p class="trace-text">一项跨团队接口核对被你顺延了 3 次。本机节点上的编码 Agent 已经先把仓库改动与冲突点整理成 5 行核对摘要，省掉最耗神的起手阻力。</p>
+                </div>
+                <div class="trace-card">
+                  <span class="trace-kicker">多视角对照</span>
+                  <p class="trace-text">痕迹显示你并不是拖延：只要任务边界模糊、牵扯多人拉扯，你就会下意识往后推；一旦拆出第一步具体草稿，你通常 10 分钟就能拍板。</p>
+                </div>
+                <div class="trace-card trace-card-focus">
+                  <span class="trace-kicker">分寸与行动</span>
+                  <p class="trace-text">它顺手优化了自己的派活模板（以后遇模糊任务自动先出最小核对清单），同时把这条规律摆进「回看」栏里，等你认可才会在前瞻里引用。</p>
+                </div>
+              </div>
+            </div>
+
+            <div role="tabpanel" aria-labelledby="tab-review" hidden="until-found">
+              <div class="trace-grid">
+                <div class="trace-card">
+                  <span class="trace-kicker">先替你干活</span>
+                  <p class="trace-text">周五傍晚没有硬弹打卡表单。等你自己点开私密客户端主对话，本周完成事项、修改过的草稿和作息节律已经静静排好在时间线上。</p>
+                </div>
+                <div class="trace-card">
+                  <span class="trace-kicker">多视角对照</span>
+                  <p class="trace-text">把工作事实、精力高低与你开启的可选参考视角并排摆出：哪类事让你越做越耗，哪类事做完反而松快，两边对不上的地方原样留给你自己判断。</p>
+                </div>
+                <div class="trace-card trace-card-focus">
+                  <span class="trace-kicker">分寸与行动</span>
+                  <p class="trace-text">只要你说一句「这条老习惯最近不怎么犯了，放下吧」，系统立刻把它归档放下，不再拿昨天的你框住今天的你。</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. INTERACTIVE WORKBENCH: Live Approval Card + Quietness & Privacy Panel -->
+    <section class="section" id="workbench" aria-labelledby="wb-title">
+      <div class="container">
+        <div class="sec-head" data-reveal>
+          <h2 id="wb-title" class="sec-title">所有对外出口，都要你点头</h2>
+          <p class="sec-desc">直接点一下左边这张真实质感的审批卡，或拨动右边的分寸水位开关，感受 UnTread 的边界与呼吸感。</p>
+        </div>
+
+        <div class="wb-grid">
+          <!-- Left: Live Approval Card (exact v1.1 spec craft) -->
+          <div class="stage-box wb-col" data-reveal>
+            <div class="card approval-card">
+              <div class="card-top">
+                <span class="status-tag status-pending" id="ap-badge">
+                  <span class="dot" aria-hidden="true"></span>
+                  <span id="ap-badge-text">对外审批 · 待你点头</span>
+                </span>
+                <span class="meta-time nums">19:14 · 飞书私聊</span>
+              </div>
+
+              <div class="msg-quote" id="ap-quote">
+                「这版交互逻辑基本定了，细节我明早补齐发你，今晚先不用等。」
+              </div>
+
+              <p class="msg-hint" id="ap-hint">
+                按你前两次改稿习惯，自动缩短了客套措辞；所有以你名义对外发出的消息均拦截在此。
+              </p>
+
+              <div class="btn-row">
+                <button type="button" class="btn btn-primary btn-sm" id="btn-approve">批准发送</button>
+                <button type="button" class="btn btn-sec btn-sm" id="btn-shorten">再简短一点</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-hold">先放着</button>
+                <button type="button" class="btn btn-ghost btn-sm btn-reset" id="btn-reset" hidden>重置</button>
+              </div>
+            </div>
+
+            <div class="signal-strip" aria-live="polite">
+              <span class="signal-label">落账信号</span>
+              <span class="signal-text" id="ap-signal">等待你的选择：你的批准、修改或搁置都会沉淀为下一次的真实参考。</span>
+            </div>
+          </div>
+
+          <!-- Right: Live Quietness Waterline & Privacy Controls -->
+          <div class="stage-box wb-col" data-reveal>
+            <div class="card ctrl-card">
+              <div class="ctrl-block">
+                <div class="ctrl-head">
+                  <span class="ctrl-label">主动提醒水位</span>
+                  <span class="ctrl-val" id="water-val">先安静</span>
+                </div>
+                <div class="seg" role="group" aria-label="切换主动提醒水位">
+                  <button type="button" class="seg-btn is-active" data-water="先安静" data-desc="仅在必经审批或你主动打开时回应，其余观察静默沉淀。">先安静</button>
+                  <button type="button" class="seg-btn" data-water="轻提醒" data-desc="遇到反复踩坑的关键节点轻提一句，24 小时内绝不重复追问。">轻提醒</button>
+                  <button type="button" class="seg-btn" data-water="退后" data-desc="只负责安静办事与记录，所有主动提醒暂时全部退后。">退后</button>
+                </div>
+                <p class="ctrl-desc" id="water-desc">仅在必经审批或你主动打开时回应，其余观察静默沉淀。</p>
+              </div>
+
+              <div class="ctrl-divider"></div>
+
+              <div class="ctrl-block">
+                <div class="ctrl-head">
+                  <span class="ctrl-label">工作与私人硬隔离</span>
+                  <span class="ctrl-val ctrl-val-online">Noise_IK 已加密</span>
+                </div>
+                <div class="lane-row">
+                  <span class="lane-tag lane-private">personal · self/ 与复盘仅限私密客户端</span>
+                  <span class="lane-tag">work · 飞书默认只读影子模式</span>
+                </div>
+              </div>
+
+              <div class="ctrl-divider"></div>
+
+              <div class="ctrl-block">
+                <div class="ctrl-head">
+                  <span class="ctrl-label">夜间记忆整理</span>
+                  <button type="button" class="inline-action" id="dream-undo">一键回滚昨夜改动</button>
+                </div>
+                <p class="ctrl-desc" id="dream-desc">昨夜新增 2 条带原文出处的观察记录；早起一眼不认，随时退回。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. SINGLE-USER ARCHITECTURE & LIVE ut init -->
+    <section class="section" id="deploy" aria-labelledby="deploy-title">
+      <div class="container deploy-grid">
+        <div class="deploy-copy" data-reveal>
+          <h2 id="deploy-title" class="sec-title">只为你一个人安静运行</h2>
+          <p class="sec-desc">
+            它不是多租户 SaaS，也没有云端账户体系。你的数据、设备私钥与所有私密记录，从第一天起就只留在你自己的服务器与设备里。
+          </p>
+          <dl class="facts-list">
+            <div class="fact-item">
+              <dt>极简硬核底座</dt>
+              <dd>Node 24 原生可擦除 TypeScript 零构建运行，内置 <code>node:sqlite</code>，代码小而完全可读。</dd>
+            </div>
+            <div class="fact-item">
+              <dt>五层干净解耦</dt>
+              <dd><code>protocol</code> 约束全局，<code>hub</code>、<code>node</code>、<code>relay</code>、<code>clients</code> 彼此独立不耦合。</dd>
+            </div>
+            <div class="fact-item">
+              <dt>密文中继与本地执行</dt>
+              <dd>可选 WebSocket 中继只转发密文、不碰信任边界；重活交给 Mac / Linux 节点在独立工作树执行。</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="card init-card" data-reveal>
+          <div class="card-top">
+            <span class="card-title-sm">初始化私有 Hub</span>
+            <span class="status-tag status-online"><span class="dot" aria-hidden="true"></span>只读预检优先</span>
+          </div>
+          <p class="msg-hint">填一个实例名，生成预检与初始化命令。默认开启保守边界，经你确认后才会写入配置。</p>
+
+          <div class="field-group">
+            <label class="field-label" for="hub-name">实例名称</label>
+            <input class="field-input" id="hub-name" type="text" value="my-hub" autocomplete="off" spellcheck="false">
+          </div>
+
+          <div class="field-group">
+            <span class="field-label">默认分寸模式</span>
+            <div class="seg seg-two" role="group" aria-label="选择初始分寸模式">
+              <button type="button" class="seg-btn init-mode is-active" data-mode="quiet">先安静（推荐）</button>
+              <button type="button" class="seg-btn init-mode" data-mode="balanced">轻度提醒</button>
+            </div>
+          </div>
+
+          <pre class="code-box"><code id="cli-output">$ ut preflight --hub my-hub &amp;&amp; ut init --hub my-hub --measure quiet</code></pre>
+
+          <div class="btn-row btn-row-spread">
+            <button type="button" class="btn btn-primary btn-sm" id="copy-cli">复制初始化命令</button>
+            <a class="inline-action" href="https://github.com/SizeSStudio/SStudioBot" target="_blank" rel="noopener">查看完整源码 →</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img class="brand-mark-sm theme-light-only" src="assets/logo-light.svg" width="22" height="22" alt="" decoding="async">
+        <img class="brand-mark-sm theme-dark-only" src="assets/logo-dark.svg" width="22" height="22" alt="" decoding="async">
+        <span>UnTread · 自托管个人 Agent</span>
+      </div>
+      <div class="footer-links">
+        <a class="nav-link" href="https://github.com/SizeSStudio/SStudioBot/blob/main/docs/DESIGN.md" target="_blank" rel="noopener">设计文档</a>
+        <a class="nav-link" href="https://github.com/SizeSStudio/SStudioBot" target="_blank" rel="noopener">GitHub 仓库</a>
+        <a class="nav-link" href="https://github.com/SizeSStudio/SStudioBot/releases" target="_blank" rel="noopener">Mac / Android 客户端</a>
+      </div>
+      <span class="footer-meta nums">2026 · MIT</span>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

@@ -22,20 +22,20 @@ export default function Self() {
   return (
     <Page title="它自己" back={{ href: '/', label: '对话' }}>
 
-      <View className="rounded-lg border border-border p-3 gap-2">
+      <View className="rounded-2xl border border-border bg-card p-4 gap-2">
         <Row>
-          <Text className="text-foreground font-semibold flex-1">省心{ease?.on && ease.day ? ` · 第 ${ease.day} 天` : ''}</Text>
+          <Text className="text-foreground text-[14px] font-semibold flex-1">省心{ease?.on && ease.day ? ` · 第 ${ease.day} 天` : ''}</Text>
           <Btn small variant={ease?.on ? 'primary' : 'outline'} label={ease?.on ? '开着（点了关）' : '关着（点了开）'} busy={busy} disabled={!ease}
             onPress={() => void actions.setEase(!ease?.on)} testID="ease-toggle" />
         </Row>
-        <Text className="text-muted-foreground text-xs">只少推一些；看得到的、闸门、审批、预算都不变。它自己不会切。</Text>
+        <Text className="text-muted-foreground text-xs leading-5">只少推一些；看得到的、闸门、审批、预算都不变。它自己不会切。</Text>
         <Refusal op={refusal} onDismiss={(id) => writes.dismiss(id)} />
       </View>
 
       {p.s !== 'unavailable' ? (
-        <View className="rounded-lg border border-border p-3 gap-2">
+        <View className="rounded-2xl border border-border bg-card p-4 gap-2">
           <Row>
-            <Text className="text-foreground font-semibold flex-1">手机通知</Text>
+            <Text className="text-foreground text-[14px] font-semibold flex-1">手机通知</Text>
             <Btn small label={p.s === 'off' ? '打开' : '关掉'} onPress={() => void push.setEnabled(p.s === 'off')} testID="push-toggle" />
           </Row>
           <Text className="text-muted-foreground text-xs">{PUSH[p.s]}{p.s === 'error' && p.why ? `（${p.why}）` : ''}</Text>
@@ -43,16 +43,16 @@ export default function Self() {
       ) : null}
 
       {us ? (
-        <View className="rounded-lg border border-border p-3 gap-2">
+        <View className="rounded-2xl border border-border bg-card p-4 gap-2">
           <Row>
-            <Text className="text-foreground font-semibold flex-1">客户端版本 · v{us.currentVersion}</Text>
+            <Text className="text-foreground text-[14px] font-semibold flex-1">客户端版本 · v{us.currentVersion}</Text>
             {us.status === 'available' ? (
               <Btn small variant="primary" label={`更新到 v${us.latestVersion}`} onPress={upd.download} testID="self-update-download" />
             ) : (
               <Btn small variant="outline" label={us.status === 'checking' ? '检查中…' : '检查更新'} disabled={us.status === 'checking' || us.status === 'downloading' || us.status === 'installing'} onPress={upd.check} testID="self-update-check" />
             )}
           </Row>
-          <Text className="text-muted-foreground text-xs">
+          <Text className="text-muted-foreground text-xs leading-5">
             {us.status === 'up_to_date' ? '已是最新版本'
               : us.status === 'available' ? `发现新版本 v${us.latestVersion}（SHA-256 校验后自动替换重启）`
               : us.status === 'downloading' ? `正在下载新版本… ${us.progressPct ?? 0}%`

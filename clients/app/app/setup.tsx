@@ -7,21 +7,31 @@ import { Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { bridge, type BootstrapPreflight, type BootstrapResult } from '../src/bridge.ts'
 import { useConn } from '../src/conn/client.ts'
+import { Icon } from '../src/ui/Icon'
 
 const CONFIRM_PHRASE = 'INITIALIZE EMPTY SSBOT INSTANCE'
 
-const STEP_LABELS: Record<string, string> = {
-  clone: '1/7 拉取 SStudioBot 主分支代码…',
-  hub: '2/7 在 VPS 上静默安装并启动 sbot-hub…',
-  relay: '3/7 在 VPS 上安装本机回环中继（127.0.0.1:7840）…',
-  link: '4/7 生成中继令牌并打通回环连接…',
-  pair: '5/7 获取一次性配对码…',
-  tunnel: '6/7 在本机建立内建 SSH 加密隧道…',
-  connecting: '7/7 正在自动完成 Noise 加密配对并进入主界面…',
+const STEP_META: Record<string, { n: number; label: string }> = {
+  clone: { n: 1, label: '拉取 SStudioBot 主分支代码…' },
+  hub: { n: 2, label: '在 VPS 上静默安装并启动 sbot-hub…' },
+  relay: { n: 3, label: '安装本机回环中继（127.0.0.1:7840）…' },
+  link: { n: 4, label: '生成中继令牌并打通回环连接…' },
+  pair: { n: 5, label: '获取一次性配对码…' },
+  tunnel: { n: 6, label: '在本机建立内建 SSH 加密隧道…' },
+  connecting: { n: 7, label: '正在自动完成 Noise 加密配对并进入主界面…' },
 }
 
 function isPreflight(r: BootstrapResult | null): r is BootstrapPreflight {
   return Boolean(r && 'data' in r)
+}
+
+function StatusPill({ ok, label }: { ok: boolean; label: string }) {
+  return (
+    <View className={`flex-row items-center gap-1 px-2 py-0.5 rounded-full ${ok ? 'bg-success/15' : 'bg-muted'}`}>
+      <View className={`w-1.5 h-1.5 rounded-full ${ok ? 'bg-success' : 'bg-muted-foreground/60'}`} />
+      <Text className={`text-[11px] font-medium ${ok ? 'text-success' : 'text-muted-foreground'}`}>{label}</Text>
+    </View>
+  )
 }
 
 export default function Setup() {
@@ -47,12 +57,14 @@ export default function Setup() {
 
   if (!bootstrap) {
     return (
-      <View testID="screen" className="flex-1 bg-background p-6 gap-3">
-        <Text className="text-foreground text-lg font-semibold">从零安装 VPS（SSH）</Text>
-        <Text className="text-muted-foreground">图形化 SSH 首装只在 Mac 桌面客户端里可用。</Text>
-        <Pressable onPress={() => router.replace('/pair')} className="self-start px-3 py-2 rounded-lg border border-border">
-          <Text className="text-foreground">返回配对</Text>
-        </Pressable>
+      <View testID="screen" className="flex-1 bg-background items-center justify-center p-6">
+        <View className="w-full max-w-[440px] rounded-2xl border border-border bg-card p-6 gap-4">
+          <Text className="text-foreground text-lg font-semibold">从零安装 VPS（SSH）</Text>
+          <Text className="text-muted-foreground text-sm leading-6">图形化 SSH 首装只在 Mac 桌面客户端里可用。</Text>
+          <Pressable onPress={() => router.replace('/pair')} className="self-start px-4 py-2 rounded-xl border border-border bg-card hover:bg-muted">
+            <Text className="text-foreground text-sm font-medium">返回配对</Text>
+          </Pressable>
+        </View>
       </View>
     )
   }
@@ -85,7 +97,6 @@ export default function Setup() {
         setBusy(false)
         setStep(null)
       }
-      // On success, Electron main reloads directly into `/` and auto-completes Noise pairing.
     } catch {
       setActionError('一键安装流程异常中断')
       setBusy(false)
@@ -116,127 +127,189 @@ export default function Setup() {
   const pf = isPreflight(check) ? check : null
   const canProvision = Boolean(pf && pf.ok && pf.data === 'absent')
   const canReconnect = Boolean(pf && pf.data === 'hub_only' && pf.hubActive && pf.relayActive)
+  const stepMeta = step ? STEP_META[step] : null
 
   return (
-    <ScrollView testID="screen" className="flex-1 bg-background" contentContainerClassName="p-6 gap-4">
-      <View className="flex-row items-center justify-between">
-        <Text className="text-foreground text-lg font-semibold">图形化首装 VPS（Beta）</Text>
-        <Pressable disabled={busy} onPress={() => router.replace('/pair')} className="px-3 py-1.5 rounded-lg border border-border">
-          <Text className="text-foreground text-xs">手动配对</Text>
+    <View testID="screen" className="flex-1 bg-background">
+      <View className="mac-drag flex-row items-center gap-3 px-5 py-3 border-b border-border bg-background">
+        <Text className="text-foreground text-[15px] font-semibold tracking-tight flex-1">图形化首装 VPS（Beta）</Text>
+        <Pressable disabled={busy} onPress={() => router.replace('/pair')} className="mac-no-drag px-3 py-1.5 rounded-lg border border-border bg-card hover:bg-muted">
+          <Text className="text-foreground text-xs font-medium">改用配对码</Text>
         </Pressable>
       </View>
 
-      <Text className="text-muted-foreground text-xs">
-        全程在窗口内完成，无需开终端：使用你 Mac 当前用户的 ~/.ssh/config、ssh-agent 和 known_hosts；不收集密码、不读私钥；安装后默认静默（飞书 shadow、任务与公网开关全关），并由 App 自动托管加密 SSH 隧道连接。
-      </Text>
+      <ScrollView className="flex-1" contentContainerClassName="px-6 py-8">
+        <View className="w-full max-w-[580px] self-center gap-5">
+          {/* Intro banner */}
+          <View className="rounded-2xl border border-border bg-card p-5 gap-2.5">
+            <View className="flex-row items-center gap-2.5">
+              <View className="w-8 h-8 rounded-xl bg-accent/15 items-center justify-center">
+                <View className="text-accent"><Icon name="server" size={16} /></View>
+              </View>
+              <View className="flex-1">
+                <Text className="text-foreground text-[15px] font-semibold">零终端全图形化部署与连接</Text>
+                <Text className="text-muted-foreground text-xs">复用本机 ~/.ssh/config 与 ssh-agent，绝不触碰密码或私钥</Text>
+              </View>
+            </View>
+            <Text className="text-muted-foreground text-xs leading-5">
+              安装后默认全静默（飞书 shadow、定时任务与公网端口全关），由客户端自动托管加密 SSH 回环隧道并完成 Noise 端到端配对。
+            </Text>
+          </View>
 
-      <View className="gap-2">
-        <Text className="text-foreground text-sm font-medium">1. 输入 VPS 的 SSH 别名并检测</Text>
-        <TextInput
-          testID="setup-host"
-          editable={!busy}
-          value={host}
-          onChangeText={setHost}
-          placeholder="SSH config 主机别名（如 my-vps）"
-          autoCapitalize="none"
-          autoCorrect={false}
-          className="border border-border rounded-lg p-2 text-foreground"
-        />
-        <Pressable
-          testID="setup-preflight"
-          disabled={busy || !host.trim()}
-          onPress={() => void runPreflight()}
-          className={`self-start px-3 py-2 rounded-lg bg-primary ${busy || !host.trim() ? 'opacity-50' : ''}`}
-        >
-          <Text className="text-primary-foreground">{busy && !step ? '检测中…' : '检测 VPS'}</Text>
-        </Pressable>
-      </View>
+          {/* Step 1: Preflight */}
+          <View className="rounded-2xl border border-border bg-card p-5 gap-3.5">
+            <View className="flex-row items-center gap-2">
+              <View className="w-5 h-5 rounded-full bg-primary items-center justify-center">
+                <Text className="text-primary-foreground text-[11px] font-semibold">1</Text>
+              </View>
+              <Text className="text-foreground text-sm font-semibold">输入 VPS 的 SSH 别名并检测环境</Text>
+            </View>
 
-      {check && !pf && 'error' in check ? (
-        <View className="p-3 rounded-lg border border-destructive">
-          <Text testID="setup-error" className="text-destructive text-sm">{check.error}</Text>
+            <View className="flex-row items-center gap-2.5">
+              <TextInput
+                testID="setup-host"
+                editable={!busy}
+                value={host}
+                onChangeText={setHost}
+                placeholder="SSH config 主机别名（如 my-vps）"
+                autoCapitalize="none"
+                autoCorrect={false}
+                className="flex-1 border border-border rounded-xl px-3.5 py-2.5 text-sm text-foreground bg-background"
+              />
+              <Pressable
+                testID="setup-preflight"
+                disabled={busy || !host.trim()}
+                onPress={() => void runPreflight()}
+                className={`px-4 py-2.5 rounded-xl bg-primary hover:opacity-90 ${busy || !host.trim() ? 'opacity-45' : ''}`}
+              >
+                <Text className="text-primary-foreground text-sm font-medium">{busy && !step ? '检测中…' : '检测 VPS'}</Text>
+              </Pressable>
+            </View>
+
+            {check && !pf && 'error' in check ? (
+              <View className="p-3.5 rounded-xl border border-destructive/40 bg-destructive/10">
+                <Text testID="setup-error" className="text-destructive text-xs leading-5">{check.error}</Text>
+              </View>
+            ) : null}
+
+            {pf ? (
+              <View className="p-4 rounded-xl bg-secondary border border-border/80 gap-2.5">
+                <View className="flex-row items-center gap-2">
+                  <View className={pf.ok || canReconnect ? 'text-success' : 'text-accent'}>
+                    <Icon name={pf.ok || canReconnect ? 'check' : 'alert'} size={15} />
+                  </View>
+                  <Text className="text-foreground text-xs font-semibold flex-1">
+                    {pf.ok ? '空机就绪，可以一键安装 Beta' : canReconnect ? '检测到已运行的 Beta 实例，可直接建立隧道连接' : '未满足全新安装条件'}
+                  </Text>
+                </View>
+
+                <Text className="text-muted-foreground text-xs">
+                  系统：{pf.os} · Node：{pf.node ?? '未找到'}（需 ≥ 24）
+                </Text>
+
+                <View className="flex-row flex-wrap gap-1.5">
+                  <StatusPill ok={pf.git} label="git" />
+                  <StatusPill ok={pf.curl} label="curl" />
+                  <StatusPill ok={pf.openssl} label="openssl" />
+                  <StatusPill ok={pf.sudo} label="sudo" />
+                  <StatusPill ok={pf.systemd} label="systemd" />
+                  <StatusPill ok={pf.hubActive} label={pf.hubActive ? 'sbot-hub 运行中' : 'sbot-hub 未运行'} />
+                  <StatusPill ok={pf.relayActive} label={pf.relayActive ? 'sbot-relay 运行中' : 'sbot-relay 未运行'} />
+                </View>
+
+                <Text className="text-muted-foreground text-[11px]">
+                  目录状态：{pf.data === 'absent' ? '空（安全，可从零安装）' : pf.data === 'hub_only' ? '已有 /srv/data/sbot-hub（不覆盖）' : '存在旧目录 /srv/data/sbot 或 /srv/sbot（拒绝覆盖）'}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+
+          {/* Step 2A: Provision empty VPS */}
+          {canProvision ? (
+            <View className="rounded-2xl border border-border bg-card p-5 gap-3.5">
+              <View className="flex-row items-center gap-2">
+                <View className="w-5 h-5 rounded-full bg-accent items-center justify-center">
+                  <Text className="text-accent-foreground text-[11px] font-semibold">2</Text>
+                </View>
+                <Text className="text-foreground text-sm font-semibold">一键安装并连上 Beta</Text>
+              </View>
+              <Text className="text-muted-foreground text-xs leading-5">
+                将自动安装 sbot-hub（静默配置）和本机回环 sbot-relay（不暴露公网端口），再由 Mac 客户端拉起加密 SSH 隧道并自动配对。配对后模型与密钥均在窗口内填写。
+              </Text>
+              <View className="gap-1.5">
+                <Text className="text-muted-foreground text-xs">
+                  请输入确认文字：<Text selectable className="text-foreground font-mono font-medium">{CONFIRM_PHRASE}</Text>
+                </Text>
+                <TextInput
+                  testID="setup-confirm"
+                  editable={!busy}
+                  value={confirm}
+                  onChangeText={setConfirm}
+                  placeholder={CONFIRM_PHRASE}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  className="border border-border rounded-xl px-3.5 py-2.5 text-sm text-foreground bg-background"
+                />
+              </View>
+              <Pressable
+                testID="setup-provision"
+                disabled={busy || confirm !== CONFIRM_PHRASE}
+                onPress={() => void runProvision()}
+                className={`self-start px-5 py-2.5 rounded-xl bg-accent hover:opacity-90 ${busy || confirm !== CONFIRM_PHRASE ? 'opacity-45' : ''}`}
+              >
+                <Text className="text-accent-foreground text-sm font-medium">{busy ? '安装并连接中…' : '一键安装并连上 Beta'}</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {/* Step 2B: Reconnect existing VPS */}
+          {canReconnect ? (
+            <View className="rounded-2xl border border-border bg-card p-5 gap-3">
+              <View className="flex-row items-center gap-2">
+                <View className="w-5 h-5 rounded-full bg-success items-center justify-center">
+                  <Text className="text-primary-foreground text-[11px] font-semibold">2</Text>
+                </View>
+                <Text className="text-foreground text-sm font-semibold">直接连接到已有 Beta 实例</Text>
+              </View>
+              <Text className="text-muted-foreground text-xs leading-5">
+                目标 VPS 上 sbot-hub 与 sbot-relay 均已在运行。点击下面按钮自动拉起内建 SSH 隧道并配对这台 Mac。
+              </Text>
+              <Pressable
+                testID="setup-reconnect"
+                disabled={busy}
+                onPress={() => void runConnectExisting()}
+                className={`self-start px-5 py-2.5 rounded-xl bg-primary hover:opacity-90 ${busy ? 'opacity-45' : ''}`}
+              >
+                <Text className="text-primary-foreground text-sm font-medium">{busy ? '连接并配对中…' : '建立隧道并自动配对'}</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {/* Live progress card */}
+          {step ? (
+            <View className="p-4 rounded-2xl bg-card border border-accent/40 gap-2.5">
+              <View className="flex-row items-center justify-between">
+                <Text testID="setup-progress" className="text-foreground text-sm font-medium">
+                  {stepMeta ? `${stepMeta.n}/7 ${stepMeta.label}` : '正在处理…'}
+                </Text>
+                {stepMeta ? <Text className="text-accent text-xs font-semibold">{Math.round((stepMeta.n / 7) * 100)}%</Text> : null}
+              </View>
+              {stepMeta ? (
+                <View className="h-1.5 rounded-full bg-muted overflow-hidden">
+                  <View className="h-full rounded-full bg-accent" style={{ width: `${Math.round((stepMeta.n / 7) * 100)}%` }} />
+                </View>
+              ) : null}
+              <Text className="text-muted-foreground text-xs">首次安装会拉取并安装依赖，大约需要 1–2 分钟，请保持窗口打开。</Text>
+            </View>
+          ) : null}
+
+          {actionError ? (
+            <View className="p-4 rounded-2xl border border-destructive/40 bg-destructive/10">
+              <Text testID="setup-action-error" className="text-destructive text-sm leading-5">{actionError}</Text>
+            </View>
+          ) : null}
         </View>
-      ) : null}
-
-      {pf ? (
-        <View className="p-3 rounded-lg border border-border gap-1">
-          <Text className="text-foreground text-sm font-medium">
-            预检结果：{pf.ok ? '空机就绪，可一键安装 Beta' : canReconnect ? '检测到已运行的 Beta 实例，可直接连上' : '未满足全新安装条件'}
-          </Text>
-          <Text className="text-muted-foreground text-xs">系统：{pf.os} · Node：{pf.node ?? '未找到'}（需 ≥ 24）</Text>
-          <Text className="text-muted-foreground text-xs">
-            工具：git {pf.git ? '✓' : '✗'} · curl {pf.curl ? '✓' : '✗'} · openssl {pf.openssl ? '✓' : '✗'} · sudo {pf.sudo ? '✓' : '✗'} · systemd {pf.systemd ? '✓' : '✗'}
-          </Text>
-          <Text className="text-muted-foreground text-xs">
-            服务：sbot-hub {pf.hubActive ? '运行中' : '未运行'} · sbot-relay {pf.relayActive ? '运行中' : '未运行'}
-          </Text>
-          <Text className="text-muted-foreground text-xs">
-            目录状态：{pf.data === 'absent' ? '空（安全，可从零安装）' : pf.data === 'hub_only' ? '已有 /srv/data/sbot-hub（不覆盖）' : '存在旧目录 /srv/data/sbot 或 /srv/sbot（拒绝覆盖）'}
-          </Text>
-        </View>
-      ) : null}
-
-      {canProvision ? (
-        <View className="p-4 rounded-lg border border-border gap-3">
-          <Text className="text-foreground text-sm font-medium">2. 一键安装并连上 Beta</Text>
-          <Text className="text-muted-foreground text-xs">
-            将自动在 VPS 安装 sbot-hub（静默配置）和本机回环 sbot-relay（不暴露公网端口），再由 Mac App 自动建立内建 SSH 隧道并完成配对。配对后所有模型、密钥与配置均在窗口内填写。
-          </Text>
-          <Text className="text-muted-foreground text-xs">
-            请输入确认文字：{CONFIRM_PHRASE}
-          </Text>
-          <TextInput
-            testID="setup-confirm"
-            editable={!busy}
-            value={confirm}
-            onChangeText={setConfirm}
-            placeholder={CONFIRM_PHRASE}
-            autoCapitalize="characters"
-            autoCorrect={false}
-            className="border border-border rounded-lg p-2 text-foreground"
-          />
-          <Pressable
-            testID="setup-provision"
-            disabled={busy || confirm !== CONFIRM_PHRASE}
-            onPress={() => void runProvision()}
-            className={`self-start px-4 py-2 rounded-lg bg-primary ${busy || confirm !== CONFIRM_PHRASE ? 'opacity-50' : ''}`}
-          >
-            <Text className="text-primary-foreground">{busy ? '安装并连接中…' : '一键安装并连上 Beta'}</Text>
-          </Pressable>
-        </View>
-      ) : null}
-
-      {canReconnect ? (
-        <View className="p-4 rounded-lg border border-border gap-2">
-          <Text className="text-foreground text-sm font-medium">直接连接到已有 Beta 实例</Text>
-          <Text className="text-muted-foreground text-xs">
-            目标 VPS 上 sbot-hub 与 sbot-relay 均已在运行。点击下面按钮自动拉起内建 SSH 隧道并配对这台 Mac。
-          </Text>
-          <Pressable
-            testID="setup-reconnect"
-            disabled={busy}
-            onPress={() => void runConnectExisting()}
-            className={`self-start px-4 py-2 rounded-lg bg-primary ${busy ? 'opacity-50' : ''}`}
-          >
-            <Text className="text-primary-foreground">{busy ? '连接并配对中…' : '建立隧道并自动配对'}</Text>
-          </Pressable>
-        </View>
-      ) : null}
-
-      {step ? (
-        <View className="p-3 rounded-lg bg-secondary gap-1">
-          <Text testID="setup-progress" className="text-foreground text-sm font-medium">
-            {STEP_LABELS[step] ?? '正在处理…'}
-          </Text>
-          <Text className="text-muted-foreground text-xs">首次安装会拉取并安装依赖，大约需要 1–2 分钟，请保持窗口打开。</Text>
-        </View>
-      ) : null}
-
-      {actionError ? (
-        <View className="p-3 rounded-lg border border-destructive">
-          <Text testID="setup-action-error" className="text-destructive text-sm">{actionError}</Text>
-        </View>
-      ) : null}
-    </ScrollView>
+      </ScrollView>
+    </View>
   )
 }

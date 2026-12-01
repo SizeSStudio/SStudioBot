@@ -64,7 +64,7 @@ writeFileSync(
       name: pkg.name,
       private: true,
       version: pkg.version,
-      productName: pkg.productName ?? 'SStudioBot',
+      productName: pkg.productName ?? 'UnTread',
       type: 'module',
       main: 'clients/desktop/main.ts',
     },
@@ -73,4 +73,4 @@ writeFileSync(
   ) + '\n',
 )
 
-console.log(`stage-desktop: staged ${pkg.productName ?? 'SStudioBot'} v${pkg.version} into ${path.relative(repoDir, stageDir)}`)
+console.log(`stage-desktop: staged ${pkg.productName ?? 'UnTread'} v${pkg.version} into ${path.relative(repoDir, stageDir)}`)

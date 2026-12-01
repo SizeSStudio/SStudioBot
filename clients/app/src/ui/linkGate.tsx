@@ -25,7 +25,7 @@ export function LinkGateProvider({ children }: { children: ReactNode }) {
             {pending?.v.mismatch ? <Text className="text-destructive text-xs">链接文字和实际地址不是同一个网站：{pending.text}</Text> : null}
             {pending && !pending.v.ok ? <Text className="text-destructive text-xs">不放行：只开 http、https、mailto（这条是 {pending.v.scheme || '无法解析'}）</Text> : null}
             <View className="flex-row justify-end gap-2">
-              <Pressable testID="link-cancel" onPress={() => setPending(null)} className="px-3 py-2 rounded-lg hover:bg-accent"><Text className="text-foreground">取消</Text></Pressable>
+              <Pressable testID="link-cancel" onPress={() => setPending(null)} className="px-3 py-2 rounded-lg hover:bg-muted"><Text className="text-foreground">取消</Text></Pressable>
               {pending?.v.ok ? (
                 <Pressable testID="link-open" onPress={() => { const u = pending.v.url; setPending(null); void open(u) }} className="px-3 py-2 rounded-lg bg-primary hover:opacity-80">
                   <Text className="text-primary-foreground">用浏览器打开</Text>

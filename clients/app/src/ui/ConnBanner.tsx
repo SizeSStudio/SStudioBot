@@ -36,14 +36,19 @@ export function ConnBanner() {
     case 'upgrade': return null // the root layout shows the full-screen notice
   }
   return (
-    <View testID="conn-banner" className="flex-row items-center gap-2 px-3 py-1 bg-muted border-b border-border">
+    <View testID="conn-banner" className="flex-row items-center gap-2.5 px-4 py-2 bg-secondary border-b border-border">
+      <View className="w-2 h-2 rounded-full bg-warning" />
       <Text className="text-foreground text-xs flex-1">{text}</Text>
       {!paired && bridge?.bootstrap && (s.s === 'idle' || s.s === 'stopped') ? (
-        <Pressable onPress={() => router.push('/setup')} className="px-2 py-0.5 rounded bg-primary">
-          <Text className="text-primary-foreground text-xs">首装 VPS</Text>
+        <Pressable onPress={() => router.push('/setup')} className="px-2.5 py-1 rounded-lg bg-primary hover:opacity-90">
+          <Text className="text-primary-foreground text-xs font-medium">首装 VPS</Text>
         </Pressable>
       ) : null}
-      {action ? <Pressable onPress={action.run} className="px-2 py-0.5 rounded border border-border"><Text className="text-foreground text-xs">{action.label}</Text></Pressable> : null}
+      {action ? (
+        <Pressable onPress={action.run} className="px-2.5 py-1 rounded-lg border border-border bg-card hover:bg-muted">
+          <Text className="text-foreground text-xs font-medium">{action.label}</Text>
+        </Pressable>
+      ) : null}
     </View>
   )
 }

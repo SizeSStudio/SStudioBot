@@ -129,15 +129,18 @@ test('cleanupHtmlCache: deletes only cached .html/.tmp files older than 24 h; le
   assert.equal(await cleanupHtmlCache(sym), 0)
 })
 
-test('preload.cjs keeps the bridge narrow (device, pair, link, html, guarded bootstrap only)', () => {
+test('preload.cjs keeps the bridge narrow (device, pair, link, html, notify, updater, guarded bootstrap only)', () => {
   const here = path.dirname(fileURLToPath(import.meta.url))
   const src = readFileSync(path.join(here, '../preload.cjs'), 'utf8')
   const channels = [...src.matchAll(/ipcRenderer\.invoke\(\s*'([^']+)'/g)].map((m) => m[1])
   assert.deepEqual(channels.sort(), [
-    'bootstrap.connectExisting', 'bootstrap.initialize', 'bootstrap.preflight', 'bootstrap.provision', 'bootstrap.tunnelStatus',
+    'bootstrap.connectExisting', 'bootstrap.initialize', 'bootstrap.preflight', 'bootstrap.provision',
+    'bootstrap.restart', 'bootstrap.tunnelStatus', 'bootstrap.upgrade',
     'device.publicKey', 'device.sign',
     'html.open',
     'link.open',
+    'models.probe',
+    'notify.badge', 'notify.show',
     'pair.accept', 'pair.cancel', 'pair.current', 'pair.forget', 'pair.pending', 'pair.save', 'pair.takeLink',
     'updater.check', 'updater.download', 'updater.state',
   ])

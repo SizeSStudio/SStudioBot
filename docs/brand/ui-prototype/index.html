@@ -1,0 +1,785 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UnTread (ut) — 客户端 UI/UX 交互原型 v2.0</title>
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const saved = localStorage.getItem('ut-proto-scheme');
+      if (saved === 'light' || saved === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch {}
+  </script>
+  <link rel="icon" type="image/svg+xml" href="assets/logo-e3-light.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-device="desktop">
+  <!-- Studio Bar (hidden in ?clean=1 screenshot mode) -->
+  <div class="proto-bar">
+    <div class="proto-bar-left">
+      <img class="proto-logo theme-light-only" src="assets/logo-e3-light.svg" width="22" height="22" alt="">
+      <img class="proto-logo theme-dark-only" src="assets/logo-e3-dark.svg" width="22" height="22" alt="">
+      <span class="proto-title">UnTread 客户端 UI/UX 交互原型</span>
+      <span class="proto-tag">v2.0 · 4 分区 + 活页 + ⌘K</span>
+    </div>
+    <div class="proto-bar-controls">
+      <button type="button" class="proto-btn proto-cmd-hint" id="proto-open-cmd">
+        <span>指令面板</span>
+        <kbd>⌘K</kbd>
+      </button>
+      <div class="proto-seg" role="group" aria-label="切换设备预览">
+        <button type="button" class="proto-seg-btn is-active" data-set-device="desktop">桌面端 (Mac)</button>
+        <button type="button" class="proto-seg-btn" data-set-device="mobile">手机端 (390px)</button>
+      </div>
+      <button type="button" class="proto-btn" id="proto-theme-toggle">
+        <span class="theme-light-only">切换夜间 · 寒山银墨</span>
+        <span class="theme-dark-only">切换日间 · 素瓷靛水</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- App Shell Stage -->
+  <div class="stage-wrap">
+    <div class="app-window" id="app-window">
+      <!-- ==================== LEFT SIDEBAR (Desktop) ==================== -->
+      <aside class="sidebar" aria-label="主导航">
+        <div class="mac-lights" aria-hidden="true">
+          <span class="ml ml-r"></span><span class="ml ml-y"></span><span class="ml ml-g"></span>
+        </div>
+
+        <div class="sb-brand">
+          <img class="sb-mark theme-light-only" src="assets/logo-e3-light.svg" width="28" height="28" alt="">
+          <img class="sb-mark theme-dark-only" src="assets/logo-e3-dark.svg" width="28" height="28" alt="">
+          <div class="sb-brand-txt">
+            <div class="sb-name">UnTread</div>
+            <div class="sb-sub">本机 Hub · my-hub</div>
+          </div>
+        </div>
+
+        <!-- Keyboard-First Command Trigger (Raycast / Linear DNA) -->
+        <button type="button" class="sb-cmd-btn" id="open-cmd-sidebar" aria-label="打开快速指令面板">
+          <svg class="ico-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+          <span class="sb-cmd-placeholder">快速跳转或指令</span>
+          <kbd class="kbd-inline">⌘K</kbd>
+        </button>
+
+        <nav class="sb-nav" aria-label="四分区导航">
+          <button type="button" class="nav-row is-active" data-tab="chat">
+            <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h7A2.5 2.5 0 0 1 16 5.5v5A2.5 2.5 0 0 1 13.5 13H9l-3.5 3v-3H6.5A2.5 2.5 0 0 1 4 10.5v-5Z"/></svg>
+            <span class="nav-lbl">对话</span>
+            <kbd class="nav-key">1</kbd>
+          </button>
+          <button type="button" class="nav-row" data-tab="work">
+            <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="13" height="12" rx="2"/><path d="M7 8.5h6M7 12h4"/></svg>
+            <span class="nav-lbl">办事</span>
+            <span class="nav-badge nums" id="sb-pending-badge">2</span>
+          </button>
+          <button type="button" class="nav-row" data-tab="reflect">
+            <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="6.5"/><path d="M10 6.5V10l2.4 1.6"/></svg>
+            <span class="nav-lbl">回看</span>
+            <kbd class="nav-key">3</kbd>
+          </button>
+          <button type="button" class="nav-row" data-tab="self">
+            <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 4.2A6 6 0 1 0 15.8 11"/><path d="M7.5 13.5c2.2-.5 3.6-2.5 4.6-4.5 1-2 2.4-3.3 4.2-3.7"/></svg>
+            <span class="nav-lbl">自己</span>
+            <span class="nav-dot-info" id="sb-self-dot" title="1 条新观察待你看看"></span>
+          </button>
+        </nav>
+
+        <div class="sb-section-title">进行中的线程</div>
+        <div class="sb-threads">
+          <button type="button" class="thread-row is-active" data-thread="main">
+            <span class="lane-dot lane-personal"></span>
+            <span class="thread-name">主对话（常驻）</span>
+          </button>
+          <button type="button" class="thread-row" data-thread="client">
+            <span class="lane-dot lane-work"></span>
+            <span class="thread-name">客户端 v2.0 深化</span>
+          </button>
+          <button type="button" class="thread-row" data-thread="review">
+            <span class="lane-dot lane-personal"></span>
+            <span class="thread-name">本周复盘与前瞻</span>
+          </button>
+        </div>
+
+        <div class="sb-footer">
+          <div class="conn-row">
+            <span class="dot-online"></span>
+            <span>已加密连主 · Noise_IK</span>
+          </div>
+          <button type="button" class="sb-settings-btn" id="open-settings-desktop">
+            <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="2.6"/><path d="M10 3.2v1.6M10 15.2v1.6M3.2 10h1.6M15.2 10h1.6M5.2 5.2l1.1 1.1M13.7 13.7l1.1 1.1M14.8 5.2l-1.1 1.1M6.3 13.7l-1.1 1.1"/></svg>
+            <span>设置、视角与插件</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- ==================== MAIN COLUMN ==================== -->
+      <div class="main-col">
+        <!-- Compact Single-Row App Header -->
+        <header class="app-header">
+          <div class="app-header-left">
+            <img class="mob-mark theme-light-only" src="assets/logo-e3-light.svg" width="26" height="26" alt="">
+            <img class="mob-mark theme-dark-only" src="assets/logo-e3-dark.svg" width="26" height="26" alt="">
+            <div>
+              <h1 class="page-title" id="app-page-title">主对话</h1>
+              <p class="page-sub" id="app-page-sub">私人主线 · 与外部工作渠道隔离</p>
+            </div>
+          </div>
+          <div class="app-header-right">
+            <button type="button" class="waterline-pill" id="header-waterline-btn" title="点击切换全局分寸水位">
+              <span class="wl-dot"></span>
+              <span id="header-waterline">先安静</span>
+            </button>
+            <button type="button" class="header-rail-btn desk-only is-active" id="toggle-inspector" aria-pressed="true" title="开关右侧语境活页 (⌘\)">
+              <svg class="ico-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M10 2.5v11"/></svg>
+              <span>活页</span>
+            </button>
+            <button type="button" class="icon-btn mob-only" id="open-settings-mobile" aria-label="打开设置">
+              <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="2.6"/><path d="M10 3.2v1.6M10 15.2v1.6M3.2 10h1.6M15.2 10h1.6"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <!-- Main Workspace Body (View + Collapsible Context Rail on Desktop) -->
+        <div class="workspace-body">
+          <div class="views-stage">
+            <!-- ================= VIEW 1: 对话 (CHAT / NOW) ================= -->
+            <section class="view is-active" id="view-chat" aria-label="对话">
+              <div class="view-scroll chat-scroll">
+                <!-- Waiting bar (collapses cleanly when 0 pending) -->
+                <button type="button" class="waiting-banner" id="chat-waiting-banner" data-jump="work">
+                  <span class="status-tag status-pending"><span class="dot"></span>等你处理 <span id="chat-pending-count" class="nums">2</span> 项</span>
+                  <span class="wb-text">1 封飞书对外草稿 · 1 项 Mac 节点权限请求</span>
+                  <span class="wb-arrow">去处理 →</span>
+                </button>
+
+                <!-- Collapsible Today's Quiet Brief -->
+                <details class="today-card">
+                  <summary class="today-summary">
+                    <span class="today-title">今天 · 11 月 30 日</span>
+                    <span class="today-preview">下午 3 点设计评审；今日留意：晚间收到临时需求先停半小时再定</span>
+                    <span class="today-chev">展开</span>
+                  </summary>
+                  <div class="today-body">
+                    <div class="today-row">
+                      <span class="today-k">日程</span>
+                      <span>15:00 客户端交互深化评审 · 19:30 无安排（留白时段）</span>
+                    </div>
+                    <div class="today-row">
+                      <span class="today-k">功课关联</span>
+                      <span>你正在练「晚间不仓促答应额外需求」，如今晚撞上加急审批卡，只在卡旁轻提一句。</span>
+                    </div>
+                    <div class="today-row" data-lens-item="liuyao">
+                      <span class="today-k">日视角（可选）</span>
+                      <span>今日六爻参考：宜稳步收尾、忌仓促拍板（已冻结记入回看账本，只参不判）。</span>
+                    </div>
+                  </div>
+                </details>
+
+                <!-- Conversation Messages -->
+                <div class="msg-list" id="chat-messages">
+                  <div class="msg msg-user">
+                    <div class="msg-bubble">帮我把昨晚客户发的延期确认邮件和飞书群里的进度对一下，草拟一条回复给林工，但先别发。</div>
+                    <div class="msg-meta nums">19:08</div>
+                  </div>
+
+                  <div class="msg msg-agent">
+                    <details class="tool-fold">
+                      <summary>已查阅 3 处记录（飞书工作群 · 邮件收件箱 · 上次改稿风格）</summary>
+                      <div class="tool-detail">
+                        <code>feishu.read_thread("design-review")</code> → 找到最新结论 2 条<br>
+                        <code>style_notes.match("林工")</code> → 偏好短句、少客套、给明确时间点
+                      </div>
+                    </details>
+                    <div class="msg-bubble">
+                      核对完了：核心交互已经拍板，只差移动端边距细节还没合入。我按你平时给林工回消息的习惯写了版简短草稿，已经停在下面的审批卡里，等你点头再发。
+                    </div>
+
+                    <!-- Embedded Live Approval Card (with inline diff + keyboard hotkeys) -->
+                    <div class="card approval-card" id="chat-approval-card">
+                      <div class="card-top">
+                        <span class="status-tag status-pending" id="c-ap-badge">
+                          <span class="dot"></span><span id="c-ap-badge-txt">发出去 · 等你</span>
+                        </span>
+                        <span class="meta-time nums">第 1 版 · 飞书私聊 · 以我的名义</span>
+                      </div>
+                      <div class="ap-target">收件人：林工（设计评审）</div>
+                      <div class="msg-quote" id="c-ap-draft">
+                        「这版交互逻辑基本定了，细节我明早补齐发你，今晚先不用等。」
+                      </div>
+                      <div class="practice-nudge">
+                        <span class="nudge-tag">功课轻提</span>
+                        <span>你开启了「晚间不仓促加码」提醒：这条已留出明早缓冲，没有把今晚搭进去。</span>
+                      </div>
+                      <div class="btn-row">
+                        <button type="button" class="btn btn-primary btn-sm" data-ap-action="approve">
+                          批准发送 <kbd class="kbd-btn">A</kbd>
+                        </button>
+                        <button type="button" class="btn btn-sec btn-sm" data-ap-action="shorten">
+                          改短对照 <kbd class="kbd-btn">E</kbd>
+                        </button>
+                        <button type="button" class="btn btn-ghost btn-sm" data-ap-action="snooze">
+                          先停半小时 <kbd class="kbd-btn">S</kbd>
+                        </button>
+                        <button type="button" class="btn btn-ghost btn-sm" data-ap-action="reset" id="c-ap-reset" hidden>重置演示</button>
+                      </div>
+                      <div class="ap-foot" id="c-ap-foot">未决定前绝不触达外部会话；你的改稿偏好会记入可回滚的 A 级风格笔记。</div>
+                    </div>
+                    <div class="msg-meta nums">19:14</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Floating Capsule Composer (Granola / Linear DNA) -->
+              <form class="composer-wrap" id="chat-form">
+                <div class="composer">
+                  <input type="text" class="composer-input" id="chat-input" placeholder="说点什么，或交代一件事…（回车发送试玩）" autocomplete="off">
+                  <div class="composer-actions">
+                    <button type="button" class="comp-chip" id="quick-matter">+ 起一件事</button>
+                    <button type="button" class="comp-chip" id="quick-lens">多视角参一下</button>
+                    <button type="submit" class="btn btn-primary btn-sm">发送</button>
+                  </div>
+                </div>
+              </form>
+            </section>
+
+            <!-- ================= VIEW 2: 办事 (WORK) ================= -->
+            <section class="view" id="view-work" aria-label="办事">
+              <div class="view-scroll content-pad">
+                <div class="block-head">
+                  <h2>等你点头</h2>
+                  <span class="block-sub">对外发件与节点权限统一收口 · 键盘 A / E / S 可直批</span>
+                </div>
+
+                <div class="stack-gap" id="work-waiting-list">
+                  <!-- Approval 1 (synced with chat approval) -->
+                  <div class="card approval-card" id="w-ap-1">
+                    <div class="card-top">
+                      <span class="status-tag status-pending" id="w-ap1-badge"><span class="dot"></span><span id="w-ap1-txt">发出去 · 等你</span></span>
+                      <span class="meta-time nums">19:14 · 飞书私聊</span>
+                    </div>
+                    <div class="ap-target">给林工发进度确认（以我的名义）</div>
+                    <div class="msg-quote" id="w-ap1-draft">「这版交互逻辑基本定了，细节我明早补齐发你，今晚先不用等。」</div>
+                    <div class="btn-row">
+                      <button type="button" class="btn btn-primary btn-sm" data-ap-action="approve">批准发送</button>
+                      <button type="button" class="btn btn-sec btn-sm" data-ap-action="shorten">改短对照</button>
+                      <button type="button" class="btn btn-ghost btn-sm" data-ap-action="snooze">先停半小时</button>
+                    </div>
+                  </div>
+
+                  <!-- Approval 2: Lightweight Node Permission -->
+                  <div class="card approval-card" id="w-ap-2">
+                    <div class="card-top">
+                      <span class="status-tag status-pending" id="w-ap2-badge"><span class="dot"></span><span id="w-ap2-txt">节点权限 · 等你</span></span>
+                      <span class="meta-time nums">19:16 · Mac mini (Claude Code)</span>
+                    </div>
+                    <div class="ap-target">在独立工作树 <code>feat/client-v2</code> 运行类型与单测自检</div>
+                    <pre class="cmd-snippet"><code>cd clients &amp;&amp; npm run typecheck &amp;&amp; npm test</code></pre>
+                    <div class="btn-row">
+                      <button type="button" class="btn btn-primary btn-sm" id="node-allow">允许这一次</button>
+                      <button type="button" class="btn btn-ghost btn-sm" id="node-deny">拒绝</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Block 2: Matters (clickable to inspect in Right Context Rail!) -->
+                <div class="block-head mt-lg">
+                  <h2>在办的事</h2>
+                  <span class="block-sub">点开任一事，可在右侧活页看脉络与下一步</span>
+                </div>
+
+                <div class="matter-grid">
+                  <article class="card matter-card is-selectable" data-inspect="matter-client" tabindex="0">
+                    <div class="card-top">
+                      <span class="status-tag status-online"><span class="dot"></span>刚有进展</span>
+                      <span class="meta-time nums">明早 09:30 跟进</span>
+                    </div>
+                    <h3 class="card-title">UnTread 客户端 4 分区重塑</h3>
+                    <p class="card-desc">发心：先做出自己每天爱用的版本，再开放给同频开源用户。</p>
+                    <div class="matter-foot">
+                      <span>已挂 1 个节点 · 3 条进展</span>
+                      <span class="inline-link">在活页细看 →</span>
+                    </div>
+                  </article>
+
+                  <article class="card matter-card is-selectable" data-inspect="matter-health" tabindex="0">
+                    <div class="card-top">
+                      <span class="status-tag status-muted"><span class="dot"></span>进行中</span>
+                      <span class="meta-time">周五前收尾</span>
+                    </div>
+                    <h3 class="card-title">年底体检预约与作息调整</h3>
+                    <p class="card-desc">发心：别只顾着赶工，把最近晚睡和肩颈紧绷的底数摸清楚。</p>
+                    <div class="matter-foot">
+                      <span>私人事项 · 仅限客户端</span>
+                      <span class="inline-link">在活页细看 →</span>
+                    </div>
+                  </article>
+                </div>
+
+                <!-- Block 3: Lightweight Node Summary -->
+                <div class="block-head mt-lg">
+                  <h2>节点摘要</h2>
+                  <span class="block-sub">只管进度、权限与结论；深看代码直达本机 IDE 或 PR</span>
+                </div>
+
+                <div class="card node-summary-card">
+                  <div class="node-row">
+                    <div class="node-main">
+                      <div class="node-title">
+                        <span class="dot-online"></span>
+                        <strong>Mac mini · Claude Code</strong>
+                        <span class="meta-time">分支 <code>feat/client-redesign-v013</code></span>
+                        <span class="diff-pill nums"><span class="diff-add">+218</span> <span class="diff-del">-94</span></span>
+                      </div>
+                      <p class="card-desc">最近一轮改动 23 个文件，类型检查与单测全部通过（耗时 4m 12s）。</p>
+                    </div>
+                    <div class="btn-row">
+                      <button type="button" class="btn btn-sec btn-sm" id="btn-open-ide">在 IDE 打开</button>
+                      <a class="btn btn-ghost btn-sm" href="https://github.com/SizeSStudio/SStudioBot" target="_blank" rel="noopener">GitHub PR ↗</a>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- ================= VIEW 3: 回看 (REFLECT) ================= -->
+            <section class="view" id="view-reflect" aria-label="回看">
+              <div class="view-scroll content-pad">
+                <div class="reflect-bar">
+                  <div class="seg" role="group" aria-label="回看时间尺度">
+                    <button type="button" class="seg-btn is-active" data-horizon="week">本周</button>
+                    <button type="button" class="seg-btn" data-horizon="month">本月</button>
+                    <button type="button" class="seg-btn" data-horizon="matter">按事</button>
+                  </div>
+                  <span class="meta-time">前瞻写入即冻结，只追加你的真实感受</span>
+                </div>
+
+                <!-- Minimal.gallery-grade 7-Day Yin-Yang Energy Rhythm Hairline -->
+                <div class="card rhythm-card">
+                  <div class="rhythm-head">
+                    <div>
+                      <span class="rhythm-title">七日耗与养节律</span>
+                      <span class="meta-time" id="rhythm-note">周二深夜加码后耗损抬升，周六上午免打扰创作明显回养</span>
+                    </div>
+                    <div class="rhythm-legend">
+                      <span class="leg-item"><i class="leg-dot leg-nourish"></i>清明回养</span>
+                      <span class="leg-item"><i class="leg-dot leg-drain"></i>拉扯消耗</span>
+                    </div>
+                  </div>
+                  <div class="rhythm-svg-wrap" aria-label="七日耗与养节律曲线">
+                    <svg class="rhythm-svg" viewBox="0 0 640 78" preserveAspectRatio="none" role="img">
+                      <line x1="0" y1="39" x2="640" y2="39" class="rhythm-axis"/>
+                      <!-- Nourish hairline curve (bamboo teal) -->
+                      <path d="M 16 42 C 72 34, 98 22, 120 26 C 172 36, 198 52, 224 54 C 276 56, 304 34, 328 32 C 378 28, 412 18, 432 22 C 484 30, 514 26, 536 16 C 578 12, 604 14, 624 18" class="rhythm-path-nourish"/>
+                      <!-- Drain hairline curve (warm amber) -->
+                      <path d="M 16 46 C 72 52, 98 50, 120 48 C 172 44, 198 16, 224 14 C 276 14, 304 42, 328 46 C 378 52, 412 56, 432 54 C 484 52, 514 48, 536 58 C 578 62, 604 58, 624 54" class="rhythm-path-drain"/>
+                      <!-- Key anchor points -->
+                      <circle cx="224" cy="14" r="3.5" class="rhythm-pt-drain"/>
+                      <circle cx="432" cy="22" r="3.5" class="rhythm-pt-nourish"/>
+                      <circle cx="536" cy="16" r="3.5" class="rhythm-pt-nourish"/>
+                    </svg>
+                    <div class="rhythm-days nums">
+                      <button type="button" class="r-day" data-day-note="周日：定下本周前瞻，精力平稳">日</button>
+                      <button type="button" class="r-day" data-day-note="周一：按计划推进核心骨架，轻度消耗">一</button>
+                      <button type="button" class="r-day is-mark-drain" data-day-note="周二 23:40：把婉拒改软接下杂事，次日精力落底">二</button>
+                      <button type="button" class="r-day" data-day-note="周三：补觉恢复，下午回归节奏">三</button>
+                      <button type="button" class="r-day is-mark-nourish" data-day-note="周四 14:20：先让节点拉平摘要，8 分钟拍板松快很多">四</button>
+                      <button type="button" class="r-day" data-day-note="周五：收尾本周待办，无加班">五</button>
+                      <button type="button" class="r-day is-mark-nourish" data-day-note="周六 10:15：免打扰画完 Logo 坐标，整周最清明时段">六</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="reflect-grid mt-md">
+                  <!-- Left: Timeline (interactive cross-highlight with Lens pills!) -->
+                  <div class="card">
+                    <div class="card-top">
+                      <h2 class="card-title" id="tl-title">本周真实时间线</h2>
+                      <span class="meta-time">自动沉淀 · 无需打卡</span>
+                    </div>
+                    <ol class="timeline-list" id="timeline-list">
+                      <li class="tl-item" data-lenses="fact,liuyao,owner">
+                        <div class="tl-head">
+                          <span class="tl-time nums">周日 · 前瞻冻结</span>
+                          <span class="tl-src">原话 · 周视角</span>
+                        </div>
+                        <p class="tl-text">你定下本周最在意的是「把产品方向收稳，不贪多」，周视角提示留意「中段易急躁加码」。</p>
+                      </li>
+                      <li class="tl-item" data-lenses="fact,energy">
+                        <div class="tl-head">
+                          <span class="tl-time nums">周二 23:40 · 审批改稿</span>
+                          <span class="tl-src">事实 · 精力</span>
+                        </div>
+                        <p class="tl-text">把婉拒草稿改软，顺手接下了一项非计划内需求，次日连续工作到 00:30。</p>
+                      </li>
+                      <li class="tl-item" data-lenses="fact">
+                        <div class="tl-head">
+                          <span class="tl-time nums">周四 14:20 · 节点收尾</span>
+                          <span class="tl-src">事实</span>
+                        </div>
+                        <p class="tl-text">先让节点整理 5 行核对摘要后，只用 8 分钟就拍板结束了拖延一周的接口对齐。</p>
+                      </li>
+                      <li class="tl-item" data-lenses="energy,owner">
+                        <div class="tl-head">
+                          <span class="tl-time nums">周六 10:15 · 养的时刻</span>
+                          <span class="tl-src">精力 · 原话</span>
+                        </div>
+                        <p class="tl-text">你在随手记里写到：「上午不看群消息、一口气画完 Logo 坐标，整个人很松快。」</p>
+                      </li>
+                    </ol>
+                  </div>
+
+                  <!-- Right: Interactive Multi-lens Cross-check Card -->
+                  <div class="card crosscheck-card">
+                    <div class="card-top">
+                      <h2 class="card-title">多视角互参对照</h2>
+                      <span class="status-tag status-muted">点选视角高亮对应痕迹</span>
+                    </div>
+
+                    <div class="slot-tags" role="group" aria-label="按视角筛选互参">
+                      <button type="button" class="slot-chip is-active" data-lens-filter="all">全部视角</button>
+                      <button type="button" class="slot-chip" data-lens-filter="fact">事实记录</button>
+                      <button type="button" class="slot-chip" data-lens-filter="energy">精力节律</button>
+                      <button type="button" class="slot-chip" data-lens-filter="liuyao" data-lens-item="liuyao">周六爻（Lens）</button>
+                      <button type="button" class="slot-chip" data-lens-filter="owner">你的原话</button>
+                    </div>
+
+                    <div class="cc-box cc-agree">
+                      <div class="cc-head" id="cc-agree-head">对得上的地方</div>
+                      <p id="cc-agree-body">事实记录与周初留意都指向同一件事：一旦进入深夜疲惫时段，你对边界的守持明显变松；而在上午清醒时段先拆小步，推进极顺。</p>
+                    </div>
+
+                    <div class="cc-box cc-diverge">
+                      <div class="cc-head" id="cc-diverge-head">对不上 · 最值得看</div>
+                      <p id="cc-diverge-body">周初你说「这周想慢下来少接杂事」，但周二晚仍主动把婉拒草稿改成了答应。这中间发生了什么记录看不到，留给你自己回想。</p>
+                    </div>
+
+                    <div class="cc-blind" id="cc-blind-body">盲区说明：本周未接入睡眠时长数据，仅依据夜间回复时间戳推断精力。</div>
+
+                    <div class="feeling-box">
+                      <label class="field-label" for="feeling-input">回看这一周，你现在的感受是？（你的原话分量最重）</label>
+                      <div class="feeling-row">
+                        <input class="field-input" id="feeling-input" type="text" placeholder="比如：当时确实怕对方不高兴，现在看其实不该接…">
+                        <button type="button" class="btn btn-primary btn-sm" id="save-feeling">记下感受</button>
+                      </div>
+                      <p class="ap-foot" id="feeling-saved" hidden></p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- ================= VIEW 4: 自己 (SELF — HUMAN RSI STAGE) ================= -->
+            <section class="view" id="view-self" aria-label="自己">
+              <div class="view-scroll content-pad">
+                <!-- Top: Current Practice with Contemporary Ink-Wash Ambient Texture -->
+                <div class="practice-hero card">
+                  <div class="practice-bg">
+                    <img class="theme-light-only" src="assets/ink-hero-light.jpg" alt="" aria-hidden="true">
+                    <img class="theme-dark-only" src="assets/ink-hero-dark.jpg" alt="" aria-hidden="true">
+                  </div>
+                  <div class="practice-content">
+                    <div class="card-top">
+                      <span class="status-tag status-online"><span class="dot"></span>当下功课 · 已安静伴行 <span class="nums">12</span> 天</span>
+                      <button type="button" class="inline-link" data-inspect="practice-sources">从对话 / 镜头找参考 →</button>
+                    </div>
+                    <h2 class="practice-title">晚间收到临时需求时，先停半小时再决定要不要接</h2>
+                    <p class="card-desc">不打卡、不打分。只在真正撞上深夜审批或相关决定时，安静提一句。</p>
+                  </div>
+                </div>
+
+                <!-- CORE SIGNATURE: Visual Habit Loop Cards with 4-Stage Rail -->
+                <div class="block-head mt-lg">
+                  <h2>惯性小环（先看见，愿改再提醒）</h2>
+                  <span class="block-sub">未点「认可，我想改」前，系统绝不在日常打扰</span>
+                </div>
+
+                <div class="loops-stack" id="habit-loops-stack">
+                  <!-- LOOP CARD 1: Candidate ("仅看见" -> user can click "认可，我想改"!) -->
+                  <article class="card loop-card" id="loop-card-1" data-state="observing">
+                    <div class="card-top">
+                      <span class="status-tag status-muted" id="lc1-badge"><span class="dot"></span>仅看见 · 观察中（不提醒）</span>
+                      <!-- 4-Stage Lifecycle Rail -->
+                      <div class="stage-rail" id="lc1-rail" aria-label="惯性小环阶段">
+                        <span class="sr-step is-now">看见</span><i class="sr-line"></i>
+                        <span class="sr-step">愿改</span><i class="sr-line"></i>
+                        <span class="sr-step">送一程</span><i class="sr-line"></i>
+                        <span class="sr-step">放下</span>
+                      </div>
+                    </div>
+
+                    <h3 class="card-title">遇模糊且涉及多人拉扯的任务，会下意识连续顺延</h3>
+
+                    <!-- Visual 3-node loop diagram -->
+                    <div class="loop-visual">
+                      <div class="lv-node">
+                        <span class="lv-step">触发</span>
+                        <p>任务边界不清、需要找多人确认</p>
+                      </div>
+                      <span class="lv-arrow" aria-hidden="true">→</span>
+                      <div class="lv-node">
+                        <span class="lv-step">老反应</span>
+                        <p>把跟进往后推 2–3 次，先做确定性小活</p>
+                      </div>
+                      <span class="lv-arrow" aria-hidden="true">→</span>
+                      <div class="lv-node lv-drain" id="lc1-third-node">
+                        <span class="lv-step" id="lc1-third-label">耗在哪</span>
+                        <p id="lc1-third-body">事没动，但挂在心上反复消耗三天精力</p>
+                      </div>
+                    </div>
+
+                    <!-- Structured Dated Evidence -->
+                    <details class="ev-fold">
+                      <summary>查看 3 条原始证据（只摆日期与事实，不贴人格标签）</summary>
+                      <div class="ev-cards">
+                        <div class="ev-row"><span class="ev-date nums">11/19</span><span class="ev-tag">办事顺延</span><span>「跨部门接口核对」跟进顺延第 1 次</span></div>
+                        <div class="ev-row"><span class="ev-date nums">11/24</span><span class="ev-tag">主对话原话</span><span>同事项顺延第 3 次，你说「一想到要扯皮就头大」</span></div>
+                        <div class="ev-row"><span class="ev-date nums">11/27</span><span class="ev-tag">破环样本</span><span>先派节点拉出 5 行摘要后，8 分钟完成拍板</span></div>
+                      </div>
+                    </details>
+
+                    <div class="btn-row" id="lc1-actions">
+                      <button type="button" class="btn btn-primary btn-sm" id="lc1-commit">认可，我想改（开启场景轻提醒）</button>
+                      <button type="button" class="btn btn-ghost btn-sm" data-inspect="loop-1">在活页细看证据</button>
+                      <button type="button" class="btn btn-ghost btn-sm" id="lc1-dismiss">先放一边</button>
+                    </div>
+                  </article>
+
+                  <!-- LOOP CARD 2: Active ("送一程") -->
+                  <article class="card loop-card loop-card-active" id="loop-card-2" data-state="accompanying">
+                    <div class="card-top">
+                      <span class="status-tag status-online" id="lc2-badge"><span class="dot"></span>送一程 · 最近 3 次里你自己先看见了 2 次</span>
+                      <div class="stage-rail" aria-label="惯性小环阶段">
+                        <span class="sr-step is-done">看见</span><i class="sr-line is-done"></i>
+                        <span class="sr-step is-done">愿改</span><i class="sr-line is-done"></i>
+                        <span class="sr-step is-now">送一程</span><i class="sr-line"></i>
+                        <span class="sr-step">放下</span>
+                      </div>
+                    </div>
+
+                    <h3 class="card-title">深夜疲惫时改软拒绝草稿，容易顺手答应额外工作</h3>
+
+                    <div class="loop-visual">
+                      <div class="lv-node">
+                        <span class="lv-step">触发</span>
+                        <p>22:30 后收到熟人或合作方临时请求</p>
+                      </div>
+                      <span class="lv-arrow" aria-hidden="true">→</span>
+                      <div class="lv-node">
+                        <span class="lv-step">老反应</span>
+                        <p>把婉拒改软并顺口答应今晚/明天加做</p>
+                      </div>
+                      <span class="lv-arrow" aria-hidden="true">→</span>
+                      <div class="lv-node lv-exit-inline">
+                        <span class="lv-step">你的新做法</span>
+                        <p>先点「先停半小时」，留出清醒缓冲再决定</p>
+                      </div>
+                    </div>
+
+                    <div class="btn-row" id="lc2-actions">
+                      <button type="button" class="btn btn-sec btn-sm" id="lc2-letgo">已经顺了，放下</button>
+                      <button type="button" class="btn btn-ghost btn-sm" id="lc2-pause">暂停提醒</button>
+                    </div>
+                  </article>
+                </div>
+
+                <!-- Archived / Let-go section -->
+                <details class="letgo-drawer mt-md" id="letgo-drawer">
+                  <summary>已走出的旧辙（<span id="letgo-count" class="nums">1</span> 条）· 不再拿过去的你框现在的你</summary>
+                  <ul class="letgo-list" id="letgo-list">
+                    <li><strong>一早睁眼就刷工作群</strong> · 已于 10 月 28 日放下（连续 4 周改由早报汇总，不再提）</li>
+                  </ul>
+                </details>
+
+                <!-- Bottom 2-col: Drain/Nourish + Transparency/Rollback -->
+                <div class="dual-grid mt-lg">
+                  <div class="card">
+                    <h3 class="card-title">耗与养</h3>
+                    <div class="dn-group">
+                      <div class="dn-label dn-drain">近期明显消耗</div>
+                      <p class="card-desc" id="dn-drain-list">23:00 后连回工作消息 · 需求没写清就硬开工</p>
+                    </div>
+                    <div class="dn-group">
+                      <div class="dn-label dn-nourish">让我清明松快</div>
+                      <p class="card-desc" id="dn-nourish-list">上午 9–11 点免打扰深度打磨 · 和同频朋友散步聊设计</p>
+                    </div>
+                    <div class="dn-add-row">
+                      <input type="text" class="field-input" id="dn-input" placeholder="顺手记一条今天觉得回养的事…">
+                      <button type="button" class="btn btn-sec btn-sm" id="dn-add-btn">记作回养</button>
+                    </div>
+                  </div>
+
+                  <div class="card">
+                    <div class="card-top">
+                      <h3 class="card-title">它对我的理解与风格</h3>
+                      <button type="button" class="inline-link" id="self-dream-undo">回滚昨夜 +2 条</button>
+                    </div>
+                    <p class="card-desc" id="self-dream-text">每条理解与 A 级风格笔记都带原文出处，点开即可单条修改、否决或回滚，绝不暗箱漂移。</p>
+                    <div class="note-chips">
+                      <span class="slot-chip">给林工回复偏好简短（出处：11/28 改稿）</span>
+                      <span class="slot-chip">周末默认静音非紧急通知（出处：你的原话）</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- ==================== COLLAPSIBLE RIGHT CONTEXT RAIL (Desktop) ==================== -->
+          <aside class="inspector-rail" id="inspector-rail" aria-label="当下语境活页">
+            <div class="insp-head">
+              <span class="insp-kicker" id="insp-kicker">当下语境</span>
+              <button type="button" class="insp-close" id="insp-reset" title="回到默认语境">默认</button>
+            </div>
+            <div class="insp-body" id="insp-body">
+              <!-- Default ambient context -->
+              <div class="insp-block">
+                <div class="insp-label">今日节律 · 阴平阳秘</div>
+                <div class="insp-metric-row">
+                  <span class="status-tag status-online"><span class="dot"></span>清明时段</span>
+                  <span class="meta-time nums">19:14 · 已留晚间空白</span>
+                </div>
+                <p class="insp-copy">今天已完成 1 次评审收尾，暂无超负荷信号。如 22:30 后再有对外消息草稿，会自动放慢半拍。</p>
+              </div>
+
+              <div class="insp-block">
+                <div class="insp-label">正在伴行的功课</div>
+                <div class="insp-mini-card" data-jump="self" role="button" tabindex="0">
+                  <strong>晚间临时需求先停半小时</strong>
+                  <p>已伴行 12 天 · 最近 3 次里自己先看见 2 次</p>
+                </div>
+              </div>
+
+              <div class="insp-block">
+                <div class="insp-label">本条草稿参考出处</div>
+                <ul class="insp-source-list">
+                  <li><span class="src-dot"></span><span>飞书「设计评审」群最新 2 条结论</span></li>
+                  <li><span class="src-dot"></span><span>邮件：客户延期确认（昨晚 21:10）</span></li>
+                  <li><span class="src-dot"></span><span>A 级风格笔记：给林工偏好简短直给</span></li>
+                </ul>
+              </div>
+
+              <div class="insp-block insp-kbd-block">
+                <div class="insp-label">键盘直达</div>
+                <div class="kbd-grid">
+                  <span>快速指令</span><kbd>⌘K</kbd>
+                  <span>切换分区</span><kbd>1–4</kbd>
+                  <span>审批草稿</span><kbd>A / E / S</kbd>
+                  <span>开关活页</span><kbd>⌘\</kbd>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+
+        <!-- Mobile Bottom 4-Tab Bar (visible only in mobile mode) -->
+        <nav class="mob-tabbar" aria-label="手机底栏导航">
+          <button type="button" class="mob-tab is-active" data-tab="chat">
+            <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h7A2.5 2.5 0 0 1 16 5.5v5A2.5 2.5 0 0 1 13.5 13H9l-3.5 3v-3H6.5A2.5 2.5 0 0 1 4 10.5v-5Z"/></svg>
+            <span>对话</span>
+          </button>
+          <button type="button" class="mob-tab" data-tab="work">
+            <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3.5" y="4" width="13" height="12" rx="2"/><path d="M7 8.5h6M7 12h4"/></svg>
+            <span>办事</span>
+            <span class="mob-badge nums" id="mob-pending-badge">2</span>
+          </button>
+          <button type="button" class="mob-tab" data-tab="reflect">
+            <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="6.5"/><path d="M10 6.5V10l2.4 1.6"/></svg>
+            <span>回看</span>
+          </button>
+          <button type="button" class="mob-tab" data-tab="self">
+            <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12.5 4.2A6 6 0 1 0 15.8 11"/><path d="M7.5 13.5c2.2-.5 3.6-2.5 4.6-4.5 1-2 2.4-3.3 4.2-3.7"/></svg>
+            <span>自己</span>
+          </button>
+        </nav>
+      </div>
+
+      <!-- Subtle Toast -->
+      <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+    </div>
+  </div>
+
+  <!-- ==================== NATIVE TOP-LAYER ⌘K COMMAND PALETTE ==================== -->
+  <dialog id="cmd-dialog" class="cmd-dialog" closedby="any" aria-label="UnTread 快速指令面板">
+    <div class="cmd-shell">
+      <div class="cmd-input-row">
+        <svg class="ico-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+        <input type="text" id="cmd-search" class="cmd-input" placeholder="输入分区、事项或指令（如：审批、回看、夜间、先安静）…" autocomplete="off">
+        <button type="button" class="cmd-esc-btn" id="cmd-close-btn">Esc</button>
+      </div>
+      <ul class="cmd-list" id="cmd-list" role="listbox"></ul>
+      <div class="cmd-foot">
+        <span>↑↓ 选择 · Enter 执行</span>
+        <span>UnTread 键盘优先交互</span>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ==================== NATIVE TOP-LAYER SETTINGS SIDE-SHEET ==================== -->
+  <dialog id="settings-dialog" class="settings-dialog" closedby="any" aria-labelledby="drawer-title">
+    <div class="drawer-panel">
+      <div class="drawer-head">
+        <h2 id="drawer-title" class="card-title">设置、视角与插件</h2>
+        <button type="button" class="btn btn-ghost btn-sm" id="close-settings">关闭</button>
+      </div>
+
+      <div class="drawer-body">
+        <div class="set-group">
+          <div class="set-title">分寸与提醒水位</div>
+          <div class="seg" role="group" aria-label="全局分寸水位">
+            <button type="button" class="seg-btn is-active" data-set-water="先安静">先安静</button>
+            <button type="button" class="seg-btn" data-set-water="轻提醒">轻提醒</button>
+            <button type="button" class="seg-btn" data-set-water="退后">退后</button>
+          </div>
+        </div>
+
+        <div class="set-group">
+          <div class="set-title">视角插件（Lens · 断网本地运行，只参不判）</div>
+          <label class="toggle-row">
+            <div><strong>六爻日/周视角</strong><p>无需生辰，默认开启，融入早报与周复盘互参</p></div>
+            <input type="checkbox" id="toggle-lens-liuyao" checked>
+          </label>
+          <label class="toggle-row">
+            <div><strong>紫微 / 八字流月视角</strong><p>填写个人生辰后启用，信息永不离开本机</p></div>
+            <input type="checkbox">
+          </label>
+          <label class="toggle-row">
+            <div><strong>精力与作息节律</strong><p>结合消息时间与可选身体档案识别耗与养</p></div>
+            <input type="checkbox" checked>
+          </label>
+        </div>
+
+        <div class="set-group">
+          <div class="set-title">外部渠道与数据源（默认关 · 只读起步 · 出口设闸）</div>
+          <label class="toggle-row">
+            <div><strong>飞书工作渠道</strong><p>当前为只读影子模式；对外发消息一律走审批卡</p></div>
+            <input type="checkbox" checked>
+          </label>
+          <label class="toggle-row">
+            <div><strong>日历与邮件（IMAP）</strong><p>未连接</p></div>
+            <input type="checkbox">
+          </label>
+        </div>
+
+        <div class="set-group">
+          <div class="set-title">运行与模型</div>
+          <div class="set-card-mini">
+            <div><strong>当前：本机 1 分钟模式</strong>（SQLite 存本机）</div>
+            <p>需要 7×24 夜间整理或手机远程连接时，可一键通过 SSH 升级至自有 VPS + 密文中继。</p>
+          </div>
+          <div class="set-card-mini">
+            <div><strong>模型：一把 Key 预设模式</strong></div>
+            <p>进阶区可展开 5 档路由（chat / work / light / expert / bulk）与敏感镜头断网本地模型。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

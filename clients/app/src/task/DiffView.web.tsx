@@ -4,7 +4,7 @@
 // that. Settings that keep it local (checked for 1.7.2, docs/tech/07):
 //   - preferredHighlighter 'shiki-js': shiki's JS regex engine, no wasm (the CSP has no wasm-unsafe-eval)
 //   - disableWorkerPool, and no WorkerPoolContextProvider: no workers
-//   - grammars and themes are dynamic imports Metro bundles: they load from sbot-app://, never a CDN
+//   - grammars and themes are dynamic imports Metro bundles: they load from ut-app://, never a CDN
 //   - no loadDiffFiles (it would fetch whole files), no unsafeCSS, our own header (disableFileHeader) with the cleaned
 //     path
 // Anything it can't parse or render falls back to the lowlight text block.

@@ -1,0 +1,533 @@
+import { useEffect, useMemo, useState } from 'react'
+import type { Learned, Proposal, SelfItem } from '../../../../protocol/api/entities.ts'
+import type { LearnedRes } from '../../../../protocol/api/itself.ts'
+import { store, w5 } from '../../../app/src/conn/client.ts'
+import { isComposingKey } from '../../../app/src/render/ime.ts'
+import { parseMarkdown } from '../../../app/src/render/md.ts'
+import { useList } from '../../../app/src/store/hooks.ts'
+import inkDark from '../assets/ink-hero-dark.jpg'
+import inkLight from '../assets/ink-hero-light.jpg'
+import { Icon } from '../lib/icons.tsx'
+import { fmtTime, RefusalBanner, useTarget, useViewing } from '../lib/runtime.tsx'
+import { useTheme } from '../lib/theme.ts'
+import { useHubGet, type InspectorSelection } from '../lib/workbench.ts'
+import { Markdown } from '../render/Markdown.tsx'
+
+type SelfPagesRes = { pages: { path: string; title: string | null; editable: boolean }[] }
+type SelfPageRes = { path: string; text: string; hash: string; mtime: number | null }
+type SelfItemsRes = { seq: number; items: SelfItem[] }
+type ProposalsRes = { seq: number; proposals: Proposal[] }
+
+const LIFECYCLE = [
+  { key: 'candidate', label: '看见' },
+  { key: 'endorsed', label: '愿改' },
+  { key: 'seeing_off', label: '送一程' },
+  { key: 'let_go', label: '放下' },
+]
+
+function stepIndexOf(status: string): number {
+  if (status === 'candidate') return 0
+  if (status === 'endorsed') return 1
+  if (status === 'seeing_off') return 2
+  if (status === 'let_go' || status === 'faded') return 3
+  return -1
+}
+
+function HabitLoopCard({
+  item,
+  selected,
+  onSelect,
+}: {
+  item: SelfItem
+  selected: boolean
+  onSelect: () => void
+}) {
+  const { busy, refusal } = useTarget(`self_item:${item.id}`)
+  const isOptimistic = item.id.startsWith('op:')
+  const stepIdx = stepIndexOf(item.status)
+
+  return (
+    <div
+      data-testid={`habit-card-${item.id}`}
+      onClick={onSelect}
+      className={`ut-card ut-card-hover p-4 flex flex-col gap-3 cursor-pointer ${
+        selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/30' : ''
+      }`}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] font-medium bg-[var(--accent-soft)] text-[var(--accent)]">
+            {item.kind === 'habit' ? '习气' : '节律'}
+          </span>
+          {item.side ? (
+            <span
+              className={`px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] ${
+                item.side === 'drain'
+                  ? 'bg-[var(--status-warn)]/12 text-[var(--status-warn)]'
+                  : 'bg-[var(--status-ok)]/12 text-[var(--status-ok)]'
+              }`}
+            >
+              {item.side === 'drain' ? '耗神' : '养神'}
+            </span>
+          ) : null}
+          {item.owner_said ? (
+            <span className="text-[11px] text-[var(--ink-tertiary)]">自记</span>
+          ) : (
+            <span className="text-[11px] text-[var(--ink-tertiary)]">证据 {item.evidence.length}</span>
+          )}
+        </div>
+        <span className="text-[11px] text-[var(--ink-tertiary)] ut-num">
+          {isOptimistic ? '保存中…' : fmtTime(item.updated_at ?? item.last_seen ?? item.first_seen)}
+        </span>
+      </div>
+
+      <div className="text-[14.5px] font-medium text-[var(--ink-primary)] leading-snug">{item.text}</div>
+      {item.note ? <div className="text-xs text-[var(--ink-secondary)]">备注：{item.note}</div> : null}
+
+      {/* 4-Stage Lifecycle Rail: 看见 — 愿改 — 送一程 — 放下 */}
+      {stepIdx >= 0 ? (
+        <div className="flex items-center gap-1.5 pt-0.5">
+          {LIFECYCLE.map((st, i) => {
+            const passed = i <= stepIdx
+            const current = i === stepIdx
+            return (
+              <div key={st.key} className="flex items-center gap-1.5 flex-1">
+                <div className="flex items-center gap-1 shrink-0">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      current
+                        ? 'bg-[var(--accent)] ring-2 ring-[var(--accent-soft)]'
+                        : passed
+                          ? 'bg-[var(--accent)]/60'
+                          : 'bg-[var(--border-strong)]'
+                    }`}
+                  />
+                  <span
+                    className={`text-[11px] ${
+                      current
+                        ? 'text-[var(--accent)] font-semibold'
+                        : passed
+                          ? 'text-[var(--ink-secondary)]'
+                          : 'text-[var(--ink-tertiary)]'
+                    }`}
+                  >
+                    {st.label}
+                  </span>
+                </div>
+                {i < LIFECYCLE.length - 1 ? (
+                  <div className={`h-px flex-1 ${i < stepIdx ? 'bg-[var(--accent)]/40' : 'bg-[var(--border-subtle)]'}`} />
+                ) : null}
+              </div>
+            )
+          })}
+        </div>
+      ) : null}
+
+      {/* Direct Lifecycle Actions */}
+      {!isOptimistic && item.status !== 'let_go' && item.status !== 'dropped' ? (
+        <div className="flex items-center gap-1.5 pt-1 border-t border-[var(--border-subtle)]" onClick={(e) => e.stopPropagation()}>
+          {item.status === 'candidate' ? (
+            <button
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={() => void w5.markSelfItem(item.id, { status: 'endorsed' })}
+              className="ut-btn-primary px-2.5 py-1 text-xs font-medium"
+            >
+              认下来
+            </button>
+          ) : null}
+          {item.status === 'endorsed' ? (
+            <button
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={() => void w5.markSelfItem(item.id, { status: 'seeing_off' })}
+              className="ut-btn-primary px-2.5 py-1 text-xs font-medium"
+            >
+              送一程
+            </button>
+          ) : null}
+          {item.status === 'seeing_off' || item.status === 'faded' ? (
+            <button
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={() => void w5.markSelfItem(item.id, { status: 'let_go' })}
+              className="ut-btn-primary px-2.5 py-1 text-xs font-medium"
+            >
+              已放下
+            </button>
+          ) : null}
+          <button
+            type="button"
+            disabled={Boolean(busy)}
+            onClick={() => void w5.markSelfItem(item.id, { status: 'dropped' })}
+            className="ut-btn-ghost px-2.5 py-1 text-xs ml-auto"
+          >
+            不是这样
+          </button>
+        </div>
+      ) : null}
+
+      <RefusalBanner op={refusal} />
+    </div>
+  )
+}
+
+export function SelfView({
+  selection,
+  onSelect,
+}: {
+  selection: InspectorSelection
+  onSelect: (sel: InspectorSelection) => void
+}) {
+  useViewing('self')
+  const { resolved } = useTheme()
+
+  // Strictly use self/practice.md (Hub self.ts requires self/ prefix!)
+  const [pagePath, setPagePath] = useState('self/practice.md')
+  const [editingPage, setEditingPage] = useState(false)
+  const [pageDraft, setPageDraft] = useState('')
+  const [filter, setFilter] = useState<'all' | 'habit' | 'rhythm' | 'drain' | 'nourish'>('all')
+  const [showArchive, setShowArchive] = useState(false)
+  const [newKind, setNewKind] = useState<'habit' | 'rhythm'>('habit')
+  const [newSide, setNewSide] = useState<'drain' | 'nourish' | ''>('drain')
+  const [newText, setNewText] = useState('')
+
+  const { data: pagesRes } = useHubGet<SelfPagesRes>('/api/v1/self/pages')
+  const { data: pageRes, reload: reloadPage } = useHubGet<SelfPageRes>('/api/v1/self/page', { path: pagePath })
+  const { data: itemsRes } = useHubGet<SelfItemsRes>('/api/v1/self/items')
+  const { data: learnedRes, reload: reloadLearned } = useHubGet<LearnedRes>('/api/v1/learned')
+  const { data: proposalsRes, reload: reloadProposals } = useHubGet<ProposalsRes>('/api/v1/proposals', { status: 'open' })
+
+  useEffect(() => {
+    if (itemsRes?.items) for (const it of itemsRes.items) store.current('self_item', it, itemsRes.seq)
+  }, [itemsRes])
+
+  useEffect(() => {
+    if (!editingPage && pageRes) setPageDraft(pageRes.text)
+  }, [pageRes, editingPage])
+
+  const storeItems = useList(store, 'self_item')
+  const { busy: pageBusy, refusal: pageRefusal } = useTarget(`self_page:${pagePath}`)
+  const { busy: addBusy, refusal: addRefusal } = useTarget('self_items')
+
+  const editablePages = useMemo(() => {
+    const list = pagesRes?.pages ?? []
+    if (!list.some((p) => p.path === 'self/practice.md')) {
+      return [{ path: 'self/practice.md', title: '当下功课', editable: true }, ...list]
+    }
+    return list
+  }, [pagesRes])
+
+  const currentPageMeta = editablePages.find((p) => p.path === pagePath)
+  const canEditCurrent = currentPageMeta?.editable !== false
+  const pageMdTree = useMemo(() => parseMarkdown(pageRes?.text || '（还没有写当下功课，点击右上角「编辑功课」开始记一句。）'), [pageRes?.text])
+
+  const activeItems = useMemo(() => {
+    return storeItems
+      .map((r) => r.data)
+      .filter((it) => it.status !== 'let_go' && it.status !== 'faded' && it.status !== 'dropped')
+      .filter((it) => {
+        if (filter === 'habit') return it.kind === 'habit'
+        if (filter === 'rhythm') return it.kind === 'rhythm'
+        if (filter === 'drain') return it.side === 'drain'
+        if (filter === 'nourish') return it.side === 'nourish'
+        return true
+      })
+      .sort((a, b) => (b.updated_at ?? b.last_seen ?? 0) - (a.updated_at ?? a.last_seen ?? 0))
+  }, [storeItems, filter])
+
+  const archivedItems = useMemo(
+    () => storeItems.map((r) => r.data).filter((it) => it.status === 'let_go' || it.status === 'faded' || it.status === 'dropped'),
+    [storeItems],
+  )
+
+  const savePage = async () => {
+    const hash = pageRes?.hash ?? ''
+    const r = await w5.putSelfPage(pagePath, pageDraft, hash)
+    if (r.ok) {
+      setEditingPage(false)
+      reloadPage()
+    }
+  }
+
+  const addSelfItem = async () => {
+    const text = newText.trim()
+    if (!text) return
+    const r = await w5.createSelfItem({
+      kind: newKind,
+      text,
+      ...(newSide ? { side: newSide } : {}),
+    })
+    if (r.ok) setNewText('')
+  }
+
+  const liveLearned: Learned[] = (learnedRes?.items ?? []).filter((l) => l.status === 'live')
+  const openProposals: Proposal[] = proposalsRes?.proposals ?? []
+
+  return (
+    <div className="h-full overflow-y-auto px-6 py-5">
+      <div className="max-w-[960px] flex flex-col gap-6">
+        {/* Ink-Wash Hero: 当下功课 (self/practice.md) */}
+        <section className="ut-card overflow-hidden">
+          <div className="relative min-h-[116px] flex items-end justify-between gap-4 p-5 border-b border-[var(--border-subtle)] overflow-hidden">
+            <img
+              src={resolved === 'dark' ? inkDark : inkLight}
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full object-cover opacity-50 select-none pointer-events-none"
+            />
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  resolved === 'dark'
+                    ? 'linear-gradient(180deg, rgba(16,20,25,0.28) 0%, rgba(22,27,33,0.92) 100%)'
+                    : 'linear-gradient(180deg, rgba(244,246,248,0.22) 0%, rgba(255,255,255,0.95) 100%)',
+              }}
+            />
+            <div className="relative z-10 min-w-0">
+              <div className="text-[11px] font-medium tracking-wider uppercase text-[var(--accent)]">
+                自己 · 当下功课
+              </div>
+              <h1 className="text-[19px] font-semibold tracking-tight text-[var(--ink-primary)] mt-0.5">
+                看见旧辙，走一条新路
+              </h1>
+            </div>
+            <div className="relative z-10 flex items-center gap-2 shrink-0">
+              <select
+                value={pagePath}
+                onChange={(e) => { setEditingPage(false); setPagePath(e.target.value) }}
+                aria-label="选择 self 页面"
+                className="px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 text-xs text-[var(--ink-primary)]"
+              >
+                {editablePages.map((p) => (
+                  <option key={p.path} value={p.path}>
+                    {p.title ? `${p.title} (${p.path})` : p.path}
+                  </option>
+                ))}
+              </select>
+              {canEditCurrent ? (
+                editingPage ? (
+                  <>
+                    <button type="button" onClick={() => { setEditingPage(false); setPageDraft(pageRes?.text ?? '') }} className="ut-btn-ghost px-2.5 py-1.5 text-xs bg-[var(--bg-surface)]/90">
+                      取消
+                    </button>
+                    <button type="button" disabled={Boolean(pageBusy)} onClick={() => void savePage()} className="ut-btn-primary px-3 py-1.5 text-xs font-medium">
+                      {pageBusy ? '保存中…' : '保存'}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="edit-practice-btn"
+                    onClick={() => { setPageDraft(pageRes?.text ?? ''); setEditingPage(true) }}
+                    className="ut-btn-ghost px-3 py-1.5 text-xs bg-[var(--bg-surface)]/90 inline-flex items-center gap-1"
+                  >
+                    <Icon name="edit" size={12} />
+                    <span>编辑功课</span>
+                  </button>
+                )
+              ) : null}
+            </div>
+          </div>
+
+          <div className="p-5">
+            {editingPage ? (
+              <textarea
+                data-testid="practice-editor"
+                value={pageDraft}
+                onChange={(e) => setPageDraft(e.target.value)}
+                rows={8}
+                placeholder="用 Markdown 写下你这一阶段的功课…"
+                className="w-full p-3 rounded-[var(--r-inset)] border border-[var(--accent)] bg-[var(--bg-subtle)]/40 font-mono text-xs leading-relaxed text-[var(--ink-primary)] focus:outline-none resize-y"
+              />
+            ) : (
+              <Markdown tree={pageMdTree} />
+            )}
+            <RefusalBanner op={pageRefusal} className="mt-3" />
+          </div>
+        </section>
+
+        {/* Unified Habit & Rhythm Loop */}
+        <section className="flex flex-col gap-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <h2 className="text-[15px] font-semibold text-[var(--ink-primary)]">习气与节律（{activeItems.length}）</h2>
+              <p className="text-xs text-[var(--ink-tertiary)]">
+                点击任意卡片可在右侧检查器查看出处证据与补充个人觉察
+              </p>
+            </div>
+            <div className="flex items-center gap-1 flex-wrap">
+              {[
+                { id: 'all', label: '全部' },
+                { id: 'habit', label: '习气' },
+                { id: 'rhythm', label: '节律' },
+                { id: 'drain', label: '耗神' },
+                { id: 'nourish', label: '养神' },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setFilter(f.id as typeof filter)}
+                  className={`px-2.5 py-1 rounded-[var(--r-inset)] text-xs border transition-colors ${
+                    filter === f.id
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
+                      : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Inline Quick Add */}
+          <div className="ut-card p-3 flex items-center gap-2 flex-wrap sm:flex-nowrap">
+            <select
+              value={newKind}
+              onChange={(e) => setNewKind(e.target.value as 'habit' | 'rhythm')}
+              className="px-2 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-xs"
+            >
+              <option value="habit">习气</option>
+              <option value="rhythm">节律</option>
+            </select>
+            <select
+              value={newSide}
+              onChange={(e) => setNewSide(e.target.value as 'drain' | 'nourish' | '')}
+              className="px-2 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-xs"
+            >
+              <option value="drain">耗神</option>
+              <option value="nourish">养神</option>
+              <option value="">中性</option>
+            </select>
+            <input
+              type="text"
+              data-testid="new-self-item-input"
+              value={newText}
+              onChange={(e) => setNewText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !isComposingKey(e.nativeEvent)) void addSelfItem()
+              }}
+              placeholder="自己记一条觉察到的习气或身心节律…"
+              className="flex-1 min-w-[200px] bg-transparent text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none"
+            />
+            <button
+              type="button"
+              data-testid="new-self-item-submit"
+              disabled={Boolean(addBusy) || !newText.trim()}
+              onClick={() => void addSelfItem()}
+              className="ut-btn-primary px-3 py-1.5 text-xs font-medium shrink-0"
+            >
+              记一条
+            </button>
+          </div>
+          <RefusalBanner op={addRefusal} />
+
+          {activeItems.length === 0 ? (
+            <div className="ut-card p-6 text-center text-xs text-[var(--ink-tertiary)]">暂无进行中的习气或节律记录</div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {activeItems.map((it) => (
+                <HabitLoopCard
+                  key={it.id}
+                  item={it}
+                  selected={selection?.kind === 'self_item' && selection.id === it.id}
+                  onSelect={() => onSelect({ kind: 'self_item', id: it.id })}
+                />
+              ))}
+            </div>
+          )}
+
+          {archivedItems.length > 0 ? (
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowArchive((v) => !v)}
+                className="text-xs text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1"
+              >
+                <Icon name={showArchive ? 'chevronDown' : 'chevron'} size={13} />
+                <span>已走出的旧辙（{archivedItems.length}）</span>
+              </button>
+              {showArchive ? (
+                <div className="mt-2.5 grid grid-cols-1 md:grid-cols-2 gap-3 opacity-80">
+                  {archivedItems.map((it) => (
+                    <HabitLoopCard
+                      key={it.id}
+                      item={it}
+                      selected={selection?.kind === 'self_item' && selection.id === it.id}
+                      onSelect={() => onSelect({ kind: 'self_item', id: it.id })}
+                    />
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </section>
+
+        {/* It Learned & Self-Improvement Proposals */}
+        <section className="flex flex-col gap-3">
+          <h2 className="text-[15px] font-semibold text-[var(--ink-primary)]">
+            它学到的 & 自我改进提案
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="ut-card p-4 flex flex-col gap-2.5">
+              <div className="text-xs font-semibold text-[var(--ink-secondary)]">正在生效的习惯与记忆（{liveLearned.length}）</div>
+              {liveLearned.length === 0 ? (
+                <div className="text-xs text-[var(--ink-tertiary)]">暂无已学规则</div>
+              ) : (
+                liveLearned.slice(0, 10).map((l) => (
+                  <div key={l.id} className="p-2.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/60 flex items-start justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <span className="font-mono text-[10.5px] text-[var(--ink-tertiary)] mr-1.5">{l.kind}</span>
+                      <span className="text-[var(--ink-primary)]">{l.text}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void w5.veto(l.id).then(() => reloadLearned())}
+                      className="text-[11px] text-[var(--status-danger)] hover:underline shrink-0"
+                    >
+                      否掉
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="ut-card p-4 flex flex-col gap-2.5">
+              <div className="text-xs font-semibold text-[var(--ink-secondary)]">改法提案（{openProposals.length}）</div>
+              {openProposals.length === 0 ? (
+                <div className="text-xs text-[var(--ink-tertiary)]">暂无待定或生效中的提案</div>
+              ) : (
+                openProposals.slice(0, 10).map((p) => (
+                  <div key={p.id} className="p-2.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/60 flex flex-col gap-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-medium text-[var(--ink-primary)]">{p.target}</span>
+                      <span className="text-[10.5px] text-[var(--ink-tertiary)]">{p.status}</span>
+                    </div>
+                    {p.change ? <div className="text-[var(--ink-secondary)]">{p.change}</div> : null}
+                    <div className="flex gap-1.5">
+                      {p.status === 'proposed' || p.status === 'held' ? (
+                        <>
+                          <button type="button" onClick={() => void w5.decideProposal(p.id, { action: 'approve' }).then(() => reloadProposals())} className="ut-btn-primary px-2.5 py-0.5 text-[11px]">
+                            批准
+                          </button>
+                          <button type="button" onClick={() => void w5.decideProposal(p.id, { action: 'reject' }).then(() => reloadProposals())} className="ut-btn-ghost px-2 py-0.5 text-[11px]">
+                            拒绝
+                          </button>
+                        </>
+                      ) : p.status === 'live' || p.status === 'kept' ? (
+                        <button type="button" onClick={() => void w5.decideProposal(p.id, { action: 'rollback' }).then(() => reloadProposals())} className="ut-btn-ghost px-2.5 py-0.5 text-[11px] text-[var(--status-danger)]">
+                          回滚
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  )
+}

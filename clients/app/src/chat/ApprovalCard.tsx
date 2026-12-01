@@ -81,23 +81,34 @@ export function ApprovalCard({ rec }: { rec: Rec<'approval'> }) {
   }
 
   return (
-    <View testID="approval-card" className="mx-3 my-1 rounded-lg p-3 border border-border bg-card gap-2">
-      <Text className="text-muted-foreground text-xs">
-        {KIND[a.kind] ?? a.kind} · {STATUS[a.status] ?? a.status}{a.draft_version > 1 ? ` · 第 ${a.draft_version} 版` : ''}
-        {a.expires_at && pending ? ` · ${time(a.expires_at)} 前` : ''}
-        {a.snooze && pending ? ` · 暂缓到${SNOOZE[a.snooze] ?? a.snooze}${a.snooze_until ? `（${time(a.snooze_until)}）` : ''}` : ''}
-        {rec.pending ? ' · …' : ''}
-      </Text>
-      {a.title ? <Text selectable className="text-foreground font-semibold">{a.title}</Text> : null}
+    <View
+      testID="approval-card"
+      className={`my-2 rounded-xl p-4 border bg-card gap-3 ${pending ? 'border-warning/40' : 'border-border'}`}
+      style={pending ? { borderLeftWidth: 3 } : undefined}
+    >
+      <View className="flex-row items-center flex-wrap gap-2">
+        <View className={`px-2 py-0.5 rounded-md ${pending ? 'bg-warning/15' : a.status === 'approved' ? 'bg-success/15' : 'bg-secondary'}`}>
+          <Text className={`text-[11px] font-medium ${pending ? 'text-warning' : a.status === 'approved' ? 'text-success' : 'text-muted-foreground'}`}>
+            {KIND[a.kind] ?? a.kind} · {STATUS[a.status] ?? a.status}
+          </Text>
+        </View>
+        <Text className="text-muted-foreground text-xs">
+          {a.draft_version > 1 ? `第 ${a.draft_version} 版` : ''}
+          {a.expires_at && pending ? `${a.draft_version > 1 ? ' · ' : ''}${time(a.expires_at)} 前` : ''}
+          {a.snooze && pending ? ` · 暂缓到${SNOOZE[a.snooze] ?? a.snooze}${a.snooze_until ? `（${time(a.snooze_until)}）` : ''}` : ''}
+          {rec.pending ? ' · 处理中…' : ''}
+        </Text>
+      </View>
+      {a.title ? <Text selectable className="text-foreground text-[15px] font-semibold tracking-tight">{a.title}</Text> : null}
       {a.kind === 'send' && (a.channel || a.target) ? (
         <Text selectable className="text-muted-foreground text-xs">发到 {a.channel ?? ''} {plain(a.target, 200)}{a.as_identity === 'user' ? ' · 以我的名义' : ''}</Text>
       ) : null}
       {hasDraft && a.draft !== null ? (
-        <View testID="approval-draft" className="rounded bg-muted p-2"><Text selectable className="text-foreground" style={{ lineHeight: 22 }}>{a.draft}</Text></View>
+        <View testID="approval-draft" className="rounded-xl bg-secondary border border-border/70 p-3"><Text selectable className="text-foreground text-[14px]" style={{ lineHeight: 22 }}>{a.draft}</Text></View>
       ) : null}
       {node ? <RequestDetail a={a} /> : null}
       {stale ? (
-        <View testID="approval-stale" className="rounded border border-border p-2 gap-1">
+        <View testID="approval-stale" className="rounded-xl border border-warning/40 bg-warning/10 p-3 gap-2">
           <Text className="text-foreground text-xs">稿子刚换成第 {a.draft_version} 版（上面就是）。看过再定。</Text>
           <Btn small label="看过了" onPress={() => setSeen(a.draft_version)} testID="approval-seen" />
         </View>
@@ -137,7 +148,7 @@ export function ApprovalCard({ rec }: { rec: Rec<'approval'> }) {
       ) : null}
       {pending && mode.m === 'view' && a.kind === 'ask' && !questions.length ? (
         <Row>
-          <TextInput value={answer} onChangeText={setAnswer} placeholder="自己答" maxLength={4000} className="flex-1 border border-border rounded-lg p-2 text-foreground" />
+          <TextInput value={answer} onChangeText={setAnswer} placeholder="自己答" placeholderTextColorClassName="accent-muted-foreground" maxLength={4000} className="flex-1 border border-border rounded-lg p-2 text-foreground" />
           <Btn small label="答" busy={busy} disabled={!canAct || !answer.trim()} onPress={() => { void actions.decide(a, seen, { action: 'answer', text: answer.trim() }); setAnswer('') }} />
         </Row>
       ) : null}
@@ -155,7 +166,7 @@ export function ApprovalCard({ rec }: { rec: Rec<'approval'> }) {
       {pending && (mode.m === 'redraft' || mode.m === 'reject') ? (
         <View className="gap-2">
           <TextInput testID="approval-note" value={mode.note} onChangeText={(t) => setMode({ ...mode, note: t })} maxLength={mode.m === 'redraft' ? 4000 : 1000}
-            placeholder={mode.m === 'redraft' ? '哪里要改（会交给写这稿的那边）' : '为什么不行（可以不写）'} className="border border-border rounded-lg p-2 text-foreground" />
+            placeholder={mode.m === 'redraft' ? '哪里要改（会交给写这稿的那边）' : '为什么不行（可以不写）'} placeholderTextColorClassName="accent-muted-foreground" className="border border-border rounded-lg p-2 text-foreground" />
           <Row>
             {mode.m === 'redraft' ? (
               <Btn small variant="primary" label="让它改" busy={busy} disabled={!canAct || !mode.note.trim()}

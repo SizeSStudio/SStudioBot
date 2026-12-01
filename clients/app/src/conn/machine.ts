@@ -80,11 +80,15 @@ export interface ConnDeps {
 type Pending = { resolve: (r: Res) => void; reject: (e: Error) => void };
 type ReqOpts = { query?: Record<string, string>; body?: unknown; client_op_id?: string };
 
+export type HubMeta = { hub_sha: string; protocol: { current: number; min: number } };
+
 export class Connection {
   state: ConnState = { s: "idle" };
+  meta: HubMeta | null = null;
   readonly #d: Required<Omit<ConnDeps, "onPaired">> & Pick<ConnDeps, "onPaired">;
   readonly #backoff = new Backoff();
   #subs = new Set<(s: ConnState) => void>();
+  #metaSubs = new Set<(m: HubMeta | null) => void>();
   #target: { pairing: Pairing } | { pair: PairRequest } | null = null;
   #sock: SocketLike | null = null;
   #transport: Transport | null = null;
@@ -107,6 +111,7 @@ export class Connection {
   }
 
   subscribe(fn: (s: ConnState) => void): () => void { this.#subs.add(fn); return () => this.#subs.delete(fn); }
+  subscribeMeta(fn: (m: HubMeta | null) => void): () => void { this.#metaSubs.add(fn); return () => this.#metaSubs.delete(fn); }
 
   /** Connect with a stored pairing, or pair with a fresh code. Replaces whatever was running. */
   start(target: { pairing: Pairing } | { pair: PairRequest }): void {
@@ -116,7 +121,7 @@ export class Connection {
     this.#connect();
   }
 
-  stop(): void { this.#teardown(); this.#target = null; this.#set({ s: "stopped" }); }
+  stop(): void { this.#teardown(); this.#target = null; this.#setMeta(null); this.#set({ s: "stopped" }); }
 
   /** Skip the wait (a "retry now" button, the app coming back to the foreground). */
   retryNow(): void {
@@ -209,6 +214,7 @@ export class Connection {
     if (gen !== this.#gen) return;
     if (meta.status !== 200) throw new Error(`meta ${meta.status}`);
     const m = MetaRes.parse(meta.body);
+    this.#setMeta({ hub_sha: m.hub_sha, protocol: { current: m.protocol.current, min: m.protocol.min } });
     if (m.protocol.min > PROTOCOL.current) return this.#upgrade(gen, m.protocol.min);
     if ("pair" in t) {
       const public_key = await this.#d.signer.publicKey();
@@ -357,6 +363,11 @@ export class Connection {
   #set(s: ConnState): void {
     this.state = s;
     for (const fn of this.#subs) fn(s);
+  }
+
+  #setMeta(m: HubMeta | null): void {
+    this.meta = m;
+    for (const fn of this.#metaSubs) fn(m);
   }
 }
 

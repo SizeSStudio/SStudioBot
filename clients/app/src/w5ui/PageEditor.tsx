@@ -11,8 +11,8 @@ import { Field, GetLine, Md, Muted, Section, Txt, TargetRefusal, useTarget } fro
 import { when } from '../w5/dates.ts'
 import { useGet } from '../w5/useGet.ts'
 
-export function PageEditor({ path, editable, empty }: { path: string; editable: boolean; empty?: string }) {
-  const g = useGet(`/api/v1/self/page`, SelfPageRes, { path })
+export function PageEditor({ path, editable, empty, bare = false, enabled = true }: { path: string; editable: boolean; empty?: string; bare?: boolean; enabled?: boolean }) {
+  const g = useGet(enabled ? `/api/v1/self/page` : null, SelfPageRes, { path })
   const [text, setText] = useState<string | null>(null)
   const [hash, setHash] = useState<string | null>(null)
   const [theirs, setTheirs] = useState<{ text: string; hash: string } | null>(null)
@@ -41,11 +41,21 @@ export function PageEditor({ path, editable, empty }: { path: string; editable: 
     <View className="gap-3">
       <GetLine g={g} has={!!page} />
       {page && text === null ? (
-        <Section right={editable ? <Btn small label="改" testID="page-edit" onPress={() => { setText(page.text); setHash(page.hash) }} /> : null}>
-          {page.mtime ? <Muted>改于 {when(page.mtime)}</Muted> : null}
-          {/* chart files that aren't markdown show as they are */}
-          {!page.text.trim() ? <Muted>{empty ?? '还是空的'}</Muted> : path.endsWith('.md') ? <Md text={page.text} /> : <Txt>{page.text}</Txt>}
-        </Section>
+        bare ? (
+          <View className="gap-2">
+            <View className="flex-row items-center justify-between gap-2">
+              {page.mtime ? <Muted>改于 {when(page.mtime)}</Muted> : <View />}
+              {editable ? <Btn small variant="ghost" label="改" testID="page-edit" onPress={() => { setText(page.text); setHash(page.hash) }} /> : null}
+            </View>
+            {!page.text.trim() ? <Muted>{empty ?? '还是空的'}</Muted> : path.endsWith('.md') ? <Md text={page.text} /> : <Txt>{page.text}</Txt>}
+          </View>
+        ) : (
+          <Section right={editable ? <Btn small label="改" testID="page-edit" onPress={() => { setText(page.text); setHash(page.hash) }} /> : null}>
+            {page.mtime ? <Muted>改于 {when(page.mtime)}</Muted> : null}
+            {/* chart files that aren't markdown show as they are */}
+            {!page.text.trim() ? <Muted>{empty ?? '还是空的'}</Muted> : path.endsWith('.md') ? <Md text={page.text} /> : <Txt>{page.text}</Txt>}
+          </Section>
+        )
       ) : null}
       {text !== null ? (
         <Section title="改">

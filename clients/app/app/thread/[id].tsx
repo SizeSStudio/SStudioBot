@@ -20,23 +20,25 @@ export default function Thread() {
   const editable = !!d && d.kind !== 'feishu' && d.lane !== 'console:main'
   return (
     <View testID="thread" className="flex-1 bg-background">
-      <View className="flex-row items-center gap-2 px-3 py-2 border-b border-border">
-        <Link href="/threads" className="text-muted-foreground">‹</Link>
+      <View className="mac-drag flex-row items-center gap-2.5 px-5 py-3 border-b border-border bg-background">
+        <Link href="/threads" className="mac-no-drag text-muted-foreground text-sm px-1">‹</Link>
         {rename !== null && d ? (
-          <>
-            <TextInput testID="thread-rename-input" value={rename} onChangeText={setRename} maxLength={200} autoFocus className="flex-1 border border-border rounded-lg px-2 py-1 text-foreground" />
-            <Btn small variant="primary" label="改" onPress={() => { void actions.patchThread(d.id, { title: rename.trim() || null }); setRename(null) }} testID="thread-rename-save" />
-            <Btn small label="算了" onPress={() => setRename(null)} />
-          </>
+          <View className="mac-no-drag flex-1 flex-row items-center gap-2">
+            <TextInput testID="thread-rename-input" value={rename} onChangeText={setRename} maxLength={200} autoFocus className="flex-1 border border-border rounded-xl px-3 py-1.5 text-sm text-foreground bg-card" />
+            <Btn small variant="primary" label="保存" onPress={() => { void actions.patchThread(d.id, { title: rename.trim() || null }); setRename(null) }} testID="thread-rename-save" />
+            <Btn small label="取消" onPress={() => setRename(null)} />
+          </View>
         ) : (
           <>
-            <Text className="text-foreground font-semibold flex-1" numberOfLines={1}>{d?.domain === 'personal' ? '私人 · ' : ''}{d?.title ?? '线程'}</Text>
+            <Text className="text-foreground text-[15px] font-semibold tracking-tight flex-1" numberOfLines={1}>{d?.domain === 'personal' ? '私人 · ' : ''}{d?.title ?? '线程'}</Text>
             {editable && d ? (
-              <Row>
-                <Btn small variant="ghost" label="改名" onPress={() => setRename(d.title ?? '')} testID="thread-rename" />
-                <Btn small variant="ghost" label={d.pinned ? '取消置顶' : '置顶'} onPress={() => void actions.patchThread(d.id, { pinned: !d.pinned })} testID="thread-pin" />
-                <Btn small variant="ghost" label={d.status === 'archived' ? '拿回来' : '收起'} onPress={() => void actions.patchThread(d.id, { status: d.status === 'archived' ? 'open' : 'archived' })} testID="thread-archive" />
-              </Row>
+              <View className="mac-no-drag">
+                <Row>
+                  <Btn small variant="ghost" label="改名" onPress={() => setRename(d.title ?? '')} testID="thread-rename" />
+                  <Btn small variant="ghost" label={d.pinned ? '取消置顶' : '置顶'} onPress={() => void actions.patchThread(d.id, { pinned: !d.pinned })} testID="thread-pin" />
+                  <Btn small variant="ghost" label={d.status === 'archived' ? '拿回来' : '收起'} onPress={() => void actions.patchThread(d.id, { status: d.status === 'archived' ? 'open' : 'archived' })} testID="thread-archive" />
+                </Row>
+              </View>
             ) : null}
           </>
         )}

@@ -74,11 +74,27 @@ test('pickReleaseUpdate selects newest client-v* release with macOS DMG and SHA2
   assert.equal(found.assetName, 'SStudioBot-0.1.1-unsigned.dmg')
   assert.ok(found.sumsUrl?.endsWith('SHA256SUMS.txt'))
 
+  const utReleases = [
+    {
+      tag_name: 'client-v0.3.0',
+      html_url: 'https://github.com/SizeSStudio/SStudioBot/releases/tag/client-v0.3.0',
+      assets: [
+        { name: 'UnTread-0.3.0-unsigned.dmg', browser_download_url: 'https://github.com/SizeSStudio/SStudioBot/releases/download/client-v0.3.0/UnTread-0.3.0-unsigned.dmg' },
+        { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/SizeSStudio/SStudioBot/releases/download/client-v0.3.0/SHA256SUMS.txt' },
+      ],
+    },
+  ]
+  const utFound = pickReleaseUpdate(utReleases, '0.2.0', 'darwin')
+  assert.ok(utFound)
+  assert.equal(utFound.version, '0.3.0')
+  assert.equal(utFound.assetName, 'UnTread-0.3.0-unsigned.dmg')
+
   assert.equal(pickReleaseUpdate(releases, '0.1.1', 'darwin'), null)
   assert.equal(pickReleaseUpdate(releases, '0.1.0', 'linux'), null)
 })
 
-test('detectAppBundlePath identifies packaged SStudioBot.app and ignores dev Electron.app', () => {
+test('detectAppBundlePath identifies packaged UnTread.app / SStudioBot.app and ignores dev Electron.app', () => {
+  assert.equal(detectAppBundlePath('/Applications/UnTread.app/Contents/MacOS/UnTread', 'darwin'), '/Applications/UnTread.app')
   assert.equal(detectAppBundlePath('/Applications/SStudioBot.app/Contents/MacOS/SStudioBot', 'darwin'), '/Applications/SStudioBot.app')
   assert.equal(detectAppBundlePath('/Users/example/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron', 'darwin'), null)
   assert.equal(detectAppBundlePath('/usr/bin/sbot', 'linux'), null)

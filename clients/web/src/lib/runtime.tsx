@@ -1,0 +1,233 @@
+import { useEffect, useRef, useState } from 'react'
+import { bridge, type UpdateState } from '../../../app/src/bridge.ts'
+import { boot, conn, presence, store, useConn, writes } from '../../../app/src/conn/client.ts'
+import { refusalText, type Op } from '../../../app/src/conn/writes.ts'
+import { device } from '../../../app/src/device/device'
+import { useList, useWrites } from '../../../app/src/store/hooks.ts'
+
+/** Wire boot(), incoming pair links, and DOM presence (visibilitychange + user activity). */
+export function useAppRuntime(onPairLink?: (link: string) => void) {
+  useEffect(() => {
+    void boot()
+  }, [])
+
+  useEffect(() => {
+    if (!onPairLink) return
+    return device.onLink(onPairLink)
+  }, [onPairLink])
+
+  useEffect(() => {
+    const onVis = () => {
+      const fg = document.visibilityState === 'visible'
+      presence.foreground(fg)
+      if (fg) conn.retryNow()
+    }
+    const onFocus = () => {
+      presence.foreground(true)
+      presence.activity()
+    }
+    const onActivity = () => presence.activity()
+
+    document.addEventListener('visibilitychange', onVis)
+    window.addEventListener('focus', onFocus)
+    window.addEventListener('pointerdown', onActivity, { passive: true })
+    window.addEventListener('keydown', onActivity, { passive: true })
+    window.addEventListener('wheel', onActivity, { passive: true })
+    return () => {
+      document.removeEventListener('visibilitychange', onVis)
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('pointerdown', onActivity)
+      window.removeEventListener('keydown', onActivity)
+      window.removeEventListener('wheel', onActivity)
+    }
+  }, [])
+}
+
+/** Report which ref is currently on screen to Hub presence (suppresses redundant push). */
+export function useViewing(ref: string | null) {
+  useEffect(() => {
+    presence.view(ref)
+  }, [ref])
+}
+
+/**
+ * Sync pending approval count to Electron Dock badge and fire native OS notifications
+ * when a new pending approval arrives while the window is hidden or unfocused.
+ */
+export function useDesktopNotifications(onNavigateRef: (ref: string) => void) {
+  const c = useConn()
+  const pendingApprovals = useList(store, 'approval', (r) => r.data.status === 'pending')
+  const seenRef = useRef<Set<string> | null>(null)
+  const navRef = useRef(onNavigateRef)
+  navRef.current = onNavigateRef
+
+  // Wire notification click -> in-app navigation
+  useEffect(() => {
+    const notify = bridge?.notify
+    if (!notify?.onClick) return
+    return notify.onClick((ref) => {
+      if (ref) navRef.current(ref)
+    })
+  }, [])
+
+  // Keep macOS Dock badge synced with pending approval count
+  useEffect(() => {
+    const notify = bridge?.notify
+    if (!notify?.badge) return
+    void notify.badge(pendingApprovals.length).catch(() => {})
+  }, [pendingApprovals.length])
+
+  // Notify on newly arriving pending approvals when unfocused/hidden (never spam on initial bootstrap)
+  useEffect(() => {
+    if (c.s !== 'live') return
+    const currentIds = new Set(pendingApprovals.map((r) => r.data.id))
+    if (seenRef.current === null) {
+      seenRef.current = currentIds
+      return
+    }
+    const notify = bridge?.notify
+    const unfocused = typeof document !== 'undefined' && (document.hidden || !document.hasFocus())
+    if (notify?.show && unfocused) {
+      for (const r of pendingApprovals) {
+        if (seenRef.current.has(r.data.id)) continue
+        const a = r.data
+        const body = (a.title || a.draft || `审批 #${a.id}`).replace(/\s+/g, ' ').slice(0, 96)
+        void notify.show({
+          title: 'UnTread · 等你点头',
+          body,
+          ref: `approval:${a.id}`,
+        }).catch(() => {})
+      }
+    }
+    seenRef.current = currentIds
+  }, [c.s, pendingApprovals])
+}
+
+/** Read busy op and latest refusal for a write target (e.g. `approval:<id>`, `thread:<id>`). */
+export function useTarget(target: string | null): { busy: Op | undefined; refusal: Op | undefined } {
+  const busy = useWrites(writes, (w) => (target ? w.busy(target) : undefined))
+  const refusal = useWrites(writes, (w) => (target ? w.refusal(target) : undefined))
+  return { busy, refusal }
+}
+
+/** Desktop in-app updater (GitHub Releases, SHA-256 verified in Electron main). */
+export function useDesktopUpdater(): {
+  state: UpdateState | null
+  check: () => void
+  download: () => void
+  openRelease: () => void
+} {
+  const upd = bridge?.updater
+  const [state, setState] = useState<UpdateState | null>(null)
+  useEffect(() => {
+    if (!upd) return
+    let active = true
+    void upd.state().then((s) => { if (active) setState(s) }).catch(() => {})
+    const off = upd.onStatus((s) => { if (active) setState(s) })
+    return () => { active = false; off() }
+  }, [upd])
+
+  return {
+    state,
+    check: () => { if (upd) void upd.check().then(setState).catch(() => {}) },
+    download: () => { if (upd) void upd.download().then(setState).catch(() => {}) },
+    openRelease: () => { if (state?.releaseUrl) void bridge?.link.open(state.releaseUrl) },
+  }
+}
+
+export function RefusalBanner({ op, className = '' }: { op: Op | undefined; className?: string }) {
+  if (!op || (op.state !== 'failed' && op.state !== 'conflict')) return null
+  const headline = refusalText(op.status ?? 0)
+  return (
+    <div
+      data-testid="refusal-banner"
+      className={`flex items-start justify-between gap-2.5 px-3 py-2 rounded-[var(--r-inset)] border border-[var(--status-danger)]/25 bg-[var(--status-danger)]/8 text-xs text-[var(--status-danger)] ${className}`}
+    >
+      <div className="min-w-0 leading-relaxed">
+        <span className="font-medium">{headline}</span>
+        {op.error ? <span className="ml-1.5 opacity-85 break-words">{op.error}</span> : null}
+      </div>
+      <button
+        type="button"
+        onClick={() => writes.dismiss(op.id)}
+        className="shrink-0 text-[11px] opacity-75 hover:opacity-100 underline underline-offset-2"
+      >
+        知道了
+      </button>
+    </div>
+  )
+}
+
+export function UpdateBanner() {
+  const { state, download, openRelease } = useDesktopUpdater()
+  const [dismissed, setDismissed] = useState<string | null>(null)
+  if (!state) return null
+  if (state.status === 'idle' || state.status === 'checking' || state.status === 'up_to_date') return null
+  if (state.status === 'available' && dismissed === state.latestVersion) return null
+
+  let text = ''
+  if (state.status === 'available') text = `发现客户端新版本 v${state.latestVersion}（当前 v${state.currentVersion}）`
+  else if (state.status === 'downloading') text = `正在下载新版本 v${state.latestVersion ?? ''}… ${state.progressPct ?? 0}%`
+  else if (state.status === 'installing') text = 'SHA-256 校验通过，正在安装更新并准备重启…'
+  else if (state.status === 'ready') text = '更新已就绪（如未自动重启，请在打开的 DMG 中替换应用）'
+  else if (state.status === 'error') text = `更新失败：${state.error ?? '请稍后重试'}`
+
+  return (
+    <div
+      data-testid="update-banner"
+      className="flex items-center gap-2.5 px-4 py-1.5 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] text-xs"
+    >
+      <span className="w-2 h-2 rounded-full bg-[var(--accent)] shrink-0" />
+      <span className="flex-1 truncate text-[var(--ink-secondary)]">{text}</span>
+      {state.status === 'available' ? (
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            data-testid="update-now"
+            onClick={download}
+            className="ut-btn-primary px-2.5 py-1 text-[11px] font-medium"
+          >
+            一键更新并重启
+          </button>
+          <button
+            type="button"
+            onClick={() => setDismissed(state.latestVersion)}
+            className="ut-btn-ghost px-2 py-1 text-[11px]"
+          >
+            稍后
+          </button>
+        </div>
+      ) : null}
+      {state.status === 'error' && state.releaseUrl ? (
+        <button type="button" onClick={openRelease} className="ut-btn-ghost px-2.5 py-1 text-[11px] shrink-0">
+          打开发布页
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+/** Format ISO timestamps or epoch ms into crisp Chinese relative / short timestamps. */
+export function fmtTime(v: string | number | undefined | null): string {
+  if (!v) return ''
+  const d = typeof v === 'number' ? new Date(v) : new Date(v)
+  if (Number.isNaN(d.getTime())) return String(v)
+  const now = new Date()
+  const sameDay =
+    d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  if (sameDay) return `${hh}:${mm}`
+  const diffDays = Math.floor((now.getTime() - d.getTime()) / 86_400_000)
+  if (diffDays === 1) return `昨天 ${hh}:${mm}`
+  if (diffDays > 1 && diffDays < 7) return `${diffDays}天前`
+  return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`
+}
+
+/** Format byte sizes cleanly. */
+export function fmtBytes(n: number | undefined): string {
+  if (n === undefined || n === null) return ''
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`
+}

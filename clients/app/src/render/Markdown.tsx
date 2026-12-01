@@ -38,10 +38,10 @@ function inline(n: N, k: number, gate: ReturnType<typeof useLinkGate>): ReactNod
 
 function block(n: N, k: number, gate: ReturnType<typeof useLinkGate>): ReactNode {
   switch (n.t) {
-    case 'p': return <Text key={k} selectable className="text-foreground my-1" style={{ lineHeight: 24 }}>{n.c.map((c, i) => inline(c, i, gate))}</Text>
-    case 'h': return <Text key={k} selectable className="text-foreground font-semibold my-1" style={{ fontSize: 22 - n.level * 2, lineHeight: 30 - n.level * 2 }}>{n.c.map((c, i) => inline(c, i, gate))}</Text>
+    case 'p': return <Text key={k} selectable className="text-foreground text-[14.5px] my-1.5" style={{ lineHeight: 25 }}>{n.c.map((c, i) => inline(c, i, gate))}</Text>
+    case 'h': return <Text key={k} selectable className="text-foreground font-semibold mt-3 mb-1.5 tracking-tight" style={{ fontSize: 21 - n.level * 2, lineHeight: 29 - n.level * 2 }}>{n.c.map((c, i) => inline(c, i, gate))}</Text>
     case 'pre': return <CodeBlock key={k} text={n.text} lang={n.lang} open={n.open} />
-    case 'quote': return <View key={k} className="border-l-2 border-border pl-3 my-1">{n.c.map((c, i) => block(c, i, gate))}</View>
+    case 'quote': return <View key={k} className="border-l-2 border-accent/50 pl-3.5 my-2">{n.c.map((c, i) => block(c, i, gate))}</View>
     case 'hr': return <View key={k} className="h-px bg-border my-2" />
     case 'ul':
     case 'ol':

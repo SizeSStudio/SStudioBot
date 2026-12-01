@@ -5,12 +5,13 @@ import { spawn } from 'node:child_process'
 
 export const EMPTY_CONFIRMATION = 'INITIALIZE EMPTY SSBOT INSTANCE'
 export const HUB_DATA_ROOT = '/srv/data/sbot-hub'
+const UT_HUB_DATA_ROOT = '/srv/data/ut-hub'
 const LEGACY_DATA_ROOT = '/srv/data/sbot'
 const LEGACY_LINK_ROOT = '/srv/sbot'
 const REPO_URL = 'https://github.com/SizeSStudio/SStudioBot.git'
 const HOST_RE = /^(?!-)(?:[A-Za-z0-9._:@[\]-]+)$/
 
-export type Operation = 'preflight' | 'initialize' | 'provision' | 'pair'
+export type Operation = 'preflight' | 'initialize' | 'provision' | 'pair' | 'upgrade' | 'restart'
 export type ProgressStep = 'clone' | 'hub' | 'relay' | 'link' | 'pair' | 'tunnel' | 'connecting'
 
 export type BootstrapTarget = { host: string }
@@ -78,11 +79,11 @@ curl_ok=false; command -v curl >/dev/null 2>&1 && curl_ok=true
 ssl_ok=false; command -v openssl >/dev/null 2>&1 && ssl_ok=true
 sudo_ok=false; sudo -n true >/dev/null 2>&1 && sudo_ok=true
 systemd=false; command -v systemctl >/dev/null 2>&1 && systemd=true
-sbot_user=false; id sbot >/dev/null 2>&1 && sbot_user=true
-sbot_h_group=false; getent group sbot-h >/dev/null 2>&1 && sbot_h_group=true
-hub_active=false; systemctl is-active -q sbot-hub.service >/dev/null 2>&1 && hub_active=true
-relay_active=false; systemctl is-active -q sbot-relay.service >/dev/null 2>&1 && relay_active=true
-has_hub=0; [ -e '${HUB_DATA_ROOT}' ] && has_hub=1
+sbot_user=false; (id ut >/dev/null 2>&1 || id sbot >/dev/null 2>&1) && sbot_user=true
+sbot_h_group=false; (getent group ut-h >/dev/null 2>&1 || getent group sbot-h >/dev/null 2>&1) && sbot_h_group=true
+hub_active=false; (systemctl is-active -q ut-hub.service >/dev/null 2>&1 || systemctl is-active -q sbot-hub.service >/dev/null 2>&1) && hub_active=true
+relay_active=false; (systemctl is-active -q ut-relay.service >/dev/null 2>&1 || systemctl is-active -q sbot-relay.service >/dev/null 2>&1) && relay_active=true
+has_hub=0; if [ -e '${UT_HUB_DATA_ROOT}' ] || [ -e '${HUB_DATA_ROOT}' ]; then has_hub=1; fi
 has_legacy=0; if [ -e '${LEGACY_DATA_ROOT}' ] || [ -L '${LEGACY_LINK_ROOT}' ]; then has_legacy=1; fi
 data=absent
 if [ "$has_legacy" = 1 ]; then data=present
@@ -108,9 +109,49 @@ printf '%s\\n' initialized
 set -eu
 [ "\${1:-}" = pair ] || { echo denied >&2; exit 64; }
 printf 'STEP:pair\\n'
-pair_link=$(sudo -n sbot pair | grep -Eo 'sstudiobot://pair#v1\\.[A-Za-z0-9_-]+' | head -n 1)
+cli=''
+if command -v ut >/dev/null 2>&1; then cli=ut
+elif command -v sbot >/dev/null 2>&1; then cli=sbot
+else echo no-cli >&2; exit 76; fi
+pair_link=$(sudo -n "$cli" pair | grep -Eo '(untread|sstudiobot)://pair#v1\\.[A-Za-z0-9_-]+' | head -n 1)
 [ -n "$pair_link" ] || { echo no-pair-link >&2; exit 76; }
 printf '{"kind":"provisioned","pairLink":"%s"}\\n' "$pair_link"
+`
+
+  if (op === 'upgrade') return `#!/bin/sh
+set -eu
+[ "\${1:-}" = upgrade ] || { echo denied >&2; exit 64; }
+if [ -x /usr/local/lib/ut/ut-deploy ]; then
+  sudo -n /usr/local/lib/ut/ut-deploy >/dev/null
+elif [ -x /usr/local/lib/sbot/sbot-deploy ]; then
+  sudo -n /usr/local/lib/sbot/sbot-deploy >/dev/null
+else
+  echo no-deployer >&2; exit 78
+fi
+if systemctl is-active -q ut-hub.service >/dev/null 2>&1 || systemctl is-active -q sbot-hub.service >/dev/null 2>&1; then
+  printf '{"kind":"upgraded","ok":true}\\n'
+  exit 0
+fi
+echo hub-unhealthy >&2; exit 79
+`
+
+  if (op === 'restart') return `#!/bin/sh
+set -eu
+[ "\${1:-}" = restart ] || { echo denied >&2; exit 64; }
+unit=''
+if systemctl list-unit-files ut-hub.service 2>/dev/null | grep -q ut-hub.service; then
+  unit=ut-hub.service
+elif systemctl list-unit-files sbot-hub.service 2>/dev/null | grep -q sbot-hub.service; then
+  unit=sbot-hub.service
+else
+  echo no-hub-unit >&2; exit 79
+fi
+sudo -n systemctl restart "$unit"
+if systemctl is-active -q "$unit" >/dev/null 2>&1; then
+  printf '{"kind":"restarted","ok":true}\\n'
+  exit 0
+fi
+echo hub-unhealthy >&2; exit 79
 `
 
   // Full zero-to-beta provisioning on an empty Linux VPS:
@@ -156,15 +197,11 @@ token_hash=$(sudo -n sh -eu -c '
 [ -n "$token_hash" ] || { echo no-relay-token >&2; exit 75; }
 
 sudo -n sh -eu -c '
-  cat > /etc/sbot-relay/relay.yaml <<YAML
-listen: { host: 127.0.0.1, port: 7840 }
-hubs:
-  - { hub_pk: "'"$1"'", token_hash: "'"$2"'" }
-YAML
+  printf "listen: { host: 127.0.0.1, port: 7840 }\\nhubs:\\n  - { hub_pk: \\"%s\\", token_hash: \\"%s\\" }\\n" "$1" "$2" > /etc/sbot-relay/relay.yaml
   chown root:sbot-relay /etc/sbot-relay/relay.yaml
   chmod 0640 /etc/sbot-relay/relay.yaml
   systemctl reload sbot-relay.service
-' -- "$hub_pk" "$token_hash"
+' _ "$hub_pk" "$token_hash"
 
 # Enable loopback-only relay in console.yaml (Feishu stays shadow; jobs, fcm, mcp_open stay off).
 sudo -n -u sbot sh -eu -c '
@@ -183,7 +220,7 @@ done
 [ "$ok_link" = 1 ] || { echo relay-not-connected >&2; exit 77; }
 
 printf 'STEP:pair\\n'
-pair_link=$(sudo -n sbot pair | grep -Eo 'sstudiobot://pair#v1\\.[A-Za-z0-9_-]+' | head -n 1)
+pair_link=$(sudo -n sbot pair | grep -Eo '(untread|sstudiobot)://pair#v1\\.[A-Za-z0-9_-]+' | head -n 1)
 [ -n "$pair_link" ] || { echo no-pair-link >&2; exit 76; }
 printf '{"kind":"provisioned","pairLink":"%s"}\\n' "$pair_link"
 `
@@ -192,10 +229,12 @@ printf '{"kind":"provisioned","pairLink":"%s"}\\n' "$pair_link"
 /** Keep diagnostics generic: stderr can contain paths, host details or helper output. */
 export function safeError(code: number | null, stderr: string): string {
   if (code === 255) return 'SSH 连接失败：请检查主机别名、网络和 known_hosts'
-  if (code === 73 || /existing-instance/.test(stderr)) return '目标 VPS 已有 SStudioBot 实例，未做任何改动'
+  if (code === 73 || /existing-instance/.test(stderr)) return '目标 VPS 已有 UnTread / SStudioBot 实例，未做任何改动'
   if (code === 74 || /missing-hub-installer/.test(stderr)) return '远端主分支缺少 deploy/hub/install.sh（请先合并 w7-hub-deploy）'
-  if (code === 76 || /no-pair-link/.test(stderr)) return '未能从 sbot pair 拿到配对码，请检查 VPS 上 sbot-hub 状态'
-  if (code === 77 || /relay-not-connected/.test(stderr)) return 'sbot-hub 已启动但未能连上本机中继（127.0.0.1:7840）'
+  if (code === 76 || /no-pair-link|no-cli/.test(stderr)) return '未能从 ut / sbot pair 拿到配对码，请检查 VPS 上 hub 状态'
+  if (code === 77 || /relay-not-connected/.test(stderr)) return 'hub 已启动但未能连上本机中继（127.0.0.1:7840）'
+  if (code === 78 || /no-deployer/.test(stderr)) return '目标 VPS 缺少自动部署脚本（ut-deploy / sbot-deploy）'
+  if (code === 79 || /no-hub-unit|hub-unhealthy/.test(stderr)) return '目标 VPS 上的主节点服务未运行或重启后未就绪'
   if (/denied/.test(stderr)) return '远端拒绝了 setup 操作'
   return code == null ? 'SSH 进程未正常结束' : `远端 setup 失败（退出码 ${code}）`
 }
@@ -236,7 +275,7 @@ export function parseProvisioned(stdout: string): string {
   const line = stdout.split(/\r?\n/).map((x) => x.trim()).find((x) => x.startsWith('{"kind":"provisioned"'))
   if (!line) throw new Error('no provisioned payload')
   const v = JSON.parse(line) as Record<string, unknown>
-  if (typeof v.pairLink !== 'string' || !/^sstudiobot:\/\/pair#v1\.[A-Za-z0-9_-]+$/.test(v.pairLink)) {
+  if (typeof v.pairLink !== 'string' || !/^(?:untread|sstudiobot):\/\/pair#v1\.[A-Za-z0-9_-]+$/.test(v.pairLink)) {
     throw new Error('bad pairLink')
   }
   return v.pairLink
@@ -303,7 +342,7 @@ export async function provisionEmpty(
   } catch { return { ok: false, error: 'SSH 安装流程异常中断，请检查目标机器状态' } }
 }
 
-/** Request a fresh single-use pairing link from an already-running sbot-hub on the VPS. */
+/** Request a fresh single-use pairing link from an already-running ut-hub / sbot-hub on the VPS. */
 export async function pairExisting(
   target: BootstrapTarget,
   onStep?: (step: ProgressStep) => void,
@@ -314,4 +353,24 @@ export async function pairExisting(
     if (r.code !== 0) return { ok: false, error: safeError(r.code, r.stderr) }
     return { ok: true, pairLink: parseProvisioned(r.stdout) }
   } catch { return { ok: false, error: 'SSH 配对流程异常中断' } }
+}
+
+/** Run ut-deploy / sbot-deploy over strict SSH to upgrade the remote hub to latest main. */
+export async function upgradeHub(target: BootstrapTarget): Promise<{ ok: true } | BootstrapError> {
+  try {
+    validateTarget(target)
+    const r = await runSsh(target, 'upgrade')
+    if (r.code !== 0) return { ok: false, error: safeError(r.code, r.stderr) }
+    return { ok: true }
+  } catch { return { ok: false, error: 'SSH 升级流程异常中断' } }
+}
+
+/** Restart the remote ut-hub / sbot-hub systemd unit over strict SSH. */
+export async function restartHub(target: BootstrapTarget): Promise<{ ok: true } | BootstrapError> {
+  try {
+    validateTarget(target)
+    const r = await runSsh(target, 'restart')
+    if (r.code !== 0) return { ok: false, error: safeError(r.code, r.stderr) }
+    return { ok: true }
+  } catch { return { ok: false, error: 'SSH 重启流程异常中断' } }
 }

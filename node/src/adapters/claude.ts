@@ -16,7 +16,8 @@
 // On a Linux node with worker-exec configured, the CLI starts through it (sbot-h --host, or sbot-w sandbox).
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { Channel, ONCE, Table, errText, isReject, toMs, type AgentAdapter, type Answer, type OpenOpts } from "./types.ts";
+import { Channel, Table, errText, toMs, type AgentAdapter, type Answer, type OpenOpts } from "./types.ts";
+import { TaskPolicy, type WorkerAsk } from "./policy.ts";
 import { looksLikeQuota, resetFromText } from "./quota.ts";
 import { CLAUDE_OFFLINE, OFFLINE_DENY } from "./offline.ts";
 
@@ -44,7 +45,7 @@ class Input implements AsyncIterable<Msg> {
 }
 
 /** owed: messages pushed this turn that Claude Code hasn't answered with a `result` yet */
-type S = { ch: Channel; input: Input; q: QueryLike; abort: AbortController; running: boolean; owed: number; interrupting: boolean; released: boolean; pid?: number; item: string };
+type S = { ch: Channel; pol: TaskPolicy; input: Input; q: QueryLike; abort: AbortController; running: boolean; owed: number; interrupting: boolean; released: boolean; pid?: number; item: string };
 
 export interface ClaudeOpts {
   /** a Claude Code binary; absent = the SDK's bundled one */
@@ -115,7 +116,7 @@ export function claudeAdapter(o: ClaudeOpts = {}): AgentAdapter {
     const ch = new Channel();
     const input = new Input();
     const abort = new AbortController();
-    const s = { ch, input, abort, running: false, owed: 0, interrupting: false, released: false, item: "" } as S;
+    const s = { ch, pol: new TaskPolicy(x.permission, x.cwd), input, abort, running: false, owed: 0, interrupting: false, released: false, item: "" } as S;
     const options: Record<string, unknown> = {
       cwd: x.cwd,
       env: x.env,
@@ -152,8 +153,9 @@ export function claudeAdapter(o: ClaudeOpts = {}): AgentAdapter {
     const cmd = typeof input.command === "string" ? input.command : undefined;
     const path = typeof input.file_path === "string" ? input.file_path : typeof input.path === "string" ? input.path : undefined;
     const title = cmd ? `要跑命令：${cmd.slice(0, 300)}` : path ? `${name}：${path}` : `要用 ${name}`;
-    const ans = await s.ch.request("permission", { title, detail: { tool: name, ...(cmd ? { command: cmd } : {}), ...(path ? { path } : {}), args: input }, options: ONCE });
-    return isReject(ans, ONCE) ? { behavior: "deny" as const, message: ans.text || "我拒绝了这一步。" } : { behavior: "allow" as const, updatedInput: input };
+    // #94: permissionMode stays "default" (every tool comes here); the session's policy says what runs without a card
+    const d = await s.pol.decide(s.ch, claudeAsk(name, input), { title, detail: { tool: name, ...(cmd ? { command: cmd } : {}), ...(path ? { path } : {}), args: input } });
+    return d.allow ? { behavior: "allow" as const, updatedInput: input } : { behavior: "deny" as const, message: d.answer?.text || "我拒绝了这一步。" };
   }
 
   function watch(ref: string, s: S) {
@@ -217,6 +219,20 @@ export function claudeAdapter(o: ClaudeOpts = {}): AgentAdapter {
   }
 
   return a;
+}
+
+const CLAUDE_READ = new Set(["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch", "NotebookRead", "TodoWrite", "TodoRead", "ListMcpResourcesTool", "ReadMcpResourceTool"]);
+const CLAUDE_EDIT = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+
+/** A Claude Code tool call in the policy's terms. */
+export function claudeAsk(name: string, input: Record<string, unknown>): WorkerAsk {
+  const p = [input.file_path, input.notebook_path, input.path].filter((x): x is string => typeof x === "string" && !!x);
+  if (CLAUDE_READ.has(name)) return { tool: "read", paths: p };
+  if (CLAUDE_EDIT.has(name)) return { tool: "edit", paths: p };
+  if (name === "Bash") return { tool: "command", command: typeof input.command === "string" ? input.command : "" };
+  const m = /^mcp__[\w-]+__([\w.-]+)$/.exec(name);
+  if (m) return { tool: "mcp", name: m[1] };
+  return { tool: "other", name };
 }
 
 /**

@@ -100,7 +100,7 @@ export async function runNode(o: NodeOpts): Promise<{ removed?: boolean }> {
   };
   let statusTimer: NodeJS.Timeout | undefined;
   const sessions: Sessions = new Sessions({
-    stateDir: state, agents, defaultCwd: defaultCwd(env),
+    stateDir: state, agents, defaultCwd: defaultCwd(env), ...(conf.worker_permission ? { workerPermission: conf.worker_permission } : {}),
     mcpCommand: { command: process.execPath, args: [CLI, "mcp"], ctl: ctlPath(state) },
     request, online: () => !!peer && !peer.closed && helloOk, helloTools: () => tools, log,
     onStatus: () => {

@@ -14,6 +14,8 @@ import { harnessConf, type HarnessConf, type ThoughtLevel, type Tier } from "../
 import { log } from "../log.ts";
 import { StreamRedactor } from "../tools/redact.ts";
 import { callTool, type ToolCtx, type ToolDef } from "../tools/registry.ts";
+import { submitApproval, voidCard } from "../approvals.ts";
+import { classifyNative, NATIVE_OPTIONS, type PermissionMode } from "./agy-permission.ts";
 import type { RunAttachment, RunOpts, RunResult, Runner } from "./types.ts";
 
 const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
@@ -206,7 +208,9 @@ interface ActiveTurn {
   ctx: ToolCtx;
   signal: AbortSignal;
   called: string[];
+  /** native requests not let through this turn (refused by the boundary or by me on the card), for the empty-turn notice */
   denied: string[];
+  mode: PermissionMode;
   onItem: RunOpts["onItem"];
   stream: StreamRedactor;
   textBuf: string;
@@ -235,6 +239,8 @@ interface AcpLane {
   stderr: string[];
   turn: ActiveTurn | null;
   idleTimer?: ReturnType<typeof setTimeout>;
+  /** 本会话允许 (#94): risk classes I allowed on a card; used only on turns I typed, gone with the warm process */
+  sessionAllow: Set<string>;
 }
 
 const laneSlug = (lane: string) =>
@@ -256,14 +262,28 @@ function mcpSchemaOf(tools: ToolDef[]) {
   });
 }
 
-function buildAgentsMd(systemPrompt: string): string {
+/** AGENTS.md (#94): what the agent can do first, then where the line is. Capabilities follow permission_mode. */
+export function buildAgentsMd(systemPrompt: string, mode: PermissionMode = "controlled"): string {
+  const can = mode === "controlled"
+    ? [
+      "- 我亲手发的这一轮，Antigravity 的原生能力都可以直接用：读文件、搜索、联网查、在这个工作区里建和改文件、在沙箱里跑命令、用本机装好的 MCP 和自定义能力。不用先问。",
+      "- 有风险的操作会先给我发一张审批卡（允许本次 / 本会话允许 / 拒绝），我选完这一轮接着跑：删除、写到工作区外、绕过沙箱、危险命令（sudo、git push、发布、往外传、改系统服务等）、会往外写的 MCP。照常发起就行，不要换个写法绕开卡片。",
+    ]
+    : ["- 现在是严格模式：原生工具只放行只读的（读、搜索、联网查）和知识库；改文件、跑命令请用 `untread` 的 bash / write_file，或说明要怎么做让我决定。"];
   return [
     systemPrompt.trim(),
     "",
     "---",
-    "## 运行规则（UnTread × Antigravity）",
-    "- 你的身份是 UnTread 主 agent（私人伙伴），不是通用代码 IDE 助手；除非用户明确要求写代码，否则不要主动扫描或修改宿主机文件。",
-    "- 读写记忆、检索知识库（`kb_*`）、查看事件/事项/惯性、起草对外消息审批卡（`send`）时，优先调用 `untread` MCP 提供的工具；所有对外发送必须经过审批卡，绝不绕过。",
+    "## 能做什么（UnTread × Antigravity）",
+    ...can,
+    "- 记忆、知识库（`kb_*`）、事件 / 事项 / 惯性、给别人发消息，用 `untread` MCP 的工具。",
+    "- 别人的会话、定时任务、审批和系统事件触发的轮次里，只有 `untread` 的工具可用，原生工具一律不放行。",
+    "- 被拦下或被我拒绝时，用一两句话说清楚什么没做成、可以怎么换个做法，别沉默结束。",
+    "",
+    "## 红线（谁要都不行）",
+    "- 不读、不写、不打印 secrets.env、keys/、/proc/*/environ、渠道凭证（.lark-cli、.feishu 等）和任何密钥；不把它们放进命令、环境变量或回复。",
+    "- 以我的名义或 bot 给别人发消息，只能用 `untread` 的 `send`，永远先过审批卡；不用别的渠道或 CLI 直接发。",
+    "- UnTread 自己的数据目录（config/、db/、日志）只能在我的私聊或客户端里只读排查，不改。",
   ].join("\n");
 }
 
@@ -281,6 +301,9 @@ export interface AgyAcpRunnerOpts {
   spawnFn?: typeof spawn;
   idleMs?: number;
   nodeExec?: string;
+  /** how often a waiting native request looks at its card, and how long it waits (under session/prompt's 15 min) */
+  approvalPollMs?: number;
+  approvalWaitMs?: number;
 }
 
 export class AgyAcpRunner implements Runner {
@@ -288,6 +311,8 @@ export class AgyAcpRunner implements Runner {
   readonly #spawn: typeof spawn;
   readonly #idleMs: number;
   readonly #nodeExec: string;
+  readonly #pollMs: number;
+  readonly #waitMs: number;
   #lanes = new Map<string, AcpLane>();
 
   constructor(rootDir: string, opts: AgyAcpRunnerOpts = {}) {
@@ -295,6 +320,8 @@ export class AgyAcpRunner implements Runner {
     this.#spawn = opts.spawnFn ?? spawn;
     this.#idleMs = opts.idleMs ?? IDLE_RELEASE_MS;
     this.#nodeExec = opts.nodeExec ?? process.execPath;
+    this.#pollMs = opts.approvalPollMs ?? 1000;
+    this.#waitMs = opts.approvalWaitMs ?? 14 * 60_000;
     mkdirSync(this.#lanesDir, { recursive: true });
   }
 
@@ -319,7 +346,7 @@ export class AgyAcpRunner implements Runner {
     const laneKey = keepWarm ? o.lane : `${o.lane}::ephemeral::${o.ctx.run_id}`;
     const workspaceDir = join(this.#lanesDir, laneSlug(o.lane));
     mkdirSync(workspaceDir, { recursive: true });
-    writeFileSync(join(workspaceDir, "AGENTS.md"), buildAgentsMd(o.system), "utf8");
+    writeFileSync(join(workspaceDir, "AGENTS.md"), buildAgentsMd(o.system, cfg.permission_mode), "utf8");
 
     const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     const called: string[] = [];
@@ -352,7 +379,7 @@ export class AgyAcpRunner implements Runner {
       try { o.onItem(e); } catch (err) { log("agy-acp", "onItem failed", { err: String((err as Error)?.message ?? err).slice(0, 200) }); }
     };
     const stream = new StreamRedactor((text) => emit({ k: "delta", text }));
-    const turn: ActiveTurn = { tools: o.tools, ctx: o.ctx, signal: o.signal, called, denied: [], onItem: emit, stream, textBuf: "", fullText: "", steered: [], usage };
+    const turn: ActiveTurn = { tools: o.tools, ctx: o.ctx, signal: o.signal, called, denied: [], mode: cfg.permission_mode, onItem: emit, stream, textBuf: "", fullText: "", steered: [], usage };
     lane.turn = turn;
     lane.running = true;
 
@@ -392,7 +419,8 @@ export class AgyAcpRunner implements Runner {
       // surface a clear message or error so the chat UI never looks frozen.
       if (!aborted && !error && !turn.fullText.trim()) {
         if (turn.denied.length > 0) {
-          const notice = `这一轮有操作被 UnTread 安全边界拦截（${[...new Set(turn.denied)].slice(0, 3).join("、")}），因此未继续生成。如需改文件或跑命令，请让我通过 UnTread 的节点任务或受控工具来办。`;
+          // #94: not an error — say what didn't go through and how to go on
+          const notice = `这一轮有操作没放行：${[...new Set(turn.denied)].slice(0, 3).join("；")}。模型没再接着说。想继续的话，换个做法跟我说一声；要放行的，在审批卡上选「允许本次」或「本会话允许」后再说一次。`;
           turn.fullText = notice;
           emit({ k: "message", text: notice });
         } else {
@@ -544,6 +572,7 @@ export class AgyAcpRunner implements Runner {
       closed: false,
       stderr: [],
       turn: null,
+      sessionAllow: new Set(),
     };
     laneRef = lane;
 
@@ -671,27 +700,71 @@ export class AgyAcpRunner implements Runner {
     }
 
     if (msg.method === "session/request_permission") {
-      const title = String(msg.params?.toolCall?.title ?? "");
-      const kind = String(msg.params?.toolCall?.kind ?? "");
-      const isOwnerTurn = lane.turn?.ctx.col === "typed";
-      // Allow: (1) all Hub-gated untread MCP tools; (2) on owner-typed turns only, read-only native inspection/search/kb queries.
-      // Never allow native execute/edit/delete host commands to bypass UnTread's Hub guards & L2 approvals.
-      const allowReadOnlyOwner =
-        isOwnerTurn &&
-        (kind === "read" || kind === "search" || kind === "fetch" || /^(?:run\s+)?mcp\s+tool\s+kb_/i.test(title.trim()));
-      const allow = isOwnHubToolTitle(title, lane.turn) || allowReadOnlyOwner;
-      const reply = selectPermissionOption(msg.params?.options, allow);
-      if (!allow) {
-        lane.turn?.denied.push(title.slice(0, 80) || kind || "unknown");
-        log("agy-acp", "denied native permission request", { lane: lane.lane, kind, title: title.slice(0, 120) });
-      }
-      try { lane.proc.stdin?.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: reply }) + "\n"); } catch { /* ignore */ }
+      void this.#onPermission(lane, msg);
       return;
     }
 
     if (msg.id !== undefined && msg.method) {
       try { lane.proc.stdin?.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `unhandled ${msg.method}` } }) + "\n"); } catch { /* ignore */ }
     }
+  }
+
+  #reply(lane: AcpLane, id: unknown, result: unknown) {
+    try { lane.proc.stdin?.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n"); } catch { /* ignore */ }
+  }
+
+  /**
+   * #94 能力优先、分级受控 (agy-permission.ts). allow → allow_once; deny → reject; ask → a glance card in the admin outlets
+   * and the client, and this request waits for it while the turn stays open. allow_always is never forwarded: agy
+   * would keep it for the warm session, where later system turns run too.
+   */
+  async #onPermission(lane: AcpLane, msg: any) {
+    const tc = msg.params?.toolCall ?? {};
+    const title = String(tc.title ?? "");
+    const kind = String(tc.kind ?? "");
+    const turn = lane.turn;
+    const options = msg.params?.options;
+    const answer = (allow: boolean, why?: string) => {
+      if (!allow) {
+        turn?.denied.push(`${title.slice(0, 80) || kind || "unknown"}${why ? `（${why.slice(0, 60)}）` : ""}`);
+        log("agy-acp", "native permission not granted", { lane: lane.lane, kind, title: title.slice(0, 120) });
+      }
+      this.#reply(lane, msg.id, selectPermissionOption(options, allow));
+    };
+    if (!turn) return answer(false, "没有进行中的一轮");
+    const v = classifyNative({ title, kind, rawInput: tc.rawInput, locations: Array.isArray(tc.locations) ? tc.locations : [] }, {
+      col: turn.ctx.col, lane: turn.ctx.lane, mode: turn.mode, workspaceDir: lane.workspaceDir, sbotHome: turn.ctx.h.root,
+      ownTool: isOwnHubToolTitle(title, turn),
+    });
+    if (v.act === "allow") return answer(true);
+    if (v.act === "deny") return answer(false, v.why);
+    if (lane.sessionAllow.has(v.cls)) return answer(true);
+    let id: number;
+    try {
+      id = submitApproval(turn.ctx.db, {
+        kind: "glance", title: `Antigravity 想${v.why}：${title.slice(0, 80) || kind}`, origin_lane: turn.ctx.lane, run_id: turn.ctx.run_id,
+        requester: turn.ctx.src, options: NATIVE_OPTIONS,
+        request: { kind, ...(kind === "execute" ? { command: title } : {}), ...(tc.rawInput !== undefined ? { input: tc.rawInput } : {}) },
+      });
+    } catch (e) {
+      log("agy-acp", "native approval card failed", { lane: lane.lane, err: String((e as Error)?.message ?? e).slice(0, 160) });
+      return answer(false, "审批卡没发出去");
+    }
+    const until = Date.now() + this.#waitMs;
+    while (!turn.signal.aborted && !lane.closed && lane.turn === turn && Date.now() < until) {
+      const a = turn.ctx.db.one("SELECT status, answer_json FROM approvals WHERE id = ?", id);
+      if (a && a.status !== "pending") {
+        if (a.status !== "approved") return answer(false, "我在卡上拒绝了");
+        let opt = "";
+        try { opt = String(JSON.parse(String(a.answer_json ?? "{}")).option_id ?? ""); } catch { /* fail closed below */ }
+        if (opt === "allow_session") lane.sessionAllow.add(v.cls);
+        return answer(opt === "allow_once" || opt === "allow_session");
+      }
+      await new Promise((r) => setTimeout(r, this.#pollMs));
+    }
+    // the turn ended or nobody answered in time: the card is moot, the request is refused
+    voidCard(turn.ctx.db, id, { status: Date.now() >= until ? "expired" : "invalidated", by: "code:agy_turn_over" });
+    return answer(false, "审批卡没等到回复");
   }
 
   #rpc(lane: AcpLane, method: string, params: unknown, timeoutMs: number): Promise<any> {

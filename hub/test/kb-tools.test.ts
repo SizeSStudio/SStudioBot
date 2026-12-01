@@ -120,6 +120,24 @@ test("kbScopeFor enforces all 4 DESIGN §读5.1 tiers accurately", async () => {
   }
 });
 
+test("#94 workbench_private: my turns in workbench topics read like the DM (work domain); system and others don't move", async () => {
+  const { h, db } = await makeFixture();
+  const { writeFileSync: w, rmSync } = await import("node:fs");
+  try {
+    w(join(h.config, "channels.yaml"), "feishu:\n  workbench_chat: oc_fake_wb\n  workbench_private: true\n");
+    assert.equal(kbScopeFor("typed", "feishu:wb:oc_fake", db), "non_sensitive");
+    // red lines 3/4: the switch is about where I type; system turns and others' messages there stay as they were
+    assert.equal(kbScopeFor("system", "feishu:wb:oc_fake", db), "work_only");
+    assert.equal(kbScopeFor("others", "feishu:wb:oc_fake", db), null);
+    // the admin chat is never made private by it
+    assert.equal(kbScopeFor("typed", "feishu:admin", db), "work_only");
+    rmSync(join(h.config, "channels.yaml"));
+    assert.equal(kbScopeFor("typed", "feishu:wb:oc_fake", db), "work_only");
+  } finally {
+    db.close();
+  }
+});
+
 test("KB tools route over /node/v1/kb/query with forced scope, fence output, and hard-deny others (0 node calls)", async () => {
   const { h, db } = await makeFixture();
   try {

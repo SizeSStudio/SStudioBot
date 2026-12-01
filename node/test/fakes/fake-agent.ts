@@ -5,6 +5,7 @@
 //   EDIT   change README.md and write progress.md          ASK    ask permission for `rm -rf build`, say the answer
 //   SLOW   take 1.5 s (time to steer, interrupt, kill)      QUOTA  end on a usage limit
 //   PR     run `gh pr create` that prints a PR URL          TOOL   (codex) call the sbot MCP's `echo` tool
+//   ASK2   (acp) ask for `rm -rf build`, then `rm old.log`  AUTO   (acp) ask for `npm test`
 // FAKE_LOG: a file it appends every method it gets to, so a test can see set_mode, resume, steer …
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -56,7 +57,7 @@ async function codex(m: any) {
   switch (m.method) {
     case "initialize": return ok({ userAgent: "fake" });
     case "initialized": return;
-    case "thread/start": cx.thread = `th-${randomUUID().slice(0, 8)}`; cx.cwd = m.params.cwd; cx.mcp = m.params.config; return ok({ thread: { id: cx.thread } });
+    case "thread/start": cx.thread = `th-${randomUUID().slice(0, 8)}`; cx.cwd = m.params.cwd; cx.mcp = m.params.config; note(`policy ${m.params.approvalPolicy} ${m.params.sandbox}`); return ok({ thread: { id: cx.thread } });
     case "thread/resume": cx.thread = m.params.threadId; cx.cwd = m.params.cwd; cx.mcp = m.params.config; note(`resume ${m.params.threadId}`); return ok({ thread: { id: cx.thread } });
     case "turn/steer": cx.steered.push(m.params.input[0].text); note(`steer ${m.params.expectedTurnId === cx.turn}`); return ok({});
     case "turn/interrupt": cx.interrupted = true; return ok({});
@@ -135,16 +136,18 @@ async function acp(m: any) {
     case "session/cancel": ac.cancelled = true; return;
     case "session/prompt": {
       const text = String(m.params.prompt[0].text);
-      if (text.includes("ASK")) {
-        upd({ sessionUpdate: "tool_call", toolCallId: "k1", title: "rm -rf build", kind: "execute", rawInput: { command: "rm -rf build" } });
+      const cmds = text.includes("ASK2") ? ["rm -rf build", "rm old.log"] : text.includes("AUTO") ? ["npm test"] : text.includes("ASK") ? ["rm -rf build"] : [];
+      for (const [i, command] of cmds.entries()) {
+        const id = `k${i + 1}`;
+        upd({ sessionUpdate: "tool_call", toolCallId: id, title: command, kind: "execute", rawInput: { command } });
         // like claude-agent-acp: in `auto` nothing is asked, everything goes through
         const r = ac.mode === "default" ? await ask("session/request_permission", {
-          sessionId: ac.session, toolCall: { toolCallId: "k1", title: "rm -rf build", kind: "execute", rawInput: { command: "rm -rf build" } },
+          sessionId: ac.session, toolCall: { toolCallId: id, title: command, kind: "execute", rawInput: { command } },
           options: [{ optionId: "ao", name: "Allow", kind: "allow_once" }, { optionId: "aa", name: "Always", kind: "allow_always" }, { optionId: "ro", name: "Reject", kind: "reject_once" }],
         }) : { outcome: { outcome: "selected", optionId: "ao" } };
         note(`answer ${r?.outcome?.optionId ?? r?.outcome?.outcome}`);
-        upd({ sessionUpdate: "tool_call_update", toolCallId: "k1", status: r?.outcome?.optionId === "ao" ? "completed" : "failed" });
-        upd({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: r?.outcome?.optionId === "ao" ? "allowed" : "denied" } });
+        upd({ sessionUpdate: "tool_call_update", toolCallId: id, status: r?.outcome?.optionId === "ao" ? "completed" : "failed" });
+        upd({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: r?.outcome?.optionId === "ao" ? "allowed " : "denied " } });
       }
       if (text.includes("SLOW")) {
         for (let i = 0; i < 15 && !ac.cancelled; i++) await sleep(100);

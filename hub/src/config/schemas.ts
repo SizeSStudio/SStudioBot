@@ -26,7 +26,11 @@ export const PUSH_CATS = [
 ] as const;
 export const DEFAULT_SENSITIVE_WORDS = ["HR", "人事", "薪酬", "绩效", "财务", "法务", "董事会"];
 
-/** Defaults as the code reads them; never wider than what ran before (docs/tech 「底线」: entries and permissions off). */
+/**
+ * Defaults as the code reads them; never wider than what ran before (docs/tech 「底线」: entries and permissions off).
+ * #94 (my call, 「先能力，后受控」): agy's owner turns default to `controlled` and load the machine's own agy
+ * customizations; what that lets through is classified per request in runner/agy-acp.ts.
+ */
 export const DEFAULTS = {
   gate: {
     sensitive_words: DEFAULT_SENSITIVE_WORDS, approval_ttl_hours: 12, send_by_hours: 2, proactive_daily_cap: 6,
@@ -50,7 +54,9 @@ export const DEFAULTS = {
       triage_via_harness: true,
       triage_model: "gemini-4-hydrogen-low",
       sandbox: true,
-      include_default_customizations: false,
+      include_default_customizations: true,
+      // #94: controlled = my own turns run native agy tools, risky ones become a card; strict = read-only, the rest refused
+      permission_mode: "controlled" as "controlled" | "strict",
     },
   },
   dream: { max_delete: 0.2, max_add: 6, archive_days: 90 },
@@ -59,7 +65,7 @@ export const DEFAULTS = {
     settle: { matter_quiet_days: 90, topic_days: 14, followup_days: 90, ledger_days: 90 },
     ease_flip: 2, infer_min_convs: 2, dismiss_window: 50, breaker: 3, stuck_minutes: 20, tidy_wait_minutes: 30,
   },
-  console: { relay: { enabled: false }, mcp_open: false, fcm: { enabled: false } },
+  console: { relay: { enabled: false }, mcp_open: false, mcp_local: false, fcm: { enabled: false } },
   sources: { feishu: { dm: false } },
   channels: { outlets: { main: ["client", "feishu:dm"], admin: ["client", "feishu:chat:admin"] } },
 };
@@ -107,6 +113,7 @@ export const SCHEMAS: Record<string, z.ZodType> = {
       triage_model: z.string().min(1).optional(),
       sandbox: z.boolean().optional(),
       include_default_customizations: z.boolean().optional(),
+      permission_mode: z.enum(["controlled", "strict"]).optional(),
     }).passthrough().optional(),
     endpoints: z.record(z.string(), z.object({ base_url: z.string().min(1), auth: z.enum(["bearer", "x-api-key"]), key_ref: secretName }).passthrough()).optional(),
     tiers: z.object({ chat: tier.optional(), work: tier.optional(), light: tier.optional(), expert: tier.optional(), bulk: tier.optional() }).passthrough().optional(),
@@ -166,6 +173,8 @@ export const SCHEMAS: Record<string, z.ZodType> = {
     // wss:// to a host; plain ws:// only to loopback (a relay on the same machine, tests and smoke) ※
     relay: z.object({ enabled: z.boolean().optional(), url: z.string().regex(/^(wss:\/\/[^\s/]+|ws:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?)\/\S*\/hub$/, "wss://主机名/…/v1/hub").optional() }).passthrough().optional(),
     mcp_open: z.boolean().optional(),
+    // #94: only the node on the hub's own machine may call the MCP ad hoc (system column, like a task); remote nodes still need mcp_open
+    mcp_local: z.boolean().optional(),
     fcm: z.object({ enabled: z.boolean().optional() }).passthrough().optional(),
   }).passthrough(),
   // 03 「outbox 和出口组」: replaces feishu.yaml. Chat ids are instance data and live only on the server.
@@ -175,6 +184,8 @@ export const SCHEMAS: Record<string, z.ZodType> = {
       admin_chat: z.string().regex(/^oc_/).optional(), workbench_chat: z.string().regex(/^oc_/).optional(),
       // 09 「测试 home 里的飞书」: shadow = no long connection, no card callbacks, send() only logs
       mode: z.enum(["live", "shadow"]).optional(),
+      // #94: the workbench is a group only I am in; its topics then see personal things like my DM (turn.ts)
+      workbench_private: z.boolean().optional(),
     }).passthrough().nullable().optional(),
   }).passthrough(),
   // 03 backup: who can read the nightly backup (an age public key; the private key never touches the hub)

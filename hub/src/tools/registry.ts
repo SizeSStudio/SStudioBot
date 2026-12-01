@@ -50,7 +50,7 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   /** true = changes nothing; the side-effect count and §底4.3 reruns rely on it */
   readOnly: boolean;
   /** Paths and commands this call would touch, for the guards. Read paths also go through selfGuard. */
-  touches?: (args: z.infer<S>, ctx: ToolCtx) => { read?: string[]; write?: string[]; cmd?: string };
+  touches?: (args: z.infer<S>, ctx: ToolCtx) => { read?: string[]; write?: string[]; cmd?: string; cwd?: string };
   /** L2: the approval to file instead of running */
   approval?: (args: z.infer<S>, ctx: ToolCtx) => ApprovalSpec;
   exec?: (args: z.infer<S>, ctx: ToolCtx) => Promise<string>;
@@ -90,15 +90,18 @@ export async function callTool(def: ToolDef, rawArgs: unknown, ctx: ToolCtx): Pr
   try { t = def.touches?.(args, ctx) ?? {}; } catch (e) { return refuse(String((e as Error)?.message ?? e).slice(0, 300)); }
   // a turn I typed in a shared place (workbench, admin chat) reads self/ like a system turn does (§读5.1, turn.ts)
   const pc = privacyCol(ctx.col, ctx.lane), shared = pc !== ctx.col;
+  // #94: only a turn I typed in a private place may read the hub's own state (config/, db/, logs) to troubleshoot;
+  // the hard red line (secrets, keys, credentials) holds for it too
+  const ownerRead = pc === "typed";
   for (const p of t.read ?? []) {
-    const why = selfGuard(p, pc, h.agentHome, shared) ?? commandGuard(p, { sbotHome: h.root });
+    const why = selfGuard(p, pc, h.agentHome, shared) ?? commandGuard(p, { sbotHome: h.root, ownerRead, access: "read" });
     if (why) return refuse(why);
   }
   for (const p of t.write ?? []) {
-    const why = selfGuard(p, pc, h.agentHome, shared) ?? commandGuard(p, { sbotHome: h.root });
+    const why = selfGuard(p, pc, h.agentHome, shared) ?? commandGuard(p, { sbotHome: h.root, ownerRead, access: "write" });
     if (why) return refuse(why);
   }
-  if (t.cmd) { const why = commandGuard(t.cmd, { sbotHome: h.root }); if (why) return refuse(why); }
+  if (t.cmd) { const why = commandGuard(t.cmd, { sbotHome: h.root, ownerRead, access: "cmd", ...(t.cwd ? { cwd: t.cwd } : {}) }); if (why) return refuse(why); }
   // 4 gate
   if (def.level === "L2") {
     try {

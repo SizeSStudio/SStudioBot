@@ -475,6 +475,18 @@ export function invalidateForOwnerMessage(db: Db, o: { chat?: string; after_ts?:
   });
 }
 
+/** One pending glance card nobody is waiting on any more (#94: the agy turn ended or gave up waiting). */
+export function voidCard(db: Db, id: number, o: { status: "invalidated" | "expired"; by: string }): boolean {
+  return db.tx(() => {
+    const now = Date.now();
+    const n = Number(db.run("UPDATE approvals SET status = ?, decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'", o.status, o.by, now, id).changes);
+    if (!n) return false;
+    closePush(db, id, "void", now);
+    refreshCards(db, db.one("SELECT * FROM approvals WHERE id = ?", id)!, o.status);
+    return true;
+  });
+}
+
 /**
  * A task's open glance / ask cards are moot (§办3.3): the node or agent restarted (`invalidated`), the task moved or
  * was cancelled, or I typed into the task while it waited (`rejected` by owner_message, §办3.4: refuse it first).

@@ -72,6 +72,9 @@ export function widening(file: string, before: unknown, after: unknown): string[
     const bCustom = typeof bh.include_default_customizations === "boolean" ? bh.include_default_customizations : DEFAULTS.models.harness.include_default_customizations;
     const aCustom = typeof ah.include_default_customizations === "boolean" ? ah.include_default_customizations : DEFAULTS.models.harness.include_default_customizations;
     if (!bCustom && aCustom) out.push("开启了 agy 全局定制插件加载");
+    const bMode = bh.permission_mode === "strict" || bh.permission_mode === "controlled" ? bh.permission_mode : DEFAULTS.models.harness.permission_mode;
+    const aMode = ah.permission_mode === "strict" || ah.permission_mode === "controlled" ? ah.permission_mode : DEFAULTS.models.harness.permission_mode;
+    if (bMode === "strict" && aMode === "controlled") out.push("agy 原生工具权限 严格只读 → 受控放行：你亲手发的那一轮能跑命令、改文件，高风险的先发审批卡");
     const bb: Obj = b.budgets ?? {}, ab: Obj = a.budgets ?? {};
     if (num(ab.daily_cost, Infinity) > num(bb.daily_cost, Infinity)) out.push(`每日花费提醒线 $${bb.daily_cost ?? "不提醒"} → $${ab.daily_cost ?? "不提醒"}`);
     // `sbot import`'s cost cap: a higher cap, or a lower rate (a smaller estimate under the same cap), lets more through
@@ -149,6 +152,7 @@ export function widening(file: string, before: unknown, after: unknown): string[
     if (a.relay?.enabled === true && b.relay?.enabled !== true) out.push(`打开了中继${a.relay?.url ? `：${a.relay.url}` : ""}，配对过的设备可以从外网连进来`);
     else if (a.relay?.enabled === true && a.relay?.url !== b.relay?.url) out.push(`中继换了地址：${a.relay?.url ?? "（没填）"}`);
     if (a.mcp_open === true && b.mcp_open !== true) out.push("打开了 MCP 入口");
+    if (a.mcp_local === true && b.mcp_local !== true && a.mcp_open !== true) out.push("打开了本机 MCP 入口：这台机器上的 agent 可以经 MCP 调它的工具");
     if (a.fcm?.enabled === true && b.fcm?.enabled !== true) out.push("打开了 FCM 推送，通知会经 Google 的推送服务发到手机");
   }
 
@@ -156,6 +160,7 @@ export function widening(file: string, before: unknown, after: unknown): string[
     const bf: Obj = b.feishu ?? {}, af: Obj = a.feishu ?? {};
     if (bf.admin_chat !== af.admin_chat) out.push(`管理群换了：${bf.admin_chat ?? "（没有）"} → ${af.admin_chat ?? "（没有）"}。审批卡片和管理通知以后都发到新群`);
     if (bf.workbench_chat !== af.workbench_chat) out.push(`工作台换了 → ${af.workbench_chat ?? "（没有）"}。你在这个群发的话题会开工作会话`);
+    if (af.workbench_private === true && bf.workbench_private !== true) out.push("工作台当成只有你的私人群：工作台话题会像私聊一样看到 self/ 和个人内容");
     // ※ 09: shadow sends nothing; going live starts real messages
     if ((af.mode ?? "live") === "live" && bf.mode === "shadow") out.push("飞书从 shadow 改成 live：开始真的收发消息");
     const groups = (o: Obj): Record<string, string[]> => ({ ...DEFAULTS.channels.outlets, ...(isObj(o.outlets) ? o.outlets : {}) });

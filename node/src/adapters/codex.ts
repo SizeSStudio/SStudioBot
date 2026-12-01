@@ -1,12 +1,15 @@
 // Codex: `codex app-server` 0.172.0, JSON-RPC over stdio without the `jsonrpc` field (05, 08 P6). One app-server per
-// session, so a release or a crash touches only that session. Mode: approvalPolicy `untrusted` (asks for anything not
-// on its own trusted list) and the `workspace-write` sandbox — the narrowest that still lets it work; never `never`.
+// session, so a release or a crash touches only that session. Mode: the `workspace-write` sandbox, never `never`;
+// approvalPolicy `untrusted` (asks for anything not on its own trusted list) under strict, `on-request` under
+// workspace-auto (#94: the sandbox runs the work in the workspace, Codex asks only to step outside it — those always
+// come to me as a card; only 本任务允许同类 skips one).
 // The sbot MCP goes in thread/start's and thread/resume's `config`; ~/.codex/config.toml is left alone.
-import { Channel, ONCE, Table, errText, isReject, toMs, type AgentAdapter, type Answer, type OpenOpts } from "./types.ts";
+import { Channel, Table, errText, toMs, type AgentAdapter, type Answer, type OpenOpts } from "./types.ts";
+import { TaskPolicy, type WorkerAsk } from "./policy.ts";
 import { JsonRpc, killTree, spawnAgent, type Spawned } from "./rpc.ts";
 import { looksLikeQuota, resetFromText } from "./quota.ts";
 
-type S = { ch: Channel; rpc: JsonRpc; sp: Spawned; turnId?: string; running: boolean; changes: Map<string, unknown>; resetsAt?: number; released: boolean; interrupting: boolean; end(): void };
+type S = { ch: Channel; pol: TaskPolicy; rpc: JsonRpc; sp: Spawned; turnId?: string; running: boolean; changes: Map<string, unknown>; resetsAt?: number; released: boolean; interrupting: boolean; end(): void };
 
 export interface CodexOpts { bin: string; args?: string[]; model?: string }
 
@@ -64,7 +67,7 @@ export function codexAdapter(o: CodexOpts): AgentAdapter {
     const sp = spawnAgent(o.bin, [...(o.args ?? []), "app-server"], { cwd: x.cwd, env: x.env });
     const rpc = new JsonRpc(sp.proc, false);
     // closing stdin ends app-server; the group kill is for whatever it left running
-    const s: S = { ch: new Channel(), rpc, sp, running: false, changes: new Map(), released: false, interrupting: false, end: () => { sp.proc.stdin?.end(); setTimeout(() => killTree(sp.proc), 3000).unref(); } };
+    const s: S = { ch: new Channel(), pol: new TaskPolicy(x.permission, x.cwd), rpc, sp, running: false, changes: new Map(), released: false, interrupting: false, end: () => { sp.proc.stdin?.end(); setTimeout(() => killTree(sp.proc), 3000).unref(); } };
     try { await rpc.call("initialize", { clientInfo: { name: "sbot_node", title: "sbot node", version: "1" } }); }
     catch (e) { killTree(sp.proc); throw new Error(`codex app-server 起不来：${errText(e)} ${sp.stderrTail().slice(-500)}`); }
     rpc.notify("initialized", {});
@@ -88,7 +91,7 @@ export function codexAdapter(o: CodexOpts): AgentAdapter {
   const params = (x: OpenOpts) => ({
     cwd: x.cwd,
     ...(o.model ? { model: o.model } : {}),
-    approvalPolicy: "untrusted",
+    approvalPolicy: x.permission === "workspace-auto" ? "on-request" : "untrusted",
     sandbox: "workspace-write",
     config: { "mcp_servers.sbot.command": x.mcp.command, "mcp_servers.sbot.args": x.mcp.args, "mcp_servers.sbot.env": x.mcp.env },
   });
@@ -102,22 +105,24 @@ export function codexAdapter(o: CodexOpts): AgentAdapter {
     } catch (e) { s.running = false; throw e; }
   }
 
-  async function ask(s: S, title: string, detail: unknown, onAllow: object, onReject: object) {
-    const ans = await s.ch.request("permission", { title, detail, options: ONCE });
-    return isReject(ans, ONCE) ? onReject : onAllow;
+  async function ask(s: S, r: WorkerAsk, title: string, detail: unknown, onAllow: object, onReject: object) {
+    const d = await s.pol.decide(s.ch, r, { title, detail }, false);
+    return d.allow ? onAllow : onReject;
   }
 
   async function request(s: S, m: string, p: any): Promise<unknown> {
     if (m === "item/commandExecution/requestApproval") {
-      return ask(s, `要跑命令：${String(p?.command ?? "").slice(0, 300)}`, { tool: "command", command: p?.command, cwd: p?.cwd, reason: p?.reason }, { decision: "accept" }, { decision: "decline" });
+      return ask(s, { tool: "command", command: String(p?.command ?? "") }, `要跑命令：${String(p?.command ?? "").slice(0, 300)}`, { tool: "command", command: p?.command, cwd: p?.cwd, reason: p?.reason }, { decision: "accept" }, { decision: "decline" });
     }
     if (m === "item/fileChange/requestApproval") {
-      return ask(s, "要改文件", { tool: "fileChange", changes: s.changes.get(p?.itemId) ?? null, reason: p?.reason }, { decision: "accept" }, { decision: "decline" });
+      const ch = s.changes.get(p?.itemId);
+      const paths = Array.isArray(ch) ? ch.map((c: any) => String(c?.path ?? "")).filter(Boolean) : ch && typeof ch === "object" ? Object.keys(ch) : [];
+      return ask(s, { tool: "edit", paths }, "要改文件", { tool: "fileChange", changes: s.changes.get(p?.itemId) ?? null, reason: p?.reason }, { decision: "accept" }, { decision: "decline" });
     }
     if (m === "mcpServer/elicitation/request") {
       // our own MCP: the hub's gate decides, the node says yes (08 P6); anyone else's goes to me like any request
       if (p?.serverName === "sbot") return { action: "accept", content: {}, _meta: null };
-      return ask(s, `MCP「${String(p?.serverName ?? "")}」要确认`, { tool: "mcp", server: p?.serverName, message: p?.message }, { action: "accept", content: {}, _meta: null }, { action: "decline", content: null, _meta: null });
+      return ask(s, { tool: "mcp", name: String(p?.serverName ?? "") }, `MCP「${String(p?.serverName ?? "")}」要确认`, { tool: "mcp", server: p?.serverName, message: p?.message }, { action: "accept", content: {}, _meta: null }, { action: "decline", content: null, _meta: null });
     }
     if (m === "item/tool/requestUserInput") {
       const qs: any[] = Array.isArray(p?.questions) ? p.questions : [];

@@ -24,6 +24,8 @@ export interface Sess {
   ref: string; task_id: string; attempt: number; agent: string; cwd: string; mode?: string;
   /** an offline (lens) session: its tools are the hub's list only, and it is never revived with hello's tools */
   offline?: boolean;
+  /** #94: the hub's policy for it (adapters/policy.ts); absent = the node's default */
+  permission?: "strict" | "workspace-auto";
   state: "running" | "idle" | "waiting" | "released";
   live: boolean; key: string; tools: Tool[]; base?: string; progress?: string;
   unsub?: () => void;
@@ -41,6 +43,8 @@ export interface SessionDeps {
   agents: Found[];
   /** where commands run when the hub names no directory */
   defaultCwd: string;
+  /** #94: node.yaml worker_permission, for sessions the hub opens without one; absent = strict */
+  workerPermission?: "strict" | "workspace-auto";
   /** the `sbot-node mcp` program, as an agent starts it */
   mcpCommand: { command: string; args: string[]; ctl: string };
   /** the hub's current link (undefined while it is away) */
@@ -96,7 +100,7 @@ export class Sessions {
 
   // ── state file ──
 
-  #load(): { sessions: Pick<Sess, "ref" | "task_id" | "attempt" | "agent" | "cwd" | "state" | "base" | "mode" | "offline">[]; seqs: Record<string, number> } {
+  #load(): { sessions: Pick<Sess, "ref" | "task_id" | "attempt" | "agent" | "cwd" | "state" | "base" | "mode" | "offline" | "permission">[]; seqs: Record<string, number> } {
     if (!existsSync(this.#file)) return { sessions: [], seqs: {} };
     try {
       const j = JSON.parse(readFileSync(this.#file, "utf8"));
@@ -105,7 +109,7 @@ export class Sessions {
   }
 
   #save() {
-    const sessions = [...this.#byRef.values()].map((s) => ({ ref: s.ref, task_id: s.task_id, attempt: s.attempt, agent: s.agent, cwd: s.cwd, state: s.state, ...(s.base ? { base: s.base } : {}), ...(s.mode ? { mode: s.mode } : {}), ...(s.offline ? { offline: true } : {}) }));
+    const sessions = [...this.#byRef.values()].map((s) => ({ ref: s.ref, task_id: s.task_id, attempt: s.attempt, agent: s.agent, cwd: s.cwd, state: s.state, ...(s.base ? { base: s.base } : {}), ...(s.mode ? { mode: s.mode } : {}), ...(s.offline ? { offline: true } : {}), ...(s.permission ? { permission: s.permission } : {}) }));
     const tmp = `${this.#file}.tmp`;
     writeFileSync(tmp, JSON.stringify({ sessions, seqs: this.#seqs }), { mode: 0o600 });
     renameSync(tmp, this.#file);
@@ -149,7 +153,10 @@ export class Sessions {
     return { command: m.command, args: m.args, env: { SBOT_NODE_CTL: m.ctl, SBOT_NODE_MCP_KEY: s.key }, tools: s.tools.map((t) => t.name) };
   }
 
-  #opts(s: Sess) { return { cwd: s.cwd, mcp: this.#mount(s), env: childEnv(), ...(s.mode ? { mode: s.mode } : {}), ...(s.offline ? { offline: true } : {}) }; }
+  #opts(s: Sess) {
+    return { cwd: s.cwd, mcp: this.#mount(s), env: childEnv(), ...(s.mode ? { mode: s.mode } : {}), ...(s.offline ? { offline: true } : {}),
+      permission: s.permission ?? this.#d.workerPermission ?? "strict" };
+  }
 
   /** POST /node/v1/sessions */
   async open(body: unknown): Promise<Reply> {
@@ -171,6 +178,7 @@ export class Sessions {
     const old = o.resume_ref ? this.#byRef.get(o.resume_ref) : undefined;
     const s: Sess = {
       ref: o.resume_ref ?? "", task_id: o.task_id, attempt: o.attempt, agent: o.agent, cwd, ...(o.mode ? { mode: o.mode } : {}), ...(o.offline ? { offline: true } : {}),
+      ...(o.permission ? { permission: o.permission } : {}),
       state: "running", live: false, key: newMcpKey(), tools: o.tools ?? this.#d.helloTools(), cmds: new Map(), text: new Map(), chain: Promise.resolve(),
       ...(old?.base ? { base: old.base } : {}),
     };

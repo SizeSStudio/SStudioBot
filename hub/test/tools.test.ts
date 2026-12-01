@@ -126,6 +126,58 @@ test("commandGuard: where, not what", () => {
   for (const c of ["ls -la", "git status", "echo secrets are fine to talk about"]) assert.equal(commandGuard(c, env), undefined, c);
 });
 
+test("#94 commandGuard layers: the hard red line holds for everyone; my private turn may only read the hub's state", () => {
+  const home = "/home/fake/ut";
+  const me = { sbotHome: home, ownerRead: true }, shared = { sbotHome: home, ownerRead: false };
+  // red line 1: secrets, keys, run/, environ, channel credentials, secret-looking variables — even for my own read
+  for (const c of ["cat secrets.env", `cat ${home}/secrets.env`, `ls ${home}/keys`, `cat ${home}/keys/hub.key`, "ls $UT_HOME/keys",
+    `ls ${home}/run`, "cat /proc/self/environ", "cat /proc/1234/environ", "cat ~/.lark-cli/config.json", "ls ~/.config/lark",
+    "echo $UT_SECRETS", "echo $SBOT_FEISHU_APP_SECRET", "echo ${UT_RELAY_TOKEN}", "cat /srv/data/ut-hub/keys/x"]) {
+    for (const access of ["read", "write", "cmd"] as const) assert.match(commandGuard(c, { ...me, access }) ?? "", /硬红线/, `${access}: ${c}`);
+  }
+  assert.match(commandGuard(`${home}/keys/hub.key`, { ...me, access: "read" }) ?? "", /硬红线/);
+  assert.match(commandGuard("cat hub.key", { ...me, cwd: `${home}/keys` }) ?? "", /硬红线/, "cwd counts");
+  // state layer, my private turn: read paths and read-only commands pass
+  assert.equal(commandGuard(`${home}/config/models.yaml`, { ...me, access: "read" }), undefined);
+  assert.equal(commandGuard(`${home}/logs/hub.log`, { ...me, access: "read" }), undefined);
+  for (const c of [`cat ${home}/config/models.yaml`, `tail -n 50 ${home}/logs/hub.log`, `sqlite3 -readonly ${home}/db/hub.db "select count(*) from runs"`,
+    `grep error ${home}/logs/hub.log | head`, "echo $UT_HOME", `ls ${home}/config`]) assert.equal(commandGuard(c, me), undefined, c);
+  assert.equal(commandGuard("cat config/models.yaml", { ...me, cwd: home }), undefined);
+  // … never a write
+  assert.ok(commandGuard(`${home}/config/models.yaml`, { ...me, access: "write" }));
+  for (const c of [`echo x > ${home}/config/models.yaml`, `sed -i s/a/b/ ${home}/config/models.yaml`, `rm ${home}/db/hub.db`,
+    `sqlite3 ${home}/db/hub.db "delete from runs"`, `cp x ${home}/config/`, `cat $(echo ${home}/config/x)`]) assert.ok(commandGuard(c, me), c);
+  // … nor a sweep that could reach keys/ or run/
+  for (const c of [`cat ${home}/config/*`, `grep -r token ${home}`, `ls ${home}/config/..`, `cd ${home} && cat x`, `find ${home} -name x`]) assert.ok(commandGuard(c, me), c);
+  assert.ok(commandGuard("cat keys/hub.key", { ...me, cwd: home }));
+  assert.ok(commandGuard("ls run", { ...me, cwd: home }));
+  // a shared place (workbench, admin chat), a system turn, someone else: no read either
+  assert.ok(commandGuard(`cat ${home}/config/models.yaml`, shared));
+  assert.ok(commandGuard(`${home}/config/models.yaml`, { ...shared, access: "read" }));
+});
+
+test("#94 owner read through callTool: private place reads config, shared place and system turns don't, nobody reads secrets", async () => {
+  const { h, db } = await setup();
+  const asked: string[] = [];
+  const node = {
+    connected: () => true, defaultCwd: () => "/tmp",
+    async exec(o: { cmd: string; cwd: string }) { asked.push(`exec ${o.cmd}`); return { code: 0, signal: null, stdout: "", stderr: "" }; },
+    async readFile(p: string) { asked.push(`read ${p}`); return { data: Buffer.from("x"), total: 1 }; },
+    async writeFile(p: string) { asked.push(`write ${p}`); },
+  };
+  const cfg = join(h.root, "config", "models.yaml");
+  const mine = { ...ctxFor(db, h, "owner@client"), node };
+  assert.doesNotMatch(await callTool(toolNamed("read_file")!, { path: cfg }, mine), /^error/);
+  assert.doesNotMatch(await callTool(toolNamed("bash")!, { cmd: `tail -n 5 ${cfg}` }, mine), /^error/);
+  assert.match(await callTool(toolNamed("write_file")!, { path: cfg, text: "x" }, mine), /^error: 拒绝/);
+  assert.match(await callTool(toolNamed("read_file")!, { path: h.secrets }, mine), /^error: 拒绝.*硬红线/);
+  // the workbench is shared (workbench_private off): a turn I typed there is refused like a system turn
+  const wb = { ...ctxFor(db, h, "owner@feishu:workbench", "feishu:wb:t_fake1"), node };
+  assert.match(await callTool(toolNamed("read_file")!, { path: cfg }, wb), /^error: 拒绝/);
+  assert.deepEqual(asked, [`read ${cfg}`, `exec tail -n 5 ${cfg}`]);
+  db.close();
+});
+
 test("redaction: known values, patterns, and a stream that splits a secret", async () => {
   await w1dHome("redact");
   assert.equal(redact("key=fake-upstream-key-not-real-0001."), "key=[已打码].");
@@ -213,4 +265,41 @@ test("node paths are made absolute on the hub before the guard: a relative path 
   // no node, no default directory: a relative path can't be placed, so it's refused, not guessed
   const offline = { ...ctxFor(db, h, "owner@client") };
   assert.match(await callTool(toolNamed("read_file")!, { path: "notes/a.txt" }, offline), /^error: .*相对路径定不了位/);
+});
+
+test("#94 red lines 2 and 3: send is always a card (bot or my identity, any column); others stay minimal and gated", async () => {
+  const { h, db } = await setup();
+  writeFileSync(join(h.config, "channels.yaml"), "feishu:\n  workbench_chat: oc_fake_wb\n  workbench_private: true\n");
+  for (const [src, lane] of [["owner@client", "console:main"], ["owner@feishu:workbench", "feishu:wb:t_fake1"], ["job@morning", "console:main"]] as const) {
+    const ctx = ctxFor(db, h, src, lane);
+    const out = await callTool(toolNamed("send")!, { channel: "feishu", to: "oc_fakechat02", text: "替我说一声", as: "user" }, ctx);
+    assert.match(out, /^已提交审批 #\d+/, src);
+  }
+  assert.equal(db.one<{ n: number }>("SELECT COUNT(*) AS n FROM approvals WHERE kind = 'send' AND as_identity = 'user' AND status = 'pending'")!.n, 3);
+  assert.equal(db.one<{ n: number }>("SELECT COUNT(*) AS n FROM outbox WHERE kind = 'text'")!.n, 0, "nothing leaves before I decide");
+  // others, even inside a private workbench topic: the same three tools, no send, no bash, no state reads
+  const other = ctxFor(db, h, "other@feishu:workbench", "feishu:wb:t_fake1");
+  assert.equal(other.col, "others");
+  assert.match(await callTool(toolNamed("send")!, { channel: "feishu", to: "oc_x", text: "x" }, other), /^error: send 在这一轮不可用/);
+  assert.match(await callTool(toolNamed("bash")!, { cmd: "ls" }, other), /^error: bash 在这一轮不可用/);
+  assert.match(await callTool(toolNamed("memory_read")!, { path: "self/rhythm.md" }, other), /^error: /);
+  // a reply there with no commitment checker goes to a card (fail closed), not straight out
+  const r = await callTool(toolNamed("reply")!, { text: "好的，周五前给你" }, other);
+  assert.match(r, /转审批 #\d+/);
+  // ease_set: my turn in the private workbench may switch it; a system turn never can
+  assert.match(await callTool(toolNamed("ease_set")!, { on: true }, ctxFor(db, h, "owner@feishu:workbench", "feishu:wb:t_fake1")), /省心开了/);
+  assert.match(await callTool(toolNamed("ease_set")!, { on: false }, ctxFor(db, h, "job@x", "feishu:wb:t_fake1")), /^error: ease_set 在这一轮不可用/);
+  db.close();
+});
+
+test("#94 red line 4: system turns never get bash/read_file/write_file or the owner's read of hub state", async () => {
+  const { h, db } = await setup();
+  for (const src of ["job@morning", "system@approval", "system@task", "system@system"]) {
+    const ctx = ctxFor(db, h, src);
+    for (const [tool, args] of [["bash", { cmd: "ls" }], ["read_file", { path: join(h.root, "config", "models.yaml") }], ["write_file", { path: "/tmp/x", text: "x" }]] as const) {
+      assert.match(await callTool(toolNamed(tool)!, args, ctx), /在这一轮不可用/, `${src} ${tool}`);
+    }
+    assert.match(await callTool(toolNamed("memory_read")!, { path: join(h.root, "config", "models.yaml") }, ctx), /^error: /, src);
+  }
+  db.close();
 });

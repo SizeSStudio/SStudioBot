@@ -1,0 +1,2233 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const saved = localStorage.getItem('ut-bench-color-scheme');
+      if (saved === 'light' || saved === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch (_) {}
+  </script>
+  <title>UnTread 竞品持续对比工作台</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg-page: light-dark(#f4f6f8, #0e1115);
+      --bg-surface: light-dark(#ffffff, #151a21);
+      --bg-subtle: light-dark(#edf1f5, #1b222b);
+      --bg-elevated: light-dark(#f8fafc, #1d2530);
+      --ink-primary: light-dark(#151c24, #e7edf4);
+      --ink-secondary: light-dark(#4c5968, #9aa8b8);
+      --ink-tertiary: light-dark(#768596, #6d7b8c);
+      --border: light-dark(#dde3ea, #26303d);
+      --border-strong: light-dark(#c6d0dc, #364354);
+      --accent: light-dark(#244b6d, #6ca0cc);
+      --accent-soft: light-dark(rgba(36, 75, 109, 0.09), rgba(108, 160, 204, 0.14));
+      --accent-ink: light-dark(#ffffff, #0b1219);
+      --teal: light-dark(#236b64, #59b3a9);
+      --teal-soft: light-dark(rgba(35, 107, 100, 0.10), rgba(89, 179, 169, 0.15));
+      --amber: light-dark(#9a5d17, #e2a452);
+      --amber-soft: light-dark(rgba(154, 93, 23, 0.11), rgba(226, 164, 82, 0.15));
+      --danger: light-dark(#a8383b, #e2787b);
+      --danger-soft: light-dark(rgba(168, 56, 59, 0.10), rgba(226, 120, 123, 0.15));
+      --r-card: 15px;
+      --r-panel: 12px;
+      --r-inset: 8px;
+      --r-micro: 6px;
+      --shadow: light-dark(0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(0, 0, 0, 0.35));
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) {
+      color-scheme: dark;
+    }
+    :root:has(> head > meta[name="color-scheme"][content="light"]) {
+      color-scheme: light;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg-page);
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .shell {
+      max-width: 1380px;
+      margin: 0 auto;
+      padding: 20px 24px 56px;
+    }
+
+    /* Top Bar */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 20px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 13px;
+      letter-spacing: -0.02em;
+      flex-shrink: 0;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+    .brand .sub {
+      font-size: 12px;
+      color: var(--ink-secondary);
+      margin-top: 1px;
+    }
+    .topbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .storage-banner {
+      display: none;
+      margin-bottom: 16px;
+      padding: 10px 14px;
+      border-radius: var(--r-inset);
+      border: 1px solid var(--danger);
+      background: var(--danger-soft);
+      color: var(--danger);
+      font-size: 13px;
+      font-weight: 500;
+    }
+    .storage-banner.visible { display: block; }
+
+    /* Buttons & Segmented Controls */
+    button, select, input, textarea {
+      font: inherit;
+      color: inherit;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: var(--r-inset);
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s;
+    }
+    .btn:hover { background: var(--bg-subtle); border-color: var(--border-strong); }
+    .btn-primary {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--accent);
+    }
+    .btn-primary:hover { opacity: 0.92; background: var(--accent); }
+    .seg {
+      display: inline-flex;
+      background: var(--bg-subtle);
+      padding: 3px;
+      border-radius: var(--r-inset);
+      border: 1px solid var(--border);
+      gap: 2px;
+    }
+    .seg button {
+      border: none;
+      background: transparent;
+      padding: 4px 10px;
+      border-radius: var(--r-micro);
+      font-size: 12px;
+      color: var(--ink-secondary);
+      cursor: pointer;
+    }
+    .seg button.active {
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      font-weight: 600;
+      box-shadow: var(--shadow);
+    }
+
+    /* Hero 5-Second Blind Test */
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr);
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    @media (max-width: 960px) {
+      .hero-grid { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--r-card);
+      padding: 18px 20px;
+      box-shadow: var(--shadow);
+    }
+    .eyebrow {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--accent);
+      margin-bottom: 6px;
+    }
+    .hero-title {
+      margin: 0 0 8px;
+      font-size: 21px;
+      line-height: 1.3;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .hero-lead {
+      margin: 0 0 14px;
+      color: var(--ink-secondary);
+      font-size: 13.5px;
+    }
+    .verdict-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 680px) {
+      .verdict-strip { grid-template-columns: 1fr; }
+    }
+    .verdict-box {
+      padding: 11px 12px;
+      border-radius: var(--r-panel);
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+    }
+    .verdict-box .k {
+      font-size: 11.5px;
+      font-weight: 600;
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .verdict-box .v {
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      line-height: 1.45;
+    }
+    .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+    .dot-teal { background: var(--teal); }
+    .dot-danger { background: var(--danger); }
+    .dot-amber { background: var(--amber); }
+    .dot-accent { background: var(--accent); }
+
+    /* Quadrant SVG */
+    .quad-wrap {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+    .quad-svg {
+      width: 100%;
+      height: 248px;
+      display: block;
+    }
+    .quad-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 8px;
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+    }
+    .quad-legend span { display: inline-flex; align-items: center; gap: 5px; }
+
+    /* Main Nav Tabs */
+    .nav-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .main-tabs {
+      display: inline-flex;
+      gap: 4px;
+      background: var(--bg-subtle);
+      padding: 4px;
+      border-radius: var(--r-panel);
+      border: 1px solid var(--border);
+    }
+    .main-tabs button {
+      border: none;
+      background: transparent;
+      padding: 7px 14px;
+      border-radius: var(--r-inset);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      cursor: pointer;
+    }
+    .main-tabs button.active {
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      font-weight: 650;
+      box-shadow: var(--shadow);
+    }
+    .save-pill {
+      font-size: 12px;
+      color: var(--ink-tertiary);
+    }
+
+    .view-panel { display: none; }
+    .view-panel.active { display: block; }
+
+    /* Matrix Filter Bar */
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .toggle-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      padding: 5px 10px;
+      border-radius: var(--r-inset);
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      cursor: pointer;
+    }
+    .toggle-label input { accent-color: var(--accent); margin: 0; }
+
+    /* Responsive Sticky Table (per modern-web-guidance/responsive-table) */
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: min(680px, 76vh);
+      container-type: inline-size;
+      border: 1px solid var(--border);
+      border-radius: var(--r-card);
+      background: var(--bg-surface);
+      box-shadow: var(--shadow);
+    }
+    .table-wrapper:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    table.matrix {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 12.5px;
+    }
+    table.matrix caption {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    table.matrix thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 3;
+    }
+    table.matrix thead th {
+      background: var(--bg-elevated);
+      border-bottom: 1px solid var(--border-strong);
+      border-right: 1px solid var(--border);
+      padding: 10px 10px;
+      text-align: left;
+      vertical-align: top;
+      min-width: 146px;
+    }
+    table.matrix thead th:first-child {
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 4;
+      min-width: 182px;
+      max-width: 204px;
+    }
+    table.matrix thead th.col-untread {
+      background: var(--accent-soft);
+      border-bottom-color: var(--accent);
+    }
+    .th-prod-btn {
+      all: unset;
+      cursor: pointer;
+      display: block;
+      width: 100%;
+    }
+    .th-prod-btn:hover .th-name { text-decoration: underline; }
+    .th-name { font-size: 13px; font-weight: 700; color: var(--ink-primary); display: block; }
+    .th-camp { font-size: 11px; color: var(--ink-secondary); margin-top: 2px; display: block; }
+    .th-avg {
+      display: inline-block;
+      margin-top: 5px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: var(--r-micro);
+      background: var(--bg-subtle);
+      color: var(--ink-primary);
+    }
+    table.matrix tbody th {
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 2;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      border-right: 1px solid var(--border-strong);
+      padding: 10px 10px;
+      text-align: left;
+      vertical-align: top;
+      min-width: 182px;
+      max-width: 204px;
+    }
+    .dim-pillar {
+      font-size: 10.5px;
+      color: var(--ink-tertiary);
+      display: block;
+      margin-bottom: 2px;
+    }
+    .dim-name { font-weight: 650; color: var(--ink-primary); display: block; }
+    .dim-hint { font-size: 11px; color: var(--ink-tertiary); margin-top: 3px; line-height: 1.35; display: block; }
+
+    table.matrix tbody td {
+      border-bottom: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+      padding: 8px 10px;
+      vertical-align: top;
+      cursor: pointer;
+      transition: background 0.1s;
+    }
+    table.matrix tbody td:hover { background: var(--bg-subtle); }
+    table.matrix tbody td.col-untread { background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-surface)); }
+    table.matrix tbody td.col-untread:hover { background: var(--accent-soft); }
+    table.matrix tbody tr.row-lagging th { box-shadow: inset 3px 0 0 var(--danger); }
+
+    .score-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: var(--r-micro);
+      margin-bottom: 5px;
+    }
+    .s-5, .s-4 { background: var(--teal-soft); color: var(--teal); }
+    .s-3 { background: var(--amber-soft); color: var(--amber); }
+    .s-2, .s-1 { background: var(--danger-soft); color: var(--danger); }
+    .s-0 { background: var(--bg-subtle); color: var(--ink-tertiary); }
+    .cell-text {
+      font-size: 12px;
+      color: var(--ink-secondary);
+      line-height: 1.4;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .cell-note-tag {
+      display: inline-block;
+      margin-top: 4px;
+      font-size: 10.5px;
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    @container (width < 660px) {
+      table.matrix, table.matrix thead, table.matrix tbody, table.matrix tr, table.matrix th, table.matrix td {
+        display: block;
+      }
+      table.matrix thead { display: none; }
+      table.matrix tr {
+        margin: 12px;
+        border: 1px solid var(--border);
+        border-radius: var(--r-panel);
+        overflow: hidden;
+      }
+      table.matrix tbody th {
+        position: sticky;
+        inset-block-start: 0;
+        inset-inline-start: auto;
+        max-width: none;
+        background: var(--bg-elevated);
+        border-right: none;
+      }
+      table.matrix tbody td {
+        border-right: none;
+        padding: 9px 12px;
+      }
+      table.matrix tbody td::before {
+        content: attr(data-col-label) "：";
+        display: block;
+        font-size: 11px;
+        font-weight: 650;
+        color: var(--ink-primary);
+        margin-bottom: 3px;
+      }
+    }
+
+    /* Compare / Radar View */
+    .compare-grid {
+      display: grid;
+      grid-template-columns: minmax(320px, 0.95fr) minmax(0, 1.05fr);
+      gap: 16px;
+    }
+    @media (max-width: 960px) { .compare-grid { grid-template-columns: 1fr; } }
+    .compare-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 14px;
+    }
+    .compare-controls select {
+      padding: 6px 10px;
+      border-radius: var(--r-inset);
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      font-size: 13px;
+    }
+    .delta-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .delta-row {
+      display: grid;
+      grid-template-columns: 156px 1fr 68px;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 10px;
+      border-radius: var(--r-inset);
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      font-size: 12.5px;
+    }
+    .delta-bar-track {
+      height: 8px;
+      border-radius: 4px;
+      background: var(--bg-subtle);
+      position: relative;
+      overflow: hidden;
+    }
+    .delta-mid {
+      position: absolute;
+      left: 50%;
+      top: 0;
+      bottom: 0;
+      width: 1px;
+      background: var(--border-strong);
+    }
+    .delta-fill {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border-radius: 4px;
+    }
+    .delta-num {
+      text-align: right;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    /* Triage Decision Board */
+    .triage-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .triage-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--r-panel);
+      padding: 14px 16px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 12px;
+      align-items: start;
+    }
+    @media (max-width: 780px) { .triage-card { grid-template-columns: 1fr; } }
+    .triage-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 5px;
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+    }
+    .badge {
+      padding: 1px 7px;
+      border-radius: var(--r-micro);
+      font-size: 11px;
+      font-weight: 700;
+      font-family: var(--font-mono);
+    }
+    .badge-p0 { background: var(--danger-soft); color: var(--danger); }
+    .badge-p1 { background: var(--amber-soft); color: var(--amber); }
+    .badge-p2 { background: var(--accent-soft); color: var(--accent); }
+    .badge-skip { background: var(--bg-subtle); color: var(--ink-secondary); }
+    .triage-title { font-size: 14px; font-weight: 650; margin: 0 0 4px; }
+    .triage-why { font-size: 12.5px; color: var(--ink-secondary); margin: 0 0 8px; }
+    .triage-note {
+      width: 100%;
+      padding: 6px 9px;
+      border-radius: var(--r-micro);
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      font-size: 12px;
+    }
+
+    /* Add Observation Form & Sources */
+    .sources-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+      gap: 12px;
+    }
+    .source-item {
+      padding: 12px 14px;
+      border-radius: var(--r-panel);
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+    }
+    .source-item .top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 4px;
+      font-size: 12.5px;
+      font-weight: 650;
+    }
+    .source-item .desc { font-size: 12px; color: var(--ink-secondary); }
+
+    .add-box {
+      margin-top: 16px;
+      padding: 16px;
+      border-radius: var(--r-panel);
+      border: 1px dashed var(--border-strong);
+      background: var(--bg-elevated);
+    }
+    .form-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 10px;
+      margin: 10px 0;
+    }
+    .form-row input, .form-row select, .add-box textarea {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: var(--r-inset);
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      font-size: 12.5px;
+    }
+
+    /* Native Light-Dismiss Dialog (modern-web-guidance/light-dismiss-a-dialog) */
+    dialog {
+      max-width: 600px;
+      width: calc(100% - 32px);
+      padding: 0;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--r-card);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
+    }
+    dialog::backdrop {
+      background: rgba(10, 15, 22, 0.48);
+      backdrop-filter: blur(2px);
+    }
+    .dlg-head {
+      display: flex;
+      align-items: start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 18px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .dlg-head h2 { margin: 0; font-size: 16px; font-weight: 700; }
+    .dlg-body {
+      padding: 16px 18px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      font-size: 13px;
+    }
+    .dlg-kv {
+      padding: 10px 12px;
+      border-radius: var(--r-inset);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+    }
+    .dlg-kv strong { display: block; font-size: 11.5px; color: var(--ink-tertiary); margin-bottom: 3px; }
+    .dlg-note-area {
+      width: 100%;
+      min-height: 70px;
+      padding: 8px 10px;
+      border-radius: var(--r-inset);
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      resize: vertical;
+    }
+    .dlg-foot {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      padding: 12px 18px;
+      border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">UT</div>
+        <div>
+          <h1>UnTread 竞品持续对比工作台</h1>
+          <div class="sub" id="metaLine">基线日期 2026-12-01 · 实盘代码核验对照 6 款标杆产品</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <div class="seg" role="group" aria-label="配色主题">
+          <button type="button" data-theme="system">跟随系统</button>
+          <button type="button" data-theme="light">素瓷浅色</button>
+          <button type="button" data-theme="dark">寒山深色</button>
+        </div>
+        <button type="button" class="btn" id="btnExportMd">导出决策单 .md</button>
+        <button type="button" class="btn" id="btnExportJson">导出快照 .json</button>
+        <button type="button" class="btn" id="btnReset">重置本地修改</button>
+      </div>
+    </header>
+
+    <div id="storageBanner" class="storage-banner" role="alert"></div>
+
+    <!-- 5-Second Blind Test Hero -->
+    <section class="hero-grid" aria-label="核心格局概览">
+      <div class="card">
+        <div class="eyebrow">1.0 标杆立尺 · 核心格局判断</div>
+        <h2 class="hero-title">UnTread 卡在三大阵营交汇的空白带，但底座短板会先杀死留存</h2>
+        <p class="hero-lead">
+          市场已分化为<strong>本地开发者控制面</strong>（Alma / Cindy / Cromma Code）与<strong>大厂云端常驻 Agent</strong>（Muse / Grok Bot / 豆包小豆）。
+          <strong>UnTread 是唯一同时押注「单人私有主权 + 审批分寸 + 人的 RSI（自我演化）」的产品</strong>——但在靠灵魂赢之前，必须先补齐多模型协议、安全回归与 14 天真实日常验证。
+        </p>
+        <div class="verdict-strip">
+          <div class="verdict-box">
+            <div class="k"><span class="dot dot-teal"></span>唯一护城河（4/5）</div>
+            <div class="v"><strong>人的 RSI + 私有主权</strong>：惯性小环卡、多视角互参、认可才送一程、Noise NK 盲中继，其余 6 款竞品均未触及此内核。</div>
+          </div>
+          <div class="verdict-box">
+            <div class="k"><span class="dot dot-danger"></span>最致命短板（2/5）</div>
+            <div class="v"><strong>18/20 模型预设协议不通</strong>（硬编码 Anthropic）；<strong>2 处 P0 安全回归</strong>（probe/ModelVault）；迁徙双脑隐患与同盘残缺备份。</div>
+          </div>
+          <div class="verdict-box">
+            <div class="k"><span class="dot dot-amber"></span>最该偷师的 3 招</div>
+            <div class="v">Cromma Code <strong>环境 Provider 自动发现</strong> + Alma <strong>真全协议与 MCP 压缩</strong> + 豆包小豆 <strong>「关于你」直白编辑</strong>。</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card quad-wrap">
+        <div class="eyebrow">2×2 战略定位图（点击节点看实证）</div>
+        <svg id="quadSvg" class="quad-svg" viewBox="0 0 460 248" role="img" aria-label="7 款产品在数据主权与主动成长深度的 2x2 定位图"></svg>
+        <div class="quad-legend">
+          <span><i class="dot dot-accent"></i>UnTread（私有主权 + 人的 RSI）</span>
+          <span><i class="dot dot-teal"></i>本地工作台阵营</span>
+          <span><i class="dot dot-amber"></i>大厂云端常驻阵营</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Primary Workbench Navigation -->
+    <nav class="nav-bar" aria-label="工作台视图切换">
+      <div class="main-tabs" role="tablist">
+        <button type="button" role="tab" class="active" data-view="matrix">12 维实证矩阵</button>
+        <button type="button" role="tab" data-view="compare">双品雷达与差距</button>
+        <button type="button" role="tab" data-view="triage">偷师与止血决策单</button>
+        <button type="button" role="tab" data-view="sources">调研台账与新增观察</button>
+      </div>
+      <div class="save-pill" id="saveStatus">本地进度自动保存于浏览器 localStorage</div>
+    </nav>
+
+    <!-- View 1: 12-Dimension Capability Matrix -->
+    <section id="view-matrix" class="view-panel active">
+      <div class="filter-bar">
+        <div class="seg" id="pillarFilter" role="group" aria-label="按维度柱筛选">
+          <button type="button" class="active" data-pillar="all">全部 12 维</button>
+          <button type="button" data-pillar="arch">开箱架构</button>
+          <button type="button" data-pillar="exec">执行生态</button>
+          <button type="button" data-pillar="soul">记忆与灵魂</button>
+          <button type="button" data-pillar="trust">主权与交付</button>
+        </div>
+        <div class="seg" id="campFilter" role="group" aria-label="按阵营筛选">
+          <button type="button" class="active" data-camp="all">全部 7 款</button>
+          <button type="button" data-camp="local_workbench">仅看本地工作台</button>
+          <button type="button" data-camp="cloud_giant">仅看大厂云端</button>
+        </div>
+        <label class="toggle-label">
+          <input type="checkbox" id="onlyLagging">
+          <span>只看 UnTread 落后项（低于最高竞品 ≥ 1 分）</span>
+        </label>
+      </div>
+
+      <div tabindex="0" role="region" aria-labelledby="matrix-caption" class="table-wrapper">
+        <table class="matrix" id="matrixTable">
+          <caption id="matrix-caption">UnTread 与 6 款竞品在 12 个核心维度的实盘打分与事实对比</caption>
+          <thead id="matrixHead"></thead>
+          <tbody id="matrixBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- View 2: Radar & Delta Comparison -->
+    <section id="view-compare" class="view-panel">
+      <div class="card">
+        <div class="compare-controls">
+          <strong>对标基线：UnTread (ut)</strong>
+          <span>VS</span>
+          <select id="cmpA" aria-label="竞品 A"></select>
+          <span>+</span>
+          <select id="cmpB" aria-label="竞品 B（可选）"></select>
+        </div>
+        <div class="compare-grid">
+          <div>
+            <svg id="radarSvg" viewBox="0 0 420 404" style="width:100%;max-height:404px;display:block;" role="img" aria-label="12 维能力雷达对比图"></svg>
+          </div>
+          <div>
+            <div class="eyebrow" id="deltaHeading">UnTread 相对竞品 A 的逐项分差</div>
+            <div class="delta-list" id="deltaList"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- View 3: Triage Decision Workbench -->
+    <section id="view-triage" class="view-panel">
+      <div class="filter-bar">
+        <div class="seg" id="triageFilter" role="group" aria-label="按决策状态筛选">
+          <button type="button" class="active" data-dec="all">全部条目</button>
+          <button type="button" data-dec="p0">P0 立即止血</button>
+          <button type="button" data-dec="p1">P1 纳入 1.0</button>
+          <button type="button" data-dec="p2">P2 观察/Phase 2</button>
+          <button type="button" data-dec="skip">刻意不做</button>
+        </div>
+      </div>
+      <div class="triage-grid" id="triageList"></div>
+    </section>
+
+    <!-- View 4: Research Sources & Add Observation -->
+    <section id="view-sources" class="view-panel">
+      <div class="eyebrow">一手调研与实盘取证台账</div>
+      <div class="sources-grid" id="sourcesList"></div>
+
+      <div class="add-box">
+        <div class="eyebrow">持续追加新观察 / 新竞品动态（保存在 localStorage，可导出回写 data.json）</div>
+        <div class="form-row">
+          <input type="text" id="obsProduct" placeholder="产品名（如 OpenClaw / 千问 Go / Alma v2）">
+          <input type="text" id="obsSource" placeholder="来源类型（本机实测 / 官网 / 评测）">
+          <select id="obsDecision" aria-label="归类建议">
+            <option value="p1">归类：P1 值得借鉴</option>
+            <option value="p0">归类：P0 紧急短板</option>
+            <option value="p2">归类：P2 持续观察</option>
+            <option value="skip">归类：刻意不做</option>
+          </select>
+        </div>
+        <textarea id="obsText" rows="2" placeholder="记下具体实证现象（不要写泛泛印象）：例如某功能如何降低冷启动摩擦、或存在什么边界隐患…"></textarea>
+        <div style="margin-top:10px;display:flex;justify-content:flex-end;">
+          <button type="button" class="btn btn-primary" id="btnAddObs">添加到决策台账</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Native Light-Dismiss Detail Dialog (closedby="any" + Safari fallback) -->
+  <dialog id="detailDialog" closedby="any" aria-labelledby="dlgTitle">
+    <div class="dlg-head">
+      <div>
+        <div class="eyebrow" id="dlgEyebrow" style="margin-bottom:2px;"></div>
+        <h2 id="dlgTitle"></h2>
+      </div>
+      <button type="button" class="btn" id="dlgClose" aria-label="关闭弹窗">关闭</button>
+    </div>
+    <div class="dlg-body" id="dlgBody"></div>
+    <div class="dlg-foot" id="dlgFoot"></div>
+  </dialog>
+
+  <script>
+    /* __BENCHMARK_DATA_START__ */
+const DEFAULT_DATA = {
+  "meta": {
+    "title": "UnTread 竞品持续对比工作台",
+    "updatedAt": "2026-12-01",
+    "untreadAuditRef": "EGM Round 1 实盘代码核验版（不掺水、按 1.0 成品立尺）",
+    "scoringRubric": {
+      "0": "未实现或明确不做",
+      "1": "仅有占位、零星尝试或强依赖手工配置",
+      "2": "仅早期原型、局部能力或存在严重缺陷",
+      "3": "核心骨架已有，但存在明显边界/协议/体验短板",
+      "4": "成熟可用，仅少量高阶打磨项",
+      "5": "行业标杆 / 1.0 生产级真机闭环"
+    }
+  },
+  "pillars": [
+    {
+      "id": "arch",
+      "name": "开箱与运行架构"
+    },
+    {
+      "id": "exec",
+      "name": "执行力与生态控制"
+    },
+    {
+      "id": "soul",
+      "name": "记忆与个人演化"
+    },
+    {
+      "id": "trust",
+      "name": "主权、安全与交付"
+    }
+  ],
+  "dimensions": [
+    {
+      "id": "onboarding",
+      "pillar": "arch",
+      "name": "开箱即用与冷启动",
+      "hint": "陌生人 1 分钟跑起来：安装成本、默认配置、模型/账号接入顺滑度"
+    },
+    {
+      "id": "always_on",
+      "pillar": "arch",
+      "name": "7×24 常驻与跨端续接",
+      "hint": "关机/离桌后后台持续运行、手机远程续接、本机到云端升级能力"
+    },
+    {
+      "id": "providers",
+      "pillar": "arch",
+      "name": "多模型与多协议真实可用",
+      "hint": "国内外主流厂商与本地模型不仅能填，而是发对话/工具/计费全链路真通"
+    },
+    {
+      "id": "harnesses",
+      "pillar": "exec",
+      "name": "多代理 / Harness 编排",
+      "hint": "同时驾驭 Claude Code/Codex/Pi/Gemini 等多引擎、并行蜂群与上下文调度"
+    },
+    {
+      "id": "tools_ext",
+      "pillar": "exec",
+      "name": "工具生态、MCP 与技能学习",
+      "hint": "MCP 市场与上下文压缩、浏览器/电脑操控、录屏学技能或主流 App 生态打通"
+    },
+    {
+      "id": "proactive",
+      "pillar": "exec",
+      "name": "主动跟进与后台任务",
+      "hint": "无需每次指令，按心跳/事件主动盯盘、早报、分拣与跨日跟进"
+    },
+    {
+      "id": "memory",
+      "pillar": "soul",
+      "name": "长期记忆与可编辑画像",
+      "hint": "跨会话自动沉淀偏好与事实、支持用户透明查看/修改/回滚"
+    },
+    {
+      "id": "human_rsi",
+      "pillar": "soul",
+      "name": "人的 RSI（自我演化闭环）",
+      "hint": "照见惯性模式、多视角互参、仅认可后轻提、久未再犯自然放下"
+    },
+    {
+      "id": "sovereignty",
+      "pillar": "trust",
+      "name": "私有主权与端到端加密",
+      "hint": "一人一实例、本地/自托管数据归属、E2EE 中继、凭据隔离"
+    },
+    {
+      "id": "safety_gate",
+      "pillar": "trust",
+      "name": "对外审批闸门与风控",
+      "hint": "发消息/改代码/花钱前的硬审批卡、边界放宽二次确认、独立监督防越权"
+    },
+    {
+      "id": "craft",
+      "pillar": "trust",
+      "name": "桌面与多端产品打磨",
+      "hint": "交互流畅度、多模态附件、跨平台一致性、稳定发版与自动更新"
+    },
+    {
+      "id": "ops_durability",
+      "pillar": "trust",
+      "name": "备份持久性与成本刹车",
+      "hint": "异地冗余备份、崩溃自愈、准确费用统计与日预算硬熔断"
+    }
+  ],
+  "competitors": [
+    {
+      "id": "untread",
+      "name": "UnTread (ut)",
+      "camp": "sovereign",
+      "campLabel": "私有主权 · 人的 RSI",
+      "maker": "自研开源（一人一实例）",
+      "launched": "Beta · 2026.12 实盘核验",
+      "tagline": "端到端加密自托管私人 Agent，以「办事 + 照见旧辙 + 认可才送一程 + 放下」为核心灵魂",
+      "quadrant": {
+        "x": 92,
+        "y": 78
+      },
+      "highlight": "唯一聚焦「人的 RSI + 分寸闸门 + 可插拔传统/现代视角」的私有主权工作台",
+      "fatalGap": "20 家预设里 18 家因硬编码 Anthropic 协议不可用；models/probe 与 ModelVault 存在 2 处 P0 安全回归；核心 RSI 尚为 0 天连续实战；桌面与移动端双栈分裂",
+      "steal": "保持「人的 RSI + Noise NK 主权 + L2 审批卡」绝对差异化，先把 P0 安全回归、OpenAI 协议适配、双端收敛与 14 天真实日常跑通",
+      "url": "https://github.com/SizeSStudio/SStudioBot",
+      "scores": {
+        "onboarding": {
+          "score": 3,
+          "summary": "macOS 内置 Node 24 零 VPS 开箱已跑通，本机 lark-cli 自动复用",
+          "detail": "打包版 UnTread.app 已实现 1 键本机起跑与 Keychain 模型档案库，但仅 Anthropic 协议真通，且本机模式缺运行期崩溃守护与离线排盘开箱。"
+        },
+        "always_on": {
+          "score": 2,
+          "summary": "线上 VPS 常驻可用，但本机→VPS 迁徙存在 6 处代码硬伤",
+          "detail": "个人 VPS 实例已稳定跑通 ut-hub/ut-relay；但 migrateLocal 隧道失败会触发双脑、硬编码 /opt/node、漏迁 pi/lark 且迁后中继仅绑 127.0.0.1（手机无法直连）。"
+        },
+        "providers": {
+          "score": 2,
+          "summary": "20 预设仅 Anthropic 系真通，其余 18 家对话层报错",
+          "detail": "EGM Round 1 实锤：PiRunner/proxy.ts/triage/improve 全线硬编码 /v1/messages，无 OpenAI Chat Completions 翻译且禁空 Key（Ollama/LM Studio 500），ModelVault 丢 price 致账单恒 $0.00。"
+        },
+        "harnesses": {
+          "score": 3,
+          "summary": "sbot-node 支持 Claude Code/Codex/Pi/ACP + worktree + CI 续跑",
+          "detail": "曾用真 Claude Code 跑通派活/审批/插话，但目前仍叫 sbot-node、需终端手配，远不如 Cromma Code 的可视化会话树与自动发现顺滑。"
+        },
+        "tools_ext": {
+          "score": 2,
+          "summary": "飞书双轨较强，缺 MCP 市场、内置浏览器操控与多模态",
+          "detail": "飞书 Bot+lark-cli+群策略打得深；但 Linux 禁用 command 插件、无 MCP 市场/输出压缩、无原生浏览器控制、PiRunner 硬编码纯文本输入。"
+        },
+        "proactive": {
+          "score": 3,
+          "summary": "有早报、定时调度、飞书分拣与哨兵，缺 14 天真实体感打磨",
+          "detail": "后端 Scheduler/Sentinel/Triage/夜间 dream 骨架完整，但尚未经连续两周真实日常检验打扰度与准度。"
+        },
+        "memory": {
+          "score": 4,
+          "summary": "Markdown+Git+SQLite FTS5，支持 Diff 与一键回滚",
+          "detail": "记忆透明可审、可 git revert，透明主权极强；桌面端尚未接线因缘图谱、材料导入与复盘列表（这些只在移动端接了线）。"
+        },
+        "human_rsi": {
+          "score": 4,
+          "summary": "唯一成体系的「惯性小环卡 + 多视角互参 + 放下」架构，待 14 天实战",
+          "detail": "产品灵魂独一无二，但桌面端 SelfView 存在 seeing_off 前后端语义倒置、缺四段结构字段、kept 提案不可回滚等实现缺陷，且 0 天连续实战。"
+        },
+        "sovereignty": {
+          "score": 4,
+          "summary": "一人一实例 + Noise NK 盲中继 + 本地私钥，但有 2 处安全回归待止血",
+          "detail": "底层架构主权全行业顶尖；但近期 models/probe 任意 key_ref 外泄原语与 ModelVault 明文回传渲染层构成 P0 安全回归，需立刻修补。"
+        },
+        "safety_gate": {
+          "score": 4,
+          "summary": "L0/L1/L2 审批卡 + 409 放宽确认 + D 级红线锁死",
+          "detail": "对外发消息必经审批卡、31 项恶意样本渲染 0 注入；需补齐 macOS command 插件沙箱与上述 2 处 P0 IPC/probe 回归。"
+        },
+        "craft": {
+          "score": 3,
+          "summary": "macOS 新水墨四分区工作台质感好，但发版 CI 断链、双前端分裂",
+          "detail": "桌面端视觉克制耐看且已配本机自签证书；但 release-clients.yml 查旧名 SStudioBot.app 导致发版与自动更新断链，clients/web 与 clients/app 双栈分裂。"
+        },
+        "ops_durability": {
+          "score": 2,
+          "summary": "备份仅同盘且漏 blobs/raw，代理无日预算硬熔断",
+          "detail": "pushToNodes 为空壳桩、全内存加密有 OOM 风险、--fresh 默认无验签追 main 自动部署、缺少日花费硬刹车。"
+        }
+      }
+    },
+    {
+      "id": "alma",
+      "name": "Alma (alma.now)",
+      "camp": "local_workbench",
+      "campLabel": "本地工作台 · 开发者控制面",
+      "maker": "Alma / herdr 生态",
+      "launched": "成熟发布（macOS/Win/Linux/iOS/Android）",
+      "tagline": "Local-first、Memory-first 的统一 AI 桌面/移动工作台，兼做 herdr 编码代理 GUI 控制中心",
+      "quadrant": {
+        "x": 76,
+        "y": 48
+      },
+      "highlight": "多厂商真全通 + MCP 市场与输出压缩（exact/compact/passthrough）+ 实时 Artifact 预览 + 手机审批推送",
+      "fatalGap": "偏通用工具与编码工作台，无「人的 RSI」成长闭环、无深度中文办公渠道（飞书双轨）与对外通信闸门",
+      "steal": "① 真多协议模型适配（OpenAI/Anthropic/Gemini/DeepSeek/OpenRouter/自定义）；② MCP 市场与工具输出智能压缩模式；③ 编码代理需要决策时置顶队列 + 手机推送",
+      "url": "https://alma.now",
+      "scores": {
+        "onboarding": {
+          "score": 5,
+          "summary": "五端原生安装，填任意厂商 Key 即用，零服务器概念",
+          "detail": "开箱即支持 OpenAI/Anthropic/Gemini/DeepSeek/Azure/OpenRouter 及任意兼容端点，新手路径极短。"
+        },
+        "always_on": {
+          "score": 3,
+          "summary": "以本机运行为主，支持手机端接收代理阻塞推送",
+          "detail": "通过 herdr 汇总本地编码代理并在需要决策时推送手机，但无内置 7×24 云端常驻 VM 或一键迁 VPS。"
+        },
+        "providers": {
+          "score": 5,
+          "summary": "全协议真可用（100+ OpenRouter 与自定义 OpenAI 端点）",
+          "detail": "所有主流协议与本地/自定义端点都能真正发对话与调工具，不存在“探活绿灯、发消息报错”。"
+        },
+        "harnesses": {
+          "score": 4,
+          "summary": "herdr 原生 GUI，统一纳管 Claude Code / Codex / Pi",
+          "detail": "将终端编码代理收拢为干净会话流，需人工拍板的代理自动浮到队列顶部。"
+        },
+        "tools_ext": {
+          "score": 5,
+          "summary": "MCP 市场 + 3 档输出压缩 + HTML/React/Mermaid/SVG 实时预览",
+          "detail": "MCP 支持 exact/compact/passthrough 上下文防爆策略，且内置文件/Shell/搜索与代码工作区绑定。"
+        },
+        "proactive": {
+          "score": 2,
+          "summary": "被动对话 + 代理阻塞提醒，无主动生活/事务跟进",
+          "detail": "聚焦用户发起的对话与编码任务，缺少定时早报、后台持续盯盘与跨日事项推进。"
+        },
+        "memory": {
+          "score": 4,
+          "summary": "Memory-first 跨会话语义向量自动记忆",
+          "detail": "自动抽取并嵌入重要上下文跨线程复用，但偏黑盒语义检索，不如 Markdown+Git 透明可回滚。"
+        },
+        "human_rsi": {
+          "score": 1,
+          "summary": "无自我觉察/惯性对照/放下机制",
+          "detail": "定位于效率与记忆增强，不触碰人的行为模式演化。"
+        },
+        "sovereignty": {
+          "score": 4,
+          "summary": "Local-first，API Key 与对话历史留存本机",
+          "detail": "本地优先隐私好，但非开源自托管 E2EE 中继架构。"
+        },
+        "safety_gate": {
+          "score": 3,
+          "summary": "编码代理权限阻塞置顶确认，无对外通信 L2 闸门",
+          "detail": "适合编码/本地工具确认，未针对代发消息/邮件做承诺检测与审批卡体系。"
+        },
+        "craft": {
+          "score": 5,
+          "summary": "全平台（macOS/Win/Linux/iOS/Android）高完成度成品",
+          "detail": "界面打磨、实时 Artifact 渲染与多端一致性处于当前独立桌面客户端一线水准。"
+        },
+        "ops_durability": {
+          "score": 3,
+          "summary": "本地优先省运维，缺企业级加密异地备份体系",
+          "detail": "单机软件运维负担极低，但无服务端定时加密归档与多节点灾备。"
+        }
+      }
+    },
+    {
+      "id": "cindy",
+      "name": "Cindy (makecindy)",
+      "camp": "local_workbench",
+      "campLabel": "本地工作台 · 开源个人 Agent",
+      "maker": "makecindy（Apache-2.0 开源）",
+      "launched": "活跃开源（Electron + Expo）",
+      "tagline": "开源 Local-first 个人 Agent 工作台：多 Harness 引擎舱、零服务器 Device-Link 与跨引擎共享记忆",
+      "quadrant": {
+        "x": 84,
+        "y": 54
+      },
+      "highlight": "任务中途无缝热切模型/Harness + 零租服务器的 Device-Link 手机直连电脑 + 跨引擎共享记忆 + 插件市场",
+      "fatalGap": "电脑合盖离线则手机断连（无云端 7×24 常驻迁移），无对外沟通审批闸门，无「人的 RSI」成长模型",
+      "steal": "① Device-Link 思路（无 VPS 时手机也能安全直连本机 Hub）；② 任务中途无缝切 Harness/模型不丢上下文；③ Custom Companions + Skills + 官方插件市场形态",
+      "url": "https://github.com/makecindy/cindy",
+      "scores": {
+        "onboarding": {
+          "score": 4,
+          "summary": "开源本地一键起跑，支持自带 Key、订阅账号或本地模型",
+          "detail": "兼顾 API Key 与 Claude Code/Codex 订阅复用，无需租服务器即可跨手机/桌面同步。"
+        },
+        "always_on": {
+          "score": 3,
+          "summary": "Device-Link 零服务器跨设备续接，但依赖主电脑在线",
+          "detail": "手机随时续聊桌面会话、远程访问本地文件，极适合轻度用户；但缺少 7×24 云端常驻方案。"
+        },
+        "providers": {
+          "score": 4,
+          "summary": "BYOK + 编码订阅 + 本地模型多路径贯通",
+          "detail": "通过多 Harness 与 Pi 适配层覆盖主流厂商与本地模型。"
+        },
+        "harnesses": {
+          "score": 5,
+          "summary": "Engine Bays 纳管 Claude Code/Codex/Pi，支持中途无损热切",
+          "detail": "自带 Lead Agent + 并行 Worker 编排与独立 Review 面板，多代理协作体验成熟。"
+        },
+        "tools_ext": {
+          "score": 4,
+          "summary": "MCP + Skills + cindy-official-plugins 插件生态",
+          "detail": "可安全接本地文件、浏览器和已登录应用，并支持自定义角色与可复用技能。"
+        },
+        "proactive": {
+          "score": 3,
+          "summary": "支持自定义 Routines 例程，缺深度主动事务分拣",
+          "detail": "有可编程例程，但并非围绕现实通信渠道（飞书/邮件）做全天候主动分拣。"
+        },
+        "memory": {
+          "score": 4,
+          "summary": "跨 Harness 共享记忆：一次纠正所有引擎永久继承",
+          "detail": "解决了“在 Claude Code 教过的偏好切到 Codex 又忘了”的核心痛点。"
+        },
+        "human_rsi": {
+          "score": 1,
+          "summary": "聚焦 Agent 记忆与定制伴侣，无人的自我演化闭环",
+          "detail": "优化的是 Agent 记住你，而非帮人照见并放下自己的惯性。"
+        },
+        "sovereignty": {
+          "score": 4,
+          "summary": "Apache-2.0 开源 + Local-first，工作区文件不强上传云",
+          "detail": "开源主权清晰，但安全审计深度（如无明文渲染隔离、D 级红线）弱于 UnTread 底座设计。"
+        },
+        "safety_gate": {
+          "score": 3,
+          "summary": "带独立 Review 面板，无通信级审批卡与放宽二次确认",
+          "detail": "偏向代码/任务审阅，缺少针对对外发言与敏感配置的严格分级闸门。"
+        },
+        "craft": {
+          "score": 4,
+          "summary": "pnpm 单仓统管 Electron 桌面与 Expo 移动",
+          "detail": "桌面+移动架构设计统一，避免了多套 UI 彻底漂移。"
+        },
+        "ops_durability": {
+          "score": 3,
+          "summary": "本机优先零运维，缺服务器级加密异地备份",
+          "detail": "个人电脑本地存储简单，但缺多代加密归档与预算硬熔断。"
+        }
+      }
+    },
+    {
+      "id": "crommacode",
+      "name": "Cromma Code",
+      "camp": "local_workbench",
+      "campLabel": "本地工作台 · Rust 蜂群控制面",
+      "maker": "Cromma (cromma.ai · 本机实测)",
+      "launched": "免费发布（Rust/GPUI · macOS/Win/Linux）",
+      "tagline": "Rust/GPUI 原生跨 Harness 控制平面：统一 9+ 编码 CLI、可视化蜂群、上下文水位阀值与内置浏览器 IPC",
+      "quadrant": {
+        "x": 88,
+        "y": 28
+      },
+      "highlight": "Rust 原生极速 + 9+ Harness 跨会话协作 + 环境 Provider 自动发现 + 上下文 >=50% 派活护栏 + 内置浏览器 IPC + Git 地铁图",
+      "fatalGap": "纯开发者编码控制面（ADE），完全不是个人生活/沟通/成长 Personal Agent",
+      "steal": "① `providers` 环境自动发现与按模型名自动推断供应商（彻底告别反复手填）；② 派活上下文水位护栏（ctx>=50% 拒绝复用）；③ `session verify/reconcile` 审计自愈与内置 `web` IPC 浏览器操控；④ 左侧可见子会话树与 Game View 实时可视化",
+      "url": "https://cromma.ai",
+      "scores": {
+        "onboarding": {
+          "score": 4,
+          "summary": "原生安装 + 自动扫描环境 Provider（如 local-magpie / env-deepseek）",
+          "detail": "本机实测：crommacode providers 自动发现已有配置与环境变量供应商，sync-skill 自动向已装 CLI 注入协作技能，极客上手极顺。"
+        },
+        "always_on": {
+          "score": 1,
+          "summary": "纯本地桌面控制面，无 7×24 云端常驻与手机端",
+          "detail": "定位于电脑前的并行编码指挥台，不支持移动端或云端后台守护。"
+        },
+        "providers": {
+          "score": 5,
+          "summary": "按模型名自动推断供应商 + 跨 9 大 Harness 路由",
+          "detail": "支持 official/direct/local-magpie/env-* 等多源自动发现与按任务指定 effort 档位。"
+        },
+        "harnesses": {
+          "score": 5,
+          "summary": "行业天花板：9+ Harness 跨会话 spawn/steer/reply + 蜂群工作树",
+          "detail": "实测 CLI 支持 session spawn/send/reply/panes/verify/reconcile 与 bees fly/swarm/merge，左侧树实时显示状态与上下文占比，完成强制回收进程。"
+        },
+        "tools_ext": {
+          "score": 4,
+          "summary": "内置原生浏览器控制（crommacode web）+ 实时文件树 + Git 地铁图",
+          "detail": "侧信道 Game View 将工具调用实时可视化且零污染 Agent 上下文，但无生活/办公渠道连接器。"
+        },
+        "proactive": {
+          "score": 1,
+          "summary": "纯任务驱动，无主动生活/事务跟进",
+          "detail": "蜂群回调自动唤醒主会话，但面向编码编排而非个人助理。"
+        },
+        "memory": {
+          "score": 2,
+          "summary": "会话清单与历史可恢复，无个人长期画像与记忆图谱",
+          "detail": "保留完整 session transcript 与 reconcile 自愈，但无跨领域个人记忆体系。"
+        },
+        "human_rsi": {
+          "score": 0,
+          "summary": "非目标：纯工程提效工具",
+          "detail": "不涉及个人成长、复盘或行为惯性觉察。"
+        },
+        "sovereignty": {
+          "score": 5,
+          "summary": "100% 本机原生运行，零云端强制绑定",
+          "detail": "直接调度用户本地已装 CLI 与本地 Git worktree，数据完全留在开发者机器。"
+        },
+        "safety_gate": {
+          "score": 3,
+          "summary": "独立 worktree 隔离 + 会话一致性 verify + 拒绝强杀忙碌 worker",
+          "detail": "工程隔离扎实，但不涉及对外消息/财务审批闸门。"
+        },
+        "craft": {
+          "score": 5,
+          "summary": "Rust + GPUI 原生渲染，内存占用与帧率碾压 Electron",
+          "detail": "Live File Tree、Git Metro Map 与 Game View 的信息密度与响应速度树立桌面控制面标杆。"
+        },
+        "ops_durability": {
+          "score": 4,
+          "summary": "session verify/reconcile 无损对账 + 自动释放空闲 worker 内存",
+          "detail": "工程可维护性极强，缺云端多机备份与 API 成本账单。"
+        }
+      }
+    },
+    {
+      "id": "muse",
+      "name": "Muse (Meta)",
+      "camp": "cloud_giant",
+      "campLabel": "大厂云端 · 常驻 Personal Agent",
+      "maker": "Meta（2026.09 发布）",
+      "launched": "2026.09 公开发布（云端 VM + macOS/移动/WhatsApp）",
+      "tagline": "每人一台云端 8GB 安全虚拟机 + 30 分钟心跳主动执行 + 独立 Sentinel 监督安全层",
+      "quadrant": {
+        "x": 18,
+        "y": 82
+      },
+      "highlight": "云端独立 Secure VM（自带完整浏览器与文件系统）+ Active Memory/Active Focus + 独立 Sentinel Guard 监督代理 + 一次性虚拟卡支付隔离",
+      "fatalGap": "强云端托管（隐私与数据主权归大厂）、闭源不可自选模型、不面向开发者编码工作流、无「人的 RSI」觉察与放下哲学",
+      "steal": "① 独立监督层（Sentinel Guard）审查出网与高风险工具调用的思路；② Active Focus（跨天盯住长目标不被中途报错打断）；③ 30 分钟心跳的节奏克制感；④ “Do, Don't Transcribe” 行动导向而非流水账记录",
+      "url": "https://about.fb.com",
+      "scores": {
+        "onboarding": {
+          "score": 5,
+          "summary": "大厂托管开箱即得云端专属电脑，零配置",
+          "detail": "登录即分配 8GB 云端安全虚拟机，自动串联 macOS、手机与 WhatsApp，完全无部署门槛。"
+        },
+        "always_on": {
+          "score": 5,
+          "summary": "专属 Linux Cloud Secure VM + 30 分钟心跳 7×24 运行",
+          "detail": "关掉手机和电脑依然在云端持续跑多步网页任务、追踪价格与检查日程。"
+        },
+        "providers": {
+          "score": 1,
+          "summary": "绑定 Meta 自研模型生态，不可 BYOK 自由换厂商",
+          "detail": "闭源垂直整合，无法切 Anthropic/DeepSeek 或本地模型。"
+        },
+        "harnesses": {
+          "score": 1,
+          "summary": "非编码编排工具，不支持挂载 Claude Code/Codex",
+          "detail": "聚焦消费与白领日常事务执行，不面向软件工程多代理。"
+        },
+        "tools_ext": {
+          "score": 4,
+          "summary": "VM 自带完整浏览器操作 + 日历/邮件/Messages/Plaid 桥接",
+          "detail": "无需等官方 API 即可直接开浏览器订机票、填表、申诉退款，同时桥接桌面与金融工具。"
+        },
+        "proactive": {
+          "score": 5,
+          "summary": "30 分钟心跳 + Active Focus 跨天持续推进目标",
+          "detail": "能在任务遇阻或需求微调时保持长期目标焦点，主动汇报关键进展。"
+        },
+        "memory": {
+          "score": 4,
+          "summary": "Active Memory 自动区分短期细节与长期偏好并主动唤起",
+          "detail": "围绕目标/计划/偏好构建行动记忆，而非盲目全量转录；但主权与透明度不如本地文件。"
+        },
+        "human_rsi": {
+          "score": 2,
+          "summary": "有长期个人目标跟踪，但偏「替你做」而非「照见惯性助人成长」",
+          "detail": "服务定位是超级执行管家，不以破除自身习气与放下为目标。"
+        },
+        "sovereignty": {
+          "score": 1,
+          "summary": "全托管于 Meta 云端，无单人自托管主权",
+          "detail": "尽管有隔离 VM 与 Credential Vault，底层仍由大厂托管控制。"
+        },
+        "safety_gate": {
+          "score": 5,
+          "summary": "独立 Sentinel Guard 监控所有出网与动作 + 一次性虚拟卡隔离",
+          "detail": "用独立监督代理盯住主代理，发邮件/付款必经审批，且主代理读不到明文密码——对 UnTread 极有启发。"
+        },
+        "craft": {
+          "score": 4,
+          "summary": "macOS + 移动 + WhatsApp 多端连贯体验",
+          "detail": "面向大众消费级打磨，交互门槛远低于开源自托管方案。"
+        },
+        "ops_durability": {
+          "score": 5,
+          "summary": "大厂全托管基础设施，用户零运维与零备份焦虑",
+          "detail": "高可用与持久化全由平台兜底，代价是放弃自托管控制权。"
+        }
+      }
+    },
+    {
+      "id": "grokbot",
+      "name": "Grok Bot (xAI)",
+      "camp": "cloud_giant",
+      "campLabel": "大厂云端 · 自主数字员工",
+      "maker": "xAI（2026 · SuperGrok Heavy / Team）",
+      "launched": "2026 发布（云端 VM + Slack/Teams）",
+      "tagline": "7×24 云端电脑自主数字员工：完整 Computer Use + 录屏一次教技能（Teach-a-Task）+ 幕僚长多 Bot 协作",
+      "quadrant": {
+        "x": 14,
+        "y": 64
+      },
+      "highlight": "Teach-a-Task（录屏示范一次自动转成可复用自动化技能）+ 独立云端电脑操作任意老旧网页 + Chief of Staff 多 Bot 协作",
+      "fatalGap": "高价订阅门槛、强云端闭源、偏向「数字外包员工 / 团队协作」而非单人私密成长与数据主权",
+      "steal": "① Teach-a-Task 理念（把重复操作示范沉淀为可复用 Skill，而不是让用户写 YAML/插件）；② Chief of Staff 分派与异步汇报交互范式",
+      "url": "https://x.ai",
+      "scores": {
+        "onboarding": {
+          "score": 4,
+          "summary": "订阅即用云端 VM，Teach-a-Task 极大降低自动化配置门槛",
+          "detail": "免搭服务器，但绑定高价 SuperGrok Heavy / Team 套餐。"
+        },
+        "always_on": {
+          "score": 5,
+          "summary": "7×24 持久化云端 VM，自带浏览器、终端与独立登录态",
+          "detail": "个人电脑关机后仍全天候执行跨软件端到端流程。"
+        },
+        "providers": {
+          "score": 1,
+          "summary": "锁定 xAI Grok 家族，不支持外部模型或本地部署",
+          "detail": "单厂闭环，无多供应商成本路由。"
+        },
+        "harnesses": {
+          "score": 3,
+          "summary": "Team Bots 支持幕僚长向专职 Bot 派活，但不兼容外部编码 CLI",
+          "detail": "团队多 Bot 在 Slack/Teams 协作流畅，但不纳管 Claude Code/Codex 等开放 Harness。"
+        },
+        "tools_ext": {
+          "score": 5,
+          "summary": "原生 Computer Use 绕过 API 限制 + Teach-a-Task 录屏学技能",
+          "detail": "无需等官方集成，能直接操作任意传统网页、终端与文件系统。"
+        },
+        "proactive": {
+          "score": 4,
+          "summary": "主动监听业务流并提议接手后台琐事（报销/客服/剪辑）",
+          "detail": "偏向办公/业务流水线自动化接管。"
+        },
+        "memory": {
+          "score": 3,
+          "summary": "跨会话记住偏好与纠正，并在重入未完成任务时动态调整",
+          "detail": "满足业务执行记忆，透明度与个人深层结构化不如专用成长账本。"
+        },
+        "human_rsi": {
+          "score": 1,
+          "summary": "定位是「替人干活的数字员工」，非「助人觉察成长」",
+          "detail": "核心指标是替代人力，不关注耗养节律与习气破除。"
+        },
+        "sovereignty": {
+          "score": 1,
+          "summary": "全云端闭源托管，企业/个人数据存于 xAI 环境",
+          "detail": "无自托管与端到端盲中继能力。"
+        },
+        "safety_gate": {
+          "score": 3,
+          "summary": "VM 沙箱隔离，但团队共享与自主操作权限边界偏宽",
+          "detail": "偏向提升自主执行率，细粒度单人审批与只写密钥哲学弱于 UnTread/Muse。"
+        },
+        "craft": {
+          "score": 4,
+          "summary": "深度融入 X / Slack / Teams 与语音/生图生态",
+          "detail": "交互流畅且多模态完备，但无独立开源桌面工作台掌控感。"
+        },
+        "ops_durability": {
+          "score": 4,
+          "summary": "云端全托管，免除本地部署维护成本",
+          "detail": "高价订阅换取零运维，但缺乏用户自主备份导出控制。"
+        }
+      }
+    },
+    {
+      "id": "xiaodou",
+      "name": "豆包小豆 (字节)",
+      "camp": "cloud_giant",
+      "campLabel": "大厂云端 · 中文 C 端主动助理",
+      "maker": "字节跳动（2026.11.24 邀请制公测）",
+      "launched": "2026.11.24 公测（移动端为主）",
+      "tagline": "“一个懂你、还能主动帮你办事的豆包”：极简四板块 + 深度中文生活办公生态 + 后台跟进 + AI 代打电话",
+      "quadrant": {
+        "x": 10,
+        "y": 74
+      },
+      "highlight": "四板块极简心智（对话 / 猜你想要 / 帮你跟进 / 关于你）+ 可编辑“关于你”画像 + 飞书/抖音/高德/Wind/Apple 健康打通 + 线下 AI 代打电话",
+      "fatalGap": "强绑字节云端账号与大厂生态、无开发者/代码节点能力、不可自托管无数据主权、偏向消费/生活代办而非深层自我演化",
+      "steal": "① 极简四板块信息架构与“不折腾多 Session”的陪伴心智；② “关于你”透明可手动矫正的个人画像交互；③ “帮你跟进”后台长尾任务池（价格/开票/日程冲突）；④ 主动推送结合 Apple 健康数据的生活关怀质感",
+      "url": "https://36kr.com",
+      "scores": {
+        "onboarding": {
+          "score": 5,
+          "summary": "一键继承豆包历史记忆，免冷启动自我介绍",
+          "detail": "目前虽在邀请制公测，但登录后无缝继承原有画像与偏好，冷启动摩擦几乎为零。"
+        },
+        "always_on": {
+          "score": 5,
+          "summary": "云端全天候后台跟进，退出 App 仍自动盯任务并弹窗提醒",
+          "detail": "面向手机端天生 7×24 在线，无需用户理解服务器或中继。"
+        },
+        "providers": {
+          "score": 1,
+          "summary": "绑定字节豆包模型，不可自选外部模型",
+          "detail": "完全封闭单模型体系。"
+        },
+        "harnesses": {
+          "score": 0,
+          "summary": "纯 C 端生活/轻办公助理，无编码代理编排",
+          "detail": "不涉及 Git、IDE 或 Coding Agent。"
+        },
+        "tools_ext": {
+          "score": 5,
+          "summary": "中文生态最强：飞书/抖音/高德/汽水/自如/多点/Wind/同花顺 + 代打电话",
+          "detail": "打通系统日历/提醒/Apple 健康，并首创生活服务类 AI 语音代打电话（附文字+语音实录）。"
+        },
+        "proactive": {
+          "score": 5,
+          "summary": "“猜你想要”+“帮你跟进”+ 主动健康/补货/开票提醒",
+          "detail": "把“不请自来”的克制主动服务做成核心交互，是中文 C 端 Personal Agent 标杆。"
+        },
+        "memory": {
+          "score": 4,
+          "summary": "“关于你”归纳兴趣/习惯/减脂等长期目标，支持用户随时手改矫正",
+          "detail": "把个人画像显性化、可编辑化做得极其自然，值得 UnTread 「自己」页参考降低冷启动门槛。"
+        },
+        "human_rsi": {
+          "score": 2,
+          "summary": "有长期目标与健康回顾，但偏生活管家而非深层习气觉察与放下",
+          "detail": "会提醒减脂/补货，但不触碰深层决策盲区、多视角互参与「认可才送一程」的分寸机制。"
+        },
+        "sovereignty": {
+          "score": 1,
+          "summary": "全量托管于字节云端，高度依赖生态授权",
+          "detail": "消费级便捷与单人私有主权天然互斥。"
+        },
+        "safety_gate": {
+          "score": 4,
+          "summary": "资金/交易/敏感账号强制人工确认，代打电话限生活咨询",
+          "detail": "消费风控克制清晰，明确把最后下单支付权留在用户手上。"
+        },
+        "craft": {
+          "score": 5,
+          "summary": "极简单页四板块，弱化繁琐 Session 切换，大众体感极佳",
+          "detail": "证明普通用户不爱折腾复杂控制台，四分区大白话心智完全正确。"
+        },
+        "ops_durability": {
+          "score": 5,
+          "summary": "大厂全托管，零运维成本",
+          "detail": "用户完全无需操心升级、备份与服务器故障。"
+        }
+      }
+    }
+  ],
+  "triageItems": [
+    {
+      "id": "fix-security-p0",
+      "priority": "P0",
+      "source": "EGM 审计 × Muse Sentinel 启发",
+      "title": "止血 2 处 P0 安全回归（models/probe 任意 key_ref + ModelVault 明文 IPC）",
+      "why": "当前 models/probe 可被当成密钥外泄原语，ModelVault+models.probe 可组合绕过 CSP；必须先守住 UnTread 最核心的主权安全底线，再参考 Muse Sentinel 独立监督思路。",
+      "defaultDecision": "p0"
+    },
+    {
+      "id": "fix-openai-protocol",
+      "priority": "P0",
+      "source": "Alma · Cindy · Cromma Code",
+      "title": "打通 OpenAI Chat Completions 协议适配 + 价格表 + 日预算硬熔断",
+      "why": "Alma 与 Cromma Code 的多厂商是真全通；UnTread 20 预设里 18 家因硬编码 /v1/messages 报错，且缺 price 致账单恒 $0.00，必须立即修实或诚实收窄预设。",
+      "defaultDecision": "p0"
+    },
+    {
+      "id": "fix-release-ci",
+      "priority": "P0",
+      "source": "Alma · Cromma Code 交付标杆",
+      "title": "修复 release-clients.yml 断裂并收紧 --fresh 自动部署安全",
+      "why": "CI 仍查旧名 SStudioBot.app 导致发版与应用内自动更新全断；同时 --fresh 默认 root 追 main 不验签存在供应链风险。",
+      "defaultDecision": "p0"
+    },
+    {
+      "id": "soul-14day-rsi",
+      "priority": "P1",
+      "source": "UnTread 核心灵魂 × 豆包小豆「关于你」启发",
+      "title": "修清桌面端 SelfView/ReflectView 缺陷 + 14 天真实日常 RSI 实战",
+      "why": "修掉 seeing_off 语义倒置、dropped/kept bug、补桌面复盘与身体页，借鉴豆包小豆「关于你」的直白编辑体验，并把离线 Lens 解耦为复用内置 PiRunner，拿 14 天真数据验证护城河。",
+      "defaultDecision": "p1"
+    },
+    {
+      "id": "converge-dual-ui",
+      "priority": "P1",
+      "source": "Cindy 单仓经验 × EGM Zoom-Out",
+      "title": "拍板收敛双前端分裂（clients/web vs clients/app）",
+      "why": "当前并行维护两套 4 分区 UI 导致两边各缺一半功能；1.0 必须先二选一（建议先冻结移动端视图层、全力打透桌面端 + 飞书）。",
+      "defaultDecision": "p1"
+    },
+    {
+      "id": "steal-cromma-ambient",
+      "priority": "P1",
+      "source": "Cromma Code（本机实测）",
+      "title": "借鉴环境 Provider 自动发现 + 上下文水位护栏 + 会话树状态",
+      "why": "Cromma Code 靠 providers 自动发现彻底消灭反复填 Key，并用 ctx>=50% 护栏防止长会话退化，极低成本即可大幅提升 UnTread 上手体验。",
+      "defaultDecision": "p1"
+    },
+    {
+      "id": "steal-alma-mcp-compact",
+      "priority": "P2",
+      "source": "Alma",
+      "title": "接入 MCP 配置面板与工具输出压缩（exact / compact / passthrough）",
+      "why": "避免大工具输出瞬间撑爆上下文与烧穿 Token，同时补齐标准工具生态入口。",
+      "defaultDecision": "p2"
+    },
+    {
+      "id": "steal-cindy-devicelink",
+      "priority": "P2",
+      "source": "Cindy · 豆包小豆「帮你跟进」",
+      "title": "完善无损迁 VPS（修 6 处硬伤）+ 评估零 VPS Device-Link 与后台跟进任务池",
+      "why": "等 Phase 1 灵魂跑通后，重构 migrateLocal 防双脑、补异地加密备份，并补齐本机免 VPS 的手机安全续接。",
+      "defaultDecision": "p2"
+    },
+    {
+      "id": "non-goal-cloud-vm",
+      "priority": "刻意不做",
+      "source": "Muse · Grok Bot · 豆包小豆",
+      "title": "刻意不做：大厂重型云端 VM 托管、代打电话、消费 App 全生态、重型 IDE Diff",
+      "why": "与大厂卷云端 VM 算力和生活服务生态必死且违背「一人一实例私有主权」；与 Cromma Code / Paseo 卷重型代码控制面亦非主战场——UnTread 只赢在「私有主权 + 分寸审批 + 人的 RSI」。",
+      "defaultDecision": "skip"
+    }
+  ],
+  "sources": [
+    {
+      "product": "UnTread",
+      "type": "实盘代码审计",
+      "label": "EGM Round 1 四审查员实盘核验（feature-inventory.md / goldfish_review_report.md）",
+      "date": "2026-12-01"
+    },
+    {
+      "product": "Cromma Code",
+      "type": "本机实装实测",
+      "label": "/Applications/CrommaCode.app + ~/.crommacode/bin/crommacode CLI + crommacode-team SKILL.md v5 + cromma.ai",
+      "date": "2026-12-01"
+    },
+    {
+      "product": "Alma",
+      "type": "官网与文档调研",
+      "label": "alma.now 官方特性（Unified Providers / herdr GUI / MCP Compaction / Memory-first）",
+      "date": "2026-12-01"
+    },
+    {
+      "product": "Cindy",
+      "type": "开源仓库调研",
+      "label": "github.com/makecindy/cindy & cindy.app（Engine Bays / Device-Link / Cross-Harness Memory / Apache-2.0）",
+      "date": "2026-12-01"
+    },
+    {
+      "product": "Muse",
+      "type": "公开报道调研",
+      "label": "Meta 2026.09 发布报道（Secure VM 8GB / 30m Heartbeat / Active Memory & Focus / Sentinel Guard / Credential Vault）",
+      "date": "2026-12-01"
+    },
+    {
+      "product": "Grok Bot",
+      "type": "公开报道调研",
+      "label": "xAI 2026 发布资料（Persistent Cloud VM / Computer Use / Teach-a-Task / Chief of Staff Team Bots）",
+      "date": "2026-12-01"
+    },
+    {
+      "product": "豆包小豆",
+      "type": "公测报道调研",
+      "label": "36Kr 等 2026.11.24 邀请制公测评测（四板块布局 / 关于你可编辑画像 / 帮你跟进 / 生态打通 / AI 代打电话）",
+      "date": "2026-12-01"
+    }
+  ]
+};
+/* __BENCHMARK_DATA_END__ */
+
+    const STORAGE_KEY = 'ut-competitive-workbench-v1';
+    const THEME_KEY = 'ut-bench-color-scheme';
+    const CAMP_COLORS = {
+      sovereign: 'var(--accent)',
+      local_workbench: 'var(--teal)',
+      cloud_giant: 'var(--amber)',
+    };
+    const DEC_LABELS = {
+      p0: { label: 'P0 立即止血', cls: 'badge-p0' },
+      p1: { label: 'P1 纳入 1.0', cls: 'badge-p1' },
+      p2: { label: 'P2 观察/Phase 2', cls: 'badge-p2' },
+      skip: { label: '刻意不做', cls: 'badge-skip' },
+    };
+
+    const uiState = {
+      view: 'matrix',
+      pillar: 'all',
+      camp: 'all',
+      onlyLagging: false,
+      triageDec: 'all',
+      cmpA: 'alma',
+      cmpB: 'crommacode',
+    };
+
+    let userState = {
+      decisions: {},   // triageId -> p0|p1|p2|skip
+      triageNotes: {}, // triageId -> string
+      cellNotes: {},   // `${prodId}:${dimId}` -> string
+      customItems: [], // { id, priority, source, title, why, defaultDecision }
+      customSources: [],
+    };
+
+    function showStorageError(msg) {
+      const el = document.getElementById('storageBanner');
+      el.textContent = `本地保存失败（localStorage 不可用或已满）：${msg}。你仍可浏览页面，但刷新后修改不会保留，请使用右上角「导出快照 .json」备份。`;
+      el.classList.add('visible');
+    }
+
+    function loadUserState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          userState = {
+            decisions: parsed.decisions || {},
+            triageNotes: parsed.triageNotes || {},
+            cellNotes: parsed.cellNotes || {},
+            customItems: Array.isArray(parsed.customItems) ? parsed.customItems : [],
+            customSources: Array.isArray(parsed.customSources) ? parsed.customSources : [],
+          };
+        }
+      } catch (e) {
+        showStorageError(e && e.message ? e.message : String(e));
+      }
+    }
+
+    function saveUserState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(userState));
+        const pill = document.getElementById('saveStatus');
+        pill.textContent = `已自动保存（${new Date().toLocaleTimeString('zh-CN', { hour12: false })}）`;
+      } catch (e) {
+        showStorageError(e && e.message ? e.message : String(e));
+      }
+    }
+
+    // Theme toggle per modern-web-guidance/dark-mode-toggle
+    function syncThemeButtons() {
+      let current = 'system';
+      try {
+        const s = localStorage.getItem(THEME_KEY);
+        if (s === 'light' || s === 'dark') current = s;
+      } catch (_) {}
+      document.querySelectorAll('[data-theme]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.theme === current);
+      });
+    }
+    function applyTheme(mode) {
+      const meta = document.querySelector('meta[name="color-scheme"]');
+      meta.content = mode === 'system' ? 'light dark' : mode;
+      try {
+        if (mode === 'system') localStorage.removeItem(THEME_KEY);
+        else localStorage.setItem(THEME_KEY, mode);
+      } catch (e) {
+        showStorageError(e && e.message ? e.message : String(e));
+      }
+      syncThemeButtons();
+    }
+    window.addEventListener('storage', (ev) => {
+      if (ev.key === THEME_KEY) {
+        const meta = document.querySelector('meta[name="color-scheme"]');
+        meta.content = ev.newValue === 'light' || ev.newValue === 'dark' ? ev.newValue : 'light dark';
+        syncThemeButtons();
+      }
+    });
+
+    // Helper: escape HTML
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    const pillarName = (id) => (DEFAULT_DATA.pillars.find((p) => p.id === id) || {}).name || id;
+    const avgScore = (prod) => {
+      const vals = DEFAULT_DATA.dimensions.map((d) => prod.scores[d.id]?.score ?? 0);
+      return (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1);
+    };
+
+    // 1. Render 2x2 Quadrant SVG
+    function renderQuadrant() {
+      const svg = document.getElementById('quadSvg');
+      const W = 460, H = 248, padL = 42, padR = 18, padT = 18, padB = 34;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const sx = (v) => padL + (v / 100) * plotW;
+      const sy = (v) => padT + ((100 - v) / 100) * plotH;
+
+      let out = `
+        <rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" rx="8" fill="var(--bg-elevated)" stroke="var(--border)" />
+        <rect x="${sx(58)}" y="${padT}" width="${plotW * 0.42}" height="${plotH * 0.42}" fill="var(--accent-soft)" opacity="0.65" />
+        <line x1="${sx(50)}" y1="${padT}" x2="${sx(50)}" y2="${padT + plotH}" stroke="var(--border-strong)" stroke-dasharray="3 3" />
+        <line x1="${padL}" y1="${sy(50)}" x2="${padL + plotW}" y2="${sy(50)}" stroke="var(--border-strong)" stroke-dasharray="3 3" />
+        <text x="${padL + 8}" y="${padT + 14}" font-size="10" fill="var(--ink-tertiary)">云端常驻个人助理</text>
+        <text x="${padL + plotW - 8}" y="${padT + 14}" text-anchor="end" font-size="10" font-weight="600" fill="var(--accent)">私有主权 × 人的 RSI（空白带）</text>
+        <text x="${padL + plotW - 8}" y="${padT + plotH - 8}" text-anchor="end" font-size="10" fill="var(--ink-tertiary)">本地开发者控制面</text>
+        <text x="${padL + plotW / 2}" y="${H - 8}" text-anchor="middle" font-size="10.5" fill="var(--ink-secondary)">云端托管 ←  数据主权与自托管度  → 本地 / E2EE</text>
+        <text x="14" y="${padT + plotH / 2}" text-anchor="middle" font-size="10.5" fill="var(--ink-secondary)" transform="rotate(-90 14 ${padT + plotH / 2})">执行工具 ← 主动与成长 → 人的 RSI</text>
+      `;
+
+      for (const p of DEFAULT_DATA.competitors) {
+        const cx = sx(p.quadrant.x);
+        const cy = sy(p.quadrant.y);
+        const col = CAMP_COLORS[p.camp] || 'var(--accent)';
+        const isUt = p.id === 'untread';
+        const anchor = p.quadrant.x > 74 ? 'end' : 'start';
+        const dx = p.quadrant.x > 74 ? -9 : 9;
+        const dy = p.id === 'xiaodou' ? 3 : p.id === 'grokbot' ? 12 : p.id === 'alma' ? 11 : p.id === 'cindy' ? -4 : 4;
+        out += `
+          <g class="quad-node" data-prod="${esc(p.id)}" style="cursor:pointer;">
+            ${isUt ? `<circle cx="${cx}" cy="${cy}" r="12" fill="var(--accent-soft)" />` : ''}
+            <circle cx="${cx}" cy="${cy}" r="${isUt ? 6.5 : 5}" fill="${col}" stroke="var(--bg-surface)" stroke-width="1.8" />
+            <text x="${cx + dx}" y="${cy + dy}" text-anchor="${anchor}" font-size="${isUt ? 11.5 : 10.5}" font-weight="${isUt ? 700 : 500}" fill="var(--ink-primary)">${esc(p.name.replace(/ \(.*\)/, ''))}</text>
+          </g>
+        `;
+      }
+      svg.innerHTML = out;
+      svg.querySelectorAll('.quad-node').forEach((g) => {
+        g.addEventListener('click', () => openProductDialog(g.dataset.prod));
+      });
+    }
+
+    // 2. Render 12-Dimension Matrix
+    function visibleProducts() {
+      return DEFAULT_DATA.competitors.filter((p) => p.id === 'untread' || uiState.camp === 'all' || p.camp === uiState.camp);
+    }
+
+    function renderMatrix() {
+      const prods = visibleProducts();
+      const untread = DEFAULT_DATA.competitors.find((p) => p.id === 'untread');
+      const dims = DEFAULT_DATA.dimensions.filter((d) => {
+        if (uiState.pillar !== 'all' && d.pillar !== uiState.pillar) return false;
+        if (uiState.onlyLagging) {
+          const utScore = untread.scores[d.id]?.score ?? 0;
+          const maxOther = Math.max(...prods.filter((p) => p.id !== 'untread').map((p) => p.scores[d.id]?.score ?? 0));
+          return maxOther - utScore >= 1;
+        }
+        return true;
+      });
+
+      const head = document.getElementById('matrixHead');
+      head.innerHTML = `<tr>
+        <th scope="col"><span class="th-name">对比维度（${dims.length}/12）</span><span class="th-camp">点击任意格查看实证与批注</span></th>
+        ${prods.map((p) => `
+          <th scope="col" class="${p.id === 'untread' ? 'col-untread' : ''}">
+            <button type="button" class="th-prod-btn" data-open-prod="${esc(p.id)}">
+              <span class="th-name">${esc(p.name)}</span>
+              <span class="th-camp">${esc(p.campLabel)}</span>
+              <span class="th-avg">均分 ${avgScore(p)} / 5</span>
+            </button>
+          </th>
+        `).join('')}
+      </tr>`;
+
+      const body = document.getElementById('matrixBody');
+      if (!dims.length) {
+        body.innerHTML = `<tr><td colspan="${prods.length + 1}" style="padding:24px;text-align:center;color:var(--ink-secondary);">当前筛选条件下没有匹配的维度。</td></tr>`;
+        return;
+      }
+
+      body.innerHTML = dims.map((d) => {
+        const utScore = untread.scores[d.id]?.score ?? 0;
+        const maxOther = Math.max(...prods.filter((p) => p.id !== 'untread').map((p) => p.scores[d.id]?.score ?? 0));
+        const lagging = maxOther - utScore >= 2;
+        return `<tr class="${lagging ? 'row-lagging' : ''}">
+          <th scope="row">
+            <span class="dim-pillar">${esc(pillarName(d.pillar))}</span>
+            <span class="dim-name">${esc(d.name)}</span>
+            <span class="dim-hint">${esc(d.hint)}</span>
+          </th>
+          ${prods.map((p) => {
+            const cell = p.scores[d.id] || { score: 0, summary: '—', detail: '' };
+            const noteKey = `${p.id}:${d.id}`;
+            const hasNote = Boolean(userState.cellNotes[noteKey]);
+            return `<td class="${p.id === 'untread' ? 'col-untread' : ''}" data-col-label="${esc(p.name)}" data-cell-prod="${esc(p.id)}" data-cell-dim="${esc(d.id)}">
+              <span class="score-pill s-${cell.score}">${cell.score} / 5</span>
+              <div class="cell-text">${esc(cell.summary)}</div>
+              ${hasNote ? '<span class="cell-note-tag">已加批注</span>' : ''}
+            </td>`;
+          }).join('')}
+        </tr>`;
+      }).join('');
+
+      head.querySelectorAll('[data-open-prod]').forEach((btn) => {
+        btn.addEventListener('click', () => openProductDialog(btn.dataset.openProd));
+      });
+      body.querySelectorAll('[data-cell-prod]').forEach((td) => {
+        td.addEventListener('click', () => openCellDialog(td.dataset.cellProd, td.dataset.cellDim));
+      });
+    }
+
+    // 3. Render Radar + Delta View
+    function renderCompare() {
+      const others = DEFAULT_DATA.competitors.filter((p) => p.id !== 'untread');
+      const selA = document.getElementById('cmpA');
+      const selB = document.getElementById('cmpB');
+      if (!selA.options.length) {
+        selA.innerHTML = others.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+        selB.innerHTML = `<option value="none">不叠加第二竞品</option>` + others.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+        selA.value = uiState.cmpA;
+        selB.value = uiState.cmpB;
+      }
+
+      const ut = DEFAULT_DATA.competitors.find((p) => p.id === 'untread');
+      const prodA = others.find((p) => p.id === uiState.cmpA) || others[0];
+      const prodB = uiState.cmpB !== 'none' ? others.find((p) => p.id === uiState.cmpB) : null;
+      const dims = DEFAULT_DATA.dimensions;
+      const SHORT_DIM = {
+        onboarding: '开箱冷启',
+        always_on: '7×24常驻',
+        providers: '多模型协议',
+        harnesses: '多代理编排',
+        tools_ext: '工具与MCP',
+        proactive: '主动跟进',
+        memory: '长期记忆',
+        human_rsi: '人的RSI',
+        sovereignty: '私有主权',
+        safety_gate: '审批风控',
+        craft: '多端打磨',
+        ops_durability: '备份与成本',
+      };
+      const cx = 210, cy = 178, R = 118, n = dims.length;
+
+      const pt = (idx, score) => {
+        const ang = (Math.PI * 2 * idx) / n - Math.PI / 2;
+        const r = (score / 5) * R;
+        return [cx + r * Math.cos(ang), cy + r * Math.sin(ang)];
+      };
+      const poly = (prod) => dims.map((d, i) => pt(i, prod.scores[d.id]?.score ?? 0).map((v) => v.toFixed(1)).join(',')).join(' ');
+
+      let svg = '';
+      for (let ring = 1; ring <= 5; ring++) {
+        const pts = dims.map((_, i) => pt(i, ring).map((v) => v.toFixed(1)).join(',')).join(' ');
+        svg += `<polygon points="${pts}" fill="none" stroke="var(--border)" stroke-width="${ring === 5 ? 1.2 : 0.7}" />`;
+      }
+      dims.forEach((d, i) => {
+        const [x2, y2] = pt(i, 5);
+        const [lx, ly] = pt(i, 6.05);
+        const anchor = Math.abs(lx - cx) < 16 ? 'middle' : lx > cx ? 'start' : 'end';
+        svg += `<line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="var(--border)" stroke-width="0.7" />`;
+        svg += `<text x="${lx.toFixed(1)}" y="${(ly + 3).toFixed(1)}" text-anchor="${anchor}" font-size="10.5" fill="var(--ink-secondary)">${esc(SHORT_DIM[d.id] || d.name.slice(0, 6))}</text>`;
+      });
+
+      if (prodB) {
+        svg += `<polygon points="${poly(prodB)}" fill="var(--amber-soft)" stroke="var(--amber)" stroke-width="1.8" stroke-dasharray="4 3" />`;
+      }
+      svg += `<polygon points="${poly(prodA)}" fill="var(--teal-soft)" stroke="var(--teal)" stroke-width="2" />`;
+      svg += `<polygon points="${poly(ut)}" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="2.4" />`;
+
+      // Legend cleanly separated below radar
+      svg += `
+        <g transform="translate(22, 384)" font-size="11" fill="var(--ink-secondary)">
+          <rect x="0" y="-8" width="12" height="3" fill="var(--accent)" /><text x="18" y="-3">UnTread (${avgScore(ut)})</text>
+          <rect x="134" y="-8" width="12" height="3" fill="var(--teal)" /><text x="152" y="-3">${esc(prodA.name.replace(/ \(.*\)/, ''))} (${avgScore(prodA)})</text>
+          ${prodB ? `<rect x="276" y="-8" width="12" height="3" fill="var(--amber)" /><text x="294" y="-3">${esc(prodB.name.replace(/ \(.*\)/, ''))} (${avgScore(prodB)})</text>` : ''}
+        </g>
+      `;
+      document.getElementById('radarSvg').innerHTML = svg;
+
+      document.getElementById('deltaHeading').textContent = `UnTread 相对 ${prodA.name} 的逐项分差（按差距排序）`;
+      const deltas = dims.map((d) => {
+        const a = ut.scores[d.id]?.score ?? 0;
+        const b = prodA.scores[d.id]?.score ?? 0;
+        return { dim: d, a, b, diff: a - b };
+      }).sort((x, y) => x.diff - y.diff);
+
+      document.getElementById('deltaList').innerHTML = deltas.map(({ dim, a, b, diff }) => {
+        const pct = (Math.abs(diff) / 5) * 50;
+        const left = diff >= 0 ? 50 : 50 - pct;
+        const col = diff > 0 ? 'var(--teal)' : diff < 0 ? 'var(--danger)' : 'var(--ink-tertiary)';
+        const label = diff > 0 ? `+${diff}` : String(diff);
+        return `<div class="delta-row">
+          <div style="font-weight:600;">${esc(dim.name)}</div>
+          <div class="delta-bar-track" title="UnTread ${a} vs ${prodA.name} ${b}">
+            <div class="delta-mid"></div>
+            <div class="delta-fill" style="left:${left}%;width:${pct}%;background:${col};"></div>
+          </div>
+          <div class="delta-num" style="color:${col};">${label} <span style="font-weight:400;color:var(--ink-tertiary);">(${a}:${b})</span></div>
+        </div>`;
+      }).join('');
+    }
+
+    // 4. Render Triage Decision Board
+    function allTriageItems() {
+      return [...DEFAULT_DATA.triageItems, ...userState.customItems];
+    }
+
+    function renderTriage() {
+      const items = allTriageItems().filter((it) => {
+        const dec = userState.decisions[it.id] || it.defaultDecision || 'p1';
+        return uiState.triageDec === 'all' || dec === uiState.triageDec;
+      });
+      const list = document.getElementById('triageList');
+      list.innerHTML = items.map((it) => {
+        const dec = userState.decisions[it.id] || it.defaultDecision || 'p1';
+        const meta = DEC_LABELS[dec] || DEC_LABELS.p1;
+        const note = userState.triageNotes[it.id] || '';
+        return `<article class="triage-card">
+          <div>
+            <div class="triage-meta">
+              <span class="badge ${meta.cls}">${meta.label}</span>
+              <span>来源：${esc(it.source)}</span>
+            </div>
+            <h3 class="triage-title">${esc(it.title)}</h3>
+            <p class="triage-why">${esc(it.why)}</p>
+            <input type="text" class="triage-note" data-note-id="${esc(it.id)}" value="${esc(note)}" placeholder="写下你的拍板意见或排期备注（自动保存到 localStorage）…">
+          </div>
+          <div class="seg" role="group" aria-label="修改决策状态">
+            ${Object.entries(DEC_LABELS).map(([k, v]) => `
+              <button type="button" class="${dec === k ? 'active' : ''}" data-set-dec="${esc(it.id)}" data-val="${k}">${v.label.split(' ')[0]}</button>
+            `).join('')}
+          </div>
+        </article>`;
+      }).join('');
+
+      list.querySelectorAll('[data-set-dec]').forEach((b) => {
+        b.addEventListener('click', () => {
+          userState.decisions[b.dataset.setDec] = b.dataset.val;
+          saveUserState();
+          renderTriage();
+        });
+      });
+      list.querySelectorAll('[data-note-id]').forEach((inp) => {
+        inp.addEventListener('change', () => {
+          userState.triageNotes[inp.dataset.noteId] = inp.value;
+          saveUserState();
+        });
+      });
+    }
+
+    // 5. Render Sources Ledger
+    function renderSources() {
+      const all = [...DEFAULT_DATA.sources, ...userState.customSources];
+      document.getElementById('sourcesList').innerHTML = all.map((s) => `
+        <div class="source-item">
+          <div class="top">
+            <span>${esc(s.product)}</span>
+            <span class="badge badge-p2">${esc(s.type)} · ${esc(s.date)}</span>
+          </div>
+          <div class="desc">${esc(s.label)}</div>
+        </div>
+      `).join('');
+    }
+
+    // Dialog Helpers (light-dismiss + Safari fallback)
+    const dlg = document.getElementById('detailDialog');
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      dlg.addEventListener('click', (event) => {
+        if (event.target !== dlg) return;
+        const rect = dlg.getBoundingClientRect();
+        const inside = rect.top <= event.clientY && event.clientY <= rect.top + rect.height &&
+                       rect.left <= event.clientX && event.clientX <= rect.left + rect.width;
+        if (!inside) dlg.close();
+      });
+    }
+    document.getElementById('dlgClose').addEventListener('click', () => dlg.close());
+
+    function openProductDialog(prodId) {
+      const p = DEFAULT_DATA.competitors.find((x) => x.id === prodId);
+      if (!p) return;
+      document.getElementById('dlgEyebrow').textContent = `${p.campLabel} · ${p.maker} · ${p.launched}`;
+      document.getElementById('dlgTitle').textContent = `${p.name}（综合均分 ${avgScore(p)} / 5）`;
+      document.getElementById('dlgBody').innerHTML = `
+        <p style="margin:0;color:var(--ink-secondary);">${esc(p.tagline)}</p>
+        <div class="dlg-kv"><strong>核心杀手锏</strong>${esc(p.highlight)}</div>
+        <div class="dlg-kv"><strong>致命短板 / 边界</strong>${esc(p.fatalGap)}</div>
+        <div class="dlg-kv"><strong>UnTread 应偷师 / 应坚持</strong>${esc(p.steal)}</div>
+      `;
+      document.getElementById('dlgFoot').innerHTML = `<button type="button" class="btn btn-primary" onclick="document.getElementById('detailDialog').close()">知道了</button>`;
+      dlg.showModal();
+    }
+
+    function openCellDialog(prodId, dimId) {
+      const p = DEFAULT_DATA.competitors.find((x) => x.id === prodId);
+      const d = DEFAULT_DATA.dimensions.find((x) => x.id === dimId);
+      if (!p || !d) return;
+      const cell = p.scores[dimId] || { score: 0, summary: '', detail: '' };
+      const noteKey = `${prodId}:${dimId}`;
+      document.getElementById('dlgEyebrow').textContent = `${pillarName(d.pillar)} · ${d.name}`;
+      document.getElementById('dlgTitle').textContent = `${p.name} — ${cell.score} / 5 分`;
+      document.getElementById('dlgBody').innerHTML = `
+        <div class="dlg-kv"><strong>评分依据摘要</strong>${esc(cell.summary)}</div>
+        <div class="dlg-kv"><strong>实盘 / 调研细节</strong>${esc(cell.detail)}</div>
+        <div>
+          <label for="cellNoteInput" style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">你的持续跟踪批注（存入 localStorage）</label>
+          <textarea id="cellNoteInput" class="dlg-note-area" placeholder="记录最新试用感受、竞品新版变化或待验证问题…">${esc(userState.cellNotes[noteKey] || '')}</textarea>
+        </div>
+      `;
+      document.getElementById('dlgFoot').innerHTML = `
+        <button type="button" class="btn" id="dlgCancel">取消</button>
+        <button type="button" class="btn btn-primary" id="dlgSave">保存批注</button>
+      `;
+      document.getElementById('dlgCancel').onclick = () => dlg.close();
+      document.getElementById('dlgSave').onclick = () => {
+        const val = document.getElementById('cellNoteInput').value.trim();
+        if (val) userState.cellNotes[noteKey] = val;
+        else delete userState.cellNotes[noteKey];
+        saveUserState();
+        renderMatrix();
+        dlg.close();
+      };
+      dlg.showModal();
+    }
+
+    // Export Helpers
+    function downloadText(filename, content, mime) {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function exportSnapshotJson() {
+      const merged = structuredClone(DEFAULT_DATA);
+      merged.meta.exportedAt = new Date().toISOString();
+      merged.triageItems = allTriageItems().map((it) => ({
+        ...it,
+        defaultDecision: userState.decisions[it.id] || it.defaultDecision,
+        ownerNote: userState.triageNotes[it.id] || undefined,
+      }));
+      merged.sources = [...DEFAULT_DATA.sources, ...userState.customSources];
+      merged.cellNotes = userState.cellNotes;
+      downloadText('untread-benchmark-data.json', JSON.stringify(merged, null, 2), 'application/json');
+    }
+
+    function exportDecisionMd() {
+      const lines = [
+        `# UnTread 竞品对比与路线决策单（${new Date().toISOString().slice(0, 10)}）`,
+        '',
+        '## 决策汇总',
+      ];
+      for (const [k, meta] of Object.entries(DEC_LABELS)) {
+        const group = allTriageItems().filter((it) => (userState.decisions[it.id] || it.defaultDecision) === k);
+        if (!group.length) continue;
+        lines.push(`\n### ${meta.label} (${group.length})`);
+        for (const it of group) {
+          const note = userState.triageNotes[it.id] ? ` — 备注：${userState.triageNotes[it.id]}` : '';
+          lines.push(`- **${it.title}**（来源：${it.source}）：${it.why}${note}`);
+        }
+      }
+      const noteEntries = Object.entries(userState.cellNotes);
+      if (noteEntries.length) {
+        lines.push('\n## 维度实测批注');
+        for (const [k, v] of noteEntries) lines.push(`- \`${k}\`：${v}`);
+      }
+      downloadText('untread-benchmark-decisions.md', lines.join('\n') + '\n', 'text/markdown');
+    }
+
+    // Wire events
+    document.querySelectorAll('[data-theme]').forEach((b) => {
+      b.addEventListener('click', () => applyTheme(b.dataset.theme));
+    });
+    document.querySelectorAll('[data-view]').forEach((b) => {
+      b.addEventListener('click', () => {
+        uiState.view = b.dataset.view;
+        document.querySelectorAll('[data-view]').forEach((x) => x.classList.toggle('active', x === b));
+        document.querySelectorAll('.view-panel').forEach((p) => p.classList.toggle('active', p.id === `view-${uiState.view}`));
+        if (uiState.view === 'compare') renderCompare();
+      });
+    });
+    document.querySelectorAll('#pillarFilter button').forEach((b) => {
+      b.addEventListener('click', () => {
+        uiState.pillar = b.dataset.pillar;
+        document.querySelectorAll('#pillarFilter button').forEach((x) => x.classList.toggle('active', x === b));
+        renderMatrix();
+      });
+    });
+    document.querySelectorAll('#campFilter button').forEach((b) => {
+      b.addEventListener('click', () => {
+        uiState.camp = b.dataset.camp;
+        document.querySelectorAll('#campFilter button').forEach((x) => x.classList.toggle('active', x === b));
+        renderMatrix();
+      });
+    });
+    document.getElementById('onlyLagging').addEventListener('change', (e) => {
+      uiState.onlyLagging = e.target.checked;
+      renderMatrix();
+    });
+    document.getElementById('cmpA').addEventListener('change', (e) => { uiState.cmpA = e.target.value; renderCompare(); });
+    document.getElementById('cmpB').addEventListener('change', (e) => { uiState.cmpB = e.target.value; renderCompare(); });
+    document.querySelectorAll('#triageFilter button').forEach((b) => {
+      b.addEventListener('click', () => {
+        uiState.triageDec = b.dataset.dec;
+        document.querySelectorAll('#triageFilter button').forEach((x) => x.classList.toggle('active', x === b));
+        renderTriage();
+      });
+    });
+    document.getElementById('btnAddObs').addEventListener('click', () => {
+      const prod = document.getElementById('obsProduct').value.trim();
+      const src = document.getElementById('obsSource').value.trim() || '人工补充观察';
+      const dec = document.getElementById('obsDecision').value;
+      const txt = document.getElementById('obsText').value.trim();
+      if (!prod || !txt) return;
+      const id = `custom-${Date.now()}`;
+      userState.customItems.push({ id, priority: dec.toUpperCase(), source: prod, title: `${prod}：${txt.slice(0, 38)}`, why: txt, defaultDecision: dec });
+      userState.customSources.push({ product: prod, type: src, label: txt, date: new Date().toISOString().slice(0, 10) });
+      document.getElementById('obsProduct').value = '';
+      document.getElementById('obsText').value = '';
+      saveUserState();
+      renderTriage();
+      renderSources();
+    });
+    document.getElementById('btnExportJson').addEventListener('click', exportSnapshotJson);
+    document.getElementById('btnExportMd').addEventListener('click', exportDecisionMd);
+    document.getElementById('btnReset').addEventListener('click', () => {
+      try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+      userState = { decisions: {}, triageNotes: {}, cellNotes: {}, customItems: [], customSources: [] };
+      renderMatrix(); renderTriage(); renderSources();
+      document.getElementById('saveStatus').textContent = '已重置为仓库基线数据';
+    });
+
+    // Boot
+    loadUserState();
+    syncThemeButtons();
+    if (DEFAULT_DATA) {
+      document.getElementById('metaLine').textContent =
+        `基线日期 ${DEFAULT_DATA.meta.updatedAt} · ${DEFAULT_DATA.meta.untreadAuditRef} · 共 ${DEFAULT_DATA.competitors.length} 款产品 × ${DEFAULT_DATA.dimensions.length} 维`;
+      renderQuadrant();
+      renderMatrix();
+      renderCompare();
+      renderTriage();
+      renderSources();
+    }
+  </script>
+</body>
+</html>

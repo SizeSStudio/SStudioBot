@@ -752,16 +752,16 @@
         </p>
         <div class="verdict-strip">
           <div class="verdict-box">
-            <div class="k"><span class="dot dot-teal"></span>唯一护城河（4/5）</div>
-            <div class="v"><strong>人的 RSI + 私有主权</strong>：惯性小环卡、多视角互参、认可才送一程、Noise NK 盲中继，其余 6 款竞品均未触及此内核。</div>
+            <div class="k"><span class="dot dot-teal"></span>双代差护城河（4–5/5）</div>
+            <div class="v"><strong>5 原语防洗白联邦大脑（PR #89）+ 人的 RSI</strong>：跨仓/OCR/会话清洗 + 时态否决 Claims + 防记忆洗白 + 惯性小环卡，其余 6 款竞品均停在平面向量/摘要层。</div>
           </div>
           <div class="verdict-box">
             <div class="k"><span class="dot dot-danger"></span>最致命短板（2/5）</div>
-            <div class="v"><strong>18/20 模型预设协议不通</strong>（硬编码 Anthropic）；<strong>2 处 P0 安全回归</strong>（probe/ModelVault）；迁徙双脑隐患与同盘残缺备份。</div>
+            <div class="v"><strong>18/20 模型预设协议不通</strong>；<strong>2 处 P0 安全回归</strong>（probe/ModelVault）；<strong>PR #89 的 KB 尚未接入桌面开箱</strong>（仍需终端手配 sbot/kb.json）；迁徙双脑与同盘备份。</div>
           </div>
           <div class="verdict-box">
-            <div class="k"><span class="dot dot-amber"></span>最该偷师的 3 招</div>
-            <div class="v">Cromma Code <strong>环境 Provider 自动发现</strong> + Alma <strong>真全协议与 MCP 压缩</strong> + 豆包小豆 <strong>「关于你」直白编辑</strong>。</div>
+            <div class="k"><span class="dot dot-amber"></span>最该先做的 3 步</div>
+            <div class="v">① 止血安全 + 打通 OpenAI 协议；② 把 PR #89 的 KB 与总控台零配置融进 UnTread.app；③ 偷师 Cromma 自动发现 + 小豆「关于你」跑 14 天真日常。</div>
           </div>
         </div>
       </div>
@@ -780,7 +780,7 @@
     <!-- Primary Workbench Navigation -->
     <nav class="nav-bar" aria-label="工作台视图切换">
       <div class="main-tabs" role="tablist">
-        <button type="button" role="tab" class="active" data-view="matrix">12 维实证矩阵</button>
+        <button type="button" role="tab" class="active" data-view="matrix">14 维实证矩阵</button>
         <button type="button" role="tab" data-view="compare">双品雷达与差距</button>
         <button type="button" role="tab" data-view="triage">偷师与止血决策单</button>
         <button type="button" role="tab" data-view="sources">调研台账与新增观察</button>
@@ -792,10 +792,10 @@
     <section id="view-matrix" class="view-panel active">
       <div class="filter-bar">
         <div class="seg" id="pillarFilter" role="group" aria-label="按维度柱筛选">
-          <button type="button" class="active" data-pillar="all">全部 12 维</button>
+          <button type="button" class="active" data-pillar="all">全部 14 维</button>
           <button type="button" data-pillar="arch">开箱架构</button>
           <button type="button" data-pillar="exec">执行生态</button>
-          <button type="button" data-pillar="soul">记忆与灵魂</button>
+          <button type="button" data-pillar="soul">知识大脑与 RSI</button>
           <button type="button" data-pillar="trust">主权与交付</button>
         </div>
         <div class="seg" id="campFilter" role="group" aria-label="按阵营筛选">
@@ -898,7 +898,7 @@ const DEFAULT_DATA = {
   "meta": {
     "title": "UnTread 竞品持续对比工作台",
     "updatedAt": "2026-12-01",
-    "untreadAuditRef": "EGM Round 1 实盘代码核验版（不掺水、按 1.0 成品立尺）",
+    "untreadAuditRef": "EGM Round 1 + PR #89 (kb/) 实盘核验版（不掺水、按 1.0 成品立尺）",
     "scoringRubric": {
       "0": "未实现或明确不做",
       "1": "仅有占位、零星尝试或强依赖手工配置",
@@ -919,7 +919,7 @@ const DEFAULT_DATA = {
     },
     {
       "id": "soul",
-      "name": "记忆与个人演化"
+      "name": "知识大脑与人的 RSI"
     },
     {
       "id": "trust",
@@ -955,7 +955,7 @@ const DEFAULT_DATA = {
       "id": "tools_ext",
       "pillar": "exec",
       "name": "工具生态、MCP 与技能学习",
-      "hint": "MCP 市场与上下文压缩、浏览器/电脑操控、录屏学技能或主流 App 生态打通"
+      "hint": "MCP 市场与输出压缩、浏览器/电脑操控、录屏学技能或主流 App 生态打通"
     },
     {
       "id": "proactive",
@@ -964,10 +964,22 @@ const DEFAULT_DATA = {
       "hint": "无需每次指令，按心跳/事件主动盯盘、早报、分拣与跨日跟进"
     },
     {
+      "id": "federated_kb",
+      "pillar": "soul",
+      "name": "跨源联邦知识库与多端 MCP",
+      "hint": "跨多仓库/PDF/Office/OCR/多 Agent 会话清洗/飞书 Jira 联邦索引，并共享给外部 CLI/IDE"
+    },
+    {
+      "id": "epistemic_claims",
+      "pillar": "soul",
+      "name": "认识论隔离、决策主张与省 Token",
+      "hint": "区分事实/否决主张/外部未信语料（防洗记忆、不复提已否决方案）+ L0–L2 渐进省 Token 钻取"
+    },
+    {
       "id": "memory",
       "pillar": "soul",
-      "name": "长期记忆与可编辑画像",
-      "hint": "跨会话自动沉淀偏好与事实、支持用户透明查看/修改/回滚"
+      "name": "个人记忆透明度与可编辑画像",
+      "hint": "跨会话沉淀偏好与人际/事项脉络，支持用户透明查看、手改矫正与一键回滚"
     },
     {
       "id": "human_rsi",
@@ -1005,23 +1017,23 @@ const DEFAULT_DATA = {
       "id": "untread",
       "name": "UnTread (ut)",
       "camp": "sovereign",
-      "campLabel": "私有主权 · 人的 RSI",
+      "campLabel": "私有主权 · 联邦大脑 × 人的 RSI",
       "maker": "自研开源（一人一实例）",
-      "launched": "Beta · 2026.12 实盘核验",
-      "tagline": "端到端加密自托管私人 Agent，以「办事 + 照见旧辙 + 认可才送一程 + 放下」为核心灵魂",
+      "launched": "Beta · 含 PR #89 (kb/) 实盘核验",
+      "tagline": "端到端加密自托管私人 Agent：5 原语防洗白联邦知识大脑 + 分寸审批闸门 + 人的 RSI 自我演化",
       "quadrant": {
-        "x": 92,
-        "y": 78
+        "x": 93,
+        "y": 84
       },
-      "highlight": "唯一聚焦「人的 RSI + 分寸闸门 + 可插拔传统/现代视角」的私有主权工作台",
-      "fatalGap": "20 家预设里 18 家因硬编码 Anthropic 协议不可用；models/probe 与 ModelVault 存在 2 处 P0 安全回归；核心 RSI 尚为 0 天连续实战；桌面与移动端双栈分裂",
-      "steal": "保持「人的 RSI + Noise NK 主权 + L2 审批卡」绝对差异化，先把 P0 安全回归、OpenAI 协议适配、双端收敛与 14 天真实日常跑通",
+      "highlight": "双代差王牌：① 5 原语联邦知识库（PR #89：多仓/OCR/会话清洗/时态 Claims/防记忆洗白/L0–L2 省 Token/跨客户端 MCP）；② 人的 RSI + Noise NK 盲中继 + L2 审批卡",
+      "fatalGap": "18/20 模型预设协议不通；models/probe 与 ModelVault 2 处 P0 安全回归；PR #89 的 kb/ 尚未接入 UnTread.app 本机托管且桌面端缺挂载/主张浏览 UI；双前端分裂且核心 RSI 尚为 0 天实战",
+      "steal": "守住「5 原语防洗白联邦大脑 + 人的 RSI + 私有主权」双护城河；立刻止血 P0 安全与 OpenAI 协议，并把 PR #89 的 kb/ + inspector.html 零配置融进 UnTread.app 桌面开箱体验",
       "url": "https://github.com/SizeSStudio/SStudioBot",
       "scores": {
         "onboarding": {
           "score": 3,
-          "summary": "macOS 内置 Node 24 零 VPS 开箱已跑通，本机 lark-cli 自动复用",
-          "detail": "打包版 UnTread.app 已实现 1 键本机起跑与 Keychain 模型档案库，但仅 Anthropic 协议真通，且本机模式缺运行期崩溃守护与离线排盘开箱。"
+          "summary": "macOS 内置 Node 24 零 VPS 开箱已跑通，但 KB 仍需终端手配 kb.json",
+          "detail": "打包版 UnTread.app 已实现 1 键本机起跑与本机 lark-cli 复用；但仅 Anthropic 协议真通，且 PR #89 的本地 KB 仅接了 ut up CLI，未在桌面端自动拉起或提供图形化目录挂载。"
         },
         "always_on": {
           "score": 2,
@@ -1036,22 +1048,32 @@ const DEFAULT_DATA = {
         "harnesses": {
           "score": 3,
           "summary": "sbot-node 支持 Claude Code/Codex/Pi/ACP + worktree + CI 续跑",
-          "detail": "曾用真 Claude Code 跑通派活/审批/插话，但目前仍叫 sbot-node、需终端手配，远不如 Cromma Code 的可视化会话树与自动发现顺滑。"
+          "detail": "曾用真 Claude Code 跑通派活/审批/插话，但仍叫 sbot-node、需终端手配，远不如 Cromma Code 的可视化会话树与自动发现顺滑。"
         },
         "tools_ext": {
-          "score": 2,
-          "summary": "飞书双轨较强，缺 MCP 市场、内置浏览器操控与多模态",
-          "detail": "飞书 Bot+lark-cli+群策略打得深；但 Linux 禁用 command 插件、无 MCP 市场/输出压缩、无原生浏览器控制、PiRunner 硬编码纯文本输入。"
+          "score": 3,
+          "summary": "飞书双轨 + 10 个渐进式 kb_* 工具，缺 MCP 市场与多模态",
+          "detail": "PR #89 补齐飞书/Jira/Git/SDLC/OCR 联邦只读摄取与 10 个 kb_* 工具；但 Linux 禁 command 插件、无第三方 MCP 安装面板、无浏览器控制、PiRunner 硬编码纯文本输入。"
         },
         "proactive": {
           "score": 3,
-          "summary": "有早报、定时调度、飞书分拣与哨兵，缺 14 天真实体感打磨",
-          "detail": "后端 Scheduler/Sentinel/Triage/夜间 dream 骨架完整，但尚未经连续两周真实日常检验打扰度与准度。"
+          "summary": "有早报、定时调度、飞书分拣、FSEvents 增量监控与哨兵，缺 14 天实战",
+          "detail": "后端 Scheduler/Sentinel/Triage/夜间 dream/KB watcher 骨架完整，但尚未经连续两周真实日常检验打扰度与准度。"
+        },
+        "federated_kb": {
+          "score": 4,
+          "summary": "PR #89 落地零依赖 5 原语联邦库（多仓/PDF/OCR/会话清洗/共享 MCP），缺桌面端内嵌",
+          "detail": "架构领先全行业两代（零正文拷贝 contentless FTS5 + gzip parse_cache + Vision OCR + 多 Agent 会话清洗 + Git Wiki 编译 + 给 Antigravity/Claude/Codex 共用 MCP），扣 1 分在 UnTread.app 未托管拉起、无图形化挂载/同步界面（1871 行 inspector.html 尚在独立端口）。"
+        },
+        "epistemic_claims": {
+          "score": 5,
+          "summary": "行业独有：时态 Claims 状态机 + 外部语料防洗白 + 视角隔离 + L0–L2 省 Token 基准",
+          "detail": "PR #89 实盘实现 active/superseded/disputed/rejected/hypothesis 主张演化（防 AI 复提已否决路线）+ human_locked + <kb_context untrusted> 防 dream 洗记忆 + 三栏权限硬天花板（owner/non_sensitive/work_only）+ bench.ts 6 点数据卫生与 Token 节省率实测。"
         },
         "memory": {
           "score": 4,
-          "summary": "Markdown+Git+SQLite FTS5，支持 Diff 与一键回滚",
-          "detail": "记忆透明可审、可 git revert，透明主权极强；桌面端尚未接线因缘图谱、材料导入与复盘列表（这些只在移动端接了线）。"
+          "summary": "Markdown+Git+FTS5 可 Diff 回滚 + Git Wiki 视图，桌面端缺部分账本接线",
+          "detail": "记忆主权与可审计性极强；但桌面端尚未接线因缘图谱、材料导入与复盘列表，且 agent-home / kb / ledgers 三层心智需面向用户收拢成一套直白视图。"
         },
         "human_rsi": {
           "score": 4,
@@ -1060,18 +1082,18 @@ const DEFAULT_DATA = {
         },
         "sovereignty": {
           "score": 4,
-          "summary": "一人一实例 + Noise NK 盲中继 + 本地私钥，但有 2 处安全回归待止血",
-          "detail": "底层架构主权全行业顶尖；但近期 models/probe 任意 key_ref 外泄原语与 ModelVault 明文回传渲染层构成 P0 安全回归，需立刻修补。"
+          "summary": "一人一实例 + Noise NK 盲中继 + 节点本地 KB，但有 2 处 P0 安全回归待止血",
+          "detail": "底层主权设计全行业顶尖（连联邦知识库都不上传正文，原件留在本地节点）；但 models/probe 任意 key_ref 外泄原语与 ModelVault 明文回传渲染层构成 P0 回归，需立刻修补。"
         },
         "safety_gate": {
           "score": 4,
-          "summary": "L0/L1/L2 审批卡 + 409 放宽确认 + D 级红线锁死",
-          "detail": "对外发消息必经审批卡、31 项恶意样本渲染 0 注入；需补齐 macOS command 插件沙箱与上述 2 处 P0 IPC/probe 回归。"
+          "summary": "L0/L1/L2 审批卡 + 409 放宽确认 + D 级红线 + KB 三栏权限天花板",
+          "detail": "对外发消息必经审批卡、PR #89 在 Hub 侧硬锁定 KB scope（他人会话 0 调用、定时/工作台锁 work_only）；需补齐 macOS command 插件沙箱与 2 处 P0 回归。"
         },
         "craft": {
           "score": 3,
-          "summary": "macOS 新水墨四分区工作台质感好，但发版 CI 断链、双前端分裂",
-          "detail": "桌面端视觉克制耐看且已配本机自签证书；但 release-clients.yml 查旧名 SStudioBot.app 导致发版与自动更新断链，clients/web 与 clients/app 双栈分裂。"
+          "summary": "macOS 新水墨四分区工作台质感好，但发版 CI 断链、双前端分裂、KB UI 未融合",
+          "detail": "桌面端视觉克制耐看且已配本机自签证书；但 release-clients.yml 查旧名 SStudioBot.app 导致发版断链，clients/web 与 clients/app 双栈分裂，kb/ui/inspector.html 未嵌入桌面工作台。"
         },
         "ops_durability": {
           "score": 2,
@@ -1090,10 +1112,10 @@ const DEFAULT_DATA = {
       "tagline": "Local-first、Memory-first 的统一 AI 桌面/移动工作台，兼做 herdr 编码代理 GUI 控制中心",
       "quadrant": {
         "x": 76,
-        "y": 48
+        "y": 46
       },
-      "highlight": "多厂商真全通 + MCP 市场与输出压缩（exact/compact/passthrough）+ 实时 Artifact 预览 + 手机审批推送",
-      "fatalGap": "偏通用工具与编码工作台，无「人的 RSI」成长闭环、无深度中文办公渠道（飞书双轨）与对外通信闸门",
+      "highlight": "多厂商真全通 + MCP 市场与 3 档输出压缩（exact/compact/passthrough）+ 实时 Artifact 预览 + 手机审批推送",
+      "fatalGap": "记忆停在平面语义向量（无联邦知识本体、无时态否决 Claims、无防洗记忆隔离），无「人的 RSI」与中文办公审批闸门",
       "steal": "① 真多协议模型适配（OpenAI/Anthropic/Gemini/DeepSeek/OpenRouter/自定义）；② MCP 市场与工具输出智能压缩模式；③ 编码代理需要决策时置顶队列 + 手机推送",
       "url": "https://alma.now",
       "scores": {
@@ -1126,6 +1148,16 @@ const DEFAULT_DATA = {
           "score": 2,
           "summary": "被动对话 + 代理阻塞提醒，无主动生活/事务跟进",
           "detail": "聚焦用户发起的对话与编码任务，缺少定时早报、后台持续盯盘与跨日事项推进。"
+        },
+        "federated_kb": {
+          "score": 2,
+          "summary": "可绑定单项目工作区目录，无跨仓/PDF/OCR/多源联邦知识库",
+          "detail": "聊天线程可挂接本地目录，但缺少跨多仓库、Office/OCR、飞书/Jira 与外部多 CLI 共享的统一联邦本体库。"
+        },
+        "epistemic_claims": {
+          "score": 2,
+          "summary": "有 MCP 输出压缩控上下文，但无时态决策 Claims 与防洗记忆隔离",
+          "detail": "MCP 三档压缩（exact/compact/passthrough）是优秀的上下文工程实践；但记忆层不区分事实/否决路线/未信外部语料。"
         },
         "memory": {
           "score": 4,
@@ -1172,7 +1204,7 @@ const DEFAULT_DATA = {
         "y": 54
       },
       "highlight": "任务中途无缝热切模型/Harness + 零租服务器的 Device-Link 手机直连电脑 + 跨引擎共享记忆 + 插件市场",
-      "fatalGap": "电脑合盖离线则手机断连（无云端 7×24 常驻迁移），无对外沟通审批闸门，无「人的 RSI」成长模型",
+      "fatalGap": "跨引擎记忆停在偏好/纠正层面（无多源联邦知识图谱、无时态否决 Claims 与认识论防洗白）；电脑合盖断连；无人的 RSI",
       "steal": "① Device-Link 思路（无 VPS 时手机也能安全直连本机 Hub）；② 任务中途无缝切 Harness/模型不丢上下文；③ Custom Companions + Skills + 官方插件市场形态",
       "url": "https://github.com/makecindy/cindy",
       "scores": {
@@ -1206,10 +1238,20 @@ const DEFAULT_DATA = {
           "summary": "支持自定义 Routines 例程，缺深度主动事务分拣",
           "detail": "有可编程例程，但并非围绕现实通信渠道（飞书/邮件）做全天候主动分拣。"
         },
+        "federated_kb": {
+          "score": 2,
+          "summary": "能跨引擎共享聊天偏好与本地项目文件，无跨源联邦知识本体",
+          "detail": "解决“换引擎忘偏好”的问题，但缺少多仓/PDF/OCR/在线渠道联邦索引与独立 MCP 知识服务。"
+        },
+        "epistemic_claims": {
+          "score": 1,
+          "summary": "无时态 Claims 状态机、无外部语料防洗白与渐进省 Token 基准",
+          "detail": "偏通用记忆与技能复用，不做决策否决状态演化与认识论隔离。"
+        },
         "memory": {
           "score": 4,
           "summary": "跨 Harness 共享记忆：一次纠正所有引擎永久继承",
-          "detail": "解决了“在 Claude Code 教过的偏好切到 Codex 又忘了”的核心痛点。"
+          "detail": "体验直觉顺滑，适合多编码模型混用场景。"
         },
         "human_rsi": {
           "score": 1,
@@ -1248,11 +1290,11 @@ const DEFAULT_DATA = {
       "tagline": "Rust/GPUI 原生跨 Harness 控制平面：统一 9+ 编码 CLI、可视化蜂群、上下文水位阀值与内置浏览器 IPC",
       "quadrant": {
         "x": 88,
-        "y": 28
+        "y": 26
       },
       "highlight": "Rust 原生极速 + 9+ Harness 跨会话协作 + 环境 Provider 自动发现 + 上下文 >=50% 派活护栏 + 内置浏览器 IPC + Git 地铁图",
-      "fatalGap": "纯开发者编码控制面（ADE），完全不是个人生活/沟通/成长 Personal Agent",
-      "steal": "① `providers` 环境自动发现与按模型名自动推断供应商（彻底告别反复手填）；② 派活上下文水位护栏（ctx>=50% 拒绝复用）；③ `session verify/reconcile` 审计自愈与内置 `web` IPC 浏览器操控；④ 左侧可见子会话树与 Game View 实时可视化",
+      "fatalGap": "纯开发者编码控制面（ADE），无个人联邦知识大脑、无生活/沟通渠道、无「人的 RSI」成长闭环",
+      "steal": "① `providers` 环境自动发现与按模型名自动推断供应商；② 派活上下文水位护栏（ctx>=50% 拒绝复用）；③ `session verify/reconcile` 审计自愈与内置 `web` IPC 浏览器操控；④ 左侧可见子会话树与 Game View 实时可视化",
       "url": "https://cromma.ai",
       "scores": {
         "onboarding": {
@@ -1284,6 +1326,16 @@ const DEFAULT_DATA = {
           "score": 1,
           "summary": "纯任务驱动，无主动生活/事务跟进",
           "detail": "蜂群回调自动唤醒主会话，但面向编码编排而非个人助理。"
+        },
+        "federated_kb": {
+          "score": 1,
+          "summary": "有本地文件树与会话日志对账，无跨源联邦知识图谱",
+          "detail": "面向单仓代码开发，不做跨文档/OCR/办公渠道知识摄取。"
+        },
+        "epistemic_claims": {
+          "score": 3,
+          "summary": "上下文水位护栏（ctx>=50% 拒复用）与侧信道零上下文污染极强，无决策 Claims",
+          "detail": "在会话上下文卫生与防膨胀上工程感一流，但不处理业务/个人决策主张演化。"
         },
         "memory": {
           "score": 2,
@@ -1327,11 +1379,11 @@ const DEFAULT_DATA = {
       "tagline": "每人一台云端 8GB 安全虚拟机 + 30 分钟心跳主动执行 + 独立 Sentinel 监督安全层",
       "quadrant": {
         "x": 18,
-        "y": 82
+        "y": 80
       },
       "highlight": "云端独立 Secure VM（自带完整浏览器与文件系统）+ Active Memory/Active Focus + 独立 Sentinel Guard 监督代理 + 一次性虚拟卡支付隔离",
-      "fatalGap": "强云端托管（隐私与数据主权归大厂）、闭源不可自选模型、不面向开发者编码工作流、无「人的 RSI」觉察与放下哲学",
-      "steal": "① 独立监督层（Sentinel Guard）审查出网与高风险工具调用的思路；② Active Focus（跨天盯住长目标不被中途报错打断）；③ 30 分钟心跳的节奏克制感；④ “Do, Don't Transcribe” 行动导向而非流水账记录",
+      "fatalGap": "强云端托管（隐私与数据主权归大厂）、闭源不可自选模型、无本地多仓联邦知识库、无「人的 RSI」觉察与放下哲学",
+      "steal": "① 独立监督层（Sentinel Guard）审查出网与高风险工具调用的思路；② Active Focus（跨天盯住长目标不被中途报错打断）；③ 30 分钟心跳的节奏克制感；④ “Do, Don't Transcribe” 行动导向",
       "url": "https://about.fb.com",
       "scores": {
         "onboarding": {
@@ -1363,6 +1415,16 @@ const DEFAULT_DATA = {
           "score": 5,
           "summary": "30 分钟心跳 + Active Focus 跨天持续推进目标",
           "detail": "能在任务遇阻或需求微调时保持长期目标焦点，主动汇报关键进展。"
+        },
+        "federated_kb": {
+          "score": 2,
+          "summary": "经桌面桥接读日历/邮件/Notes，无本地多仓/OCR/跨客户端 MCP 联邦库",
+          "detail": "服务于个人生活应用上下文拉取，无法给外部编码代理与复杂技术文档库提供联邦索引。"
+        },
+        "epistemic_claims": {
+          "score": 2,
+          "summary": "Active Memory 区分长短期细节，但无透明的时态否决 Claims 与防洗白审计",
+          "detail": "黑盒模型侧记忆过滤，用户无法审查哪条决策已被 superseded/rejected 或锁定。"
         },
         "memory": {
           "score": 4,
@@ -1406,10 +1468,10 @@ const DEFAULT_DATA = {
       "tagline": "7×24 云端电脑自主数字员工：完整 Computer Use + 录屏一次教技能（Teach-a-Task）+ 幕僚长多 Bot 协作",
       "quadrant": {
         "x": 14,
-        "y": 64
+        "y": 62
       },
       "highlight": "Teach-a-Task（录屏示范一次自动转成可复用自动化技能）+ 独立云端电脑操作任意老旧网页 + Chief of Staff 多 Bot 协作",
-      "fatalGap": "高价订阅门槛、强云端闭源、偏向「数字外包员工 / 团队协作」而非单人私密成长与数据主权",
+      "fatalGap": "高价订阅门槛、强云端闭源、无本地私有联邦知识库、偏向「数字外包员工 / 团队协作」而非单人私密成长",
       "steal": "① Teach-a-Task 理念（把重复操作示范沉淀为可复用 Skill，而不是让用户写 YAML/插件）；② Chief of Staff 分派与异步汇报交互范式",
       "url": "https://x.ai",
       "scores": {
@@ -1442,6 +1504,16 @@ const DEFAULT_DATA = {
           "score": 4,
           "summary": "主动监听业务流并提议接手后台琐事（报销/客服/剪辑）",
           "detail": "偏向办公/业务流水线自动化接管。"
+        },
+        "federated_kb": {
+          "score": 2,
+          "summary": "依赖云端 VM 文件与团队 Slack/Teams 语境，无本地多源本体库",
+          "detail": "面向团队业务流程执行，无个人本地零正文联邦索引与开源 MCP 生态。"
+        },
+        "epistemic_claims": {
+          "score": 1,
+          "summary": "无认识论隔离区与决策否决 Claims 状态机",
+          "detail": "团队协作 Bot 更强调顺从执行，不做多视角盲审隔离与防洗记忆。"
         },
         "memory": {
           "score": 3,
@@ -1485,10 +1557,10 @@ const DEFAULT_DATA = {
       "tagline": "“一个懂你、还能主动帮你办事的豆包”：极简四板块 + 深度中文生活办公生态 + 后台跟进 + AI 代打电话",
       "quadrant": {
         "x": 10,
-        "y": 74
+        "y": 72
       },
       "highlight": "四板块极简心智（对话 / 猜你想要 / 帮你跟进 / 关于你）+ 可编辑“关于你”画像 + 飞书/抖音/高德/Wind/Apple 健康打通 + 线下 AI 代打电话",
-      "fatalGap": "强绑字节云端账号与大厂生态、无开发者/代码节点能力、不可自托管无数据主权、偏向消费/生活代办而非深层自我演化",
+      "fatalGap": "强绑字节云端账号、无本地跨仓联邦知识库与决策 Claims 工程、无开发者能力、无数据主权与深层自我演化",
       "steal": "① 极简四板块信息架构与“不折腾多 Session”的陪伴心智；② “关于你”透明可手动矫正的个人画像交互；③ “帮你跟进”后台长尾任务池（价格/开票/日程冲突）；④ 主动推送结合 Apple 健康数据的生活关怀质感",
       "url": "https://36kr.com",
       "scores": {
@@ -1521,6 +1593,16 @@ const DEFAULT_DATA = {
           "score": 5,
           "summary": "“猜你想要”+“帮你跟进”+ 主动健康/补货/开票提醒",
           "detail": "把“不请自来”的克制主动服务做成核心交互，是中文 C 端 Personal Agent 标杆。"
+        },
+        "federated_kb": {
+          "score": 1,
+          "summary": "打通大厂消费/办公 App 数据，无个人本地多仓/文档/跨工具知识库",
+          "detail": "适合 C 端消费生活信息聚合，无法纳管本地代码库、历史 PDF/OCR 合同或供多 Agent 共享检索。"
+        },
+        "epistemic_claims": {
+          "score": 1,
+          "summary": "有可编辑画像，无决策主张状态演化、无认识论盲审隔离区",
+          "detail": "面向生活偏好归纳，不做复杂项目的 active/rejected/disputed 决策图谱管理。"
         },
         "memory": {
           "score": 4,
@@ -1581,6 +1663,14 @@ const DEFAULT_DATA = {
       "defaultDecision": "p0"
     },
     {
+      "id": "wire-kb-desktop",
+      "priority": "P1",
+      "source": "PR #89 (kb/) 桌面端断层审计",
+      "title": "把 PR #89 的 5 原语联邦知识库真正融进 UnTread.app 开箱体验",
+      "why": "PR #89 后端已做出领先竞品两代的 5 原语知识大脑（12,091 行），但 UnTread.app 未托管拉起本地 KB 节点（只接了 ut up CLI），界面也只有 3 个静态数字且还提示 ~/.config/sbot/kb.json。需在桌面端轻量化拉起 KB、提供图形化挂载目录/一键 ingest/浏览与锁定 Claims、并自动打通 UNTREAD_DB_PATH。",
+      "defaultDecision": "p1"
+    },
+    {
       "id": "soul-14day-rsi",
       "priority": "P1",
       "source": "UnTread 核心灵魂 × 豆包小豆「关于你」启发",
@@ -1608,16 +1698,16 @@ const DEFAULT_DATA = {
       "id": "steal-alma-mcp-compact",
       "priority": "P2",
       "source": "Alma",
-      "title": "接入 MCP 配置面板与工具输出压缩（exact / compact / passthrough）",
-      "why": "避免大工具输出瞬间撑爆上下文与烧穿 Token，同时补齐标准工具生态入口。",
+      "title": "补齐多模态附件 + MCP 配置面板与工具输出压缩（exact / compact / passthrough）",
+      "why": "补上图片/文档发送与工具流式进度，并借鉴 Alma 三档输出压缩补齐通用工具生态。",
       "defaultDecision": "p2"
     },
     {
       "id": "steal-cindy-devicelink",
       "priority": "P2",
       "source": "Cindy · 豆包小豆「帮你跟进」",
-      "title": "完善无损迁 VPS（修 6 处硬伤）+ 评估零 VPS Device-Link 与后台跟进任务池",
-      "why": "等 Phase 1 灵魂跑通后，重构 migrateLocal 防双脑、补异地加密备份，并补齐本机免 VPS 的手机安全续接。",
+      "title": "完善无损迁 VPS（修 6 处硬伤）+ 异地加密备份 + 评估零 VPS Device-Link",
+      "why": "等 Phase 1 灵魂与联邦知识库桌面闭环跑通后，重构 migrateLocal 防双脑、补异地加密备份，并补齐本机免 VPS 的手机安全续接。",
       "defaultDecision": "p2"
     },
     {
@@ -1625,14 +1715,20 @@ const DEFAULT_DATA = {
       "priority": "刻意不做",
       "source": "Muse · Grok Bot · 豆包小豆",
       "title": "刻意不做：大厂重型云端 VM 托管、代打电话、消费 App 全生态、重型 IDE Diff",
-      "why": "与大厂卷云端 VM 算力和生活服务生态必死且违背「一人一实例私有主权」；与 Cromma Code / Paseo 卷重型代码控制面亦非主战场——UnTread 只赢在「私有主权 + 分寸审批 + 人的 RSI」。",
+      "why": "与大厂卷云端 VM 算力和生活服务生态必死且违背「一人一实例私有主权」；与 Cromma Code / Paseo 卷重型代码控制面亦非主战场——UnTread 只赢在「5 原语防洗白联邦大脑 + 私有主权审批 + 人的 RSI」。",
       "defaultDecision": "skip"
     }
   ],
   "sources": [
     {
-      "product": "UnTread",
-      "type": "实盘代码审计",
+      "product": "UnTread (PR #89 kb/)",
+      "type": "实盘 PR 深度审计",
+      "label": "PR #89 feat/kb-integration (cf34da0, +12,091 行)：5 原语核本体、claims 时态状态机、防洗白 <kb_context>、bench.ts 6 点卫生门禁、kb/ui/inspector.html、node/src/kb.ts、hub/src/tools/kb.ts",
+      "date": "2026-12-01"
+    },
+    {
+      "product": "UnTread (核心底座)",
+      "type": "EGM 盲审核验",
       "label": "EGM Round 1 四审查员实盘核验（feature-inventory.md / goldfish_review_report.md）",
       "date": "2026-12-01"
     },
@@ -1844,7 +1940,7 @@ const DEFAULT_DATA = {
 
       const head = document.getElementById('matrixHead');
       head.innerHTML = `<tr>
-        <th scope="col"><span class="th-name">对比维度（${dims.length}/12）</span><span class="th-camp">点击任意格查看实证与批注</span></th>
+        <th scope="col"><span class="th-name">对比维度（${dims.length}/${DEFAULT_DATA.dimensions.length}）</span><span class="th-camp">点击任意格查看实证与批注</span></th>
         ${prods.map((p) => `
           <th scope="col" class="${p.id === 'untread' ? 'col-untread' : ''}">
             <button type="button" class="th-prod-btn" data-open-prod="${esc(p.id)}">
@@ -1916,7 +2012,9 @@ const DEFAULT_DATA = {
         harnesses: '多代理编排',
         tools_ext: '工具与MCP',
         proactive: '主动跟进',
-        memory: '长期记忆',
+        federated_kb: '联邦知识库',
+        epistemic_claims: '防洗白Claims',
+        memory: '记忆透明度',
         human_rsi: '人的RSI',
         sovereignty: '私有主权',
         safety_gate: '审批风控',

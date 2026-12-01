@@ -108,9 +108,10 @@ export function pickReleaseUpdate(
     if (cmp === null || cmp <= 0) continue
     if (best && (compareSemver(ver, best.version) ?? 0) <= 0) continue
     const assets = Array.isArray(r.assets) ? r.assets : []
-    const dmg =
-      assets.find((a) => a.name === `UnTread-${ver}-unsigned.dmg` || (a.name.startsWith(`UnTread-${ver}`) && a.name.endsWith('.dmg'))) ??
-      assets.find((a) => a.name === `SStudioBot-${ver}-unsigned.dmg` || (a.name.startsWith(`SStudioBot-${ver}`) && a.name.endsWith('.dmg')))
+    // Only accept UnTread-*.dmg; retired SStudioBot-*.dmg releases must never overwrite UnTread.app.
+    const dmg = assets.find(
+      (a) => a.name === `UnTread-${ver}-unsigned.dmg` || (a.name.startsWith(`UnTread-${ver}`) && a.name.endsWith('.dmg')),
+    )
     if (!dmg || !isAllowedDownloadUrl(dmg.browser_download_url)) continue
     const sums = assets.find((a) => a.name === 'SHA256SUMS.txt' && isAllowedDownloadUrl(a.browser_download_url))
     const releaseUrl = r.html_url && isAllowedDownloadUrl(r.html_url) ? r.html_url : `${RELEASES_PAGE}/tag/${encodeURIComponent(r.tag_name)}`
@@ -119,10 +120,10 @@ export function pickReleaseUpdate(
   return best
 }
 
-/** Detect if we are running from a packaged UnTread.app or legacy SStudioBot.app bundle (returns `/…/*.app` or null in dev mode). */
+/** Detect if we are running from a packaged UnTread.app bundle (returns `/…/UnTread.app` or null in dev mode). */
 export function detectAppBundlePath(execPath = process.execPath, platform: NodeJS.Platform = process.platform): string | null {
   if (platform !== 'darwin') return null
-  const m = /^(.+\/(?:UnTread|SStudioBot)\.app)\/Contents\/MacOS\/[^/]+$/.exec(execPath)
+  const m = /^(.+\/UnTread\.app)\/Contents\/MacOS\/[^/]+$/.exec(execPath)
   return m ? m[1]! : null
 }
 
@@ -210,9 +211,7 @@ export async function launchMacAppSwap(dmgPath: string, targetApp: string, paren
     rmSync(mountDir, { recursive: true, force: true })
     throw new Error('无法挂载更新 DMG')
   }
-  const utApp = path.join(mountDir, 'UnTread.app')
-  const legacyApp = path.join(mountDir, 'SStudioBot.app')
-  const sourceApp = existsSync(path.join(utApp, 'Contents', 'Info.plist')) ? utApp : legacyApp
+  const sourceApp = path.join(mountDir, 'UnTread.app')
   if (!existsSync(path.join(sourceApp, 'Contents', 'Info.plist'))) {
     await execFileAsync('hdiutil', ['detach', mountDir, '-force']).catch(() => {})
     rmSync(mountDir, { recursive: true, force: true })

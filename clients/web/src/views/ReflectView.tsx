@@ -10,6 +10,7 @@ import type {
 import { store, w5 } from '../../../app/src/conn/client.ts'
 import { isComposingKey } from '../../../app/src/render/ime.ts'
 import { useList } from '../../../app/src/store/hooks.ts'
+import { KbWorkbenchPanel } from '../components/KbWorkbenchPanel.tsx'
 import { Icon } from '../lib/icons.tsx'
 import { fmtTime, RefusalBanner, useTarget, useViewing } from '../lib/runtime.tsx'
 import { localDateStr, useHubGet, type InspectorSelection, type SettingsPane } from '../lib/workbench.ts'
@@ -74,6 +75,14 @@ const KIND_ZH: Record<string, string> = {
   review: '复盘',
 }
 
+const SOURCE_SLOT_ZH: Record<string, string> = {
+  facts: '事实痕迹',
+  lens: '镜头读盘',
+  body: '身体节律',
+  others: '他人反馈',
+  mine: '我的原话',
+}
+
 export function ReflectView({
   selection,
   onSelect,
@@ -84,6 +93,7 @@ export function ReflectView({
   onOpenSettings: (pane: SettingsPane) => void
 }) {
   useViewing('reflect')
+  const [reflectTab, setReflectTab] = useState<'overview' | 'kb'>('overview')
   const [horizon, setHorizon] = useState<'all' | 'day' | 'week' | 'month'>('all')
   const [reviewKind, setReviewKind] = useState<'all' | 'day' | 'week' | 'month' | 'matter'>('all')
   const [days, setDays] = useState<7 | 14 | 30>(7)
@@ -238,20 +248,54 @@ export function ReflectView({
               冻结的前瞻、多视角互参对照与近期事实时间线 · 所有结论以你事后的真实感受为准
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setAskOpen((v) => !v)
-                if (!askLens && enabledLenses[0]) setAskLens(enabledLenses[0].id)
-              }}
-              className="ut-btn-primary px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1"
-            >
-              <Icon name="sparkle" size={13} />
-              <span>问一个视角</span>
-            </button>
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1 p-1 rounded-[var(--r-card)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
+              <button
+                type="button"
+                data-testid="reflect-tab-overview"
+                onClick={() => setReflectTab('overview')}
+                className={`px-3 py-1 rounded-[var(--r-inset)] text-xs font-medium transition-colors ${
+                  reflectTab === 'overview'
+                    ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-[var(--shadow-sm)]'
+                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                回看与互参
+              </button>
+              <button
+                type="button"
+                data-testid="reflect-tab-kb"
+                onClick={() => setReflectTab('kb')}
+                className={`px-3 py-1 rounded-[var(--r-inset)] text-xs font-medium transition-colors inline-flex items-center gap-1.5 ${
+                  reflectTab === 'kb'
+                    ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-[var(--shadow-sm)]'
+                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                <Icon name="book" size={12} />
+                <span>联邦知识库 KB</span>
+              </button>
+            </div>
+            {reflectTab === 'overview' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setAskOpen((v) => !v)
+                  if (!askLens && enabledLenses[0]) setAskLens(enabledLenses[0].id)
+                }}
+                className="ut-btn-primary px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1"
+              >
+                <Icon name="sparkle" size={13} />
+                <span>问一个视角</span>
+              </button>
+            ) : null}
           </div>
         </div>
+
+        {reflectTab === 'kb' ? (
+          <KbWorkbenchPanel />
+        ) : (
+          <>
 
         {/* Truthful KPI Strip (100% real data from Hub) */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -644,25 +688,72 @@ export function ReflectView({
             <div className="flex flex-col gap-2">
               {crosschecks.slice(0, 6).map((c) => {
                 const selected = selection?.kind === 'crosscheck' && selection.id === c.id
+                const hasComparison = Boolean(c.agreements || c.divergences || c.blind_spots)
                 return (
                   <button
                     key={`cc-${c.id}`}
                     type="button"
+                    data-testid={`crosscheck-card-${c.id}`}
                     onClick={() => onSelect({ kind: 'crosscheck', id: c.id })}
-                    className={`ut-card ut-card-hover p-4 text-left flex flex-col gap-1.5 ${
+                    className={`ut-card ut-card-hover p-4 text-left flex flex-col gap-2.5 ${
                       selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/30' : ''
                     }`}
                   >
-                    <div className="flex items-center gap-2 text-[11px]">
+                    <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
                       <span className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium">
-                        互参对照
+                        多视角互参
                       </span>
-                      <span className="text-[var(--ink-tertiary)] ut-num">{fmtTime(c.ts)}</span>
-                      {c.feeling ? <span className="ml-auto text-[var(--ink-secondary)]">感受：{c.feeling}</span> : null}
+                      {c.sources.map((s) => (
+                        <span
+                          key={s.slot}
+                          className="px-1.5 py-0.5 rounded-[var(--r-micro)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 text-[10.5px] text-[var(--ink-secondary)]"
+                        >
+                          {SOURCE_SLOT_ZH[s.slot] ?? s.slot}
+                          {s.refs.length > 0 ? ` (${s.refs.length})` : ''}
+                        </span>
+                      ))}
+                      {c.disputes.length > 0 ? (
+                        <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--status-pending-bg)] text-[var(--status-warn)] text-[10.5px] font-medium">
+                          待取信分歧 {c.disputes.length}
+                        </span>
+                      ) : null}
+                      <span className="ml-auto text-[var(--ink-tertiary)] ut-num">{fmtTime(c.ts)}</span>
                     </div>
-                    <div className="text-[14px] font-semibold text-[var(--ink-primary)]">{c.question || `互参 #${c.id}`}</div>
+
+                    <div className="text-[14.5px] font-semibold text-[var(--ink-primary)] leading-snug">
+                      {c.question || `互参对照 #${c.id}`}
+                    </div>
+
+                    {hasComparison ? (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                        <div className="p-2.5 rounded-[var(--r-inset)] bg-[var(--status-online-bg)]/60 border border-[var(--status-ok)]/20 flex flex-col gap-1">
+                          <div className="text-[10.5px] font-semibold text-[var(--status-ok)]">对得上（多源印证）</div>
+                          <div className="text-[var(--ink-primary)] leading-relaxed line-clamp-3">
+                            {c.agreements || '暂无明显重合点'}
+                          </div>
+                        </div>
+                        <div className="p-2.5 rounded-[var(--r-inset)] bg-[var(--status-pending-bg)]/60 border border-[var(--status-warn)]/25 flex flex-col gap-1">
+                          <div className="text-[10.5px] font-semibold text-[var(--status-warn)]">
+                            对不上 & 盲点
+                          </div>
+                          <div className="text-[var(--ink-primary)] leading-relaxed line-clamp-3">
+                            {[c.divergences, c.blind_spots ? `盲点：${c.blind_spots}` : null].filter(Boolean).join(' · ') || '暂无明显分歧'}
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
+
                     {c.suggestion ? (
-                      <div className="text-xs text-[var(--ink-secondary)] line-clamp-2">{c.suggestion}</div>
+                      <div className="text-xs text-[var(--ink-secondary)] line-clamp-2 leading-relaxed">
+                        <span className="text-[var(--ink-tertiary)] mr-1">建议：</span>
+                        {c.suggestion}
+                      </div>
+                    ) : null}
+                    {c.owner_words || c.feeling ? (
+                      <div className="pt-1 border-t border-[var(--border-subtle)] flex items-center gap-2 text-[11px] text-[var(--ink-tertiary)]">
+                        {c.feeling ? <span className="text-[var(--accent)] font-medium">我的感受：{c.feeling}</span> : null}
+                        {c.owner_words ? <span className="truncate">「{c.owner_words}」</span> : null}
+                      </div>
                     ) : null}
                   </button>
                 )
@@ -803,6 +894,8 @@ export function ReflectView({
             </div>
           )}
         </section>
+          </>
+        )}
       </div>
     </div>
   )

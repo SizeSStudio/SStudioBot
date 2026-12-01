@@ -42,6 +42,15 @@ function stepIndexOf(status: string): number {
   return -1
 }
 
+const CONSENT_BADGE: Record<string, { label: string; cls: string }> = {
+  candidate: { label: '仅看见 · 不提醒', cls: 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)] border-[var(--border-subtle)]' },
+  endorsed: { label: '已认可 · 场景轻提', cls: 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/30' },
+  seeing_off: { label: '送一程 · 静默陪伴', cls: 'bg-[var(--status-online-bg)] text-[var(--status-ok)] border-[var(--status-ok)]/30' },
+  let_go: { label: '已放下', cls: 'bg-[var(--bg-subtle)] text-[var(--ink-tertiary)] border-[var(--border-subtle)]' },
+  faded: { label: '已淡出', cls: 'bg-[var(--bg-subtle)] text-[var(--ink-tertiary)] border-[var(--border-subtle)]' },
+  dropped: { label: '已否定', cls: 'bg-[var(--bg-subtle)] text-[var(--ink-tertiary)] border-[var(--border-subtle)]' },
+}
+
 function HabitLoopCard({
   item,
   selected,
@@ -54,6 +63,7 @@ function HabitLoopCard({
   const { busy, refusal } = useTarget(`self_item:${item.id}`)
   const isOptimistic = item.id.startsWith('op:')
   const stepIdx = stepIndexOf(item.status)
+  const consent = CONSENT_BADGE[item.status]
 
   return (
     <div
@@ -66,7 +76,7 @@ function HabitLoopCard({
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-1.5 flex-wrap">
           <span className="px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] font-medium bg-[var(--accent-soft)] text-[var(--accent)]">
-            {item.kind === 'habit' ? '习气' : '节律'}
+            {item.kind === 'habit' ? '习气小环' : '节律小环'}
           </span>
           {item.side ? (
             <span
@@ -79,22 +89,52 @@ function HabitLoopCard({
               {item.side === 'drain' ? '耗神' : '养神'}
             </span>
           ) : null}
-          {item.owner_said ? (
-            <span className="text-[11px] text-[var(--ink-tertiary)]">自记</span>
-          ) : (
-            <span className="text-[11px] text-[var(--ink-tertiary)]">证据 {item.evidence.length}</span>
-          )}
+          {consent ? (
+            <span className={`px-2 py-0.5 rounded-full border text-[10.5px] font-medium ${consent.cls}`}>
+              {consent.label}
+            </span>
+          ) : null}
         </div>
-        <span className="text-[11px] text-[var(--ink-tertiary)] ut-num">
+        <span className="text-[11px] text-[var(--ink-tertiary)] ut-num shrink-0">
           {isOptimistic ? '保存中…' : fmtTime(item.updated_at ?? item.last_seen ?? item.first_seen)}
         </span>
       </div>
 
       <div className="text-[14.5px] font-medium text-[var(--ink-primary)] leading-snug">{item.text}</div>
-      {STATUS_HINT[item.status] ? (
-        <div className="text-[11px] text-[var(--ink-tertiary)]">{STATUS_HINT[item.status]}</div>
-      ) : null}
-      {item.note ? <div className="text-xs text-[var(--ink-secondary)]">备注：{item.note}</div> : null}
+
+      {/* Structured Habit Loop Trace: 观察说明 + 原始出处证据 + 矛盾提示 */}
+      <div className="rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/55 border border-[var(--border-subtle)]/70 px-3 py-2 flex flex-col gap-1.5 text-[11.5px]">
+        {STATUS_HINT[item.status] ? (
+          <div className="text-[var(--ink-secondary)] leading-relaxed">{STATUS_HINT[item.status]}</div>
+        ) : null}
+        {item.note ? (
+          <div className="text-[var(--ink-primary)] leading-relaxed">
+            <span className="text-[var(--ink-tertiary)] mr-1">我的觉察：</span>
+            {item.note}
+          </div>
+        ) : null}
+        <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+          <span className="text-[10.5px] text-[var(--ink-tertiary)]">
+            {item.owner_said ? '来源：本人自记' : `原始证据（${item.evidence.length}）`}
+          </span>
+          {item.evidence.slice(0, 2).map((ref) => (
+            <span
+              key={ref}
+              className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[10px] text-[var(--ink-secondary)] max-w-[140px] truncate"
+            >
+              {ref}
+            </span>
+          ))}
+          {item.evidence.length > 2 ? (
+            <span className="text-[10.5px] text-[var(--accent)]">+{item.evidence.length - 2} 处</span>
+          ) : null}
+          {item.mismatch.length > 0 ? (
+            <span className="ml-auto px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--status-pending-bg)] text-[var(--status-warn)] text-[10.5px]">
+              与 {item.mismatch.length} 条已认项对不上
+            </span>
+          ) : null}
+        </div>
+      </div>
 
       {/* 4-Stage Lifecycle Rail: 看见 — 愿改 — 送一程 — 放下 */}
       {stepIdx >= 0 ? (
@@ -291,6 +331,16 @@ export function SelfView({
     if (r.ok) setNewText('')
   }
 
+  const stageCounts = useMemo(() => {
+    const all = storeItems.map((r) => r.data)
+    return {
+      candidate: all.filter((it) => it.status === 'candidate').length,
+      endorsed: all.filter((it) => it.status === 'endorsed').length,
+      seeing_off: all.filter((it) => it.status === 'seeing_off').length,
+      let_go: all.filter((it) => it.status === 'let_go' || it.status === 'faded').length,
+    }
+  }, [storeItems])
+
   const liveLearned: Learned[] = (learnedRes?.items ?? []).filter((l) => l.status === 'live')
   const proposals: Proposal[] = (proposalsRes?.proposals ?? []).filter((p) => p.status !== 'rejected')
 
@@ -409,6 +459,22 @@ export function SelfView({
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* 4-Stage Growth Loop Summary Strip */}
+          <div data-testid="habit-stage-summary" className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            {([
+              { label: '看见 · 待确认', count: stageCounts.candidate, hint: '仅观察，不打扰' },
+              { label: '认可 · 我想改', count: stageCounts.endorsed, hint: '开启场景轻提' },
+              { label: '送一程 · 停提醒', count: stageCounts.seeing_off, hint: '静默陪伴自察' },
+              { label: '已放下 · 走出来', count: stageCounts.let_go, hint: '不再攒旧证据' },
+            ] as const).map((s) => (
+              <div key={s.label} className="ut-card px-3.5 py-2.5 flex flex-col gap-0.5">
+                <div className="text-[11px] text-[var(--ink-tertiary)]">{s.label}</div>
+                <div className="text-[17px] font-semibold ut-num text-[var(--ink-primary)]">{s.count}</div>
+                <div className="text-[10.5px] text-[var(--ink-tertiary)]">{s.hint}</div>
+              </div>
+            ))}
           </div>
 
           {/* Inline Quick Add */}

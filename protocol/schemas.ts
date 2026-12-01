@@ -129,7 +129,7 @@ export const ROUTES: readonly string[] = [
   "GET /api/v1/jobs", "POST /api/v1/jobs/:name/run",
   "GET /api/v1/dream", "GET /api/v1/health",
   "GET /api/v1/memory/log", "GET /api/v1/memory/pages", "GET /api/v1/memory/page", "GET /api/v1/memory/search",
-  "GET /api/v1/memory/kb-status",
+  "GET /api/v1/memory/kb-status", "GET /api/v1/memory/kb-query",
   "GET /api/v1/memory/commits/:sha", "POST /api/v1/memory/rollback",
   "GET /api/v1/models", "POST /api/v1/models/probe", "PUT /api/v1/models/:tier",
   "GET /api/v1/groups", "POST /api/v1/groups/:id",

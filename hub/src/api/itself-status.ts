@@ -8,10 +8,11 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import type { z } from "zod";
 import * as P from "../../../protocol/api/itself.ts";
 import {
-  FeishuQrStartReq, HealthQuery, MemoryLogQuery, MemoryPageQuery, MemoryPagesQuery, MemoryRollbackReq, MemorySearchQuery, ModelProbeReq, RunsQuery, UsageQuery,
+  FeishuQrStartReq, HealthQuery, MemoryKbQueryQuery, MemoryLogQuery, MemoryPageQuery, MemoryPagesQuery, MemoryRollbackReq, MemorySearchQuery, ModelProbeReq, RunsQuery, UsageQuery,
   DreamRes as DreamResSchema,
 } from "../../../protocol/api/itself.ts";
-import { KbCapability } from "../../../protocol/node/kb.ts";
+import { KbCapability, KbQueryRes, type KbQueryReq } from "../../../protocol/node/kb.ts";
+import type { KbNodeTransport } from "../tools/registry.ts";
 import { feishuAuthFlows } from "../channels/feishu/auth-flow.ts";
 import { probeModelEndpoint } from "../models-probe.ts";
 import type { Req } from "../../../protocol/frames.ts";
@@ -53,6 +54,8 @@ export interface StatusDeps {
   runJob?: (name: string) => boolean | Promise<boolean>;
   /** agent-home; default home().agentHome */
   memoryDir?: () => string;
+  /** connected KB node transport for owner-only GET /api/v1/memory/kb-query */
+  kbNodes?: KbNodeTransport;
   /** one line per channel plugin / relay, from whoever owns them (main.ts) */
   channelHealth?: () => { name: string; ok: boolean; detail: string | null; at: number | null }[];
   now?: () => number;
@@ -605,6 +608,44 @@ export function itselfStatusRoutes(d: StatusDeps): { method: Req["method"]; path
       return ok(memorySearch(db, q.q));
     } },
     { method: "GET", path: "/api/v1/memory/kb-status", fn: () => ok(memoryKbStatus(db)) },
+    { method: "GET", path: "/api/v1/memory/kb-query", fn: async (req) => {
+      const q = parse(MemoryKbQueryQuery, req.query);
+      if (!q) return bad("tool must be one of kb_overview|kb_search|kb_claims|kb_recent|kb_browse|kb_people");
+      const target = d.kbNodes?.kbNode();
+      if (!d.kbNodes || !target) {
+        return ok({ ok: false, connected: false, nodeId: null, error: "本机知识库节点暂未连接" });
+      }
+      const args: Record<string, unknown> = {};
+      if (q.q?.trim()) {
+        if (q.tool === "kb_search" || q.tool === "kb_claims" || q.tool === "kb_people") args.query = q.q.trim();
+        else args.q = q.q.trim();
+      }
+      if (q.status && q.status !== "all") args.status = q.status;
+      if (q.domain?.trim()) args.domain = q.domain.trim();
+      if (q.limit !== undefined) args.limit = q.limit;
+      const kbReq: KbQueryReq = { tool: q.tool, args, scope: "owner", client: "untread-client" };
+      try {
+        const res = await d.kbNodes.request(target.deviceId, "POST", "/node/v1/kb/query", kbReq, 12_000);
+        if (res.status !== 200) {
+          const msg = (res.body as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`;
+          return ok({ ok: false, connected: true, nodeId: target.deviceId, error: msg });
+        }
+        const parsed = KbQueryRes.safeParse(res.body);
+        if (!parsed.success) {
+          return ok({ ok: false, connected: true, nodeId: target.deviceId, error: "知识库节点返回格式异常" });
+        }
+        return ok({
+          ok: parsed.data.ok,
+          connected: true,
+          nodeId: target.deviceId,
+          hitCount: parsed.data.hitCount,
+          text: parsed.data.text,
+          ...(parsed.data.error ? { error: parsed.data.error } : {}),
+        });
+      } catch (e) {
+        return ok({ ok: false, connected: false, nodeId: target.deviceId, error: String((e as Error)?.message ?? e).slice(0, 200) });
+      }
+    } },
     { method: "GET", path: "/api/v1/memory/commits/([0-9a-f]{7,64})", fn: (_q, _c, m) => memoryCommit(mem(), blobs, m[1]!) },
     { method: "POST", path: "/api/v1/memory/rollback", fn: (req, c) => withOpAsync(db, c, req, "memory.rollback", async () => {
       const b = parse(MemoryRollbackReq, req.body);

@@ -469,3 +469,21 @@ export const MemoryKbStatusRes = z.object({
   kb: KbCapability.nullable(),
 });
 export type MemoryKbStatusRes = z.infer<typeof MemoryKbStatusRes>;
+
+/** GET /api/v1/memory/kb-query — owner-only live read query proxied to the online KB node (progressive search / claims / recent). */
+export const MemoryKbQueryQuery = z.object({
+  tool: z.enum(["kb_overview", "kb_search", "kb_claims", "kb_recent", "kb_browse", "kb_people"]),
+  q: z.string().max(200).optional(),
+  status: z.enum(["active", "superseded", "disputed", "rejected", "all"]).optional(),
+  domain: z.string().max(80).optional(),
+  limit: z.coerce.number().int().min(1).max(30).optional(),
+});
+export const MemoryKbQueryRes = z.object({
+  ok: z.boolean(),
+  connected: z.boolean(),
+  nodeId: z.string().nullable().optional(),
+  hitCount: z.number().int().nonnegative().optional(),
+  text: z.string().optional(),
+  error: z.string().optional(),
+});
+export type MemoryKbQueryRes = z.infer<typeof MemoryKbQueryRes>;

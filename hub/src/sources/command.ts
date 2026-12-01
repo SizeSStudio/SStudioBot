@@ -18,7 +18,8 @@ import type { Poll, SourceItem } from "./types.ts";
 
 export type PluginRunner = (o: { exe: string; cwd: string; stdin: string }) => Promise<{ code: number; stdout: string; stderr: string }>;
 
-export const pluginsDir = () => process.env.SBOT_PLUGINS ?? join(home().root, "plugins");
+export const pluginsDir = (env: NodeJS.ProcessEnv = process.env) =>
+  env.UT_PLUGINS ?? env.SBOT_PLUGINS ?? join(home(undefined, env).root, "plugins");
 
 /** same user, minimal env: nothing of the hub's own environment (which may hold tokens) is passed on */
 export const localPluginRunner: PluginRunner = ({ exe, cwd, stdin }) => new Promise((ok, bad) => {

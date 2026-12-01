@@ -378,6 +378,7 @@ export class Dispatcher {
       const run_id = newRunId(), src = sourceLabel(rows), first = rows[0]!;
       const p = payloadOf(rows[rows.length - 1]!);
       const tier: Tier = TIERS.includes(p.tier) ? p.tier : "chat";
+      const thinking = typeof p.thinking === "boolean" ? p.thinking : undefined;
       const role: Role = "main";
       const sess = db.one<{ session_ref: string | null }>("SELECT session_ref FROM sessions WHERE key = ?", lane);
       let model: string | null = null;
@@ -385,7 +386,7 @@ export class Dispatcher {
       db.run(`INSERT INTO runs(id, lane, session_key, session_ref, role, tier, model, status, device_id, started) VALUES (?,?,?,?,?,?,?, 'running', ?, ?)`,
         run_id, lane, lane, sess?.session_ref ?? null, role, tier, model, (first.device_id as string | null) ?? null, Date.now());
       for (const r of rows) db.run("UPDATE inbox SET status = 'processing', run_id = ?, tries = tries + 1 WHERE id = ?", run_id, Number(r.id));
-      return { rows, run_id, src, tier, role, session_ref: sess?.session_ref ?? undefined };
+      return { rows, run_id, src, tier, thinking, role, session_ref: sess?.session_ref ?? undefined };
     });
     if (!picked) return;
     const ac = new AbortController();
@@ -395,11 +396,11 @@ export class Dispatcher {
       .finally(() => { this.#active.delete(lane); this.kick(); });
   }
 
-  async #execute(lane: string, p: { rows: Row[]; run_id: string; src: string; tier: Tier; role: Role; session_ref?: string }, a: Active) {
+  async #execute(lane: string, p: { rows: Row[]; run_id: string; src: string; tier: Tier; thinking?: boolean; role: Role; session_ref?: string }, a: Active) {
     const { db, h, runner } = this.d;
     const t0 = Date.now(), col = colOf(p.src), turn = { ...replyTurn(p.rows), src: p.src };
     const ctx: ToolCtx = { db, h, run_id: p.run_id, lane, src: p.src, col, turn, node: this.d.node, replies: 0, commitCheck: this.d.commitCheck };
-    const token = issueToken(db, { run_id: p.run_id, tier: p.tier, requester: p.role });
+    const token = issueToken(db, { run_id: p.run_id, tier: p.tier, requester: p.role, thinking: p.thinking });
     log("dispatch", "run start", { run: p.run_id, lane, src: p.src, n: p.rows.length });
     // only a run I typed streams: what goes back to someone else passes the commitment check first, and a job's card
     // would rule out a clean rerun (§底4.3) ※
@@ -409,7 +410,7 @@ export class Dispatcher {
     let res: RunResult;
     try {
       res = await runner.run({
-        lane, role: p.role, tier: p.tier, session_ref: p.session_ref,
+        lane, role: p.role, tier: p.tier, thinking: p.thinking, session_ref: p.session_ref,
         system: systemPrompt({ files: promptFiles(h.agentHome, col, lane), turn, src: p.src, col, lane, matter: matterContext(db, h.agentHome, lane),
           learned: learnedSection(db, { mine: col !== "others", personal: col === "typed" && seesPersonal(lane) }) }),
         input: turnText(p.rows), tools: toolsFor(col), ctx, token, signal: a.ac.signal,
@@ -479,10 +480,15 @@ export class Dispatcher {
         queueReply(ctx, "（已停下）");
       } else if (!scheduled.length || p.rows.some((r) => !isScheduled(r))) {
         // a scheduled row waiting for upstream says nothing yet; anything else in the batch hears about the error
-        const why = `这一轮出错了：${String(res.error ?? "").slice(0, 200)}`;
+        const why = `这一轮出错了：${redact(String(res.error ?? "")).slice(0, 200)}`;
         // the error text is ours, not for another person's conversation: system and others both go to the admin outlet ※
         if (ctx.col !== "typed") void notify.admin(`${lane}：${why}`);
-        else queueReply(ctx, `（${why}）`);
+        else {
+          queueReply(ctx, `（${why}）`);
+          if (ctx.turn.channel === "client") {
+            itemStart(db, this.d.h.blobs, { lane, run_id: p.run_id, kind: "notice", name: "run_error", body: { text: why }, status: "error" });
+          }
+        }
       }
       if (scheduled.length) this.#requeue(scheduled, failure!);
       const status = res.stop === "done" ? "done" : res.stop === "aborted" ? "aborted" : "failed";

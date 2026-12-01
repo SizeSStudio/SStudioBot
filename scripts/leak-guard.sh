@@ -15,7 +15,7 @@ pat+='|-----BEGIN [A-Z ]*PRIVATE KEY'
 pat+='|sk-ant-[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9]{32,}'                                          # model API keys
 pat+='|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}'                               # GitHub tokens
 pat+='|AKIA[0-9A-Z]{16}'
-allow='noreply@anthropic\.com|sbot@localhost|@[a-z-]+/|git@github\.com'
+allow='noreply@anthropic\.com|sbot@localhost|ut@localhost|@[a-z-]+/|git@github\.com'
 if [ -n "$dir" ]; then
   hits=$(grep -rnIEo "$pat" "$dir" 2>/dev/null | cut -c1-200)
 else

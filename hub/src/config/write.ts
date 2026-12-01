@@ -77,6 +77,15 @@ export interface SaveOpts {
 }
 export interface SaveResult extends ConfigFile { changed: boolean; widened: string[]; sha: string | null; diff: string }
 
+type ConfigSavedListener = (file: string) => void | Promise<void>;
+const configSavedListeners = new Set<ConfigSavedListener>();
+
+/** Subscribe to committed config saves (for runtime hot-reload, e.g. channels.yaml); returns an unsubscribe fn. */
+export function onConfigSaved(fn: ConfigSavedListener): () => void {
+  configSavedListeners.add(fn);
+  return () => { configSavedListeners.delete(fn); };
+}
+
 export async function saveConfigText(db: Db, file: string, text: string, hash: string, o: SaveOpts): Promise<SaveResult> {
   if (!CONFIG_FILES.includes(file)) throw new ConfigError("unknown config file", 404);
   const dir = configDir();
@@ -121,5 +130,8 @@ export async function saveConfigText(db: Db, file: string, text: string, hash: s
     ? `⚙️ **${who}改了 self.yaml**（${n} 行；私人内容，这里不显示，去客户端或私聊看）`
     : `⚙️ **${who}改了 ${file}**\n\`\`\`\n${lines.join("\n")}${n > 24 ? "\n…" : ""}\n\`\`\``);
   if (result.widened.length) await notify.admin(`⚠️ **放宽了限制**（${who}，${file}）\n${result.widened.map((w) => `- ${w}`).join("\n")}`);
+  for (const fn of configSavedListeners) {
+    try { await fn(file); } catch (e) { log("config", "onConfigSaved hook failed", { file, err: String((e as Error)?.message ?? e).slice(0, 200) }); }
+  }
   return { ...readConfigFile(file), changed: true, widened: result.widened, sha, diff };
 }

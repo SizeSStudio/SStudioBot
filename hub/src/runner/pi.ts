@@ -63,10 +63,12 @@ type Live = { session: { steer(text: string): Promise<unknown>; isStreaming: boo
 
 export class PiRunner implements Runner {
   readonly dirs: PiDirs;
+  readonly #proxyBase: string;
   #live = new Map<string, Live>();
 
   constructor(piRoot: string, proxyBase: string) {
     this.dirs = piDirs(piRoot);
+    this.#proxyBase = proxyBase;
     for (const d of Object.values(this.dirs)) mkdirSync(d, { recursive: true });
     writePiModels(this.dirs, proxyBase);
   }
@@ -80,6 +82,9 @@ export class PiRunner implements Runner {
   }
 
   async run(o: RunOpts): Promise<RunResult> {
+    // Refresh models.json from the live models.yaml cache so configuring models from a client
+    // takes effect on the very next turn without restarting the hub.
+    writePiModels(this.dirs, this.#proxyBase);
     const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     const tools: string[] = [];
     const runtime = await pi.ModelRuntime.create({
@@ -102,6 +107,8 @@ export class PiRunner implements Runner {
       : pi.SessionManager.create(this.dirs.cwd, this.dirs.sessions);
     // two locks on pi's own tools (read, bash, edit, write): builtins off, and an allowlist of exactly this round's
     // names (a custom tool replaces a builtin of the same name, so our `bash` is ours). Typed, so a misspelt option fails tsc.
+    // thinkingLevel stays "off" here so proxy.ts is the single place that applies per-turn `o.thinking` / `thinking_budget`
+    // without double-inflating `max_tokens`.
     const opts = {
       cwd: this.dirs.cwd, agentDir: this.dirs.agentDir, model, thinkingLevel: "off", modelRuntime: runtime, resourceLoader,
       settingsManager, sessionManager: sm, noTools: "builtin", tools: o.tools.map((t) => t.name),

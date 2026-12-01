@@ -14,8 +14,8 @@ import { promisify } from "node:util";
 
 const exec = promisify(execFile);
 const GIT_ENV = {
-  ...process.env, GIT_AUTHOR_NAME: "SStudioBot", GIT_AUTHOR_EMAIL: "sbot@localhost",
-  GIT_COMMITTER_NAME: "SStudioBot", GIT_COMMITTER_EMAIL: "sbot@localhost", GIT_TERMINAL_PROMPT: "0",
+  ...process.env, GIT_AUTHOR_NAME: "UnTread", GIT_AUTHOR_EMAIL: "ut@localhost",
+  GIT_COMMITTER_NAME: "UnTread", GIT_COMMITTER_EMAIL: "ut@localhost", GIT_TERMINAL_PROMPT: "0",
 };
 
 export async function git(dir: string, ...args: string[]): Promise<string> {

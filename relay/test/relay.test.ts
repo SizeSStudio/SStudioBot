@@ -78,6 +78,17 @@ test("registration: wrong token or unlisted key → 401; the right pair register
   } finally { await r.close(); }
 });
 
+test("registration: accepts x-ut-hub header as well as legacy x-sbot-hub", async () => {
+  const { r, base } = await relay();
+  try {
+    assert.equal((await connect(`${base}/v1/hub`, { authorization: `Bearer ${TOKEN}`, "x-ut-hub": PK(9) })).status, 401);
+    const h = await connect(`${base}/v1/hub`, { authorization: `Bearer ${TOKEN}`, "x-ut-hub": PK(1) });
+    assert.equal(h.status, undefined);
+    await until(() => r.stats().hubs === 1);
+    h.ws.close();
+  } finally { await r.close(); }
+});
+
 test("a device for an offline hub gets 4404", async () => {
   const { r, base } = await relay();
   try {

@@ -25,7 +25,7 @@ export async function startTap(relayPort: () => number): Promise<Tap> {
     sides.set(down, side);
     down.on("close", () => sides.delete(down));
     const headers: Record<string, string> = {};
-    for (const k of ["authorization", "x-sbot-hub", "x-real-ip"]) if (typeof req.headers[k] === "string") headers[k] = req.headers[k] as string;
+    for (const k of ["authorization", "x-ut-hub", "x-sbot-hub", "x-real-ip"]) if (typeof req.headers[k] === "string") headers[k] = req.headers[k] as string;
     const up = new WebSocket(`ws://127.0.0.1:${relayPort()}${req.url}`, { headers, perMessageDeflate: false });
     const queue: Buffer[] = [];
     const ok = (c: number) => c === 1000 || (c >= 3000 && c <= 4999);

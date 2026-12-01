@@ -14,7 +14,7 @@ export type ItemEvent =
   | { k: "tool_end"; name: string; call_id: string; error: boolean };
 
 export interface RunOpts {
-  lane: string; role: Role; tier: Tier; session_ref?: string;
+  lane: string; role: Role; tier: Tier; thinking?: boolean; session_ref?: string;
   system: string; input: string; tools: ToolDef[];
   ctx: ToolCtx;                                          // run_id, src, col, turn … for callTool
   token: string;                                         // this run's proxy token; held in memory only

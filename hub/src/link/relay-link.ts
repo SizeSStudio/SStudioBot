@@ -67,7 +67,7 @@ export class RelayLink {
   #connect() {
     if (this.#stopped) return;
     const ws = new WebSocket(this.#o.url, {
-      headers: { authorization: `Bearer ${this.#o.token}`, "x-sbot-hub": this.#o.hubKey.publicB64u },
+      headers: { authorization: `Bearer ${this.#o.token}`, "x-ut-hub": this.#o.hubKey.publicB64u },
       maxPayload: ENVELOPE_MAX, perMessageDeflate: false, handshakeTimeout: 15_000,
     });
     this.#ws = ws;

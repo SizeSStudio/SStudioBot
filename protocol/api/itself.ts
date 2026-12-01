@@ -219,6 +219,87 @@ export const ModelsRes = z.object({
 /** PUT /api/v1/models/:tier { model, hash } — switch one tier's model (a models.yaml write: hash-locked, 409 like config). */
 export const TierModelReq = z.object({ model: z.string().regex(/^[\w./:@-]{2,120}$/), hash: z.string().min(1).max(100) });
 
+/**
+ * POST /api/v1/models/probe — read-only connectivity check and model catalog discovery against an upstream LLM
+ * endpoint (either a saved endpoint from models.yaml or an unsaved draft). Ephemeral `api_key` is never logged, stored
+ * or echoed; all errors are redacted.
+ */
+export const ModelProbeReq = z.object({
+  endpoint: z.string().min(1).max(64).optional(),
+  base_url: z.string().min(1).max(500).optional(),
+  auth: z.enum(["bearer", "x-api-key"]).optional(),
+  key_ref: SECRET_NAME.optional(),
+  api_key: z.string().min(1).max(8192).regex(/^[^\r\n\0]+$/).optional(),
+});
+export type ModelProbeReq = z.infer<typeof ModelProbeReq>;
+export const DiscoveredModel = z.object({
+  id: z.string(),
+  name: text.nullable().optional(),
+  owned_by: text.nullable().optional(),
+});
+export type DiscoveredModel = z.infer<typeof DiscoveredModel>;
+export const ModelProbeRes = z.object({
+  ok: z.boolean(),
+  status: int.nullable(),
+  latency_ms: int.nonnegative(),
+  path: z.string().nullable(),
+  models: z.array(DiscoveredModel),
+  error: text.nullable(),
+});
+export type ModelProbeRes = z.infer<typeof ModelProbeRes>;
+
+// ── connectors: Feishu status & QR onboarding / lark-cli user auth ──────────────────────────────────────────────
+
+/** GET /api/v1/connectors/feishu/status — live Feishu bot + lark-cli user identity readiness. */
+export const FeishuConnectorStatusRes = z.object({
+  app_configured: z.boolean(),
+  bot_connected: z.boolean(),
+  mode: z.enum(["live", "shadow", "off"]),
+  lark_cli_installed: z.boolean(),
+  lark_user_ready: z.boolean(),
+  lark_hint: text.nullable().optional(),
+});
+export type FeishuConnectorStatusRes = z.infer<typeof FeishuConnectorStatusRes>;
+
+export const FeishuQrMode = z.enum(["lark-login", "app-register"]);
+export type FeishuQrMode = z.infer<typeof FeishuQrMode>;
+
+/** POST /api/v1/connectors/feishu/qr/start — launch a short-TTL QR login / app-register flow on the hub. */
+export const FeishuQrStartReq = z.object({
+  mode: FeishuQrMode.optional(),
+});
+export type FeishuQrStartReq = z.infer<typeof FeishuQrStartReq>;
+
+export const FeishuQrStartRes = z.object({
+  flow_id: z.string().min(1).max(64),
+  url: z.string().min(1).max(2000),
+  expires_at: ms,
+  mode: FeishuQrMode,
+});
+export type FeishuQrStartRes = z.infer<typeof FeishuQrStartRes>;
+
+/** GET /api/v1/connectors/feishu/qr/:id — read-only poll; NEVER returns app_secret or raw tokens. */
+export const FeishuQrPollRes = z.object({
+  status: z.enum(["pending", "ready", "applied", "expired", "error"]),
+  app_id_masked: text.nullable().optional(),
+  open_id: text.nullable().optional(),
+  error: text.nullable().optional(),
+});
+export type FeishuQrPollRes = z.infer<typeof FeishuQrPollRes>;
+
+/** POST /api/v1/connectors/feishu/qr/:id/apply — user-confirmed persist with WidenAck + Feishu hot-reload. */
+export const FeishuQrApplyReq = z.object({
+  ack: z.array(z.string().min(1).max(400)).max(50).optional(),
+});
+export type FeishuQrApplyReq = z.infer<typeof FeishuQrApplyReq>;
+
+export const FeishuQrApplyRes = z.object({
+  ok: z.boolean(),
+  applied: z.array(z.string()),
+  mode: FeishuQrMode,
+});
+export type FeishuQrApplyRes = z.infer<typeof FeishuQrApplyRes>;
+
 // ── sources, jobs, dream, health, groups ────────────────────────────────────────────────────────────────────────
 
 const LastRun = z.object({ at: ms, ok: z.boolean(), n: int.nonnegative(), err: text.optional() });

@@ -16,9 +16,11 @@ import { log } from "./log.ts";
 import * as notify from "./notify.ts";
 import { backupConf, loadAll, useConfigDir } from "./config/load.ts";
 import { ensureAgentHome, ensureConfigRepo, seedNotice } from "./config/seed.ts";
+import { onConfigSaved } from "./config/write.ts";
 import { addDefaultJobs } from "./config/default-jobs.ts";
 import { startAdminSocket, type Handler } from "./admin-socket.ts";
 import { loadSecrets } from "./secrets.ts";
+import { onSecretWritten } from "./secrets-edit.ts";
 import { redact, refreshKnown } from "./tools/redact.ts";
 import { setRedactor } from "./log.ts";
 import { Outbox, toOutlet } from "./outbox.ts";
@@ -39,6 +41,7 @@ import { cardRows } from "./channels/card-rows.ts";
 import { cardReplies, channelCommands } from "./channels/commands.ts";
 import { ensureMainThread } from "./api/writes.ts";
 import { FeishuChannel, feishuConfigured } from "./channels/feishu/plugin.ts";
+import { feishuAuthFlows } from "./channels/feishu/auth-flow.ts";
 import { observerHooks } from "./channels/feishu/observer.ts";
 import { userIdentityReady } from "./channels/feishu/user.ts";
 import { Scheduler } from "./timers/schedule.ts";
@@ -139,15 +142,56 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
     tookNight = f.commit;
     return ["【早报：定时任务。下面是代码整理的事实，请据此给我发今天的早报】", j.text, morningLedgerText(), f.text].filter(Boolean).join("\n\n");
   };
-  const ours = feishuConfigured() && !channel("feishu");
+  const host = channelHost(db);
+  let ours = feishuConfigured() && !channel("feishu");
   if (ours) registerChannel(new FeishuChannel());
-  const feishu = () => channel("feishu") as FeishuChannel | undefined;
+  const feishu = () => {
+    const ch = channel("feishu");
+    return ch instanceof FeishuChannel ? ch : undefined;
+  };
   // a message I sent myself in a chat voids the pending drafts there (§触2.4, 03 作废)
   observerHooks.ownerMessage = (chat, ts) => { invalidateForOwnerMessage(db, { chat, after_ts: ts }); };
-  await startChannels(channelHost(db));
+  await startChannels(host);
   const f = feishu();
   // a command plugin runs as its own user on Linux (worker-exec plugin mode, not built yet) — never as the hub ※
   configureSources({ lark: f?.lark, runner: process.platform === "linux" ? undefined : localPluginRunner });
+  // Hot-reload Feishu channel when channels.yaml or FEISHU_APP_ID/FEISHU_APP_SECRET changes (no hub restart needed).
+  let stopped = false;
+  let feishuSync: Promise<void> = Promise.resolve();
+  const syncFeishu = () => {
+    const step = async () => {
+      if (stopped) return;
+      if (feishuConfigured()) {
+        const cur = channel("feishu");
+        if (!cur) {
+          const ch = new FeishuChannel();
+          registerChannel(ch);
+          ours = true;
+          await startChannels(host);
+          configureSources({ lark: ch.lark });
+        } else if (cur instanceof FeishuChannel) {
+          await cur.reload();
+        }
+      } else if (ours) {
+        const cur = feishu();
+        if (cur) {
+          await cur.stop();
+          unregisterChannel("feishu");
+          ours = false;
+          configureSources({ lark: undefined });
+        }
+      }
+    };
+    const next = feishuSync.then(step, step);
+    feishuSync = next.catch((e) => log("feishu", "hot-reload failed", { err: String((e as Error)?.message ?? e).slice(0, 200) }));
+    return next;
+  };
+  const unsubConfig = onConfigSaved((file) => {
+    if (file === "channels.yaml") return syncFeishu();
+  });
+  const unsubSecret = onSecretWritten((name) => {
+    if (name === "FEISHU_APP_ID" || name === "FEISHU_APP_SECRET") return syncFeishu();
+  });
   const scheduler = new Scheduler({
     onFire: kickInbox, check: nodeCheck(node, h.root),
     texts: { morning, ...ledgerTexts },
@@ -169,16 +213,25 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
   });
   side.scheduler = scheduler;
   // alerts go through push (03 Sentinel, §触1.1 D1): the route table decides night, FCM and the admin outlet
-  const sentinel = new Sentinel({ userReady: f ? () => userIdentityReady(f.lark) : undefined, alert: sentinelAlert(db) });
+  const sentinel = new Sentinel({
+    userReady: () => { const cur = feishu(); return cur ? userIdentityReady(cur.lark) : Promise.resolve(true); },
+    alert: sentinelAlert(db),
+  });
   const sources = new Sources();
   // a group draft: W1d's runner in the others' read-only scope, W1d's commitment check, out only as a send approval
   const triage = new Triage({
     complete: proxyComplete(db, proxyBase), runDraft: (j) => dispatcher.runDraft(j), commitCheck: proxyCommitChecker(db, proxyBase),
-    submitSend: sendApproval(db), readIds: f ? readByMe(f.lark) : undefined, kick: kickInbox,
+    submitSend: sendApproval(db),
+    readIds: (ids) => { const cur = feishu(); return cur ? readByMe(cur.lark)(ids) : Promise.resolve(new Set<string>()); },
+    kick: kickInbox,
   });
   side.triage = triage;
   scheduler.start(); sentinel.start(); sources.start(); triage.start();
   return async () => {
+    stopped = true;
+    unsubConfig();
+    unsubSecret();
+    await feishuSync;
     side.triage = undefined; side.scheduler = undefined;
     triage.stop(); sources.stop(); sentinel.stop(); scheduler.stop();
     await stopChannels();
@@ -338,6 +391,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
         await dispatcher.stop();
         outbox.stop();
         await outbox.idle();
+        feishuAuthFlows.closeAll();
         await stopSide();
         setDb(undefined);
         await node.close();

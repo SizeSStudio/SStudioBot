@@ -8,9 +8,11 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import type { z } from "zod";
 import * as P from "../../../protocol/api/itself.ts";
 import {
-  HealthQuery, MemoryLogQuery, MemoryPageQuery, MemoryPagesQuery, MemoryRollbackReq, MemorySearchQuery, RunsQuery, UsageQuery,
+  FeishuQrStartReq, HealthQuery, MemoryLogQuery, MemoryPageQuery, MemoryPagesQuery, MemoryRollbackReq, MemorySearchQuery, ModelProbeReq, RunsQuery, UsageQuery,
   DreamRes as DreamResSchema,
 } from "../../../protocol/api/itself.ts";
+import { feishuAuthFlows } from "../channels/feishu/auth-flow.ts";
+import { probeModelEndpoint } from "../models-probe.ts";
 import type { Req } from "../../../protocol/frames.ts";
 import { putBlob } from "../blobs.ts";
 import { alertLines, cached, dreamConf, gateConf, groupsConf, sourcesConf, TIERS, type Activation, type ModelsConf } from "../config/load.ts";
@@ -141,7 +143,7 @@ function runs(db: Db, lane: string | undefined, before: string | undefined): Out
     const rows = db.all<Row>(`SELECT * FROM runs WHERE ${where.join(" AND ")} ORDER BY COALESCE(started, 0) DESC, id DESC LIMIT ?`, ...args, RUNS_PAGE + 1);
     const page = rows.slice(0, RUNS_PAGE), last = page[page.length - 1];
     const body: RunsRes = {
-      seq: headSeq(db), runs: page.map(runView),
+      seq: headSeq(db), runs: page.map((r) => runView(r, db)),
       next_before: rows.length > RUNS_PAGE && last ? `${Number(last.started ?? 0)}.${String(last.id)}` : null,
     };
     return ok(body);
@@ -152,7 +154,7 @@ function oneRun(db: Db, blobs: string, id: string): Out {
   return db.tx(() => {
     const r = db.one<Row>("SELECT * FROM runs WHERE id = ?", id);
     if (!r) return bad("no such run", 404);
-    const body: RunRes = { seq: headSeq(db), run: runView(r), items: db.all<Row>("SELECT * FROM run_items WHERE run_id = ? ORDER BY id", id).map((i) => itemView(db, blobs, i)) };
+    const body: RunRes = { seq: headSeq(db), run: runView(r, db), items: db.all<Row>("SELECT * FROM run_items WHERE run_id = ? ORDER BY id", id).map((i) => itemView(db, blobs, i)) };
     return ok(body);
   });
 }
@@ -568,6 +570,24 @@ export function itselfStatusRoutes(d: StatusDeps): { method: Req["method"]; path
     }) },
 
     { method: "GET", path: "/api/v1/models", fn: () => ok(modelsView(db, now())) },
+    { method: "POST", path: "/api/v1/models/probe", fn: async (req) => {
+      const b = parse(ModelProbeReq, req.body);
+      if (!b) return bad("body: { endpoint?, base_url?, auth?, key_ref?, api_key? }");
+      return ok(await probeModelEndpoint(b));
+    } },
     { method: "GET", path: "/api/v1/groups", fn: () => ok(groups(db)) },
+
+    // ── connectors: Feishu status & QR flow (read-only poll never returns secrets) ──
+    { method: "GET", path: "/api/v1/connectors/feishu/status", fn: async () => ok(await feishuAuthFlows.status()) },
+    { method: "POST", path: "/api/v1/connectors/feishu/qr/start", fn: async (req) => {
+      const b = parse(FeishuQrStartReq, req.body);
+      if (!b) return bad("body: { mode?: lark-login | app-register }");
+      const r = await feishuAuthFlows.startQr(b.mode);
+      return r.ok ? ok(r.res) : bad(r.error, r.status);
+    } },
+    { method: "GET", path: "/api/v1/connectors/feishu/qr/([A-Za-z0-9_-]{4,64})", fn: (_q, _c, m) => {
+      const r = feishuAuthFlows.pollQr(m[1]!);
+      return r ? ok(r) : bad("没有这个扫码流程（可能已过期或服务已重启）", 404);
+    } },
   ];
 }

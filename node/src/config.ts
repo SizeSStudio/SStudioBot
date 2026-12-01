@@ -21,8 +21,18 @@ export const NodeConf = z.object({
 }).passthrough();
 export type NodeConf = z.infer<typeof NodeConf>;
 
-export const configDir = (env = process.env) => resolve(env.SBOT_NODE_CONFIG || join(homedir(), ".config", "sbot-node"));
-export const stateDir = (env = process.env) => resolve(env.SBOT_NODE_STATE || join(homedir(), ".local", "state", "sbot-node"));
+export const configDir = (env = process.env) => {
+  const chosen = env.UT_NODE_CONFIG || env.SBOT_NODE_CONFIG;
+  if (chosen) return resolve(chosen);
+  const ut = join(homedir(), ".config", "ut-node");
+  return resolve(existsSync(ut) ? ut : join(homedir(), ".config", "sbot-node"));
+};
+export const stateDir = (env = process.env) => {
+  const chosen = env.UT_NODE_STATE || env.SBOT_NODE_STATE;
+  if (chosen) return resolve(chosen);
+  const ut = join(homedir(), ".local", "state", "ut-node");
+  return resolve(existsSync(ut) ? ut : join(homedir(), ".local", "state", "sbot-node"));
+};
 
 export function ensureDir(d: string, mode = 0o700) { mkdirSync(d, { recursive: true, mode }); return d; }
 

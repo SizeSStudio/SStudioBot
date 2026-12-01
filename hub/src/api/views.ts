@@ -77,11 +77,25 @@ export function inputView(r: Row): Input {
   };
 }
 
-export const runView = (r: Row): Run => ({
-  id: String(r.id), lane: str(r.lane), role: str(r.role), tier: str(r.tier), model: str(r.model), status: String(r.status),
-  stop_reason: str(r.stop_reason), error: red(r.error), task_id: str(r.task_id), device_id: str(r.device_id),
-  started: int(r.started), ended: int(r.ended),
-});
+export const runView = (r: Row, db?: Db): Run => {
+  const id = String(r.id);
+  let usage: Run["usage"];
+  if (db) {
+    const u = db.one<{ n: number; i: number; o: number; c: number }>(
+      "SELECT COUNT(*) AS n, COALESCE(SUM(input_tokens), 0) AS i, COALESCE(SUM(output_tokens), 0) AS o, COALESCE(SUM(cost), 0) AS c FROM usage WHERE run_id = ?",
+      id,
+    );
+    usage = u && Number(u.n) > 0
+      ? { input: Math.max(0, Math.round(Number(u.i))), output: Math.max(0, Math.round(Number(u.o))), cost: Math.max(0, Number(u.c)) }
+      : null;
+  }
+  return {
+    id, lane: str(r.lane), role: str(r.role), tier: str(r.tier), model: str(r.model), status: String(r.status),
+    stop_reason: str(r.stop_reason), error: red(r.error), task_id: str(r.task_id), device_id: str(r.device_id),
+    started: int(r.started), ended: int(r.ended),
+    ...(db ? { usage } : {}),
+  };
+};
 
 /**
  * The `delta.item` a row finishes (protocol/api/stream.ts). An assistant message's deltas stream before its row
@@ -285,7 +299,7 @@ export function fromRow<E extends EntityName>(db: Db, blobs: string, entity: E, 
   switch (entity) {
     case "thread": return threadView(db, r) as EntityData[E];
     case "input": return inputView(r) as EntityData[E];
-    case "run": return runView(r) as EntityData[E];
+    case "run": return runView(r, db) as EntityData[E];
     case "item": return itemView(db, blobs, r) as EntityData[E];
     case "approval": return approvalView(db, blobs, r) as EntityData[E];
     case "task": return taskView(blobs, r, db) as EntityData[E];

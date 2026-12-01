@@ -26,15 +26,22 @@ import { TZ } from "./home.ts";
 const CAPTURE_ROLES = new Set(["main", "draft"]);
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+/** Per-run thinking override set by dispatcher (true = enable, false = suppress proxy injection); cleared on revokeRun. */
+const runThinking = new Map<string, boolean>();
+const DEFAULT_THINKING_BUDGET = 10_000;
 
-export function issueToken(db: Db, o: { run_id: string; tier: Tier; requester?: string }): string {
+export function issueToken(db: Db, o: { run_id: string; tier: Tier; requester?: string; thinking?: boolean }): string {
   const token = "run_" + randomBytes(18).toString("base64url");
   db.run("INSERT INTO run_tokens(hash, run_id, tier, requester_id, budget_output, expires) VALUES (?,?,?,?,?,NULL)",
     sha(token), o.run_id, o.tier, o.requester ?? "main", alertLines().run_output_tokens);
+  if (o.thinking !== undefined) runThinking.set(o.run_id, o.thinking);
   return token;
 }
 export function revokeToken(db: Db, token: string) { db.run("UPDATE run_tokens SET status = 'revoked' WHERE hash = ?", sha(token)); }
-export function revokeRun(db: Db, run_id: string) { db.run("UPDATE run_tokens SET status = 'revoked' WHERE run_id = ? AND status = 'active'", run_id); }
+export function revokeRun(db: Db, run_id: string) {
+  runThinking.delete(run_id);
+  db.run("UPDATE run_tokens SET status = 'revoked' WHERE run_id = ? AND status = 'active'", run_id);
+}
 
 // ───────── request shaping on a model change ─────────
 
@@ -197,7 +204,7 @@ export function proxyHandler(db: Db, blobs: string) {
     if (raw.length && req.method === "POST") {
       try { j = JSON.parse(raw.toString("utf8")); } catch { return deny(res, 400, "invalid_request_error", "body is not JSON"); }
       const asked = typeof j!.model === "string" ? j!.model : "";
-      const m = /^sbot-(chat|work|light|expert|bulk)$/.exec(asked);
+      const m = /^(?:ut|sbot)-(chat|work|light|expert|bulk)$/.exec(asked);
       if (m) {
         if (m[1] !== t.tier && m[1] !== "light") return deny(res, 403, "permission_error", `run token is for tier ${t.tier}, not ${m[1]}`);
         tier = m[1] as Tier;
@@ -210,9 +217,18 @@ export function proxyHandler(db: Db, blobs: string) {
       j!.model = tc.model;
       const prev = run?.lane ? db.one<{ model: string | null }>("SELECT model FROM sessions WHERE key = ?", run.lane)?.model ?? undefined : undefined;
       shapeForModel(j!, tc.model, prev);
-      // the caller doesn't know the tier's model; a reasoning model without a budget can think the whole max_tokens
-      // away and answer nothing (08 「W6 导入演练」), so the tier's budget goes on and the output room grows by it
-      if (tc.thinking_budget && j!.thinking === undefined) {
+      // Per-turn thinking override coordinated with PiRunner (which keeps thinkingLevel: "off" so max_tokens is never
+      // double-inflated): false suppresses proxy auto-injection; true enables thinking once; undefined follows models.yaml.
+      const wantThinking = runThinking.get(t.run_id);
+      if (wantThinking === false) {
+        delete j!.thinking;
+      } else if (wantThinking === true) {
+        if (j!.thinking === undefined) {
+          const budget = tc.thinking_budget ?? DEFAULT_THINKING_BUDGET;
+          j!.thinking = { type: "enabled", budget_tokens: budget };
+          j!.max_tokens = (typeof j!.max_tokens === "number" ? j!.max_tokens : 4000) + budget;
+        }
+      } else if (tc.thinking_budget && j!.thinking === undefined) {
         j!.thinking = { type: "enabled", budget_tokens: tc.thinking_budget };
         j!.max_tokens = (typeof j!.max_tokens === "number" ? j!.max_tokens : 4000) + tc.thinking_budget;
       }
@@ -302,7 +318,8 @@ export function proxyHandler(db: Db, blobs: string) {
   };
 }
 
-export const proxyPort = () => Number(process.env.SBOT_PROXY_PORT ?? process.env.SBOT_PORT ?? 7811);
+export const proxyPort = (env: NodeJS.ProcessEnv = process.env) =>
+  Number(env.UT_PROXY_PORT ?? env.UT_PORT ?? env.SBOT_PROXY_PORT ?? env.SBOT_PORT ?? 7811);
 
 export function startProxy(db: Db, blobs: string, port = proxyPort()): Promise<http.Server> {
   const handle = proxyHandler(db, blobs);

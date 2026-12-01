@@ -41,7 +41,7 @@ export async function openEgress(tag: string, allow: string[], o: EgressOpts = {
   const note = (s: string) => { if (seen.length < 200) seen.push(s); };
   const ok = (h: string) => allow.some((d) => h === d || h.endsWith("." + d));
   const resolveHost = o.resolve ?? publicAddr;
-  const srv = http.createServer((req, res) => { note(`deny http ${req.url}`); res.writeHead(403).end("sbot egress: https only\n"); });
+  const srv = http.createServer((req, res) => { note(`deny http ${req.url}`); res.writeHead(403).end("ut egress: https only\n"); });
   srv.on("connect", async (req: http.IncomingMessage, sock: net.Socket, head: Buffer) => {
     const [host = "", p] = (req.url ?? "").split(":");
     sock.on("error", () => {});

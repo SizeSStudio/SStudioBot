@@ -26,7 +26,7 @@ export async function headOf(dir: string): Promise<string | undefined> {
 }
 
 const TASK = /^t\d{1,15}$/;
-const WT = "/.sbot-wt/";
+const WTS = ["/.ut-wt/", "/.sbot-wt/"] as const;
 
 /** `<repo>/.sbot-wt/<task>` on branch `sbot/<task>` (or the one the hub named); an existing one is reused. */
 export async function makeWorktree(repo: string, task: string, branch?: string): Promise<{ path: string; repo: string; branch: string }> {
@@ -51,8 +51,9 @@ export async function makeWorktree(repo: string, task: string, branch?: string):
 /** I pressed 清理: only a path of ours, never --force (uncommitted work stops it), the branch stays. */
 export async function removeWorktree(path: string): Promise<{ removed: boolean; error?: string }> {
   const p = resolve(path);
-  const i = p.indexOf(WT);
-  if (i < 0 || !TASK.test(p.slice(i + WT.length))) return { removed: false, error: "不是节点建的 worktree（不在 .sbot-wt/<任务> 下）" };
+  let i = -1, wt = "";
+  for (const cand of WTS) { const idx = p.indexOf(cand); if (idx >= 0) { i = idx; wt = cand; break; } }
+  if (i < 0 || !TASK.test(p.slice(i + wt.length))) return { removed: false, error: "不是节点建的 worktree（不在 .ut-wt/<任务> 或 .sbot-wt/<任务> 下）" };
   if (!existsSync(p)) return { removed: true };
   const r = await git(p.slice(0, i), ["worktree", "remove", "--", p], 60_000);
   return r.code === 0 ? { removed: true } : { removed: false, error: r.err.trim().slice(0, 500) || "git worktree remove 失败" };

@@ -80,6 +80,11 @@ export const Run = z.object({
   device_id: z.string().nullable(),
   started: ms.nullable(),
   ended: ms.nullable(),
+  usage: z.object({
+    input: z.number().int().nonnegative(),
+    output: z.number().int().nonnegative(),
+    cost: z.number().nonnegative(),
+  }).nullable().optional(),
 });
 export type Run = z.infer<typeof Run>;
 

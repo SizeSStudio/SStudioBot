@@ -167,7 +167,7 @@ export class Api {
         seq: headSeq(db),
         threads,
         timelines,
-        runs: db.all<Row>("SELECT * FROM runs WHERE status = 'running' ORDER BY started").map(runView),
+        runs: db.all<Row>("SELECT * FROM runs WHERE status = 'running' ORDER BY started").map((r) => runView(r, db)),
         approvals,
         tasks: db.all<Row>(`SELECT * FROM tasks WHERE status NOT IN ${ENDED_TASK} ORDER BY ts`).map((r) => taskView(blobs, r, db)),
         devices: db.all<Row>("SELECT * FROM devices WHERE removed_at IS NULL ORDER BY created_at").map(deviceView),

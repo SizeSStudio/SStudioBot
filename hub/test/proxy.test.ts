@@ -99,6 +99,33 @@ test("thinking_budget: set on a tier, its requests get thinking on and that much
   await s.done();
 });
 
+test("per-turn thinking override: true enables thinking once, false suppresses tier thinking_budget", async () => {
+  const s = await setup((port) => fakeModelsYaml(port)
+    .replace("model: claude-fake-work, price: { in: 1, out: 2 } }", "model: claude-fake-work, price: { in: 1, out: 2 }, thinking_budget: 2048 }"));
+  try {
+    // 1) work tier has thinking_budget=2048, but turn explicitly disables thinking
+    const tokOff = issueToken(s.db, { run_id: "r_pt_off", tier: "work", requester: "main", thinking: false });
+    s.db.run("INSERT INTO runs(id, lane, session_key, role, tier, status, started) VALUES ('r_pt_off', 'client:main', 'client:main', 'main', 'work', 'running', ?)", Date.now());
+    const rOff = await ask(s.base, tokOff, { model: "sbot-work" });
+    assert.equal(rOff.status, 200);
+    await rOff.text();
+    // 2) chat tier has no thinking_budget, but turn explicitly enables thinking
+    const tokOn = issueToken(s.db, { run_id: "r_pt_on", tier: "chat", requester: "main", thinking: true });
+    s.db.run("INSERT INTO runs(id, lane, session_key, role, tier, status, started) VALUES ('r_pt_on', 'client:main', 'client:main', 'main', 'chat', 'running', ?)", Date.now());
+    const rOn = await ask(s.base, tokOn, { model: "sbot-chat" });
+    assert.equal(rOn.status, 200);
+    await rOn.text();
+
+    const [offBody, onBody] = s.llm.seen.map((x) => x.body as { max_tokens: number; thinking?: unknown });
+    assert.equal(offBody!.thinking, undefined, "thinking: false suppresses tier thinking_budget");
+    assert.equal(offBody!.max_tokens, 64);
+    assert.deepEqual(onBody!.thinking, { type: "enabled", budget_tokens: 10_000 });
+    assert.equal(onBody!.max_tokens, 10_064, "max_tokens inflated once (not doubled)");
+  } finally {
+    await s.done();
+  }
+});
+
 test("over budget: alerts once per line and keeps answering", async () => {
   // each fake answer spends 7 output tokens: the run line (10) is crossed on the 2nd call, the tier line (2 calls) too
   const s = await setup((port) => fakeModelsYaml(port, "budgets: { run_output_tokens: 10, daily_cost: 0.00001 }")

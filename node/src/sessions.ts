@@ -60,7 +60,7 @@ export function childEnv(env = process.env): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined) continue;
-    if (/^SBOT_/.test(k)) continue;
+    if (/^(?:UT|SBOT)_/.test(k)) continue;
     if (k !== "CLAUDE_CODE_OAUTH_TOKEN" && /^(CLAUDECODE$|CLAUDE_CODE_|CLAUDE_PID$|CLAUDE_EFFORT$|CLAUDE_AGENT_SDK_|T3CODE_)/.test(k)) continue;
     out[k] = v;
   }

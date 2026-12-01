@@ -17,11 +17,13 @@ export function commandGuard(text: string, env: GuardEnv): string | undefined {
   const home = env.sbotHome.replace(/\\/g, "/").replace(/\/$/, "");
   const userHome = homedir().replace(/\\/g, "/");
   const deny: [RegExp | string, string][] = [
-    [/\$\{?SBOT_HOME\}?/, "$SBOT_HOME"],
-    [/\$\{?SBOT_SECRETS\}?/, "$SBOT_SECRETS"],
+    [/\$\{?(?:UT|SBOT)_HOME\}?/, "$UT_HOME / $SBOT_HOME"],
+    [/\$\{?(?:UT|SBOT)_SECRETS\}?/, "$UT_SECRETS / $SBOT_SECRETS"],
+    [/\$\{?(?:UT|SBOT)_[A-Z0-9_]+\}?/, "$UT_* / $SBOT_*"],
     [/secrets\.env\b/, "secrets.env"],
     [/\/proc\/[^/\s]+\/environ\b/, "/proc/*/environ"],
-    [/\/run\/sbot(\/|\b)/, "/run/sbot"],
+    [/\/run\/(?:ut|sbot)(\/|\b)/, "/run/ut or /run/sbot"],
+    [/\/srv\/data\/(?:ut|sbot)-hub(\/|\b)/, "/srv/data/ut-hub or /srv/data/sbot-hub"],
     [/\.lark-cli\b|\.config\/lark|\.feishu\b/, "渠道 CLI 的凭证目录"],
   ];
   for (const sub of ["db", "config", "keys", "agent-home", "run", "blobs", "backup-staging"]) deny.push([`${home}/${sub}`, `$SBOT_HOME/${sub}`]);

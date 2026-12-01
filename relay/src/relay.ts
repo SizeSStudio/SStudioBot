@@ -212,7 +212,7 @@ export async function startRelay(initial: RelayConf, log: Log = jsonLog): Promis
     if (banned(ip, now)) return reject(403);
     if (!takeConn(ip, now)) return reject(429);
     if (url.pathname === "/v1/hub") {
-      const pk = String(req.headers["x-sbot-hub"] ?? "");
+      const pk = String(req.headers["x-ut-hub"] ?? req.headers["x-sbot-hub"] ?? "");
       const auth = String(req.headers.authorization ?? "");
       const entry = PK.test(pk) ? allowed.get(pk) : undefined;
       const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";

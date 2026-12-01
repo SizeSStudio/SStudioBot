@@ -132,7 +132,12 @@ export function writeRoutes(d: WriteDeps): { method: Req["method"]; path: string
         if (t.status === "archived") db.run("UPDATE threads SET status = 'open' WHERE id = ?", String(t.id));   // I wrote in it: back in the list
         const r = ingest(db, {
           lane, kind: command ? "command" : "user", source, source_msg_id: opId, device_id: c.device_id, ts: now,
-          payload: { text: said, ts: now },
+          payload: {
+            text: said,
+            ts: now,
+            ...(b.tier ? { tier: b.tier } : {}),
+            ...(b.thinking !== undefined ? { thinking: b.thinking } : {}),
+          },
           turn: { channel: "client", surface: "client", lane, device_id: c.device_id },
         });
         if (!command && !r.dup) {
@@ -163,7 +168,7 @@ export function writeRoutes(d: WriteDeps): { method: Req["method"]; path: string
       const lane = String(run.lane ?? "");
       const stopped = run.status === "running" && !!d.runs && d.runs.activeRun(lane) === run.id && d.runs.stopLane(lane);
       if (stopped) log("api", "run stopped from a client", { run: run.id });
-      return { status: 200, body: { run: runView(run), stopped } satisfies RunStopRes };
+      return { status: 200, body: { run: runView(run, db), stopped } satisfies RunStopRes };
     }) },
 
     // ── approvals (§底3.3, §办3.3) ──

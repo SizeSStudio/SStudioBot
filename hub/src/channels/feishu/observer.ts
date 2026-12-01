@@ -11,7 +11,7 @@ import { ownerFeishu } from "./plugin.ts";
 import { ownerDmChat } from "./state.ts";
 import { userIdentityReady, type Lark } from "./user.ts";
 
-const POLL_MS = Number(process.env.SBOT_OBSERVE_S ?? 30) * 1000;
+const POLL_MS = Number(process.env.UT_OBSERVE_S ?? process.env.SBOT_OBSERVE_S ?? 30) * 1000;
 export const ACT_LABEL: Record<Activation, string> = { always: "全部", when_mentioned: "只看@我", digest: "只出摘要", disabled: "关闭" };
 
 /** set by approvals (W1d): a message I sent myself in a chat voids pending drafts there (§触2.4) */

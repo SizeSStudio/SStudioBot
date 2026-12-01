@@ -76,7 +76,11 @@ export type ThreadPatchReq = z.infer<typeof ThreadPatchReq>;
  * the thread's lane; a task thread's input goes to that task's session (W4). Feishu mirror threads are read-only (D9):
  * 409. If the lane is busy the input waits its turn (`queued`); it can be withdrawn until it starts.
  */
-export const MessageReq = z.object({ text: z.string().min(1).max(20_000) });
+export const MessageReq = z.object({
+  text: z.string().min(1).max(20_000),
+  tier: z.enum(["chat", "work", "light", "expert"]).optional(),
+  thinking: z.boolean().optional(),
+});
 export type MessageReq = z.infer<typeof MessageReq>;
 export const MessageRes = z.object({
   input: Input,
@@ -216,6 +220,7 @@ export const WRITES: Readonly<Record<string, { kind: WriteKind; locked?: true }>
   "POST /api/v1/jobs/:name/run": { kind: "confirmed" },
   "POST /api/v1/groups/:id": { kind: "confirmed" },
   "POST /api/v1/memory/rollback": { kind: "confirmed" },
+  "POST /api/v1/connectors/feishu/qr/:id/apply": { kind: "confirmed" },
 };
 
 /**

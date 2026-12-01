@@ -13,7 +13,7 @@ export const HUB_DATA_ROOT = '/srv/data/ut-hub'
 const LEGACY_HUB_DATA_ROOT = '/srv/data/sbot-hub'
 const LEGACY_DATA_ROOT = '/srv/data/sbot'
 const LEGACY_LINK_ROOT = '/srv/sbot'
-const REPO_URL = 'https://github.com/SizeSStudio/SStudioBot.git'
+const REPO_URL = 'https://github.com/SizeSStudio/UnTread.git'
 const HOST_RE = /^(?!-)(?:[A-Za-z0-9._:@[\]-]+)$/
 
 export type Operation =

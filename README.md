@@ -87,7 +87,7 @@ The desktop self-test needs a graphical test environment; CI runs it under `xvfb
 
 ### 下载客户端 / Releases
 
-Test-client builds are published on the repository's [GitHub Releases](https://github.com/SizeSStudio/SStudioBot/releases) page when the `release clients` workflow runs. A release can be made from a `client-v<version>` tag, or manually with a version such as `0.1.0`; the workflow uses that same convention for the release tag and filenames.
+Test-client builds are published on the repository's [GitHub Releases](https://github.com/SizeSStudio/UnTread/releases) page when the `release clients` workflow runs. A release can be made from a `client-v<version>` tag, or manually with a version such as `0.1.0`; the workflow uses that same convention for the release tag and filenames.
 
 - **macOS:** download the `unsigned.dmg` file. It is not signed or notarized, so Gatekeeper may warn that it cannot verify the developer; only open it if you trust the checkout and build.
 - **Android:** download the `debug.apk` file and sideload it after allowing installation from the source you used. This is a debug/test APK, not a store package.

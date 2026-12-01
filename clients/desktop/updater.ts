@@ -2,7 +2,7 @@
 // - Renderer never gets external network access (CSP stays strictly locked).
 // - Only contacts public GitHub Release endpoints on an explicit HTTPS host allowlist (every redirect hop checked).
 // - Enforces SHA-256 verification against the release's SHA256SUMS.txt before opening or replacing the macOS .app.
-// - On macOS when running inside a writable SStudioBot.app bundle, performs a detached atomic swap + relaunch after quit;
+// - On macOS when running inside a writable UnTread.app bundle, performs a detached atomic swap + relaunch after quit;
 //   otherwise opens the verified DMG in Finder.
 import { createHash } from 'node:crypto'
 import { execFile, spawn } from 'node:child_process'
@@ -14,7 +14,7 @@ import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
 
-export const GITHUB_REPO = 'SizeSStudio/SStudioBot'
+export const GITHUB_REPO = 'SizeSStudio/UnTread'
 export const RELEASES_API = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=10`
 export const RELEASES_PAGE = `https://github.com/${GITHUB_REPO}/releases`
 const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024 // 512 MiB hard ceiling

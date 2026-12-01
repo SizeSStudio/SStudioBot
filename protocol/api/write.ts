@@ -222,6 +222,7 @@ export const WRITES: Readonly<Record<string, { kind: WriteKind; locked?: true }>
   "POST /api/v1/memory/rollback": { kind: "confirmed" },
   "POST /api/v1/connectors/feishu/qr/:id/apply": { kind: "confirmed" },
   "POST /api/v1/connectors/feishu/sync-lark": { kind: "confirmed" },
+  "POST /api/v1/connectors/feishu/groups/review": { kind: "confirmed" },
 };
 
 /**

@@ -26,7 +26,7 @@ import type { CommitChecker } from "./commit-check.ts";
 import { itemStart } from "./items.ts";
 import { touchThread } from "./api/threads.ts";
 import { mainlineOf } from "./api/views.ts";
-import { promptFiles, systemPrompt } from "./runner/prompt.ts";
+import { promptFiles, systemPrompt, liveSourcesSection } from "./runner/prompt.ts";
 import { learnedSection } from "./improve/learned.ts";
 import { submitApproval, invalidateForOwnerMessage } from "./approvals.ts";
 import { putBlob } from "./blobs.ts";
@@ -415,7 +415,8 @@ export class Dispatcher {
       res = await runner.run({
         lane, role: p.role, tier: p.tier, thinking: p.thinking, session_ref: p.session_ref,
         system: systemPrompt({ files: promptFiles(h.agentHome, col, lane), turn, src: p.src, col, lane, matter: matterContext(db, h.agentHome, lane),
-          learned: learnedSection(db, { mine: col !== "others", personal: col === "typed" && seesPersonal(lane) }) }),
+          learned: learnedSection(db, { mine: col !== "others", personal: col === "typed" && seesPersonal(lane) }),
+          sources: liveSourcesSection(db, col, lane) }),
         input: turnText(p.rows), tools: toolsFor(col), ctx, token, signal: a.ac.signal,
         onItem: (e) => {
           if (e.k === "message") {

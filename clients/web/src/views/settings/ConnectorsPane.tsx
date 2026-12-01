@@ -1,8 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { z } from 'zod'
 import type { FormPayload } from '../../../../../protocol/api/config-form.ts'
-import type { ConfigRefused, GroupsRes, OverviewRes, SecretsRes, SourcesRes } from '../../../../../protocol/api/itself.ts'
-import { conn, w5, writes } from '../../../../app/src/conn/client.ts'
+import type {
+  ConfigRefused,
+  FeishuConnectorStatusRes,
+  FeishuSyncLarkRes,
+  GroupsRes,
+  OverviewRes,
+  SecretsRes,
+  SourcesRes,
+} from '../../../../../protocol/api/itself.ts'
+import { conn, reviewFeishuGroups, w5, writes } from '../../../../app/src/conn/client.ts'
 import { classifyLink } from '../../../../app/src/render/links.ts'
 import { QrSvg } from '../../components/QrSvg.tsx'
 import {
@@ -26,29 +34,7 @@ type OverviewData = z.infer<typeof OverviewRes>
 type SecretsData = z.infer<typeof SecretsRes>
 type ConfigRefusedData = z.infer<typeof ConfigRefused>
 type GroupItem = GroupsData['groups'][number]
-
-type FeishuStatusRes = {
-  app_configured: boolean
-  bot_connected: boolean
-  mode: 'live' | 'shadow'
-  lark_cli_installed: boolean
-  lark_user_ready: boolean
-  lark_hint?: string | null
-  lark_bot_ready?: boolean
-  lark_app_id_masked?: string | null
-  lark_open_id?: string | null
-  lark_user_name?: string | null
-  lark_reused_host_home?: boolean
-}
-
-type FeishuSyncLarkRes = {
-  ok: true
-  app_id_synced: boolean
-  app_id_masked: string | null
-  open_id_synced: boolean
-  open_id: string | null
-  needs_app_secret: boolean
-}
+type FeishuStatusRes = FeishuConnectorStatusRes
 
 type FeishuQrStartRes = {
   flow_id: string
@@ -306,6 +292,9 @@ export function ConnectorsPane({
   const [syncBusy, setSyncBusy] = useState(false)
   const [syncAckKeys, setSyncAckKeys] = useState<string[] | null>(null)
   const [syncRes, setSyncRes] = useState<FeishuSyncLarkRes | null>(null)
+  const [observerBusy, setObserverBusy] = useState(false)
+  const [observerMsg, setObserverMsg] = useState<string | null>(null)
+  const [observerErr, setObserverErr] = useState<string | null>(null)
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000))
   const [appIdVal, setAppIdVal] = useState('')
   const [appSecretVal, setAppSecretVal] = useState('')
@@ -343,7 +332,14 @@ export function ConnectorsPane({
     feishu?: { mode?: 'live' | 'shadow'; admin_chat?: string; workbench_chat?: string }
   }
   const feishuDmOn = sourcesFormVal.feishu?.dm === true
-  const feishuMode = feishuStatus?.mode ?? (channelsFormVal.feishu?.mode === 'shadow' ? 'shadow' : 'live')
+  const feishuMode: 'live' | 'shadow' =
+    feishuStatus?.mode === 'shadow'
+      ? 'shadow'
+      : feishuStatus?.mode === 'live'
+        ? 'live'
+        : channelsFormVal.feishu?.mode === 'shadow'
+          ? 'shadow'
+          : 'live'
 
   const missingSecretsCount = useMemo(
     () => sources.reduce((acc, s) => acc + s.missing.length, 0),
@@ -485,6 +481,26 @@ export function ConnectorsPane({
     } finally {
       setSyncBusy(false)
     }
+  }
+
+  const confirmFeishuObserver = async (defaultAct: 'always' | 'when_mentioned') => {
+    if (observerBusy) return
+    setObserverBusy(true)
+    setObserverErr(null)
+    setObserverMsg(null)
+    const r = await reviewFeishuGroups(defaultAct)
+    setObserverBusy(false)
+    if (!r.ok) {
+      setObserverErr(r.error)
+      return
+    }
+    setObserverMsg(
+      defaultAct === 'always'
+        ? '已开启飞书群与私聊自动观察（默认全部入分拣，仅监听确认后的新消息）'
+        : '已开启飞书群与私聊自动观察（先只看 @我，仅监听确认后的新消息）',
+    )
+    reloadFeishuStatus()
+    reloadGroups()
   }
 
   const saveFeishuCreds = async () => {
@@ -853,6 +869,75 @@ export function ConnectorsPane({
               {!feishuSetupOpen && feishuErr ? (
                 <div className="px-3 py-2 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] text-xs text-[var(--status-danger)]">
                   {feishuErr}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {feishuStatus && (feishuStatus.groups || feishuStatus.lark_user_ready) ? (
+            <div
+              data-testid="feishu-observer-card"
+              className={`rounded-[var(--r-inset)] border p-3.5 flex flex-col gap-2.5 ${
+                feishuStatus.groups?.reviewed
+                  ? 'border-[var(--status-ok)]/30 bg-[var(--status-online-bg)]/50'
+                  : 'border-[var(--status-warn)]/35 bg-[var(--status-pending-bg)]'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2.5 flex-wrap">
+                <div className="min-w-0 flex flex-col gap-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs font-semibold text-[var(--ink-primary)]">
+                      飞书群与私聊自动观察
+                    </span>
+                    {feishuStatus.groups?.reviewed ? (
+                      <StatusPill tone="ok" dot>
+                        监听中（默认：{feishuStatus.groups.default_act === 'when_mentioned' ? '只看 @我' : '全部'} · 已同步 {feishuStatus.groups.total} 个群，敏感词关闭 {feishuStatus.groups.disabled} 个）
+                      </StatusPill>
+                    ) : (
+                      <StatusPill tone="warn" dot>
+                        待确认开启（发现 {feishuStatus.groups?.total ?? 0} 个群）
+                      </StatusPill>
+                    )}
+                  </div>
+                  <p className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed">
+                    {feishuStatus.groups?.reviewed
+                      ? `当前按规则自动分拣新消息：全部入分拣 ${feishuStatus.groups.always} 个 · 仅摘要 ${feishuStatus.groups.digest} 个 · 敏感词关闭 ${feishuStatus.groups.disabled} 个；可随时点上方「群策略」按群细调。`
+                      : feishuStatus.groups && feishuStatus.groups.total > 0
+                        ? `按默认规则：全部入分拣 ${feishuStatus.groups.always} 个 · 外部/免打扰仅摘要 ${feishuStatus.groups.digest} 个 · 敏感词自动关闭 ${feishuStatus.groups.disabled} 个（仅从确认后开始监听新消息，不回填历史）。`
+                        : '正在同步你的飞书群列表，确认后立即开始监听新消息（仅监听确认后的新消息，不回填历史）。'}
+                  </p>
+                </div>
+                {!feishuStatus.groups?.reviewed && feishuStatus.lark_user_ready ? (
+                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                    <button
+                      type="button"
+                      data-testid="connectors-feishu-review-always"
+                      disabled={observerBusy}
+                      onClick={() => void confirmFeishuObserver('always')}
+                      className="ut-btn-primary px-3 py-1.5 text-xs font-medium"
+                    >
+                      {observerBusy ? '开启中…' : '按默认规则开始监听'}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="connectors-feishu-review-mention"
+                      disabled={observerBusy}
+                      onClick={() => void confirmFeishuObserver('when_mentioned')}
+                      className="ut-btn-sec px-2.5 py-1.5 text-xs"
+                    >
+                      先只看 @我
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+              {observerMsg ? (
+                <div className="px-3 py-1.5 rounded-[var(--r-micro)] bg-[var(--status-online-bg)] text-xs text-[var(--status-ok)]">
+                  {observerMsg}
+                </div>
+              ) : null}
+              {observerErr ? (
+                <div className="px-3 py-1.5 rounded-[var(--r-micro)] bg-[var(--status-danger-bg)] text-xs text-[var(--status-danger)]">
+                  {observerErr}
                 </div>
               ) : null}
             </div>

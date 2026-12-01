@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { FormPayload } from '../../../../protocol/api/config-form.ts'
 import type { Event, Matter, Tidy } from '../../../../protocol/api/entities.ts'
+import type { FeishuConnectorStatusRes } from '../../../../protocol/api/itself.ts'
 import type { EventsRes, MattersRes } from '../../../../protocol/api/ledgers.ts'
-import { actions, store, w5 } from '../../../app/src/conn/client.ts'
+import { actions, reviewFeishuGroups, store, w5 } from '../../../app/src/conn/client.ts'
 import { isComposingKey } from '../../../app/src/render/ime.ts'
 import { useList } from '../../../app/src/store/hooks.ts'
 import { agentsOf, isEnded, nodeStatusText, quotaLines, taskLine, taskRank } from '../../../app/src/task/status.ts'
@@ -12,6 +13,20 @@ import { fmtTime, RefusalBanner, useTarget, useViewing } from '../lib/runtime.ts
 import { useHubGet, type InspectorSelection } from '../lib/workbench.ts'
 
 type WorkTab = 'approvals' | 'matters' | 'tasks' | 'tidy'
+
+const LEVEL_META: Record<string, { label: string; cls: string }> = {
+  fyi: { label: '知道就行', cls: 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]' },
+  watch: { label: '要盯', cls: 'bg-[var(--accent-soft)] text-[var(--accent)]' },
+  reply: { label: '要你回', cls: 'bg-[var(--status-warn)]/14 text-[var(--status-warn)]' },
+  decide: { label: '要你拍板', cls: 'bg-[var(--status-danger)]/12 text-[var(--status-danger)]' },
+}
+
+const STATE_ZH: Record<string, string> = {
+  open: '待收口',
+  seen: '已阅',
+  done: '已办',
+  dropped: '已忽略',
+}
 
 export function WorkView({
   selection,
@@ -32,16 +47,23 @@ export function WorkView({
   const [selectedNode, setSelectedNode] = useState('')
   const [selectedAgent, setSelectedAgent] = useState('')
   const [customAgent, setCustomAgent] = useState(false)
+  const [eventView, setEventView] = useState<'auto' | 'open' | 'all'>('auto')
+  const [feishuReviewBusy, setFeishuReviewBusy] = useState(false)
+  const [feishuReviewMsg, setFeishuReviewMsg] = useState<string | null>(null)
+  const [feishuReviewErr, setFeishuReviewErr] = useState<string | null>(null)
+  const [linkingEventId, setLinkingEventId] = useState<string | null>(null)
+  const [linkTargetMatterId, setLinkTargetMatterId] = useState<string>('')
 
   const approvals = useList(store, 'approval')
   const tasks = useList(store, 'task')
   const nodes = useList(store, 'node')
   const reads = useList(store, 'read')
 
-  // Fetch Matters, Tidy, Events, and registered Repos into store/local state
+  // Fetch Matters, Tidy, all recent Events (including fyi/seen), Feishu Observer status, and registered Repos
   const { data: mattersRes, reload: reloadMatters } = useHubGet<MattersRes>('/api/v1/matters', { status: matterFilter })
   const { data: tidyRes, reload: reloadTidy } = useHubGet<{ seq: number; items: Tidy[] }>('/api/v1/tidy')
-  const { data: eventsRes, reload: reloadEvents } = useHubGet<EventsRes>('/api/v1/events', { state: 'open' })
+  const { data: eventsRes, reload: reloadEvents } = useHubGet<EventsRes>('/api/v1/events')
+  const { data: feishuStatus, reload: reloadFeishuStatus } = useHubGet<FeishuConnectorStatusRes>('/api/v1/connectors/feishu/status')
   const { data: reposForm } = useHubGet<FormPayload>(dispatchOpen ? '/api/v1/config/repos.yaml/form' : null)
   const storeMatters = useList(store, 'matter')
 
@@ -108,8 +130,46 @@ export function WorkView({
   }, [tasks, reads, taskFilter])
 
   const tidyItems: Tidy[] = tidyRes?.items ?? []
-  const openEvents: Event[] = eventsRes?.events ?? []
+  const allEvents: Event[] = eventsRes?.events ?? []
+  const openEvents: Event[] = useMemo(() => allEvents.filter((e) => e.state === 'open'), [allEvents])
+  const effectiveEventView: 'open' | 'all' =
+    eventView === 'auto' ? (openEvents.length === 0 && allEvents.length > 0 ? 'all' : 'open') : eventView
+  const shownEvents: Event[] = effectiveEventView === 'all' ? allEvents : openEvents
+  const showFeishuReviewBanner = Boolean(
+    feishuStatus?.lark_user_ready && feishuStatus.groups && !feishuStatus.groups.reviewed,
+  )
   const { busy: dispatchBusy, refusal: dispatchRefusal } = useTarget('task-new')
+
+  const confirmFeishuObserver = async (defaultAct: 'always' | 'when_mentioned') => {
+    if (feishuReviewBusy) return
+    setFeishuReviewBusy(true)
+    setFeishuReviewErr(null)
+    setFeishuReviewMsg(null)
+    const r = await reviewFeishuGroups(defaultAct)
+    setFeishuReviewBusy(false)
+    if (!r.ok) {
+      setFeishuReviewErr(r.error)
+      return
+    }
+    setFeishuReviewMsg(
+      defaultAct === 'always'
+        ? '已开启飞书群与私聊自动观察（按默认规则分拣新消息，不回填历史）'
+        : '已开启飞书群与私聊自动观察（先只看 @我，不回填历史）',
+    )
+    reloadFeishuStatus()
+  }
+
+  const linkEventTopicToMatter = async (topic: string, matterIdStr: string) => {
+    const mid = Number(matterIdStr)
+    if (!topic || !Number.isFinite(mid) || mid <= 0) return
+    const r = await w5.linkTopic(topic, mid)
+    if (r.ok) {
+      setLinkingEventId(null)
+      setLinkTargetMatterId('')
+      reloadMatters()
+      reloadEvents()
+    }
+  }
 
   const handleDispatch = async () => {
     const g = goal.trim()
@@ -543,9 +603,69 @@ export function WorkView({
             </>
           ) : null}
 
-          {/* 4. Tidy & Open Events */}
+          {/* 4. Tidy & Captured Events */}
           {tab === 'tidy' ? (
             <div className="flex flex-col gap-5">
+              {/* Feishu Group & DM Observer Explicit Confirmation Card (DESIGN §触2.5) */}
+              {showFeishuReviewBanner && feishuStatus?.groups ? (
+                <div
+                  data-testid="feishu-groups-review-banner"
+                  className="ut-card border-[var(--status-warn)]/35 bg-[var(--status-pending-bg)] p-4 flex flex-col gap-3"
+                >
+                  <div className="flex items-start justify-between gap-3 flex-wrap">
+                    <div className="min-w-0 flex flex-col gap-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Icon name="plug" size={14} className="text-[var(--status-warn)] shrink-0" />
+                        <span className="text-[13.5px] font-semibold text-[var(--ink-primary)]">
+                          飞书群与私聊观察待确认
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[var(--status-warn)]/15 text-[var(--status-warn)]">
+                          已识别本机 lark-cli · 待开启
+                        </span>
+                      </div>
+                      <p className="text-xs text-[var(--ink-secondary)] leading-relaxed">
+                        {feishuStatus.groups.total > 0
+                          ? `已同步发现 ${feishuStatus.groups.total} 个飞书群：按默认规则全部入分拣 ${feishuStatus.groups.always} 个、外部/免打扰仅摘要 ${feishuStatus.groups.digest} 个、敏感词自动关闭 ${feishuStatus.groups.disabled} 个。`
+                          : '正在同步你的飞书群列表，确认后立即开始监听新消息。'}
+                        <span className="ml-1 text-[var(--ink-tertiary)]">（仅从确认后开始监听新消息，不回填历史）</span>
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      data-testid="feishu-review-always"
+                      disabled={feishuReviewBusy}
+                      onClick={() => void confirmFeishuObserver('always')}
+                      className="ut-btn-primary px-3.5 py-1.5 text-xs font-medium"
+                    >
+                      {feishuReviewBusy ? '开启中…' : '按默认规则开始监听'}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="feishu-review-mention"
+                      disabled={feishuReviewBusy}
+                      onClick={() => void confirmFeishuObserver('when_mentioned')}
+                      className="ut-btn-sec px-3 py-1.5 text-xs"
+                    >
+                      先只看 @我
+                    </button>
+                  </div>
+                  {feishuReviewErr ? (
+                    <div className="text-xs text-[var(--status-danger)]">{feishuReviewErr}</div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {feishuReviewMsg ? (
+                <div className="px-3.5 py-2.5 rounded-[var(--r-inset)] bg-[var(--status-online-bg)] border border-[var(--status-ok)]/25 text-xs text-[var(--status-ok)] flex items-center justify-between gap-2">
+                  <span>{feishuReviewMsg}</span>
+                  <button type="button" onClick={() => setFeishuReviewMsg(null)} className="opacity-70 hover:opacity-100">
+                    <Icon name="close" size={11} />
+                  </button>
+                </div>
+              ) : null}
+
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-semibold text-[var(--ink-primary)]">每日整理（{tidyItems.length}）</span>
@@ -579,43 +699,167 @@ export function WorkView({
                 )}
               </div>
 
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-semibold text-[var(--ink-primary)]">待收口事件（{openEvents.length}）</span>
+              {/* Captured & Open Events Section */}
+              <div data-testid="work-events-section">
+                <div className="flex items-center justify-between gap-2 flex-wrap mb-2.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs font-semibold text-[var(--ink-primary)] mr-1">收件与抓取事件</span>
+                    <button
+                      type="button"
+                      data-testid="events-filter-open"
+                      onClick={() => setEventView('open')}
+                      className={`px-2.5 py-1 rounded-[var(--r-inset)] text-xs border transition-colors ${
+                        effectiveEventView === 'open'
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
+                          : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
+                      }`}
+                    >
+                      待收口 ({openEvents.length})
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="events-filter-all"
+                      onClick={() => setEventView('all')}
+                      className={`px-2.5 py-1 rounded-[var(--r-inset)] text-xs border transition-colors ${
+                        effectiveEventView === 'all'
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
+                          : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
+                      }`}
+                    >
+                      全部近期抓取 ({allEvents.length})
+                    </button>
+                  </div>
                   <button type="button" onClick={reloadEvents} className="text-xs text-[var(--accent)] hover:underline">刷新</button>
                 </div>
-                {openEvents.length === 0 ? (
-                  <div className="ut-card p-5 text-xs text-[var(--ink-tertiary)]">暂无未处理的收件事件。</div>
+
+                {shownEvents.length === 0 ? (
+                  <div className="ut-card p-5 text-xs text-[var(--ink-tertiary)]">
+                    {effectiveEventView === 'open'
+                      ? allEvents.length > 0
+                        ? `暂无待收口事件；近期共抓取 ${allEvents.length} 条记录，可切到「全部近期抓取」查看。`
+                        : '暂无收件与抓取事件。'
+                      : '近期暂无外部来源抓取记录。'}
+                  </div>
                 ) : (
                   <div className="flex flex-col gap-2">
-                    {openEvents.slice(0, 30).map((ev) => (
-                      <div key={ev.id} className="ut-card p-3.5 flex items-start justify-between gap-3">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2 text-[11px] text-[var(--ink-tertiary)]">
-                            <span className="font-medium text-[var(--ink-secondary)]">{ev.actor || ev.source}</span>
-                            <span>· {ev.level}</span>
-                            <span className="ut-num">{fmtTime(ev.ts)}</span>
+                    {shownEvents.slice(0, 60).map((ev) => {
+                      const lvl = LEVEL_META[ev.level] ?? { label: ev.level, cls: 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]' }
+                      const canPromoteWatch = ev.state === 'seen' || ev.level === 'fyi'
+                      const canLinkTopic = Boolean(ev.topic && !ev.matter_id && shownMatters.length > 0)
+                      const isLinking = linkingEventId === ev.id
+                      return (
+                        <div
+                          key={ev.id}
+                          data-testid={`work-event-${ev.id}`}
+                          className="ut-card p-3.5 flex flex-col gap-2"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-[var(--ink-tertiary)]">
+                                <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] font-mono text-[10.5px] text-[var(--ink-secondary)]">
+                                  {ev.source}
+                                </span>
+                                <span className={`px-1.5 py-0.5 rounded-[var(--r-micro)] text-[10.5px] font-medium ${lvl.cls}`}>
+                                  {lvl.label}
+                                </span>
+                                {ev.topic ? (
+                                  <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] border border-[var(--border-subtle)] text-[10.5px] text-[var(--ink-secondary)]">
+                                    #{ev.topic}
+                                  </span>
+                                ) : null}
+                                {effectiveEventView === 'all' ? (
+                                  <span className="text-[10.5px] text-[var(--ink-tertiary)]">
+                                    · {STATE_ZH[ev.state] ?? ev.state}
+                                  </span>
+                                ) : null}
+                                {ev.actor ? <span className="text-[var(--ink-secondary)]">· {ev.actor}</span> : null}
+                                {ev.place ? <span className="truncate max-w-[180px]">@ {ev.place}</span> : null}
+                                <span className="ut-num ml-auto">{fmtTime(ev.ts)}</span>
+                              </div>
+                              <div className="text-[13px] text-[var(--ink-primary)] mt-1.5 leading-relaxed break-words">
+                                {ev.summary}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                              {canPromoteWatch ? (
+                                <button
+                                  type="button"
+                                  data-testid={`event-watch-${ev.id}`}
+                                  onClick={() => void w5.patchEvent(ev.id, { level: 'watch', state: 'open' }).then(() => reloadEvents())}
+                                  className="ut-btn-sec px-2.5 py-1 text-[11px]"
+                                >
+                                  标为要盯
+                                </button>
+                              ) : null}
+                              {canLinkTopic ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setLinkingEventId(isLinking ? null : ev.id)
+                                    setLinkTargetMatterId(shownMatters[0]?.id ?? '')
+                                  }}
+                                  className="ut-btn-ghost px-2.5 py-1 text-[11px] text-[var(--accent)]"
+                                >
+                                  转为在办的事
+                                </button>
+                              ) : null}
+                              {ev.state === 'open' ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void w5.patchEvent(ev.id, { state: 'done' }).then(() => reloadEvents())}
+                                    className="ut-btn-primary px-2.5 py-1 text-[11px]"
+                                  >
+                                    已办
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void w5.patchEvent(ev.id, { state: 'seen' }).then(() => reloadEvents())}
+                                    className="ut-btn-ghost px-2 py-1 text-[11px]"
+                                  >
+                                    已看
+                                  </button>
+                                </>
+                              ) : null}
+                            </div>
                           </div>
-                          <div className="text-[13px] text-[var(--ink-primary)] mt-1 leading-relaxed">{ev.summary}</div>
+
+                          {isLinking && ev.topic ? (
+                            <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center gap-2 flex-wrap text-xs">
+                              <span className="text-[var(--ink-secondary)]">
+                                将话头 <span className="font-mono">#{ev.topic}</span> 归入事项：
+                              </span>
+                              <select
+                                value={linkTargetMatterId}
+                                onChange={(e) => setLinkTargetMatterId(e.target.value)}
+                                className="px-2 py-1 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
+                              >
+                                {shownMatters.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.title || `事项 #${m.id}`}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={!linkTargetMatterId}
+                                onClick={() => void linkEventTopicToMatter(ev.topic!, linkTargetMatterId)}
+                                className="ut-btn-primary px-2.5 py-1 text-[11px]"
+                              >
+                                确认归入
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setLinkingEventId(null)}
+                                className="ut-btn-ghost px-2 py-1 text-[11px]"
+                              >
+                                取消
+                              </button>
+                            </div>
+                          ) : null}
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => void w5.patchEvent(ev.id, { state: 'done' }).then(() => reloadEvents())}
-                            className="ut-btn-primary px-2.5 py-1 text-[11px]"
-                          >
-                            已办
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void w5.patchEvent(ev.id, { state: 'seen' }).then(() => reloadEvents())}
-                            className="ut-btn-ghost px-2 py-1 text-[11px]"
-                          >
-                            已看
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 )}
               </div>

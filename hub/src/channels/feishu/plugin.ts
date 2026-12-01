@@ -134,6 +134,7 @@ export class FeishuChannel implements ChannelPlugin {
   get mode() { return this.#mode; }
   get say(): Say { return this.#o.say ?? sayToLog; }
   state() { return this.#mode === "shadow" ? "shadow" : this.#backend?.state() ?? "no-bot"; }
+  async kickObserver() { await this.#observer?.tick(); }
 
   async start(h: ChannelHost) {
     this.#stopped = false;

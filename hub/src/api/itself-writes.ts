@@ -10,12 +10,13 @@
 //   - proposals: approve / reject go through approvals.decide (the card's own path); rollback is improve/proposals.ts
 import type { z } from "zod";
 import {
-  ConfigChangesQuery, ConfigPutReq, ConfigRollbackReq, FeishuQrApplyReq, FeishuSyncLarkReq, FormPreviewReq, FormSaveReq, GroupModeReq, LearnedQuery,
+  ConfigChangesQuery, ConfigPutReq, ConfigRollbackReq, FeishuGroupsReviewReq, FeishuQrApplyReq, FeishuSyncLarkReq, FormPreviewReq, FormSaveReq, GroupModeReq, LearnedQuery,
   ProposalDecideReq, ProposalsQuery, SecretPutReq, TierModelReq, VetoReq,
 } from "../../../protocol/api/itself.ts";
 import type { Req } from "../../../protocol/frames.ts";
 import { decide, type Refused } from "../approvals.ts";
 import { feishuAuthFlows } from "../channels/feishu/auth-flow.ts";
+import { confirmGroupsReview } from "../channels/feishu/observer.ts";
 import { ConfigError } from "../config/write.ts";
 import { configChanges, formPayload, listConfig, previewForm, putRaw, readRaw, rollbackTo, saveForm, setGroupMode, setTierModel, type EditCtx, type Saved } from "../config/edit.ts";
 import type { Db, Row } from "../db/db.ts";
@@ -202,6 +203,17 @@ export function itselfWriteRoutes(d: ItselfWriteDeps): { method: Req["method"]; 
       const b = parse(FeishuSyncLarkReq, req.body ?? {});
       if (!b) return bad("body: { ack?: string[] }");
       return feishuAuthFlows.syncLark({ db, secretsFile: d.secretsFile, keysDir: d.keysDir, actor: via(c), ack: b.ack });
+    }) },
+    { method: "POST", path: "/api/v1/connectors/feishu/groups/review", fn: (req, c) => withOpAsync(db, c, req, "feishu.groups.review", async () => {
+      const b = parse(FeishuGroupsReviewReq, req.body);
+      if (!b) return bad("body: { default: 'always' | 'when_mentioned' }");
+      try {
+        const groups = await confirmGroupsReview(db, b.default, via(c));
+        return { status: 200, body: { ok: true as const, groups } };
+      } catch (e) {
+        if (e instanceof ConfigError) return { status: e.status, body: { error: e.message } };
+        throw e;
+      }
     }) },
   ];
 }

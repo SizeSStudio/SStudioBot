@@ -2,6 +2,7 @@
 // W3: the write layer on top (writes, actions), presence and the FCM token. Screens read the store through hooks and
 // the connection state through useConn().
 import { useSyncExternalStore } from 'react'
+import type { FeishuGroupsSummary } from '../../../../protocol/api/itself.ts'
 import { device } from '../device/device'
 import { Store } from '../store/store.ts'
 import { pushPref, tokenSource } from '../push/notify'
@@ -101,4 +102,30 @@ export function usePairing(): Pairing | null {
 
 export function usePush(): PushState {
   return useSyncExternalStore((f) => push.subscribe(f), () => push.state, () => push.state)
+}
+
+export type { FeishuGroupsSummary }
+
+/** Explicit owner confirmation for Feishu group/DM observer activation (DESIGN §触2.5). */
+export async function reviewFeishuGroups(
+  defaultAct: 'always' | 'when_mentioned',
+): Promise<{ ok: true; groups: FeishuGroupsSummary } | { ok: false; error: string }> {
+  const client_op_id =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `op_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
+  try {
+    const r = await conn.request('POST', '/api/v1/connectors/feishu/groups/review', {
+      body: { default: defaultAct },
+      client_op_id,
+    })
+    if (r.status === 200) {
+      const body = r.body as { ok?: boolean; groups?: FeishuGroupsSummary } | null
+      if (body?.groups) return { ok: true, groups: body.groups }
+    }
+    const msg = (r.body as { error?: string } | null)?.error
+    return { ok: false, error: msg || `开启飞书群观察失败（HTTP ${r.status}）` }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '开启飞书群观察失败' }
+  }
 }

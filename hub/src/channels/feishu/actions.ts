@@ -9,7 +9,7 @@ import { readConfigFile, saveConfigText } from "../../config/write.ts";
 import { db, all, kvGet, kvSet, one } from "../../db/ambient.ts";
 import { log } from "../../log.ts";
 import { card, md } from "./cards.ts";
-import { ACT_LABEL, groupCard } from "./observer.ts";
+import { ACT_LABEL, confirmGroupsReview, groupCard } from "./observer.ts";
 import type { FeishuChannel } from "./plugin.ts";
 
 async function editGroups(edit: (doc: ReturnType<typeof parseDocument>) => string | undefined) {
@@ -38,9 +38,8 @@ export async function onGroupClick(p: FeishuChannel, v: { chat?: string; a?: Act
 export async function onReviewClick(p: FeishuChannel, v: { d?: Activation }, cardMsgId?: string) {
   if (groupsConf().reviewed) return;
   const d = v.d === "when_mentioned" ? "when_mentioned" : "always";
-  await editGroups((doc) => { doc.set("reviewed", true); doc.set("default", d); return `群观察开始，默认 ${d}`; });
+  await confirmGroupsReview(db(), d, "feishu");
   if (cardMsgId) await p.patchCard(cardMsgId, card({ title: "群观察已开始", color: "green", elements: [md(`默认：${ACT_LABEL[d]}。从现在起的消息才会读（不回填历史）。`)] }));
-  kvSet("observer.cursor", String(Date.now()));
 }
 
 /** `/group <词>` in the admin chat or my DM: a switch card for matching groups; returns the reply text */

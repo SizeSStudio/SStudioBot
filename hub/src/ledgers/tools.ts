@@ -9,7 +9,9 @@
 //                  crosscheck, a night candidate) ※
 // Nothing here is available in others' conversations.
 import { z } from "zod";
+import { sourcesConf } from "../config/load.ts";
 import { one } from "../db/ambient.ts";
+import { ACT_LABEL, groupsReviewSummary } from "../channels/feishu/observer.ts";
 import { colAccess, guardText, refuseWhole } from "../memory/self-guard.ts";
 import { OWNER_SRC, resolveCite } from "../memory/pages.ts";
 import { registerTool, toolNamed, type ToolCtx } from "../tools/registry.ts";
@@ -20,7 +22,8 @@ import {
   DOMAINS, TIMELINE_KINDS, addNote, dateMs, markSelfItem, periodOk, revisitOutlook, selfItemsText, submitOutlook, submitReview,
   timelineText, upsertCandidate,
 } from "./life.ts";
-import { parseLocal } from "../time.ts";
+import { localStamp, parseLocal } from "../time.ts";
+import { redact } from "../tools/redact.ts";
 import {
   listSelfText, profileForm, readSelfText, restoreSelfPage, rollbackProfile, saveProfileForm, selfHistoryText, writeSelfPage,
 } from "./self.ts";
@@ -85,6 +88,89 @@ export function registerLedgerTools() {
       // R1: outside a whole turn, item level only — fewer and shorter lines
       return timelineText({ from: when(a.from, now - 7 * DAY), to: when(a.to, now, true), kinds: a.kinds, matter: a.matter_id, domain: a.domain, q: a.q,
         limit: whole ? a.limit : Math.min(a.limit, 40) }, whole ? 200 : 80);
+    },
+  });
+
+  const LEVEL_ZH: Record<string, string> = { fyi: "知道就行", watch: "要盯", reply: "要你回", decide: "要你拍板" };
+
+  registerTool({
+    name: "events_query", level: "L0", readOnly: true, cols: { typed: true, system: true, others: false },
+    description: "查询近期抓取到的所有外部事件（含邮件、SDLC、飞书群动态，包括 fyi / seen 和尚未挂到事的条目），以及已启用信息源的最近轮询状态与飞书群观察开关状态。",
+    schema: z.object({
+      days: z.number().int().min(1).max(90).default(7).describe("回看天数，默认 7"),
+      source: z.string().max(60).optional().describe("按来源筛选，如 lark-email / sdlc / feishu"),
+      level: z.enum(["fyi", "watch", "reply", "decide"]).optional(),
+      state: z.enum(["open", "seen", "done", "dropped"]).optional(),
+      q: z.string().max(100).optional().describe("按摘要/地点/人物/话题子串过滤"),
+      limit: z.number().int().min(1).max(100).default(30),
+    }),
+    async exec(a, ctx) {
+      const now = Date.now();
+      const since = now - a.days * DAY;
+      const workOnly = ctx.col === "system" || access(ctx) !== "whole";
+      const where: string[] = ["ts >= ?"];
+      const args: (string | number)[] = [since];
+      if (workOnly) where.push("domain = 'work'");
+      if (a.source) { where.push("source = ?"); args.push(a.source); }
+      if (a.level) { where.push("level = ?"); args.push(a.level); }
+      if (a.state) { where.push("state = ?"); args.push(a.state); }
+      if (a.q) {
+        const like = `%${a.q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
+        where.push("(summary LIKE ? ESCAPE '\\' OR COALESCE(place, '') LIKE ? ESCAPE '\\' OR COALESCE(actor, '') LIKE ? ESCAPE '\\' OR COALESCE(topic, '') LIKE ? ESCAPE '\\')");
+        args.push(like, like, like, like);
+      }
+      const rows = ctx.db.all<{
+        id: number; ts: number; source: string; place: string | null; actor: string | null;
+        level: string; state: string; topic: string | null; summary: string; matter_id: number | null;
+      }>(
+        `SELECT id, ts, source, place, actor, level, state, topic, summary, matter_id
+         FROM events WHERE ${where.join(" AND ")} ORDER BY ts DESC, id DESC LIMIT ?`,
+        ...args, a.limit,
+      );
+
+      const evLines = rows.length
+        ? rows.map((e) => {
+            const stamp = localStamp(Number(e.ts)).slice(5, 16);
+            const lvl = LEVEL_ZH[e.level] ?? e.level;
+            const loc = [e.place, e.actor].filter(Boolean).join(" · ");
+            const topic = e.topic ? `「${e.topic}」` : "";
+            const matter = e.matter_id ? ` [事#${e.matter_id}]` : "";
+            const summary = redact(e.summary).slice(0, workOnly ? 160 : 240);
+            return `- #${e.id} [${stamp}] [${e.source}] [${lvl}/${e.state}]${topic}${matter}${loc ? ` ${loc}` : ""}：${summary}`;
+          }).join("\n")
+        : "（近期内没有符合条件的抓取事件）";
+
+      let enabledSources: ReturnType<typeof sourcesConf>["sources"] = [];
+      try { enabledSources = sourcesConf().sources.filter((s) => s.enabled !== false); } catch { /* no sources.yaml */ }
+      const srcLines = enabledSources.length
+        ? enabledSources.map((s) => {
+            const rawLast = ctx.db.kvGet(`source.${s.id}.last`);
+            if (!rawLast) return `- ${s.id}（${s.kind}）：已启用，尚未拉取`;
+            try {
+              const l = JSON.parse(rawLast) as { at?: number; ok?: boolean; n?: number; err?: string };
+              const at = l.at ? localStamp(l.at).slice(5, 16) : "?";
+              return l.ok
+                ? `- ${s.id}（${s.kind}）：正常，上次 ${at} 拉取 ${l.n ?? 0} 条`
+                : `- ${s.id}（${s.kind}）：异常（${at}，${redact(String(l.err ?? "")).slice(0, 80)}）`;
+            } catch {
+              return `- ${s.id}（${s.kind}）：已启用`;
+            }
+          }).join("\n")
+        : "（暂无已启用的信息源）";
+
+      const g = groupsReviewSummary(ctx.db);
+      const obsLine = g.reviewed
+        ? `飞书群观察：监听中（默认 ${ACT_LABEL[g.default_act]} · 已发现 ${g.total} 个群，全部 ${g.always} / 摘要 ${g.digest} / 敏感词关闭 ${g.disabled}）`
+        : `飞书群观察：待主人确认开启（已发现 ${g.total} 个群）`;
+
+      return [
+        `## 近期抓取事件（近 ${a.days} 天，共 ${rows.length} 条${workOnly ? "，仅 work 域" : ""}）`,
+        evLines,
+        "",
+        "## 信息源与飞书观察状态",
+        srcLines,
+        `- ${obsLine}`,
+      ].join("\n");
     },
   });
 

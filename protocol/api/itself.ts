@@ -251,6 +251,17 @@ export type ModelProbeRes = z.infer<typeof ModelProbeRes>;
 
 // ── connectors: Feishu status & QR onboarding / lark-cli user auth ──────────────────────────────────────────────
 
+/** Summary of discovered Feishu groups and observer review gate status. */
+export const FeishuGroupsSummary = z.object({
+  reviewed: z.boolean(),
+  default_act: z.enum(["always", "when_mentioned", "digest", "disabled"]),
+  total: int.nonnegative(),
+  always: int.nonnegative(),
+  digest: int.nonnegative(),
+  disabled: int.nonnegative(),
+});
+export type FeishuGroupsSummary = z.infer<typeof FeishuGroupsSummary>;
+
 /** GET /api/v1/connectors/feishu/status — live Feishu bot + lark-cli user identity readiness. */
 export const FeishuConnectorStatusRes = z.object({
   app_configured: z.boolean(),
@@ -264,8 +275,21 @@ export const FeishuConnectorStatusRes = z.object({
   lark_open_id: z.string().nullable().optional(),
   lark_user_name: z.string().nullable().optional(),
   lark_reused_host_home: z.boolean().optional(),
+  groups: FeishuGroupsSummary.optional(),
 });
 export type FeishuConnectorStatusRes = z.infer<typeof FeishuConnectorStatusRes>;
+
+/** POST /api/v1/connectors/feishu/groups/review — explicit owner confirmation to enable Feishu group observation. */
+export const FeishuGroupsReviewReq = z.object({
+  default: z.enum(["always", "when_mentioned"]),
+});
+export type FeishuGroupsReviewReq = z.infer<typeof FeishuGroupsReviewReq>;
+
+export const FeishuGroupsReviewRes = z.object({
+  ok: z.literal(true),
+  groups: FeishuGroupsSummary,
+});
+export type FeishuGroupsReviewRes = z.infer<typeof FeishuGroupsReviewRes>;
 
 /** POST /api/v1/connectors/feishu/sync-lark — sync existing lark-cli login (open_id + App ID) into hub config/secrets. */
 export const FeishuSyncLarkReq = z.object({

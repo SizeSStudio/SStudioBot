@@ -138,8 +138,9 @@ export const ROUTES: readonly string[] = [
   "GET /api/v1/config", "GET /api/v1/config/changes", "GET /api/v1/config/:file", "PUT /api/v1/config/:file",
   "GET /api/v1/config/:file/form", "POST /api/v1/config/:file/form/preview", "PUT /api/v1/config/:file/form", "POST /api/v1/config/:file/rollback",
   "GET /api/v1/secrets", "PUT /api/v1/secrets/:name", "DELETE /api/v1/secrets/:name",
-  // Connectors: Feishu status, lark-cli sync & QR auth flow
+  // Connectors: Feishu status, lark-cli sync, group review & QR auth flow
   "GET /api/v1/connectors/feishu/status", "POST /api/v1/connectors/feishu/sync-lark",
+  "POST /api/v1/connectors/feishu/groups/review",
   "POST /api/v1/connectors/feishu/qr/start",
   "GET /api/v1/connectors/feishu/qr/:id", "POST /api/v1/connectors/feishu/qr/:id/apply",
   // /node/v1: node → hub (served by the hub), then hub → node (served by the node, W4b)

@@ -30,6 +30,7 @@ import { secret } from "../../secrets.ts";
 import { SecretRefused, writeSecret } from "../../secrets-edit.ts";
 import { redact } from "../../tools/redact.ts";
 import { channel } from "../registry.ts";
+import { groupsReviewSummary } from "./observer.ts";
 import { FeishuChannel, feishuConfigured } from "./plugin.ts";
 import { augmentedPath, larkCli, readLarkAuthStatus, type Lark } from "./user.ts";
 
@@ -232,6 +233,7 @@ export class FeishuAuthFlowManager {
       lark_open_id: larkAuth.openId ?? null,
       lark_user_name: larkAuth.userName ?? null,
       lark_reused_host_home: reusedHostHome,
+      groups: groupsReviewSummary(),
     };
   }
 

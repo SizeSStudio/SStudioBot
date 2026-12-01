@@ -1,10 +1,16 @@
 // Reading groups as me (§读2.2, §触2.5), ported from core/src/observer.ts. Every 30 s: search the messages I can see
 // since the cursor (2 min overlap, never more than 6 h back) and record them for triage. Runs in shadow mode too.
 // Group switches and the first-run review are cards in the admin chat; their clicks come back through actions.ts.
-import { channelsConf, gateConf, groupsConf, sourcesConf, type Activation } from "../../config/load.ts";
-import { all, kvGet, kvSet, one, run } from "../../db/ambient.ts";
+import { parseDocument } from "yaml";
+import type { FeishuGroupsSummary } from "../../../../protocol/api/itself.ts";
+import { channelsConf, gateConf, groupsConf, parseText, sourcesConf, type Activation } from "../../config/load.ts";
+import { widening } from "../../config/widening.ts";
+import { readConfigFile, saveConfigText } from "../../config/write.ts";
+import { all, db as ambientDb, kvGet, kvSet, one, run } from "../../db/ambient.ts";
+import type { Db } from "../../db/db.ts";
 import { markReplied } from "../../ledgers/events.ts";
 import { log } from "../../log.ts";
+import { channel } from "../registry.ts";
 import { button, buttons, card, md, type FeishuCard } from "./cards.ts";
 import type { FeishuChannel } from "./plugin.ts";
 import { ownerFeishu } from "./plugin.ts";
@@ -18,18 +24,84 @@ export const ACT_LABEL: Record<Activation, string> = { always: "全部", when_me
 export const observerHooks: { ownerMessage: (chat: string, ts: number, msgId: string) => void } = { ownerMessage: () => {} };
 
 type GroupsConfig = ReturnType<typeof groupsConf>;
+type ChatRow = { chat_id: string; name?: string | null; external?: number | null; muted?: number | null };
 
 /** default rules (§触2.5); `why` says which applied */
-export function activationOf(chatId: string, name?: string, g: GroupsConfig = groupsConf()): { act: Activation; why: string } {
+export function activationOf(chatId: string, name?: string, g: GroupsConfig = groupsConf(), chatRow?: ChatRow): { act: Activation; why: string } {
   const o = g.groups?.[chatId]?.activation;
   if (o) return { act: o, why: "手动设置" };
-  const c = one("SELECT * FROM chats WHERE chat_id=?", chatId);
+  const c = chatRow ?? (() => { try { return one("SELECT chat_id, name, external, muted FROM chats WHERE chat_id=?", chatId) as ChatRow | undefined; } catch { return undefined; } })();
   const n = String(name ?? c?.name ?? "").toLowerCase();
   const w = gateConf().sensitive_words.find((x) => n.includes(x.toLowerCase()));
   if (w) return { act: "disabled", why: `敏感词「${w}」` };
   if (c?.external) return { act: "digest", why: "外部群" };
   if (c?.muted) return { act: "digest", why: "免打扰" };
   return { act: g.default ?? "always", why: "默认" };
+}
+
+/** Live summary of discovered Feishu groups and the §触2.5 review gate, for desktop UI & system prompt. */
+export function groupsReviewSummary(d?: Db): FeishuGroupsSummary {
+  let g: GroupsConfig;
+  try { g = groupsConf(); } catch { g = { reviewed: false, default: "always" }; }
+  let rows: ChatRow[] = [];
+  try {
+    const conn = d ?? ambientDb();
+    rows = conn.all<ChatRow>("SELECT chat_id, name, external, muted FROM chats");
+  } catch {
+    rows = [];
+  }
+  let always = 0, digest = 0, disabled = 0;
+  for (const r of rows) {
+    const { act } = activationOf(String(r.chat_id), r.name ?? undefined, g, r);
+    if (act === "always") always++;
+    else if (act === "digest") digest++;
+    else if (act === "disabled") disabled++;
+  }
+  return {
+    reviewed: Boolean(g.reviewed),
+    default_act: (g.default ?? "always") as Activation,
+    total: rows.length,
+    always,
+    digest,
+    disabled,
+  };
+}
+
+/**
+ * Explicit owner confirmation of Feishu group observation (§触2.5): writes `reviewed: true` and `default`
+ * to groups.yaml through saveConfigText(), initializes observer.cursor to now (never backfills history),
+ * and immediately kicks the running FeishuChannel observer.
+ */
+export async function confirmGroupsReview(
+  d: Db,
+  defaultAct: "always" | "when_mentioned",
+  actor = "client",
+): Promise<FeishuGroupsSummary> {
+  const mode: "always" | "when_mentioned" = defaultAct === "when_mentioned" ? "when_mentioned" : "always";
+  const cur = readConfigFile("groups.yaml");
+  const doc = parseDocument(cur.exists ? cur.text : "");
+  if (!doc.contents || typeof doc.contents !== "object" || !("set" in doc.contents)) {
+    doc.contents = doc.createNode({}) as unknown as typeof doc.contents;
+  }
+  const changed = doc.get("reviewed") !== true || doc.get("default") !== mode;
+  if (changed) {
+    doc.set("reviewed", true);
+    doc.set("default", mode);
+    const nextText = doc.toString();
+    const before = cur.exists ? parseText("groups.yaml", cur.text) : {};
+    const after = parseText("groups.yaml", nextText);
+    const ack = widening("groups.yaml", before, after);
+    await saveConfigText(d, "groups.yaml", nextText, cur.hash, {
+      source: actor === "feishu" ? "card" : "console",
+      actor,
+      what: `群观察开始，默认 ${mode}`,
+      ack,
+    });
+  }
+  d.kvSet("observer.cursor", String(Date.now()));
+  const ch = channel("feishu") as (FeishuChannel & { kickObserver?: () => Promise<void> }) | undefined;
+  if (ch?.kickObserver) void ch.kickObserver();
+  return groupsReviewSummary(d);
 }
 
 /** full chat list → chats; returns ids not known before (empty on the very first fill) */
@@ -119,12 +191,12 @@ export class Observer {
   }
 
   async #postReview() {
-    const admin = channelsConf().feishu.admin_chat;
-    if (!admin || kvGet("observer.review_card")) return;
-    // shadow sends nothing, so this comes back every tick until the review is done: re-reading the whole chat list each
-    // time was two full pulls on the user identity every 30 s (W6b rehearsal homes); once a day is enough, like #newGroups
+    // Always populate the chats table once a day even when admin_chat is unconfigured,
+    // so the desktop client can show exact group counts for explicit owner confirmation (§触2.5).
     if (Date.now() - Number(kvGet("observer.chats_at") ?? 0) > 24 * 3600_000) await refreshChats(this.#lark);
-    const id = await this.#plugin.sendCardTo(admin, reviewCard());
+    const target = channelsConf().feishu.admin_chat || ownerDmChat();
+    if (!target || kvGet("observer.review_card")) return;
+    const id = await this.#plugin.sendCardTo(target, reviewCard());
     if (id) kvSet("observer.review_card", id);
   }
 

@@ -62,6 +62,16 @@ export function widening(file: string, before: unknown, after: unknown): string[
   }
 
   if (file === "models.yaml") {
+    const bh: Obj = isObj(b.harness) ? b.harness : {}, ah: Obj = isObj(a.harness) ? a.harness : {};
+    const bKind = bh.kind === "agy-acp" ? "agy-acp" : "pi";
+    const aKind = ah.kind === "agy-acp" ? "agy-acp" : "pi";
+    if (bKind !== aKind) out.push(`主 Agent 引擎 ${bKind} → ${aKind}`);
+    const bSandbox = typeof bh.sandbox === "boolean" ? bh.sandbox : DEFAULTS.models.harness.sandbox;
+    const aSandbox = typeof ah.sandbox === "boolean" ? ah.sandbox : DEFAULTS.models.harness.sandbox;
+    if (bSandbox && !aSandbox) out.push("关闭了 agy 终端沙箱限制");
+    const bCustom = typeof bh.include_default_customizations === "boolean" ? bh.include_default_customizations : DEFAULTS.models.harness.include_default_customizations;
+    const aCustom = typeof ah.include_default_customizations === "boolean" ? ah.include_default_customizations : DEFAULTS.models.harness.include_default_customizations;
+    if (!bCustom && aCustom) out.push("开启了 agy 全局定制插件加载");
     const bb: Obj = b.budgets ?? {}, ab: Obj = a.budgets ?? {};
     if (num(ab.daily_cost, Infinity) > num(bb.daily_cost, Infinity)) out.push(`每日花费提醒线 $${bb.daily_cost ?? "不提醒"} → $${ab.daily_cost ?? "不提醒"}`);
     // `sbot import`'s cost cap: a higher cap, or a lower rate (a smaller estimate under the same cap), lets more through

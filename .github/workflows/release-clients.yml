@@ -152,7 +152,7 @@ jobs:
           mkdir -p artifacts
           apk=$(find clients/app/android/app/build/outputs/apk/debug -type f -name '*.apk' -print -quit)
           test -n "$apk"
-          out="artifacts/SStudioBot-${VERSION}-debug.apk"
+          out="artifacts/UnTread-${VERSION}-debug.apk"
           cp "$apk" "$out"
           bash scripts/leak-guard.sh --dir clients/app/android/app/build/outputs
           rm -rf artifacts/apk-check
@@ -209,5 +209,5 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh release view "$TAG" --repo "$REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" --repo "$REPOSITORY" --target "$GITHUB_SHA" --title "SStudioBot clients $TAG" --notes "Unsigned test-client artifacts with SHA256SUMS.txt for in-app verification. macOS is unsigned and Android is a debug APK."
+          gh release view "$TAG" --repo "$REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" --repo "$REPOSITORY" --target "$GITHUB_SHA" --title "UnTread clients $TAG" --notes "Unsigned test-client artifacts with SHA256SUMS.txt for in-app verification. macOS is unsigned and Android is a debug APK."
           gh release upload "$TAG" --repo "$REPOSITORY" artifacts/*.dmg artifacts/*.apk artifacts/SHA256SUMS.txt --clobber

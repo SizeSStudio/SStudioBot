@@ -603,8 +603,29 @@ export function ChatView({
 
   const nextBefore = thread ? store.nextBefore(thread.id) : null
 
-  // Compute TierSwitcher options from `/api/v1/models`
+  // Compute TierSwitcher options from `/api/v1/models` (supports both Antigravity subscription and Pi API tiers)
+  const isAgyHarness = modelsData?.harness?.kind === 'agy-acp'
   const tierOptions = useMemo<TierOption[]>(() => {
+    const h = modelsData?.harness
+    if (h?.kind === 'agy-acp') {
+      const defaults: Record<ChatTier, string> = {
+        chat: h.tier_models?.chat || h.model || 'gemini-4-neon',
+        work: h.tier_models?.work || 'gemini-4-carbon',
+        light: h.tier_models?.light || h.triage_model || 'gemini-4-hydrogen-low',
+        expert: h.tier_models?.expert || h.model || 'gemini-4-neon',
+      }
+      return (['chat', 'work', 'light', 'expert'] as const).map((tier) => {
+        const meta = DEFAULT_TIER_META[tier]
+        return {
+          tier,
+          label: meta.label,
+          hint: meta.hint,
+          model: defaults[tier],
+          endpoint: 'agy 订阅',
+          configured: Boolean(h.agy_available),
+        }
+      })
+    }
     const byName = new Map((modelsData?.tiers ?? []).map((t) => [t.name, t]))
     return (['chat', 'work', 'light', 'expert'] as const).map((tier) => {
       const found = byName.get(tier)
@@ -623,6 +644,7 @@ export function ChatView({
   // Proactive SetupBanner readiness checks
   const missingModels = useMemo(() => {
     if (!modelsData) return false
+    if (modelsData.harness?.kind === 'agy-acp') return !modelsData.harness.agy_available
     const chat = modelsData.tiers.find((t) => t.name === 'chat')
     return modelsData.endpoints.length === 0 || !chat?.endpoint || !chat?.model
   }, [modelsData])
@@ -1205,6 +1227,17 @@ export function ChatView({
                   onToggleThinking={setThinking}
                   onOpenModels={() => onOpenSettings('models')}
                 />
+                {isAgyHarness ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSettings('models')}
+                    title="主对话由本机 Antigravity (agy acp) 订阅驱动，点击切换引擎或模型"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--accent)]/30 bg-[var(--accent-soft)]/50 text-[var(--accent)] text-[11px] font-medium hover:bg-[var(--accent-soft)] transition-colors"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+                    <span>agy 订阅</span>
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   disabled={Boolean(easeBusy)}

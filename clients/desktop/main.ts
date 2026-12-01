@@ -558,7 +558,6 @@ app.whenReady().then(async () => {
   }
   if (!SELFTEST) {
     if (!app.isDefaultProtocolClient('untread')) app.setAsDefaultProtocolClient('untread')
-    if (!app.isDefaultProtocolClient('sstudiobot')) app.setAsDefaultProtocolClient('sstudiobot')
   }
 
   const w = createWindow()

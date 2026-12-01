@@ -15,7 +15,8 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { Db, Row } from "./db/db.ts";
 import type { Home } from "./home.ts";
-import { measureConf, tierConf, TIERS, type Tier } from "./config/load.ts";
+import { measureConf, TIERS, type Tier } from "./config/load.ts";
+import { activeModelLabel } from "./runner/harness.ts";
 import { colOf, ownerTyped, payloadOf, seesPersonal, sourceLabel, turnOf, type TurnContext } from "./turn.ts";
 import { setKick } from "./inbox.ts";
 import { issueToken, revokeRun } from "./proxy.ts";
@@ -381,8 +382,7 @@ export class Dispatcher {
       const thinking = typeof p.thinking === "boolean" ? p.thinking : undefined;
       const role: Role = "main";
       const sess = db.one<{ session_ref: string | null }>("SELECT session_ref FROM sessions WHERE key = ?", lane);
-      let model: string | null = null;
-      try { model = tierConf(tier).model; } catch { /* reported by the run */ }
+      const model = activeModelLabel(tier);
       db.run(`INSERT INTO runs(id, lane, session_key, session_ref, role, tier, model, status, device_id, started) VALUES (?,?,?,?,?,?,?, 'running', ?, ?)`,
         run_id, lane, lane, sess?.session_ref ?? null, role, tier, model, (first.device_id as string | null) ?? null, Date.now());
       for (const r of rows) db.run("UPDATE inbox SET status = 'processing', run_id = ?, tries = tries + 1 WHERE id = ?", run_id, Number(r.id));
@@ -551,8 +551,7 @@ export class Dispatcher {
     const { db, h, runner } = this.d;
     if (this.#closed) throw new Error("hub is stopping");
     const tier: Tier = "work", src = `group:${j.chat}`, col = colOf(src);
-    let model: string | null = null;
-    try { model = tierConf(tier).model; } catch { /* reported by the run */ }
+    const model = activeModelLabel(tier);
     db.run(`INSERT INTO runs(id, lane, session_key, role, tier, model, status, input_ref, versions_json, started) VALUES (?,?,NULL,'draft',?,?, 'running', ?, ?, ?)`,
       j.runId, j.lane, tier, model, putBlob(h.blobs, j.text), JSON.stringify({ ...j.versions, model }), Date.now());
     // channel "draft" has no plugin: even if something tried to reply, the outbox would mark it unrouted

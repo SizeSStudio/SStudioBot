@@ -111,7 +111,7 @@ test('typed confirmation accepts both UnTread and legacy phrases, and diagnostic
   assert.equal(isValidEmptyConfirmation('other'), false)
   assert.match(safeError(255, 'ssh: user@host password=secret'), /SSH 连接失败/)
   assert.doesNotMatch(safeError(255, 'ssh: user@host password=secret'), /secret|user@host/)
-  assert.match(safeError(73, 'existing-instance'), /已有 UnTread \/ SStudioBot 实例/)
+  assert.match(safeError(73, 'existing-instance'), /已有 UnTread 实例/)
   assert.match(safeError(74, 'missing-hub-installer'), /deploy\/hub\/install\.sh/)
   assert.match(safeError(78, 'no-deployer'), /自动部署脚本/)
   assert.match(safeError(79, 'hub-unhealthy'), /主节点服务/)

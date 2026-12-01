@@ -70,7 +70,7 @@ export function costsConf(): Costs {
 export const TOKENS_PER_MESSAGE = { input: 65, output: 38 };
 function bulkPerMessage(): number | undefined {
   let p: { in: number; out: number } | undefined;
-  try { p = modelsConf().tiers.bulk?.price; } catch { return undefined; }
+  try { p = modelsConf().tiers?.bulk?.price; } catch { return undefined; }
   if (!p) return undefined;
   // 8 places: a cheap model's per-message cost is around 2e-5, and 6 would round a few percent off it
   return +((TOKENS_PER_MESSAGE.input * p.in + TOKENS_PER_MESSAGE.output * p.out) / 1e6).toFixed(8);

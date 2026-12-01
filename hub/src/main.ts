@@ -28,7 +28,10 @@ import { startProxy } from "./proxy.ts";
 import { NodeLink } from "./node-link.ts";
 import { Dispatcher } from "./dispatch.ts";
 import { proxyCommitChecker } from "./commit-check.ts";
-import { PiRunner } from "./runner/pi.ts";
+import { HarnessRunner, harnessCommitChecker, harnessComplete } from "./runner/harness.ts";
+import { AgyTriagePool } from "./runner/agy-triage.ts";
+import { refreshAgyDetection } from "./runner/agy-acp.ts";
+import { harnessConf } from "./config/load.ts";
 import type { Runner } from "./runner/types.ts";
 import { registerBuiltinTools } from "./tools/builtin.ts";
 import { registerKbTools, setKbNodes } from "./tools/kb.ts";
@@ -134,7 +137,7 @@ export const sentinelAlert = (db: Db) => (cat: "alert_ops" | "alert_security", t
  * The channel side (03 「channels」「timers 和 Sentinel」): Feishu when channels.yaml has it, then timers, Sentinel,
  * sources and triage. Every wake-up goes to the dispatcher (kickInbox). Returns the stop, in reverse order.
  */
-async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: Dispatcher, node: NodeLink, side: { triage?: Triage; scheduler?: Scheduler }, runner: Runner): Promise<() => Promise<void>> {
+async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: Dispatcher, node: NodeLink, side: { triage?: Triage; scheduler?: Scheduler }, runner: Runner, triagePool: AgyTriagePool): Promise<() => Promise<void>> {
   // the morning report's facts from push (夜里来的, 省心中 · 第 N 天); what it took is marked once its input is written ※
   // (approvals, tasks, matters, lens, tidy, outlook: the ledgers' half, ledgers/morning.ts)
   let tookNight: (() => void) | undefined;
@@ -208,7 +211,7 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
       improve: async (_n, j) => { await runImprove({ db, blobs: h.blobs, llm: proxyLlm(db, proxyBase) }, j as ImproveJob); },
       improve_review: async () => { improveReview(db); await improveTick(); },
       // §读1.3 (W5d): the nightly tidy on the work tier, USER.md past the expert; the diff goes to the admin outlet
-      dream: async () => { await runDream({ db, h, runner, expert: dreamExpert(proxyComplete(db, proxyBase)) }); },
+      dream: async () => { await runDream({ db, h, runner, expert: dreamExpert(harnessComplete(db, proxyBase, triagePool)) }); },
       dream_diff: async () => { await postDreamDiff(db, h); },
       ...ledgerHandlers,
     },
@@ -222,7 +225,7 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
   const sources = new Sources();
   // a group draft: W1d's runner in the others' read-only scope, W1d's commitment check, out only as a send approval
   const triage = new Triage({
-    complete: proxyComplete(db, proxyBase), runDraft: (j) => dispatcher.runDraft(j), commitCheck: proxyCommitChecker(db, proxyBase),
+    complete: harnessComplete(db, proxyBase, triagePool), runDraft: (j) => dispatcher.runDraft(j), commitCheck: harnessCommitChecker(db, proxyBase, triagePool),
     submitSend: sendApproval(db),
     readIds: (ids) => { const cur = feishu(); return cur ? readByMe(cur.lark)(ids) : Promise.resolve(new Set<string>()); },
     kick: kickInbox,
@@ -297,7 +300,11 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     const proxy = await startProxy(db, h.blobs, o.proxyPort);
     opened.push({ close: () => proxy.close() });
     const proxyBase = `http://127.0.0.1:${(proxy.address() as { port: number }).port}/llm`;
-    const runner = o.runner ? o.runner(proxyBase) : new PiRunner(h.pi, proxyBase);
+    const harnessRunner = o.runner ? undefined : new HarnessRunner(h.pi, proxyBase);
+    const runner = o.runner ? o.runner(proxyBase) : harnessRunner!;
+    const triagePool = new AgyTriagePool(h.pi);
+    opened.push({ close: () => { harnessRunner?.close(); triagePool.close(); } });
+    if (process.env.UT_SKIP_AGY_PROBE !== "1") void refreshAgyDetection(harnessConf().binary).catch(() => {});
     // nodes and tasks (W4a): the registry answers hello; the engine runs task lanes and talks to sessions on nodes
     const nodes = new NodeRegistry({ db, hubSha: () => revision().sha, tools: nodeTools });
     setKbNodes(nodes);
@@ -333,7 +340,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     // the local node's requests: the same dispatcher, as device `local`, role `node`
     node.handle = (req, peer) => api.dispatch(req, { device_id: "local", role: "node", peer });
     node.onGone = () => nodes.gone("local");
-    const dispatcher = late.d = new Dispatcher({ db, h, runner, node, kbNodes: nodes, commitCheck: proxyCommitChecker(db, proxyBase),
+    const dispatcher = late.d = new Dispatcher({ db, h, runner, node, kbNodes: nodes, commitCheck: harnessCommitChecker(db, proxyBase, triagePool),
       onItem: (run, lane, e) => api.pump.onItem(run, lane, e),
       onCard: cardRows(db, () => channel("feishu") as FeishuChannel | undefined),
       stream: (c) => channel(c.turn.channel)?.stream?.(c),
@@ -348,8 +355,8 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     // channels before the outbox drains: a row for a channel that isn't registered yet would be marked unrouted
     setDb(db);   // the ported ledger/timer modules use the ambient db (db/ambient.ts)
     opened.push({ close: () => setDb(undefined) });
-    // the ledgers' model calls (tidy, body extract, imports) go through the proxy's light tier like triage's ※
-    const ledgerModel = proxyComplete(db, proxyBase);
+    // the ledgers' model calls (tidy, body extract, imports) follow active harness (agy Hydrogen when configured, else proxy)
+    const ledgerModel = harnessComplete(db, proxyBase, triagePool);
     setLedgerComplete((c) => ledgerModel({ ...c, tier: c.tier === "work" ? "work" : "light" }));
     setImportComplete((c) => ledgerModel({ tier: "light", system: c.system, user: c.user, maxTokens: c.maxTokens ?? 4000, json: true, requester: c.requester ?? "import" }));
     opened.push({ close: () => setLedgerComplete(undefined) });
@@ -363,7 +370,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     const onOnline = nodes.onOnline;
     nodes.onOnline = (dev, hello) => { onOnline(dev, hello); if (dev === LENS_NODE) void kickLens(); };
     void kickLens();
-    const stopSide = await startChannelSide(db, h, proxyBase, dispatcher, node, side, runner);
+    const stopSide = await startChannelSide(db, h, proxyBase, dispatcher, node, side, runner, triagePool);
     opened.push({ close: stopSide });
     outbox.start();
     opened.push({ close: () => outbox.stop() });
@@ -394,6 +401,8 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
         push.stop();
         api.stop();
         await dispatcher.stop();
+        harnessRunner?.close();
+        triagePool.close();
         outbox.stop();
         await outbox.idle();
         feishuAuthFlows.closeAll();

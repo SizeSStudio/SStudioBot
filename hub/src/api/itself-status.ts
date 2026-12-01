@@ -16,7 +16,8 @@ import { feishuAuthFlows } from "../channels/feishu/auth-flow.ts";
 import { probeModelEndpoint } from "../models-probe.ts";
 import type { Req } from "../../../protocol/frames.ts";
 import { putBlob } from "../blobs.ts";
-import { alertLines, cached, dreamConf, gateConf, groupsConf, sourcesConf, TIERS, type Activation, type ModelsConf } from "../config/load.ts";
+import { alertLines, cached, dreamConf, gateConf, groupsConf, harnessConf, sourcesConf, TIERS, type Activation, type ModelsConf } from "../config/load.ts";
+import { getCachedAgyDetection, refreshAgyDetection } from "../runner/agy-acp.ts";
 import { readConfigFile } from "../config/write.ts";
 import type { Db, Row } from "../db/db.ts";
 import { home } from "../home.ts";
@@ -452,6 +453,8 @@ export function memoryKbStatus(db: Db): MemoryKbStatusRes {
 
 function modelsView(db: Db, now: number): ModelsRes {
   const m = models();
+  const h = harnessConf();
+  const det = getCachedAgyDetection(h.binary);
   const today = localMidnight(now);
   const cost = new Map(db.all<{ tier: string; c: number | null }>("SELECT tier, SUM(cost) c FROM usage WHERE ts >= ? GROUP BY tier", today).map((r) => [String(r.tier), Number(r.c ?? 0)]));
   return {
@@ -464,6 +467,20 @@ function modelsView(db: Db, now: number): ModelsRes {
     })),
     budgets: safe(() => alertLines(), null),
     hash: safe(() => readConfigFile("models.yaml").hash, ""),
+    harness: {
+      kind: h.kind,
+      binary: h.binary,
+      model: h.model,
+      thought_level: h.thought_level,
+      tier_models: h.tier_models as Record<string, string>,
+      triage_via_harness: h.triage_via_harness,
+      triage_model: h.triage_model,
+      sandbox: h.sandbox,
+      include_default_customizations: h.include_default_customizations,
+      agy_available: det.available,
+      agy_version: det.version,
+      agy_models: det.models,
+    },
   };
 }
 
@@ -594,7 +611,10 @@ export function itselfStatusRoutes(d: StatusDeps): { method: Req["method"]; path
       return b ? memoryRollback(mem(), b.sha) : bad("body: { sha }");
     }) },
 
-    { method: "GET", path: "/api/v1/models", fn: () => ok(modelsView(db, now())) },
+    { method: "GET", path: "/api/v1/models", fn: async (req) => {
+      if (req.query?.refresh === "1") await refreshAgyDetection(harnessConf().binary).catch(() => {});
+      return ok(modelsView(db, now()));
+    } },
     { method: "POST", path: "/api/v1/models/probe", fn: async (req) => {
       const b = parse(ModelProbeReq, req.body);
       if (!b) return bad("body: { endpoint?, base_url?, auth?, key_ref?, api_key? }");

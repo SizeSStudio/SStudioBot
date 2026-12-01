@@ -206,7 +206,29 @@ export type SecretRes = z.infer<typeof SecretRes>;
 
 // ── models (§办2) ───────────────────────────────────────────────────────────────────────────────────────────────
 
-/** GET /api/v1/models — tiers, endpoints (base_url masked, key by name only), budgets. Edit models.yaml via config. */
+export const HarnessModelOption = z.object({
+  id: z.string(),
+  name: z.string(),
+});
+export type HarnessModelOption = z.infer<typeof HarnessModelOption>;
+
+export const HarnessInfo = z.object({
+  kind: z.enum(["pi", "agy-acp"]),
+  binary: z.string().nullable(),
+  model: z.string().nullable(),
+  thought_level: z.enum(["low", "medium", "high", "xhigh"]).nullable(),
+  tier_models: z.record(z.string(), z.string()).optional(),
+  triage_via_harness: z.boolean(),
+  triage_model: z.string().nullable(),
+  sandbox: z.boolean(),
+  include_default_customizations: z.boolean(),
+  agy_available: z.boolean(),
+  agy_version: z.string().nullable(),
+  agy_models: z.array(HarnessModelOption),
+});
+export type HarnessInfo = z.infer<typeof HarnessInfo>;
+
+/** GET /api/v1/models — tiers, endpoints (base_url masked, key by name only), budgets, optional harness. Edit models.yaml via config. */
 export const ModelsRes = z.object({
   tiers: z.array(z.object({
     name: z.string(), endpoint: z.string().nullable(), model: z.string().nullable(), price: z.unknown(), today: money,
@@ -216,6 +238,7 @@ export const ModelsRes = z.object({
   })),
   budgets: z.unknown(),
   hash: z.string(),
+  harness: HarnessInfo.optional(),
 });
 /** PUT /api/v1/models/:tier { model, hash } — switch one tier's model (a models.yaml write: hash-locked, 409 like config). */
 export const TierModelReq = z.object({ model: z.string().regex(/^[\w./:@-]{2,120}$/), hash: z.string().min(1).max(100) });

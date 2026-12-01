@@ -740,7 +740,7 @@ export function startProxy(db: Db, blobs: string, port = proxyPort()): Promise<h
     server.listen(port, "127.0.0.1", () => {
       server.off("error", bad);
       let tiers: string[] = [];
-      try { tiers = [...TIERS, "bulk" as const].filter((x) => modelsConf().tiers[x]); } catch { /* models.yaml not filled in yet */ }
+      try { tiers = [...TIERS, "bulk" as const].filter((x) => modelsConf().tiers?.[x]); } catch { /* models.yaml not filled in yet */ }
       log("proxy", "listening", { port: (server.address() as { port: number }).port, tiers });
       ok(server);
     });

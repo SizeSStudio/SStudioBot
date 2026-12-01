@@ -276,7 +276,7 @@ export const FORM_SPECS: Record<string, FormSpec> = {
 
   "repos.yaml": {
     file: "repos.yaml", title: "代码仓库", summary: "任务能拿到哪些仓库的副本，批准后推送到哪里。",
-    sections: [{ title: "仓库", help: "加在这里后，任务就能拿到副本。推送仍然要你在卡片上批准，而且只推到 sbot/ 开头的分支。", fields: [{
+    sections: [{ title: "仓库", help: "加在这里后，任务就能拿到副本。推送仍然要你在卡片上批准，而且只推到 ut/ 或 sbot/ 开头的分支。", fields: [{
       key: ".", type: "map", label: "仓库", removable: true,
       keyField: { label: "名字", help: "任务和信息源用这个名字指代仓库。", placeholder: "my-project", pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$", patternHint: "字母或数字开头，可用字母、数字、. _ -" },
       add: { label: "添加仓库", suggestKey: [], steps: [{ title: "哪个仓库", fields: ["$key", "url", "branch"] }] },
@@ -340,8 +340,35 @@ export const FORM_SPECS: Record<string, FormSpec> = {
   },
 
   "models.yaml": {
-    file: "models.yaml", title: "模型", summary: "四档模型各用什么、花到多少提醒你。改动下一次调用起生效。密钥在「模型与密钥」页填。",
+    file: "models.yaml", title: "模型与 Harness", summary: "主 Agent 运行引擎（内置 Pi 或 Antigravity 订阅）与各档模型配置。改动下一次调用起生效。",
     sections: [
+      { title: "主 Agent Harness", help: "选择主对话与分拣的运行引擎：内置 Pi 走自定义 API Key，Antigravity (agy acp) 直接复用本机官方登录与订阅额度。", fields: [group("harness", "运行引擎", "", [
+        { key: "kind", type: "select", label: "主引擎", help: "默认内置 Pi；切到 Antigravity (agy acp) 即可免 API Key 复用本机官方订阅。", default: DEFAULTS.models.harness.kind,
+          options: [
+            { value: "pi", label: "内置 Pi（API Key）" },
+            { value: "agy-acp", label: "Antigravity（agy acp 订阅）" },
+          ], widen: { when: "change", note: "主 Agent 运行引擎将切换。" } },
+        text("model", "主对话模型", "Antigravity 模式下默认使用的模型（如 gemini-4-neon、gemini-4-carbon、gemini-4-hydrogen、claude-sonnet-5-5）。", { default: DEFAULTS.models.harness.model, placeholder: "gemini-4-neon" }),
+        { key: "thought_level", type: "select", label: "默认思考深度", help: "Antigravity 会话默认思考强度。", default: DEFAULTS.models.harness.thought_level,
+          options: [
+            { value: "low", label: "低 (low)" },
+            { value: "medium", label: "中 (medium)" },
+            { value: "high", label: "高 (high)" },
+            { value: "xhigh", label: "极高 (xhigh)" },
+          ] },
+        bool("triage_via_harness", "高频分拣也走 agy 订阅", "开启后，飞书消息分拣、承诺检测与轻量账本调用改由 agy 暖进程执行（默认用 Hydrogen 模型），不消耗额外 API 费用。", { default: DEFAULTS.models.harness.triage_via_harness }),
+        text("triage_model", "分拣模型", "高频分拣与轻量任务使用的 agy 模型名，推荐 gemini-4-hydrogen-low。", { default: DEFAULTS.models.harness.triage_model, placeholder: "gemini-4-hydrogen-low" }),
+        group("tier_models", "各档映射模型", "可选：为 chat/work/light/expert/bulk 单独指定 agy 模型名。", [
+          text("chat", "主对话 (chat)", "", { placeholder: "gemini-4-neon" }),
+          text("work", "干活 (work)", "", { placeholder: "gemini-4-carbon" }),
+          text("light", "轻量 (light)", "", { placeholder: "gemini-4-hydrogen" }),
+          text("expert", "专家 (expert)", "", { placeholder: "gemini-4-neon" }),
+          text("bulk", "批量导入 (bulk)", "", { placeholder: "gemini-4-hydrogen" }),
+        ], { advanced: true }),
+        bool("sandbox", "启用 agy 终端沙箱", "默认开启，给 agy acp 加上 --sandbox 限制。", { default: DEFAULTS.models.harness.sandbox, advanced: true, widen: { when: "off", note: "关闭后 agy 不再启用终端沙箱限制。" } }),
+        bool("include_default_customizations", "加载全局 agy 定制插件", "默认关闭，避免 ~/.gemini 里的编程插件污染 UnTread 陪伴人设。", { default: DEFAULTS.models.harness.include_default_customizations, advanced: true, widen: { when: "on", note: "开启后会加载本机全局 agy 插件与规则。" } }),
+        text("binary", "agy 可执行路径", "默认 agy，可填绝对路径。", { default: DEFAULTS.models.harness.binary, advanced: true, placeholder: "agy" }),
+      ])] },
       { title: "提醒线", help: "到了只提醒，调用照常（R7）。", fields: [group("budgets", "提醒线", "", [
         num("daily_cost", "每天花费提醒线", "今天花到这个数就提醒你。不填就不提醒。", { unit: "美元/天", usage: "cost_today", widen: { when: "up", clearing: true, note: "要花得更多才会提醒你。" } }),
         num("run_output_tokens", "每轮输出提醒线", `一轮对话输出超过这么多 token 就提醒你。默认 ${DEFAULTS.models.run_output_tokens}。`, { default: DEFAULTS.models.run_output_tokens, unit: "token", widen: { when: "up", note: "单轮对话要输出得更多才会提醒你。" } }),

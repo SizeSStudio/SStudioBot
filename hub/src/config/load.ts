@@ -132,15 +132,54 @@ export function inferEndpointApi(ep: Pick<EndpointSpec, "api" | "base_url">, res
   return OPENAI_URL_HINT_RE.test(u) ? "openai" : "anthropic";
 }
 
+export type HarnessKind = "pi" | "agy-acp";
+export type ThoughtLevel = "low" | "medium" | "high" | "xhigh";
+export interface HarnessConf {
+  kind: HarnessKind;
+  binary: string;
+  model: string;
+  thought_level: ThoughtLevel;
+  tier_models: Partial<Record<Tier, string>>;
+  triage_via_harness: boolean;
+  triage_model: string;
+  sandbox: boolean;
+  include_default_customizations: boolean;
+}
 export interface TierConf { endpoint: string; model: string; price?: { in: number; out: number; cache_read?: number; cache_write?: number }; context?: number; max_tokens?: number; thinking_budget?: number; daily_alert?: number; fallback?: Obj }
-export interface ModelsConf { endpoints: Record<string, EndpointSpec>; tiers: Partial<Record<Tier, TierConf>>; budgets?: { run_output_tokens?: number; daily_cost?: number } }
+export interface ModelsConf { harness?: Partial<HarnessConf>; endpoints?: Record<string, EndpointSpec>; tiers?: Partial<Record<Tier, TierConf>>; budgets?: { run_output_tokens?: number; daily_cost?: number } }
 export function modelsConf(): ModelsConf {
   const m = cached("models.yaml");
   if (!isObj(m)) throw new Error("models.yaml is missing");
   return m as ModelsConf;
 }
+export function harnessConf(): HarnessConf {
+  const m = isObj(cached("models.yaml")) ? (cached("models.yaml") as ModelsConf) : undefined;
+  const h = isObj(m?.harness) ? m.harness : {};
+  const d = DEFAULTS.models.harness;
+  const kind: HarnessKind = h.kind === "agy-acp" ? "agy-acp" : "pi";
+  const tl = h.thought_level === "low" || h.thought_level === "medium" || h.thought_level === "high" || h.thought_level === "xhigh"
+    ? h.thought_level : d.thought_level;
+  const tm: Partial<Record<Tier, string>> = {};
+  if (isObj(h.tier_models)) {
+    for (const k of [...TIERS, "bulk" as const]) {
+      const v = h.tier_models[k];
+      if (typeof v === "string" && v.trim()) tm[k] = v.trim();
+    }
+  }
+  return {
+    kind,
+    binary: typeof h.binary === "string" && h.binary.trim() ? h.binary.trim() : d.binary,
+    model: typeof h.model === "string" && h.model.trim() ? h.model.trim() : d.model,
+    thought_level: tl,
+    tier_models: tm,
+    triage_via_harness: typeof h.triage_via_harness === "boolean" ? h.triage_via_harness : d.triage_via_harness,
+    triage_model: typeof h.triage_model === "string" && h.triage_model.trim() ? h.triage_model.trim() : d.triage_model,
+    sandbox: typeof h.sandbox === "boolean" ? h.sandbox : d.sandbox,
+    include_default_customizations: typeof h.include_default_customizations === "boolean" ? h.include_default_customizations : d.include_default_customizations,
+  };
+}
 export function tierConf(t: Tier): TierConf {
-  const tiers = modelsConf().tiers;
+  const tiers = modelsConf().tiers ?? {};
   const c = tiers[t] ?? (t === "bulk" ? tiers.light : undefined);
   if (!c) throw new Error(`tier ${t} not configured in models.yaml`);
   return c;

@@ -352,7 +352,7 @@ printf '{"kind":"provisioned","pairLink":"%s"}\\n' "$pair_link"
 /** Keep diagnostics generic: stderr can contain paths, host details or helper output. */
 export function safeError(code: number | null, stderr: string): string {
   if (code === 255) return 'SSH 连接失败：请检查主机别名、网络和 known_hosts'
-  if (code === 73 || /existing-instance/.test(stderr)) return '目标 VPS 已有 UnTread / SStudioBot 实例，未做任何改动'
+  if (code === 73 || /existing-instance/.test(stderr)) return '目标 VPS 已有 UnTread 实例，未做任何改动'
   if (code === 74 || /missing-hub-installer/.test(stderr)) return '远端主分支缺少 deploy/hub/install.sh（请先合并 w7-hub-deploy）'
   if (code === 76 || /no-pair-link|no-cli/.test(stderr)) return '未能从 ut / sbot pair 拿到配对码，请检查 VPS 上 hub 状态'
   if (code === 77 || /relay-not-connected/.test(stderr)) return 'hub 已启动但未能连上本机中继（127.0.0.1:7840）'

@@ -28,7 +28,7 @@ export const piDirs = (piRoot: string): PiDirs => ({ agentDir: join(piRoot, "age
 export function writePiModels(d: PiDirs, proxyBase: string) {
   mkdirSync(d.agentDir, { recursive: true });
   let tiers: Partial<Record<Tier, { context?: number; max_tokens?: number }>> = {};
-  try { tiers = modelsConf().tiers; } catch { /* models.yaml not filled in yet: no models, every run fails and says so */ }
+  try { tiers = modelsConf().tiers ?? {}; } catch { /* models.yaml not filled in yet: no models, every run fails and says so */ }
   writeFileSync(join(d.agentDir, "models.json"), JSON.stringify({
     providers: {
       sbot: {

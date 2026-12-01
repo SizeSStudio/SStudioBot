@@ -1,6 +1,6 @@
-# `@sbot/kb` — Local-First 5-Primitive Knowledge Base
+# `@ut/kb` — UnTread Local-First 5-Primitive Knowledge Base
 
-Zero-dependency TypeScript workspace (Node ≥ 24 type stripping + `node:sqlite`) providing a local-first federated knowledge base for UnTread (`SStudioBot`) and local MCP clients (Antigravity, Claude Code, Codex).
+Zero-dependency TypeScript workspace (Node ≥ 24 type stripping + `node:sqlite`) providing a local-first federated knowledge base for UnTread and local MCP clients (Antigravity, Claude Code, Codex).
 
 ## Architecture
 

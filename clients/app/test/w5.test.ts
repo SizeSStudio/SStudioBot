@@ -21,6 +21,7 @@ import { display, flatFields, getAt, parseInput, setAt, visible } from "../src/w
 import { layout, segment } from "../src/w5/graph.ts";
 import { describe } from "../src/w5/describe.ts";
 import { refRoute } from "../src/w5/refs.ts";
+import { disagreementCount, disputeOf, sideLabel } from "../src/w5/disagree.ts";
 import { gunzipText } from "../src/w5/gunzip.ts";
 import { chartPages } from "../src/w5/charts.ts";
 
@@ -276,6 +277,26 @@ test("describe turns free-shaped data into short plain lines", () => {
   assert.deepEqual(describe([{ summary: "甲" }, 2]), ["甲", "2"]);
   assert.equal(describe({ a: "x".repeat(500) })[0]!.length, 200);
   assert.equal(describe(Array.from({ length: 20 }, (_, i) => i), 5).length, 5);
+});
+
+test("对不上: a dispute reads as two sides with source and date, defensively, no verdict", () => {
+  const d = disputeOf({ a: { ref: "matter:3", date: "2026-11-02" }, b: { ref: "msg:abc", date: null }, note: "两边各有道理" })!;
+  assert.equal(sideLabel(d.a!), "matter:3（2026-11-02）");
+  assert.deepEqual(d.a!.route, { pathname: "/ban/matter/[id]", params: { id: "3" } });
+  assert.equal(sideLabel(d.b!), "msg:abc");
+  assert.equal(d.b!.route, null, "a ref with no page stays text");
+  assert.equal(d.note, "两边各有道理");
+  assert.equal(disputeOf(null), null);
+  assert.equal(disputeOf([1, 2]), null);
+  assert.equal(disputeOf({ x: 1 }), null);
+  const odd = disputeOf({ a: "reading:7", b: { ref: 5 }, note: "<img src=x>" + "长".repeat(400) })!;
+  assert.equal(odd.a!.ref, "reading:7");
+  assert.equal(odd.b!.ref, "5");
+  assert.ok(odd.note!.startsWith("<img src=x>") && odd.note!.length === 300);
+  assert.equal(disputeOf({ a: { ref: "" }, b: { date: "2026-01-01" } }), null, "no side, no note: nothing to show");
+  assert.equal(disagreementCount(undefined), 0);
+  assert.equal(disagreementCount({ self_items: [], held: [], disputes: [] }), 0);
+  assert.equal(disagreementCount({ self_items: [1], held: [1, 2], disputes: [1] }), 4);
 });
 
 // ── forms ───────────────────────────────────────────────────────────────────────────────────────────────────────

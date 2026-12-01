@@ -1,11 +1,12 @@
 // 回看 (UnTread 4-Tab IA): frozen Outlooks + Multi-Lens Cross-Checks + Timeline & Reviews entry points.
 import { useMemo, useState } from 'react'
 import { View } from 'react-native'
-import { CrosschecksRes, OutlooksRes } from '../../../../protocol/api/ledgers.ts'
+import { CrosschecksRes, DisagreementsRes, OutlooksRes } from '../../../../protocol/api/ledgers.ts'
 import { store, usePairing } from '../../src/conn/client.ts'
 import { useList } from '../../src/store/hooks.ts'
 import { ActionLink, Chips, GetLine, Go, Muted, Page, Section, UnpairedNotice } from '../../src/ui/page.tsx'
 import { when } from '../../src/w5/dates.ts'
+import { disagreementCount } from '../../src/w5/disagree.ts'
 import { intoStore } from '../../src/w5/fetch.ts'
 import { feelingName, horizonName } from '../../src/w5/labels.ts'
 import { useGet } from '../../src/w5/useGet.ts'
@@ -18,6 +19,8 @@ export default function Jue() {
   const [horizon, setHorizon] = useState<'day' | 'week' | 'month'>('week')
   const g = useGet(paired ? '/api/v1/outlooks' : null, OutlooksRes, undefined, (d) => intoStore(store, 'outlook', d.outlooks, d.seq))
   const cc = useGet(paired ? '/api/v1/crosschecks' : null, CrosschecksRes, undefined, (d) => intoStore(store, 'crosscheck', d.crosschecks, d.seq))
+  const dg = useGet(paired ? '/api/v1/disagreements' : null, DisagreementsRes)
+  const dgCount = disagreementCount(dg.data)
 
   const rows = useList(store, 'outlook', (r) => r.data.horizon === horizon)
   const list = useMemo(() => rows.map((r) => r.data).sort((a, b) => (a.period < b.period ? 1 : a.period > b.period ? -1 : a.ts - b.ts)), [rows])
@@ -64,7 +67,7 @@ export default function Jue() {
       <Section title="时间线与视角入口">
         <View className="gap-2">
           <Go href="/du/timeline" label="真实时间线" hint="按天、按类、记下当时感受" testID="go-timeline" />
-          <Go href="/can/disagreements" label="对不上" hint="说的和做的、几方说法差异" testID="go-disagreements" />
+          <Go href="/can/disagreements" label="对不上" hint={dgCount > 0 ? `${dgCount} 处，等我看` : '说的和做的、几方说法差异'} testID="go-disagreements" />
           <Go href="/can" label="问一个视角" hint="按需调用已开启的本机 Lens" />
         </View>
       </Section>

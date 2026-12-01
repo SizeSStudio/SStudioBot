@@ -15,7 +15,7 @@ export function htmlText(h: string): string {
 
 export const fetchPage: Poll = async (s, st) => {
   const url = String(s.url);
-  const r = await fetch(url, { signal: AbortSignal.timeout(20_000), headers: { "user-agent": "sbot-source/1" }, redirect: "follow" });
+  const r = await fetch(url, { signal: AbortSignal.timeout(20_000), headers: { "user-agent": "ut-source/1" }, redirect: "follow" });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const body = (await r.text()).slice(0, 2_000_000);
   const text = /html/i.test(r.headers.get("content-type") ?? "") ? htmlText(body) : body;

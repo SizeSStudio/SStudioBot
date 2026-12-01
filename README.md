@@ -1,8 +1,8 @@
-# SStudioBot
+# UnTread
 
-SStudioBot is a self-hosted personal agent for one user. It combines practical work, memory, reflection, and optional lenses into a single-user system: it can help with work, learn from that work and daily life, cross-check different views, and support deliberate change. It is designed for a private deployment, not as a turnkey multi-tenant product.
+UnTread is a self-hosted personal agent for one user. It combines practical work, local-first federated knowledge, reflection, and optional lenses into a single-user system: it can help with work, learn from that work and daily life, cross-check different views, and support deliberate change. It supports both official Antigravity (`agy acp`) subscription harnesses and embedded Pi API-key models.
 
-SStudioBot 是一个面向单个使用者的自托管个人 agent：把办事、记录、回看和可选的镜头放在一起，帮助整理信息、完成工作、互相参照不同视角，再由使用者决定是否行动。它不是开箱即用的多租户产品，仓库公开主要是为了记录设计和实现。
+UnTread 是一个面向单个使用者的自托管个人 agent：把办事、联邦知识库、回看和可选的镜头放在一起，帮助整理信息、完成工作、互相参照不同视角，再由使用者决定是否行动。主 Agent 支持直接选择本机 Antigravity (`agy acp`) 订阅引擎或内置 Pi API 引擎（原开发代号 `SStudioBot` 已统一废弃并更名为 `UnTread`）。
 
 > **Status — 2026-11-30:** W0–W6 are merged. W7 cutover has not happened. The previous live VPS instance was intentionally cleared and is awaiting a new setup; this repository makes no claim that an instance is running.
 
@@ -87,7 +87,7 @@ The desktop self-test needs a graphical test environment; CI runs it under `xvfb
 
 ### 下载客户端 / Releases
 
-Test-client builds are published on the repository's [GitHub Releases](https://github.com/SizeSStudio/SStudioBot/releases) page when the `release clients` workflow runs. A release can be made from a `client-v<version>` tag, or manually with a version such as `0.1.0`; the workflow uses that same convention for the release tag and filenames.
+Test-client builds are published on the repository's [GitHub Releases](https://github.com/SizeSStudio/UnTread/releases) page when the `release clients` workflow runs. A release can be made from a `client-v<version>` tag, or manually with a version such as `0.1.0`; the workflow uses that same convention for the release tag and filenames.
 
 - **macOS:** download the `unsigned.dmg` file. It is not signed or notarized, so Gatekeeper may warn that it cannot verify the developer; only open it if you trust the checkout and build.
 - **Android:** download the `debug.apk` file and sideload it after allowing installation from the source you used. This is a debug/test APK, not a store package.

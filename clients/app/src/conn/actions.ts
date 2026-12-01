@@ -1,7 +1,7 @@
 // Every write the screens make, typed, with the optimistic patches of the routes WRITES marks optimistic (protocol/
 // api/write.ts, push.ts, devices.ts). Plain TS on top of Writes, so tests run it against a fake connection.
 import type { Approval, Input, Thread } from "../../../../protocol/api/entities.ts";
-import type { DecideReq, ThreadCreateReq, ThreadPatchReq } from "../../../../protocol/api/write.ts";
+import type { DecideReq, MessageAttachmentReq, ThreadCreateReq, ThreadPatchReq } from "../../../../protocol/api/write.ts";
 import type { PresenceReq, Read } from "../../../../protocol/api/push.ts";
 import type { TaskStart } from "../../../../protocol/api/tasks.ts";
 import type { Store } from "../store/store.ts";
@@ -41,14 +41,32 @@ export function makeActions(w: Writes, store: Store, me: () => string | null, no
       });
     },
     /** I typed this into a thread; it shows as sending (and 排队中 behind a running turn) until its row arrives. */
-    sendMessage(thread: Thread, text: string): Promise<WriteResult> {
+    sendMessage(
+      thread: Thread,
+      text: string,
+      opts?: { tier?: "chat" | "work" | "light" | "expert"; thinking?: boolean; attachments?: MessageAttachmentReq[] },
+    ): Promise<WriteResult> {
+      const body: { text: string; tier?: "chat" | "work" | "light" | "expert"; thinking?: boolean; attachments?: MessageAttachmentReq[] } = {
+        text,
+        ...(opts?.tier ? { tier: opts.tier } : {}),
+        ...(opts?.thinking !== undefined ? { thinking: opts.thinking } : {}),
+        ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
+      };
+      const optAttachments = opts?.attachments?.length
+        ? opts.attachments.map((a) => ({
+            name: a.name,
+            mime: a.mime,
+            size: Math.floor((a.data_b64.replace(/=+$/, "").length * 3) / 4),
+          }))
+        : undefined;
       return w.write({
-        method: "POST", path: `/api/v1/threads/${enc(thread.id)}/messages`, body: { text }, target: refOf("lane", thread.lane),
+        method: "POST", path: `/api/v1/threads/${enc(thread.id)}/messages`, body, target: refOf("lane", thread.lane),
         patches: (op) => [{
           entity: "input", id: `op:${op}`,
           fn: (): Input => ({
             id: `op:${op}`, lane: thread.lane, kind: "user", source: "client", status: "received", run_id: null,
             device_id: me(), text, sender_name: null, owner: true, ts: now(),
+            ...(optAttachments ? { attachments: optAttachments } : {}),
           }),
         }],
       });

@@ -1,32 +1,132 @@
-// The main conversation (lane console:main): 今天 (the morning brief, expandable, §触6.1 第 4 条), 等你 N, the timeline
-// and the composer.
+// The main conversation (lane console:main): compact UnTread v1.1 header with quick pills (今天, 等你 N),
+// welcoming onboarding surface when unpaired, centered editorial timeline, and floating island composer.
 import { useMemo } from 'react'
-import { Link } from 'expo-router'
-import { Text, View } from 'react-native'
-import { store } from '../../src/conn/client.ts'
+import { Link, useRouter } from 'expo-router'
+import { Pressable, Text, useWindowDimensions, View } from 'react-native'
+import { bridge } from '../../src/bridge.ts'
+import { store, useConn, usePairing } from '../../src/conn/client.ts'
 import { Composer } from '../../src/chat/Composer.tsx'
 import { Timeline } from '../../src/chat/Timeline.tsx'
 import { useList } from '../../src/store/hooks.ts'
+import { BrandMark } from '../../src/ui/BrandMark'
+import { DESKTOP_BREAKPOINT } from '../../src/ui/DesktopShell.tsx'
+import { Icon } from '../../src/ui/Icon'
 import { useViewing } from '../../src/ui/presence.tsx'
 
 const MAIN = 'console:main'
 
+function UnpairedWelcome() {
+  const router = useRouter()
+  const hasBootstrap = Boolean(bridge?.bootstrap)
+  return (
+    <View className="flex-1 items-center justify-center px-6 py-10">
+      <View className="w-full max-w-[460px] rounded-2xl border border-border bg-card p-7 gap-5">
+        <View className="flex-row items-center gap-3.5">
+          <BrandMark size={42} />
+          <View className="flex-1">
+            <Text className="text-foreground text-[19px] font-semibold tracking-tight">欢迎使用 UnTread</Text>
+            <Text className="text-muted-foreground text-xs mt-0.5">走出来 · 端到端加密的个人修己伙伴</Text>
+          </View>
+        </View>
+
+        <Text className="text-muted-foreground text-[13px] leading-6">
+          连上你自己的主实例（sbot-hub）即可开始对话、处理审批、回看时间线与观察日常惯性。所有通信经 Noise 端到端加密，默认静默克制。
+        </Text>
+
+        <View className="gap-2.5">
+          {hasBootstrap ? (
+            <Pressable
+              onPress={() => router.push('/setup')}
+              accessibilityRole="button"
+              className="flex-row items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 hover:opacity-90"
+            >
+              <View className="text-primary-foreground"><Icon name="server" size={16} /></View>
+              <Text className="text-primary-foreground text-sm font-medium">图形化首装 / 连接 VPS（SSH）</Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            onPress={() => router.push('/pair')}
+            accessibilityRole="button"
+            className={`flex-row items-center justify-center gap-2 rounded-xl px-4 py-3 ${hasBootstrap ? 'border border-border bg-card hover:bg-muted' : 'bg-primary hover:opacity-90'}`}
+          >
+            <View className={hasBootstrap ? 'text-foreground' : 'text-primary-foreground'}><Icon name="key" size={16} /></View>
+            <Text className={`${hasBootstrap ? 'text-foreground' : 'text-primary-foreground'} text-sm font-medium`}>用配对码连接</Text>
+          </Pressable>
+        </View>
+
+        <View className="flex-row items-center gap-2 pt-2 border-t border-border">
+          <View className="text-muted-foreground"><Icon name="shield" size={14} /></View>
+          <Text className="text-muted-foreground text-[11px] flex-1">不收集密码、不读私钥，所有配置、视角插件与更新均可在窗口内完成。</Text>
+        </View>
+      </View>
+    </View>
+  )
+}
+
 export default function Chat() {
+  const { width } = useWindowDimensions()
+  const isDesktop = width >= DESKTOP_BREAKPOINT
+  const paired = usePairing()
+  const connState = useConn()
   const threads = useList(store, 'thread')
   const approvals = useList(store, 'approval')
   const waiting = useMemo(() => approvals.filter((a) => a.data.status === 'pending').length, [approvals])
   const main = threads.find((t) => t.data.lane === MAIN)
   useViewing(main ? `thread:${main.data.id}` : null)
+
+  const live = connState.s === 'live'
+
   return (
     <View testID="first-screen" className="flex-1 bg-background">
-      <View className="flex-row items-center gap-3 px-3 py-2 border-b border-border">
-        <Text className="text-foreground font-semibold flex-1">对话</Text>
-        <Link href="/today" testID="today-link" className="text-foreground text-xs underline">今天</Link>
-        {waiting ? <Link href="/waiting" testID="waiting-link" className="text-destructive text-xs underline">等你 {waiting}</Link> : null}
-        <Link href="/self" className="text-muted-foreground text-xs underline">它自己</Link>
+      {/* Compact single-row header */}
+      <View className="mac-drag flex-row items-center gap-2.5 px-5 py-3 border-b border-border bg-background">
+        <View className="flex-1 flex-row items-center gap-2">
+          {!isDesktop ? <BrandMark size={24} /> : null}
+          <Text className="text-foreground text-[15px] font-semibold tracking-tight">主对话</Text>
+          {paired ? (
+            <View className="flex-row items-center gap-1.5 px-2 py-0.5 rounded-md bg-secondary">
+              <View className={`w-1.5 h-1.5 rounded-full ${live ? 'bg-success' : 'bg-warning'}`} />
+              <Text className="text-muted-foreground text-[11px]">{live ? '在线' : '同步中'}</Text>
+            </View>
+          ) : null}
+        </View>
+
+        <View className="mac-no-drag flex-row items-center gap-2">
+          <Link href="/today" testID="today-link" asChild>
+            <Pressable accessibilityRole="link" className="flex-row items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-border bg-card hover:bg-muted">
+              <View className="text-muted-foreground"><Icon name="sun" size={14} /></View>
+              <Text className="text-foreground text-xs font-medium">今天</Text>
+            </Pressable>
+          </Link>
+
+          {waiting ? (
+            <Link href="/waiting" testID="waiting-link" asChild>
+              <Pressable accessibilityRole="link" className="flex-row items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-warning hover:opacity-90">
+                <View className="text-warning-foreground"><Icon name="bell" size={14} /></View>
+                <Text className="text-warning-foreground text-xs font-semibold">等你 {waiting}</Text>
+              </Pressable>
+            </Link>
+          ) : null}
+
+          {!isDesktop ? (
+            <Link href="/self" asChild>
+              <Pressable accessibilityRole="link" className="flex-row items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border bg-card hover:bg-muted">
+                <View className="text-muted-foreground"><Icon name="self" size={14} /></View>
+                <Text className="text-foreground text-xs font-medium">设置</Text>
+              </Pressable>
+            </Link>
+          ) : null}
+        </View>
       </View>
-      <Timeline lane={MAIN} threadId={main?.data.id} />
-      {main ? <Composer thread={main.data} /> : null}
+
+      {!paired && !main ? (
+        <UnpairedWelcome />
+      ) : (
+        <>
+          <Timeline lane={MAIN} threadId={main?.data.id} />
+          {main ? <Composer thread={main.data} /> : null}
+        </>
+      )}
     </View>
   )
 }

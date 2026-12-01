@@ -1,6 +1,4 @@
-// 任务 (DESIGN §触6.1 办): what waits on me first, then what finished since I last looked, then what runs, then the
-// rest (status.ts taskRank). The store holds the unfinished ones from the bootstrap and the stream; the finished
-// ones of late come from GET /tasks?status=all once I'm connected.
+// 任务 (DESIGN §触6.1 办): what waits on me first, then what finished since I last looked, then what runs, then the rest.
 import { useEffect, useMemo } from 'react'
 import { Link } from 'expo-router'
 import { Pressable, ScrollView, Text, View } from 'react-native'
@@ -9,8 +7,9 @@ import { conn, store, useConn } from '../../src/conn/client.ts'
 import { refOf } from '../../src/conn/actions.ts'
 import { useList } from '../../src/store/hooks.ts'
 import { taskLine, taskRank } from '../../src/task/status.ts'
+import { Icon } from '../../src/ui/Icon'
 
-const TONE: Record<string, string> = { you: 'text-destructive', run: 'text-foreground', wait: 'text-muted-foreground', done: 'text-muted-foreground', bad: 'text-destructive' }
+const TONE: Record<string, string> = { you: 'text-warning', run: 'text-foreground', wait: 'text-muted-foreground', done: 'text-success', bad: 'text-destructive' }
 
 export default function Tasks() {
   const all = useList(store, 'task')
@@ -32,23 +31,43 @@ export default function Tasks() {
   const name = (id: string | null) => (id ? nodes.find((n) => n.data.id === id)?.data.name ?? id : '')
   return (
     <View testID="tasks" className="flex-1 bg-background">
-      <View className="flex-row items-center px-3 py-2 border-b border-border">
-        <Text className="text-foreground font-semibold flex-1">任务</Text>
-        <Link href="/task/new" testID="task-new-link" className="text-foreground underline">派活</Link>
+      <View className="mac-drag flex-row items-center px-5 py-3 border-b border-border bg-background">
+        <Text className="text-foreground text-[15px] font-semibold tracking-tight flex-1">任务</Text>
+        <Link href="/task/new" testID="task-new-link" asChild>
+          <Pressable accessibilityRole="link" className="mac-no-drag flex-row items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary hover:opacity-90">
+            <View className="text-primary-foreground"><Icon name="plus" size={14} /></View>
+            <Text className="text-primary-foreground text-xs font-medium">派活</Text>
+          </Pressable>
+        </Link>
       </View>
-      <ScrollView contentContainerClassName="py-2">
-        {rows.length ? rows.map(({ t }) => {
-          const line = taskLine(t, name(t.node))
-          return (
-            <Link key={t.id} href={{ pathname: '/task/[id]', params: { id: t.id } }} asChild>
-              <Pressable testID="task-row" className="mx-3 my-1 rounded-lg p-3 border border-border">
-                <Text className={`text-xs ${TONE[line.tone]}`}>{line.label}{t.agent ? ` · ${t.agent}` : ''}{t.node ? ` · ${name(t.node)}` : ''}</Text>
-                <Text className="text-foreground" numberOfLines={2}>{t.goal}</Text>
-                {line.detail ? <Text className="text-muted-foreground text-xs" numberOfLines={1}>{line.detail}</Text> : null}
-              </Pressable>
-            </Link>
-          )
-        }) : <Text className="text-muted-foreground p-6 text-center">没有任务</Text>}
+      <ScrollView contentContainerClassName="py-5 px-5">
+        <View className="w-full max-w-[780px] self-center gap-2.5">
+          {rows.length ? rows.map(({ t }) => {
+            const line = taskLine(t, name(t.node))
+            return (
+              <Link key={t.id} href={{ pathname: '/task/[id]', params: { id: t.id } }} asChild>
+                <Pressable testID="task-row" className="rounded-2xl p-4 border border-border bg-card hover:bg-muted/40 gap-1.5">
+                  <View className="flex-row items-center gap-2">
+                    <Text className={`text-xs font-medium flex-1 ${TONE[line.tone] ?? 'text-muted-foreground'}`}>
+                      {line.label}{t.agent ? ` · ${t.agent}` : ''}{t.node ? ` · ${name(t.node)}` : ''}
+                    </Text>
+                    <View className="text-muted-foreground"><Icon name="chevron" size={14} /></View>
+                  </View>
+                  <Text className="text-foreground text-[14.5px] leading-6" numberOfLines={2}>{t.goal}</Text>
+                  {line.detail ? <Text className="text-muted-foreground text-xs" numberOfLines={1}>{line.detail}</Text> : null}
+                </Pressable>
+              </Link>
+            )
+          }) : (
+            <View className="items-center justify-center py-16 gap-2.5">
+              <View className="w-10 h-10 rounded-2xl bg-secondary items-center justify-center">
+                <View className="text-muted-foreground"><Icon name="tasks" size={18} /></View>
+              </View>
+              <Text className="text-foreground text-sm font-medium">还没有任务</Text>
+              <Text className="text-muted-foreground text-xs">点击右上角「派活」即可委派后台任务给节点执行。</Text>
+            </View>
+          )}
+        </View>
       </ScrollView>
     </View>
   )

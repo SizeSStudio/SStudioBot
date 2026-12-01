@@ -1,10 +1,11 @@
 {
-  "name": "@sbot/hub",
+  "name": "@ut/hub",
   "private": true,
   "version": "0.1.0",
   "type": "module",
   "description": "The hub: one process (docs/tech/03). Imports only protocol/.",
   "bin": {
+    "ut": "src/cli.ts",
     "sbot": "src/cli.ts"
   },
   "dependencies": {

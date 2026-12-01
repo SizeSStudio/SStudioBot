@@ -236,11 +236,11 @@ test("resume_ref that can't be resumed → a fresh session with the handoff, fre
   await s.end();
 });
 
-test("a worktree when the hub asks for one: <repo>/.sbot-wt/<task> on sbot/<task>, kept out of git status", async () => {
+test("a worktree when the hub asks for one: <repo>/.ut-wt/<task> on ut/<task>, kept out of git status", async () => {
   const s = await setup();
-  const o = await s.open("codex", "EDIT", { worktree: { repo: join(s.root, "repo"), branch: "sbot/t1" } });
-  assert.match(o.body.workdir, /\.sbot-wt\/t1$/);
-  assert.equal(o.body.worktree.branch, "sbot/t1");
+  const o = await s.open("codex", "EDIT", { worktree: { repo: join(s.root, "repo"), branch: "ut/t1" } });
+  assert.match(o.body.workdir, /\.ut-wt\/t1$/);
+  assert.equal(o.body.worktree.branch, "ut/t1");
   await until(() => s.hub.ended(o.task), 10_000, "turn_end");
   assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: s.repo, encoding: "utf8" }), "");
   // 清理 refuses while it has changes (no --force), and a path that isn't ours
@@ -249,7 +249,7 @@ test("a worktree when the hub asks for one: <repo>/.sbot-wt/<task> on sbot/<task
   execFileSync("git", ["checkout", "--", "."], { cwd: o.body.workdir });
   execFileSync("rm", ["-f", "progress.md"], { cwd: o.body.workdir });
   assert.deepEqual((await s.hub.request("POST", "/node/v1/worktrees/cleanup", { path: o.body.workdir })).body, { removed: true });
-  execFileSync("git", ["rev-parse", "--verify", "sbot/t1"], { cwd: s.repo });   // the branch stays
+  execFileSync("git", ["rev-parse", "--verify", "ut/t1"], { cwd: s.repo });   // the branch stays
   await s.end();
 });
 

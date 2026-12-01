@@ -119,8 +119,11 @@ export class FeishuChannel implements ChannelPlugin {
   #o: FeishuOpts;
   #host?: ChannelHost;
   #backend?: Backend;
+  #creds?: { appId: string; appSecret: string };
   #observer?: Observer;
   #mode: "live" | "shadow" = "live";
+  #stopped = false;
+  #reloadChain: Promise<void> = Promise.resolve();
   readonly lark: Lark;
 
   constructor(o: FeishuOpts = {}) {
@@ -131,25 +134,77 @@ export class FeishuChannel implements ChannelPlugin {
   get mode() { return this.#mode; }
   get say(): Say { return this.#o.say ?? sayToLog; }
   state() { return this.#mode === "shadow" ? "shadow" : this.#backend?.state() ?? "no-bot"; }
+  async kickObserver() { await this.#observer?.tick(); }
 
   async start(h: ChannelHost) {
+    this.#stopped = false;
     this.#host = h;
-    this.#mode = channelsConf().feishu.mode;
-    if (this.#o.observe !== false) {
+    if (this.#o.observe !== false && !this.#observer) {
       this.#observer = new Observer({ lark: this.lark, plugin: this });
       this.#observer.start();
     }
-    if (this.#mode === "shadow") { log("feishu", "shadow mode: no long connection, no card callbacks, sends are only logged"); return; }
+    await this.#syncBackend(true);
+  }
+
+  /**
+   * Hot-reload bot mode and credentials after channels.yaml or FEISHU_APP_ID/FEISHU_APP_SECRET changes.
+   * Serialized so back-to-back writes (e.g. app id then app secret) never race or leak duplicate backends.
+   */
+  reload(): Promise<void> {
+    const run = async () => {
+      if (this.#stopped || !this.#host) return;
+      await this.#syncBackend(false);
+    };
+    const next = this.#reloadChain.then(run, run);
+    this.#reloadChain = next.catch(() => {});
+    return next;
+  }
+
+  async #syncBackend(initial: boolean) {
+    const nextMode = channelsConf().feishu.mode;
     const appId = secret("FEISHU_APP_ID"), appSecret = secret("FEISHU_APP_SECRET");
-    if (!appId || !appSecret) { log("feishu", "FEISHU_APP_ID / FEISHU_APP_SECRET not in secrets.env: bot identity off"); return; }
+    this.#mode = nextMode;
+
+    if (nextMode === "shadow" || !appId || !appSecret) {
+      if (this.#backend) {
+        const prev = this.#backend;
+        this.#backend = undefined;
+        this.#creds = undefined;
+        try { await prev.close(); } catch (e) { log("feishu", "closing backend during reload failed", { err: describeError(e).slice(0, 200) }); }
+        log("feishu", nextMode === "shadow" ? "switched to shadow mode: bot identity off" : "credentials cleared: bot identity off");
+      } else if (initial) {
+        log("feishu", nextMode === "shadow"
+          ? "shadow mode: no long connection, no card callbacks, sends are only logged"
+          : "FEISHU_APP_ID / FEISHU_APP_SECRET not in secrets.env: bot identity off");
+      }
+      return;
+    }
+
+    if (this.#backend && this.#creds?.appId === appId && this.#creds?.appSecret === appSecret) return;
+
+    if (this.#backend) {
+      const prev = this.#backend;
+      this.#backend = undefined;
+      this.#creds = undefined;
+      try { await prev.close(); } catch (e) { log("feishu", "closing previous backend failed", { err: describeError(e).slice(0, 200) }); }
+    }
+    if (this.#stopped) return;
+
     const make = this.#o.backend ?? ((c, say) => new SdkBackend({ ...c, say }));
     const b = make({ appId, appSecret }, this.say);
     this.#backend = b;
-    await b.start((e) => this.onEvent(e), {
-      ready: () => { log("feishu", "long connection ready"); void this.#afterConnect(); },
-      reconnected: () => { log("feishu", "long connection back"); void this.catchUp(); },
-      error: (msg) => log("feishu", "long connection error", { err: msg.slice(0, 300) }),
-    });
+    this.#creds = { appId, appSecret };
+    try {
+      await b.start((e) => this.onEvent(e), {
+        ready: () => { log("feishu", "long connection ready"); void this.#afterConnect(); },
+        reconnected: () => { log("feishu", "long connection back"); void this.catchUp(); },
+        error: (msg) => log("feishu", "long connection error", { err: msg.slice(0, 300) }),
+      });
+      if (!initial) log("feishu", "bot identity reloaded");
+    } catch (e) {
+      if (this.#backend === b) { this.#backend = undefined; this.#creds = undefined; }
+      throw e;
+    }
   }
 
   async #afterConnect() {
@@ -158,9 +213,13 @@ export class FeishuChannel implements ChannelPlugin {
   }
 
   async stop() {
+    this.#stopped = true;
+    await this.#reloadChain;
     this.#observer?.stop();
+    this.#observer = undefined;
     await this.#backend?.close();
     this.#backend = undefined;
+    this.#creds = undefined;
   }
 
   /** bot-identity REST; throws when the bot is off (shadow, or no credentials) */

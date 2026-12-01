@@ -60,6 +60,8 @@ export const PairCode = z.object({
 export type PairCode = z.infer<typeof PairCode>;
 
 export const PAIR_LINK_PREFIX = "sstudiobot://pair#";
+export const UT_PAIR_LINK_PREFIX = "untread://pair#";
+export const PAIR_LINK_PREFIXES = [UT_PAIR_LINK_PREFIX, PAIR_LINK_PREFIX] as const;
 
 /** sstudiobot://pair#v1.<base64url(JSON)>. Everything after `#` is never sent to a server by a browser. */
 export function encodePairLink(c: PairCode): string {
@@ -67,10 +69,12 @@ export function encodePairLink(c: PairCode): string {
 }
 export const encodePairCode = (c: PairCode): string => `v1.${b64u(te.encode(JSON.stringify(PairCode.parse(c))))}`;
 
-/** Takes the whole link or just the `v1.` code (the App's paste box accepts both, 06). Throws on anything else. */
+/** Takes the whole link (untread:// or sstudiobot://) or just the `v1.` code (the App's paste box accepts both, 06). Throws on anything else. */
 export function decodePairCode(text: string): PairCode {
   let t = text.trim();
-  if (t.startsWith(PAIR_LINK_PREFIX)) t = t.slice(PAIR_LINK_PREFIX.length);
+  for (const prefix of PAIR_LINK_PREFIXES) {
+    if (t.startsWith(prefix)) { t = t.slice(prefix.length); break; }
+  }
   if (!t.startsWith("v1.")) throw new Error("not a v1 pairing code");
   return PairCode.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(fromB64u(t.slice(3)))));
 }

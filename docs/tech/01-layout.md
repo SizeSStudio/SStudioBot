@@ -14,6 +14,7 @@ protocol/            三端共用（主、节点、客户端），没有运行�
 hub/                 主，单进程（03）
   src/  channels/feishu/  seed/  test/
 node/                节点程序：本机节点 + 远端节点（05）
+kb/                  内置联邦知识库引擎（零外部依赖，5 原语 + FTS5 + MCP，实例配置在 ~/.config/sbot/kb.json）
 relay/               中继（06）
 clients/             npm workspace，自己的 lockfile（07）
   app/  desktop/
@@ -27,7 +28,7 @@ core/                冻结：只修线上故障；W7 切换后整个删
 docs/tech/           这套文件
 ```
 
-- **依赖方向**：hub、node、relay、clients 只 import `protocol/`，彼此不 import，谁都不 import `clients/`。`relay/` 只 import `protocol/envelope.ts`。`core/` 和新目录互不 import。`scripts/import-check.ts` 在 CI 里查。
+- **依赖方向**：`hub/`、`relay/`、`clients/` 只 import `protocol/`，彼此不 import；`kb/` 只 import `protocol/`；`node/` 可 import `protocol/` 与 `kb/`（经 `/node/v1/kb/query` 向主提供只读知识库能力）；`hub/` 绝不直接 import `node/` 或 `kb/`；谁都不 import `clients/`；`relay/` 只 import `protocol/envelope.ts`；`core/` 和新目录互不 import。`scripts/import-check.ts` 在 CI 里查。
 - W1 开 `protocol/` 时同一个 PR 改仓库 `CLAUDE.md` 的「依赖方向」一条（`core/protocol/` → `protocol/`）。`core/protocol/config-form.ts` 的定义搬进 `protocol/api/config-form.ts`，旧控制台用到切换为止。
 
 ## 包和依赖

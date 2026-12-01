@@ -1,44 +1,71 @@
-// Electron main (07 Electron): the sbot-app:// protocol with CSP as a response header, a hardened window, a narrow
+// Electron main (07 Electron): the ut-app:// protocol with CSP as a response header, a hardened window, a narrow
 // bridge, the device key (keys.ts) and the pairing file. The renderer runs the connection itself (Noise, frames);
 // main only holds the key, signs, and decides which relay the CSP lets it reach.
 //
 //   --selftest  load /selftest (the P11 ③ evil samples) on a throwaway profile, count every request that isn't
-//               sbot-app:// and every CSP violation, exit 0 only if both are zero (the CI `clients` job runs this).
-import { app, BrowserWindow, ipcMain, protocol, safeStorage, session, shell, type WebContents } from 'electron'
+//               ut-app:// and every CSP violation, exit 0 only if both are zero (the CI `clients` job runs this).
+import {
+  app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, protocol, safeStorage, screen, session, shell,
+  type MenuItemConstructorOptions, type WebContents,
+} from 'electron'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PAIR_LINK_PREFIX, type PairCode } from '../../protocol/pair.ts'
+import { PAIR_LINK_PREFIXES, type PairCode } from '../../protocol/pair.ts'
+import type { Pairing, ProgressStep, SaveModelProfileReq } from '../app/src/bridge.ts'
 import { PAIR_ERROR_TEXT, readPairCode } from '../app/src/conn/pairCode.ts'
 import { classifyLink } from '../app/src/render/links.ts'
-import { initializeEmpty, pairExisting, preflight, provisionEmpty, type ProgressStep } from './bootstrap.ts'
+import { initializeEmpty, migrateLocal, pairExisting, preflight, provisionEmpty, restartHub, upgradeHub } from './bootstrap.ts'
 import { cleanupHtmlCache, HTML_DIR_NAME, openHtmlFile } from './html.ts'
 import { backendOf, BackendRefused, canHoldKeys, DeviceKeys } from './keys.ts'
+import { LocalHubManager } from './local-hub.ts'
+import { ModelVault } from './model-vault.ts'
 import { buildCsp, makeHandler, ORIGIN, relayOrigin, SCHEME } from './protocol.ts'
 import { DEFAULT_RELAY_PORT, ManagedTunnel } from './tunnel.ts'
 import { DesktopUpdater } from './updater.ts'
+import {
+  DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, loadWindowState, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH,
+  saveWindowStateSync, type WindowState,
+} from './window-state.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const WEB = path.join(here, 'web')
 const SELFTEST = process.argv.includes('--selftest')
 
+const isPairLink = (url: string | undefined): url is string =>
+  typeof url === 'string' && PAIR_LINK_PREFIXES.some((prefix) => url.startsWith(prefix))
+
 protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }])
-if (SELFTEST) app.setPath('userData', mkdtempSync(path.join(os.tmpdir(), 'sbot-selftest-')))
+if (SELFTEST) {
+  // Never touch the host's real macOS Keychain during headless selftests (prevents OS Keychain popups).
+  app.commandLine.appendSwitch('use-mock-keychain')
+  app.setPath('userData', mkdtempSync(path.join(os.tmpdir(), 'ut-selftest-')))
+}
 
 // ── pairing ───────────────────────────────────────────────────────────────────────────────────────────────────
-// What stays on disk: hub key, relay, device id, role (07: no secrets). The code's secret is single-use and only kept
-// in memory until the hub took it.
-type Pairing = { hub_pk: string; relay: string; device_id: string; role: 'client' | 'node' }
+// What stays on disk: hub key, relay, device id, role, optional mode/host (07: no secrets). The code's secret is
+// single-use and only kept in memory until the hub took it.
 const pairingFile = () => path.join(app.getPath('userData'), 'pairing.json')
 function readPairing(): Pairing | null {
   try {
-    const p = JSON.parse(readFileSync(pairingFile(), 'utf8')) as Pairing
-    return typeof p.hub_pk === 'string' && typeof p.relay === 'string' && typeof p.device_id === 'string' ? p : null
+    const p = JSON.parse(readFileSync(pairingFile(), 'utf8')) as Partial<Pairing>
+    if (typeof p.hub_pk !== 'string' || typeof p.relay !== 'string' || typeof p.device_id !== 'string' || (p.role !== 'client' && p.role !== 'node')) {
+      return null
+    }
+    return {
+      hub_pk: p.hub_pk,
+      relay: p.relay,
+      device_id: p.device_id,
+      role: p.role,
+      ...(p.mode === 'local' || p.mode === 'remote' ? { mode: p.mode } : {}),
+      ...(typeof p.host === 'string' && p.host ? { host: p.host } : {}),
+    }
   } catch { return null }
 }
 let pending: PairCode | null = null
+let pendingMeta: { mode?: 'local' | 'remote'; host?: string } | null = null
 let incomingLink: string | null = null
 
 // connect-src gets exactly the relay origin of the pairing (or of the code being paired); the bundle holds no address
@@ -49,25 +76,42 @@ let keys: DeviceKeys | null = null
 let backend = 'unknown'
 const getKeys = () => (keys ??= new DeviceKeys(path.join(app.getPath('userData'), 'device.key'), safeStorage, backend))
 
+let modelVault: ModelVault | null = null
+const getModelVault = () => (modelVault ??= new ModelVault(path.join(app.getPath('userData'), 'model-vault.enc'), safeStorage, backend))
+
 let tunnel: ManagedTunnel | null = null
-const getTunnel = () => (tunnel ??= new ManagedTunnel(path.join(app.getPath('userData'), 'tunnel.json')))
+const getTunnel = () => (tunnel ??= new ManagedTunnel(path.join(app.getPath('userData'), 'tunnel.json'), {
+  onChange: (st) => { win?.webContents.send('bootstrap.tunnelStatus', st) },
+}))
+
+let localHub: LocalHubManager | null = null
+const getLocalHub = () => (localHub ??= new LocalHubManager({
+  dataDir: path.join(app.getPath('userData'), 'local-hub'),
+  onStatus: (st) => { win?.webContents.send('localHub.statusChanged', st) },
+  onProgress: (step) => { win?.webContents.send('localHub.progress', step) },
+}))
 
 let updater: DesktopUpdater | null = null
 const getUpdater = () => (updater ??= new DesktopUpdater({
   currentVersion: app.getVersion(),
-  cacheDir: path.join(app.getPath('temp'), 'sbot-updates'),
+  cacheDir: path.join(app.getPath('temp'), 'ut-updates'),
   onChange: (st) => { win?.webContents.send('updater.status', st) },
   openPath: (file) => shell.openPath(file),
-  quitApp: () => { tunnel?.stop(false); app.quit() },
+  quitApp: () => { quitting = true; tunnel?.stop(false); app.quit() },
 }))
 
-async function acceptPairLink(link: string, navigateHome = false): Promise<{ ok: true } | { ok: false; error: string }> {
+async function acceptPairLink(
+  link: string,
+  navigateHome = false,
+  meta?: { mode?: 'local' | 'remote'; host?: string },
+): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!canHoldKeys(backend)) return { ok: false, error: new BackendRefused(backend).message }
   if (readPairing()) return { ok: false, error: '这台已经配对了：要换一个主，先在设备页「解除配对」' }
   const p = readPairCode(link)
   if (!p.ok) return { ok: false, error: PAIR_ERROR_TEXT[p.error] }
   await getKeys().renew() // every pairing gets a fresh key (06)
   pending = p.code
+  pendingMeta = meta ?? null
   incomingLink = null
   // Reload (or load /) so the CSP's connect-src picks up this relay and boot() finishes pairing automatically.
   setTimeout(() => { if (navigateHome) void win?.loadURL(ORIGIN + '/'); else win?.webContents.reload() }, 50)
@@ -76,14 +120,74 @@ async function acceptPairLink(link: string, navigateHome = false): Promise<{ ok:
 
 // ── window ────────────────────────────────────────────────────────────────────────────────────────────────────
 let win: BrowserWindow | null = null
+let quitting = false
+const windowStateFile = () => path.join(app.getPath('userData'), 'window-state.json')
+const displayRects = () => screen.getAllDisplays().map((d) => d.workArea)
+
 function createWindow(): BrowserWindow {
+  const dark = nativeTheme.shouldUseDarkColors
+  const mac = process.platform === 'darwin'
+  const saved: WindowState = SELFTEST
+    ? { width: DEFAULT_WINDOW_WIDTH, height: DEFAULT_WINDOW_HEIGHT, isMaximized: false }
+    : loadWindowState(windowStateFile(), displayRects())
   const w = new BrowserWindow({
-    width: 1100, height: 800, show: !SELFTEST,
+    ...(saved.x !== undefined && saved.y !== undefined ? { x: saved.x, y: saved.y } : {}),
+    width: saved.width,
+    height: saved.height,
+    minWidth: MIN_WINDOW_WIDTH,
+    minHeight: MIN_WINDOW_HEIGHT,
+    show: !SELFTEST,
+    backgroundColor: dark ? '#0e1115' : '#f4f6f8',
+    ...(mac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 16 } } : {}),
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, preload: path.join(here, 'preload.cjs') },
   })
+  if (saved.isMaximized && !SELFTEST) w.maximize()
+
+  let normalBounds = { x: saved.x, y: saved.y, width: saved.width, height: saved.height }
+  let saveTimer: ReturnType<typeof setTimeout> | null = null
+  const captureAndSave = () => {
+    if (SELFTEST || w.isDestroyed()) return
+    const isMaximized = w.isMaximized()
+    if (!isMaximized) {
+      const b = w.getNormalBounds()
+      normalBounds = { x: b.x, y: b.y, width: b.width, height: b.height }
+    }
+    try {
+      saveWindowStateSync(windowStateFile(), { ...normalBounds, isMaximized })
+    } catch { /* non-fatal */ }
+  }
+  const scheduleSave = () => {
+    if (SELFTEST) return
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => { saveTimer = null; captureAndSave() }, 250)
+    saveTimer.unref()
+  }
+  w.on('resize', scheduleSave)
+  w.on('move', scheduleSave)
+  w.on('maximize', scheduleSave)
+  w.on('unmaximize', scheduleSave)
+  w.on('close', (e) => {
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null }
+    captureAndSave()
+    if (mac && !quitting && !SELFTEST) {
+      e.preventDefault()
+      w.hide()
+    }
+  })
+  w.on('closed', () => { if (win === w) win = null })
+
   w.webContents.on('will-navigate', (e) => e.preventDefault()) // in-app routes are history API, never a navigation
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' })) // links go through bridge.link.open
   w.webContents.on('will-attach-webview', (e) => e.preventDefault())
+  w.webContents.on('context-menu', (_e, params) => {
+    const items: MenuItemConstructorOptions[] = []
+    if (params.isEditable && params.editFlags.canCut) items.push({ role: 'cut' })
+    if (params.selectionText.trim().length > 0 || params.editFlags.canCopy) items.push({ role: 'copy' })
+    if (params.isEditable && params.editFlags.canPaste) items.push({ role: 'paste' })
+    if (items.length > 0) items.push({ type: 'separator' })
+    items.push({ role: 'selectAll' })
+    Menu.buildFromTemplate(items).popup({ window: w })
+  })
   win = w
   return w
 }
@@ -92,16 +196,19 @@ function createWindow(): BrowserWindow {
 const fromApp = (sender: WebContents, frameUrl: string | undefined) => sender === win?.webContents && (frameUrl ?? '').startsWith(ORIGIN + '/')
 
 function onDeepLink(url: string | undefined) {
-  if (!url?.startsWith(PAIR_LINK_PREFIX)) return
+  if (!isPairLink(url)) return
   incomingLink = url
   win?.webContents.send('pair.link')
-  if (win) { if (win.isMinimized()) win.restore(); win.focus() }
+  if (win) { if (!win.isVisible()) win.show(); if (win.isMinimized()) win.restore(); win.focus() }
 }
 
 if (!SELFTEST && !app.requestSingleInstanceLock()) app.quit()
 app.on('open-url', (e, url) => { e.preventDefault(); onDeepLink(url) }) // macOS
-app.on('second-instance', (_e, argv) => onDeepLink(argv.find((a) => a.startsWith(PAIR_LINK_PREFIX)))) // Windows, Linux
-onDeepLink(process.argv.find((a) => a.startsWith(PAIR_LINK_PREFIX)))
+app.on('second-instance', (_e, argv) => {
+  onDeepLink(argv.find((a) => isPairLink(a)))
+  if (win) { if (!win.isVisible()) win.show(); if (win.isMinimized()) win.restore(); win.focus() }
+}) // Windows, Linux
+onDeepLink(process.argv.find((a) => isPairLink(a)))
 
 app.on('web-contents-created', (_e, wc) => {
   wc.on('will-navigate', (e) => e.preventDefault())
@@ -125,21 +232,37 @@ function registerBridge() {
     if (pending && pending.exp <= Date.now()) pending = null
     return pending
   })
-  handle('pair.cancel', () => { pending = null })
+  handle('pair.cancel', () => { pending = null; pendingMeta = null })
   handle('pair.save', async (raw: unknown) => {
     const p = raw as Pairing
     // only the pairing of the code being paired, with this device's own id
     if (!pending || p?.hub_pk !== pending.hub_pk || p.relay !== pending.relay || p.role !== pending.role) throw new Error('no such pairing')
     if (p.device_id !== (await getKeys().deviceId())) throw new Error('not this device')
-    const out: Pairing = { hub_pk: p.hub_pk, relay: p.relay, device_id: p.device_id, role: p.role }
+    const mode = pendingMeta?.mode ?? (p.mode === 'local' || p.mode === 'remote' ? p.mode : undefined)
+    const host = pendingMeta?.host ?? (typeof p.host === 'string' && p.host ? p.host : undefined)
+    const out: Pairing = {
+      hub_pk: p.hub_pk,
+      relay: p.relay,
+      device_id: p.device_id,
+      role: p.role,
+      ...(mode ? { mode } : {}),
+      ...(host ? { host } : {}),
+    }
     await writeFile(pairingFile(), JSON.stringify(out), { mode: 0o600 })
     pending = null
+    pendingMeta = null
   })
   handle('pair.current', () => readPairing())
   handle('pair.forget', async () => {
+    const was = readPairing()
     rmSync(pairingFile(), { force: true })
     pending = null
+    pendingMeta = null
     getTunnel().stop(true)
+    if (was?.mode === 'local' && localHub) {
+      // Stop managed local hub cleanly, but NEVER delete local-hub/ user data so the user can reconnect or migrate later.
+      await localHub.stop()
+    }
     await getKeys().forget()
     setTimeout(() => win?.webContents.reload(), 50)
   })
@@ -173,7 +296,7 @@ function registerBridge() {
       if (ts.state !== 'up') return { ok: false, error: ts.error ?? 'SSH 隧道未能连通远端中继' }
     }
     emitStep('connecting')
-    return acceptPairLink(pairLink, true)
+    return acceptPairLink(pairLink, true, { mode: 'remote', host })
   }
 
   handle('bootstrap.preflight', (target: unknown) => preflight({ host: String((target as { host?: unknown })?.host ?? '') }))
@@ -196,21 +319,199 @@ function registerBridge() {
     if (!res.ok) return res
     return startTunnelAndPair(host, res.pairLink)
   })
+  handle('bootstrap.migrateLocal', async (target: unknown): Promise<{ ok: true; backupDir: string } | { ok: false; error: string }> => {
+    if (SELFTEST) return { ok: false, error: 'selftest disabled' }
+    const host = String((target as { host?: unknown })?.host ?? '').trim()
+    const current = readPairing()
+    const mgr = getLocalHub()
+    const st = mgr.status()
+    const expectedHubPk = current?.hub_pk ?? st.hubPk
+    if (!expectedHubPk || !st.hasExistingData) {
+      return { ok: false, error: '未检测到可迁移的本机主节点数据' }
+    }
+    const wasLocalRunning = st.state === 'running' || current?.mode === 'local'
+    emitStep('stop_local')
+    await mgr.stop()
+
+    const restoreLocal = async () => {
+      if (wasLocalRunning) {
+        await mgr.ensureStarted().catch(() => {})
+      }
+    }
+
+    const res = await migrateLocal({ host }, mgr.dataDir, expectedHubPk, emitStep)
+    if (!res.ok) {
+      await restoreLocal()
+      return res
+    }
+
+    emitStep('tunnel')
+    const ts = await getTunnel().start(host, DEFAULT_RELAY_PORT, DEFAULT_RELAY_PORT)
+    if (ts.state !== 'up') {
+      await restoreLocal()
+      return { ok: false, error: ts.error ?? 'SSH 隧道未能连通远端中继（已恢复本机主节点）' }
+    }
+
+    emitStep('connecting')
+    if (current) {
+      const nextPairing: Pairing = {
+        ...current,
+        hub_pk: res.hubPk,
+        relay: `ws://127.0.0.1:${DEFAULT_RELAY_PORT}/v1/peer`,
+        mode: 'remote',
+        host,
+      }
+      await writeFile(pairingFile(), JSON.stringify(nextPairing), { mode: 0o600 })
+    }
+    const backupDir = mgr.archiveMigrated()
+    setTimeout(() => void win?.loadURL(ORIGIN + '/'), 50)
+    return { ok: true, backupDir }
+  })
+  handle('bootstrap.upgrade', (target: unknown) => upgradeHub({ host: String((target as { host?: unknown })?.host ?? '') }))
+  handle('bootstrap.restart', (target: unknown) => restartHub({ host: String((target as { host?: unknown })?.host ?? '') }))
   handle('bootstrap.tunnelStatus', () => getTunnel().status())
+
+  // Built-in zero-VPS local Hub + loopback Relay (or external launchd backend)
+  handle('localHub.status', async () => {
+    const h = getLocalHub()
+    if (!SELFTEST && h.status().state === 'stopped') {
+      await h.probeExternal().catch(() => {})
+    }
+    return h.status()
+  })
+  handle('localHub.startAndPair', async () => {
+    if (SELFTEST) return { ok: false, error: 'selftest disabled' }
+    if (!canHoldKeys(backend)) return { ok: false, error: new BackendRefused(backend).message }
+    if (readPairing()) return { ok: false, error: '这台设备已经配对，请先解除配对后再切换' }
+    try {
+      const { link } = await getLocalHub().requestPairLink()
+      win?.webContents.send('localHub.progress', 'connecting')
+      return await acceptPairLink(link, true, { mode: 'local' })
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : '启动本机主节点失败' }
+    }
+  })
+  handle('localHub.restart', () => (SELFTEST ? { ok: false as const, error: 'selftest disabled' } : getLocalHub().restart()))
+  handle('localHub.stop', () => (SELFTEST ? { ok: true as const } : getLocalHub().stop()))
+
+  // Native OS notifications & macOS Dock badge (disabled in --selftest)
+  handle('notify.show', (raw: unknown) => {
+    if (SELFTEST || !Notification.isSupported()) return
+    const opts = (raw && typeof raw === 'object' ? raw : {}) as { title?: unknown; body?: unknown; ref?: unknown }
+    const title = String(opts.title ?? 'UnTread').slice(0, 120)
+    const body = String(opts.body ?? '').slice(0, 300)
+    const ref = typeof opts.ref === 'string' && opts.ref.length > 0 ? opts.ref.slice(0, 200) : null
+    const n = new Notification({ title, body })
+    n.on('click', () => {
+      if (win) {
+        if (!win.isVisible()) win.show()
+        if (win.isMinimized()) win.restore()
+        win.focus()
+        if (ref) win.webContents.send('notify.click', ref)
+      }
+    })
+    n.show()
+  })
+  handle('notify.badge', (raw: unknown) => {
+    if (SELFTEST) return
+    const count = Math.max(0, Math.floor(Number(raw) || 0))
+    if (process.platform === 'darwin') {
+      app.dock?.setBadge(count > 0 ? (count > 99 ? '99+' : String(count)) : '')
+    }
+  })
 
   // In-app updater (GitHub Releases, main process only; renderer never contacts GitHub directly)
   handle('updater.state', () => getUpdater().state())
   handle('updater.check', () => (SELFTEST ? getUpdater().state() : getUpdater().check()))
   handle('updater.download', () => (SELFTEST ? getUpdater().state() : getUpdater().downloadAndInstall()))
+
+  // Encrypted OS-keychain model provider & tier archive (zero plaintext keys cross IPC; restore stays inside main)
+  handle('modelVault.list', () => (SELFTEST ? [] : getModelVault().list()))
+  handle('modelVault.save', (raw: unknown) =>
+    SELFTEST
+      ? { ok: false as const, error: 'selftest disabled' }
+      : getModelVault().save((raw && typeof raw === 'object' ? raw : { endpoints: [], tiers: {} }) as SaveModelProfileReq),
+  )
+  handle('modelVault.restoreToLocalHub', async (id: unknown) => {
+    if (SELFTEST) return { ok: false as const, error: 'selftest disabled' }
+    const current = readPairing()
+    if (current && current.mode !== 'local') {
+      return {
+        ok: false as const,
+        error: '当前连接的是远端主节点，为保护只写密钥不越过渲染层，请在模型页重新填入远端 Key 或通过本机迁移同步',
+      }
+    }
+    const mgr = getLocalHub()
+    const res = await getModelVault().restoreToLocalHub(String(id ?? ''), mgr.dataDir)
+    if (!res.ok) return res
+    if (mgr.status().state === 'running') {
+      const restarted = await mgr.restart()
+      if (!restarted.ok) return { ok: false as const, error: `配置已恢复，但重启本机主节点失败：${restarted.error}` }
+    }
+    return res
+  })
+  handle('modelVault.remove', (id: unknown) => (SELFTEST ? { ok: true as const } : getModelVault().remove(String(id ?? ''))))
+
+  // Built-in federated Knowledge Base manager (PR #89): zero-config mount, ingest & local inspector
+  handle('localKb.info', () =>
+    SELFTEST
+      ? { configPath: '', nodeRunning: false, mounts: [], dbPath: '', hasInspector: false }
+      : getLocalHub().kbInfo(),
+  )
+  handle('localKb.addMount', async (domain: unknown) => {
+    if (SELFTEST) return { ok: false as const, error: 'selftest disabled' }
+    const pick = await (win
+      ? dialog.showOpenDialog(win, {
+          title: '选择要挂载到本机知识库的文件夹或代码仓库',
+          properties: ['openDirectory'],
+        })
+      : dialog.showOpenDialog({
+          title: '选择要挂载到本机知识库的文件夹或代码仓库',
+          properties: ['openDirectory'],
+        }))
+    if (pick.canceled || !pick.filePaths[0]) return { ok: false as const, cancelled: true }
+    const d = typeof domain === 'string' && domain.trim() ? domain.trim() : 'work:main'
+    return getLocalHub().addKbMount(pick.filePaths[0], d)
+  })
+  handle('localKb.removeMount', (dirPath: unknown) =>
+    SELFTEST ? { ok: false as const, error: 'selftest disabled' } : getLocalHub().removeKbMount(String(dirPath ?? '')),
+  )
+  handle('localKb.ingestNow', () =>
+    SELFTEST ? { ok: false as const, error: 'selftest disabled' } : getLocalHub().ingestKbNow(),
+  )
+  handle('localKb.openInspector', async () => {
+    if (SELFTEST) return { ok: false as const, error: 'selftest disabled' }
+    const res = await getLocalHub().openKbInspector()
+    if (!res.ok) return res
+    await shell.openExternal(res.url)
+    return res
+  })
 }
 
 // ── start ─────────────────────────────────────────────────────────────────────────────────────────────────────
 app.whenReady().then(async () => {
-  backend = await backendOf(safeStorage, process.platform)
+  backend = SELFTEST ? 'mock-keychain' : await backendOf(safeStorage, process.platform)
   if (!SELFTEST) {
     void cleanupHtmlCache(path.join(app.getPath('temp'), HTML_DIR_NAME))
+    // One-time read-only snapshot of existing local-hub model config into encrypted model-vault.enc
+    await getModelVault().seedFromLocalHub(path.join(app.getPath('userData'), 'local-hub')).catch(() => {})
     const current = readPairing()
-    if (current?.relay?.startsWith('ws://')) getTunnel().resume()
+    if (current?.mode === 'local') {
+      try {
+        const started = await getLocalHub().ensureStarted()
+        if (started.relayUrl !== current.relay) {
+          const updated: Pairing = { ...current, relay: started.relayUrl }
+          await writeFile(pairingFile(), JSON.stringify(updated), { mode: 0o600 })
+        }
+      } catch {
+        // Error state is captured in localHub.status() for the UI
+      }
+    } else if (current?.relay?.startsWith('ws://')) {
+      getTunnel().resume()
+    } else if (!current) {
+      // Detect an already-running launchd backend even before the desktop app has paired
+      void getLocalHub().probeExternal().catch(() => {})
+    }
     // Silent background update check a few seconds after launch (never runs during --selftest)
     setTimeout(() => { void getUpdater().check() }, 4000).unref()
   }
@@ -228,7 +529,49 @@ app.whenReady().then(async () => {
   })
   protocol.handle(SCHEME, makeHandler(WEB, csp))
   registerBridge()
-  if (!SELFTEST && !app.isDefaultProtocolClient('sstudiobot')) app.setAsDefaultProtocolClient('sstudiobot')
+  if (process.platform === 'darwin') {
+    const template: MenuItemConstructorOptions[] = [
+      {
+        label: 'UnTread',
+        submenu: [
+          { role: 'about' },
+          { label: '检查更新…', click: () => { void getUpdater().check() } },
+          { type: 'separator' },
+          { role: 'services' },
+          { type: 'separator' },
+          { role: 'hide' },
+          { role: 'hideOthers' },
+          { role: 'unhide' },
+          { type: 'separator' },
+          { role: 'quit' },
+        ],
+      },
+      {
+        label: '文件',
+        submenu: [{ role: 'close' }],
+      },
+      { role: 'editMenu' },
+      {
+        label: '视图',
+        submenu: [
+          { role: 'reload' },
+          { role: 'forceReload' },
+          { role: 'toggleDevTools' },
+          { type: 'separator' },
+          { role: 'resetZoom' },
+          { role: 'zoomIn' },
+          { role: 'zoomOut' },
+          { type: 'separator' },
+          { role: 'togglefullscreen' },
+        ],
+      },
+      { role: 'windowMenu' },
+    ]
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+  }
+  if (!SELFTEST) {
+    if (!app.isDefaultProtocolClient('untread')) app.setAsDefaultProtocolClient('untread')
+  }
 
   const w = createWindow()
   if (!SELFTEST) { await w.loadURL(ORIGIN + '/'); return }
@@ -266,5 +609,26 @@ app.whenReady().then(async () => {
   app.exit(code)
 })
 
-app.on('before-quit', () => { tunnel?.stop(false) })
-app.on('window-all-closed', () => app.quit())
+app.on('activate', () => {
+  if (SELFTEST) return
+  if (win && !win.isDestroyed()) {
+    win.show()
+    win.focus()
+  } else {
+    const w = createWindow()
+    void w.loadURL(ORIGIN + '/')
+  }
+})
+let localStopped = false
+app.on('before-quit', (e) => {
+  quitting = true
+  tunnel?.stop(false)
+  if (localHub && !localStopped) {
+    e.preventDefault()
+    localStopped = true
+    void localHub.stop().finally(() => app.quit())
+  }
+})
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin' || SELFTEST) app.quit()
+})

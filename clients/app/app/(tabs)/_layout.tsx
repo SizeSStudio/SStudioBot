@@ -1,16 +1,55 @@
-// The six parts of §触6.1: 对话 · 办 · 读 · 参 · 觉 · 改. 线程, 等你 and 任务 (W3, W4) stay as routes and open from 办 (and
-// 等你 N from the top of 对话); 它自己 is top right.
+// UnTread 4-Tab IA: 对话 · 办事 · 回看 · 自己 (du / can / threads / waiting / tasks remain mounted as hidden routes
+// so all deep links, push notifications, and sub-page routes keep working seamlessly).
+// On desktop (>= 840px) DesktopShell renders the left sidebar and hides this bottom bar.
+import { useWindowDimensions } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Tabs } from 'expo-router'
+import { useUniwind } from 'uniwind'
+import { DESKTOP_BREAKPOINT } from '../../src/ui/DesktopShell.tsx'
+import { Icon } from '../../src/ui/Icon'
+
+const str = (c: unknown) => (typeof c === 'string' ? c : undefined)
 
 export default function TabsLayout() {
+  const { width } = useWindowDimensions()
+  const insets = useSafeAreaInsets()
+  const { theme } = useUniwind()
+  const desktop = width >= DESKTOP_BREAKPOINT
+  const dark = theme === 'dark'
+
+  const bg = dark ? '#11151a' : '#ffffff'
+  const border = dark ? '#242d37' : '#dce3e8'
+  const active = dark ? '#63ace0' : '#1b4b6b'
+  const inactive = dark ? '#8b99a7' : '#526474'
+  const sceneBg = dark ? '#0e1115' : '#f4f6f8'
+
   return (
-    <Tabs screenOptions={{ headerShown: false }}>
-      <Tabs.Screen name="index" options={{ title: '对话', tabBarIcon: () => null }} />
-      <Tabs.Screen name="ban" options={{ title: '办', tabBarIcon: () => null }} />
-      <Tabs.Screen name="du" options={{ title: '读', tabBarIcon: () => null }} />
-      <Tabs.Screen name="can" options={{ title: '参', tabBarIcon: () => null }} />
-      <Tabs.Screen name="jue" options={{ title: '觉', tabBarIcon: () => null }} />
-      <Tabs.Screen name="gai" options={{ title: '改', tabBarIcon: () => null }} />
+    <Tabs
+      screenOptions={{
+        headerShown: false,
+        sceneStyle: { backgroundColor: sceneBg },
+        tabBarActiveTintColor: active,
+        tabBarInactiveTintColor: inactive,
+        tabBarStyle: desktop
+          ? { display: 'none' }
+          : {
+              backgroundColor: bg,
+              borderTopColor: border,
+              borderTopWidth: 1,
+              height: 64 + insets.bottom,
+              paddingTop: 4,
+              paddingBottom: Math.max(8, insets.bottom),
+            },
+        tabBarItemStyle: { paddingVertical: 2 },
+        tabBarLabelStyle: { fontSize: 11, fontWeight: '500', lineHeight: 14, marginTop: 1 },
+      }}
+    >
+      <Tabs.Screen name="index" options={{ title: '对话', tabBarIcon: ({ color }) => <Icon name="chat" size={18} color={str(color)} /> }} />
+      <Tabs.Screen name="ban" options={{ title: '办事', tabBarIcon: ({ color }) => <Icon name="ban" size={18} color={str(color)} /> }} />
+      <Tabs.Screen name="jue" options={{ title: '回看', tabBarIcon: ({ color }) => <Icon name="jue" size={18} color={str(color)} /> }} />
+      <Tabs.Screen name="gai" options={{ title: '自己', tabBarIcon: ({ color }) => <Icon name="gai" size={18} color={str(color)} /> }} />
+      <Tabs.Screen name="du" options={{ title: '读', href: null }} />
+      <Tabs.Screen name="can" options={{ title: '参', href: null }} />
       <Tabs.Screen name="threads" options={{ title: '线程', href: null }} />
       <Tabs.Screen name="waiting" options={{ title: '等你', href: null }} />
       <Tabs.Screen name="tasks" options={{ title: '任务', href: null }} />

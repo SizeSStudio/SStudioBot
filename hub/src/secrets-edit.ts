@@ -78,6 +78,15 @@ function atomicWrite(file: string, text: string) {
 /** Values the redactor keeps hiding after they leave secrets.env (an old key may still sit in an earlier log). */
 const retired: string[] = [];
 
+type SecretWrittenListener = (name: string) => void | Promise<void>;
+const secretWrittenListeners = new Set<SecretWrittenListener>();
+
+/** Subscribe to secret writes (name only, never values — for runtime hot-reload such as Feishu bot credentials). */
+export function onSecretWritten(fn: SecretWrittenListener): () => void {
+  secretWrittenListeners.add(fn);
+  return () => { secretWrittenListeners.delete(fn); };
+}
+
 /**
  * Set (value) or clear (null) one secret. Synchronous so it can run inside the client_ops transaction (withOp).
  * Returns the answer and what to do after commit (the admin notice). `actor` is device:<id> or cli.
@@ -109,6 +118,18 @@ export function writeSecret(db: Db, o: { file: string; keysDir: string; name: st
   const zh = what === "cleared" ? "清掉了" : what === "updated" ? "换了" : "设了";
   return {
     res: { name, set: value !== null, replaced: had },
-    after: () => { void notify.admin(`🔑 客户端${zh}密钥 ${name}`); },
+    after: () => {
+      void notify.admin(`🔑 客户端${zh}密钥 ${name}`);
+      for (const fn of secretWrittenListeners) {
+        try {
+          const p = fn(name);
+          if (p && typeof (p as Promise<unknown>).catch === "function") {
+            void (p as Promise<unknown>).catch((e) => log("secrets", "onSecretWritten hook failed", { name, err: String((e as Error)?.message ?? e).slice(0, 200) }));
+          }
+        } catch (e) {
+          log("secrets", "onSecretWritten hook failed", { name, err: String((e as Error)?.message ?? e).slice(0, 200) });
+        }
+      }
+    },
   };
 }

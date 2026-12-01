@@ -1,14 +1,13 @@
-// Pairing (06 「配对」): paste the link or the v1. code, open a sstudiobot://pair link, or scan it (Android). The code
-// is checked here, then the device makes a fresh key and the connection pairs; on the desktop main checks it again and
-// reloads the page so the CSP lets it reach that relay.
+// Pairing (06 「配对」): paste the link or the v1. code, open a sstudiobot://pair link, or scan it (Android).
 import { useEffect, useState } from 'react'
-import { Pressable, Text, TextInput, View } from 'react-native'
+import { Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { defaultName, pair, useConn, usePairing } from '../src/conn/client.ts'
 import { bridge } from '../src/bridge.ts'
 import { device } from '../src/device/device'
 import { onIncomingLink, takeIncomingLink } from '../src/pair/incoming.ts'
 import { Scanner } from '../src/pair/Scanner'
+import { Icon } from '../src/ui/Icon'
 
 export default function Pair() {
   const router = useRouter()
@@ -30,33 +29,115 @@ export default function Pair() {
     else setMsg('配对中…')
   }
 
-  if (!device.canPair) return <View className="flex-1 p-6"><Text className="text-foreground">浏览器里不能配对：用桌面 App 或安卓。</Text></View>
-  if (paired && !busy) return <View className="flex-1 p-6 gap-2"><Text className="text-foreground">这台已经配对了。要换一个主，先在「它自己 → 设备」里解除配对。</Text></View>
-  return (
-    <View testID="screen" className="flex-1 bg-background p-6 gap-3">
-      <Text className="text-foreground text-lg font-semibold">配对</Text>
-      {bridge?.bootstrap ? (
-        <View className="p-3 rounded-lg border border-border gap-2">
-          <Text className="text-foreground text-sm font-medium">新 VPS 还没装好？</Text>
-          <Text className="text-muted-foreground text-xs">
-            直接用这台 Mac 的 SSH 图形化一键装起 Beta（自动建隧道并配对，不用开终端）。
-          </Text>
-          <Pressable testID="pair-to-setup" onPress={() => router.push('/setup')} className="self-start px-3 py-2 rounded-lg bg-primary">
-            <Text className="text-primary-foreground">图形化首装 VPS（SSH）→</Text>
+  if (!device.canPair) {
+    return (
+      <View className="flex-1 bg-background items-center justify-center p-6">
+        <View className="w-full max-w-[440px] rounded-2xl border border-border bg-card p-6">
+          <Text className="text-foreground text-sm">浏览器里不能配对：请使用桌面 App 或安卓客户端。</Text>
+        </View>
+      </View>
+    )
+  }
+
+  if (paired && !busy) {
+    return (
+      <View className="flex-1 bg-background items-center justify-center p-6">
+        <View className="w-full max-w-[440px] rounded-2xl border border-border bg-card p-6 gap-3">
+          <Text className="text-foreground text-base font-semibold">这台设备已配对</Text>
+          <Text className="text-muted-foreground text-sm leading-6">如果要换一个主实例，先前往「它自己 → 设备」解除当前配对。</Text>
+          <Pressable onPress={() => router.replace('/')} className="self-start px-4 py-2 rounded-xl bg-primary hover:opacity-90">
+            <Text className="text-primary-foreground text-sm font-medium">回到对话</Text>
           </Pressable>
         </View>
-      ) : null}
-      <Text className="text-muted-foreground text-xs">已有运行中的主：在主上跑 sbot pair（或在私聊里发 /pair）拿码，10 分钟内有效，只能用一次。</Text>
-      <TextInput testID="pair-input" value={code} onChangeText={setCode} placeholder="粘贴 sstudiobot://pair#v1… 或 v1.…" autoCapitalize="none" autoCorrect={false} secureTextEntry={false}
-        className="border border-border rounded-lg p-2 text-foreground" />
-      <TextInput testID="pair-name" value={name} onChangeText={setName} maxLength={100} placeholder="这台设备叫什么" className="border border-border rounded-lg p-2 text-foreground" />
-      <View className="flex-row gap-2">
-        <Pressable testID="pair-accept" disabled={busy || !code.trim()} onPress={() => void accept()} className={`px-3 py-2 rounded-lg bg-primary ${busy || !code.trim() ? 'opacity-50' : ''}`}>
-          <Text className="text-primary-foreground">配对</Text>
-        </Pressable>
       </View>
-      <Scanner onCode={(t) => { setCode(t); void accept(t) }} />
-      <Text testID="pair-msg" className="text-foreground">{msg}</Text>
+    )
+  }
+
+  return (
+    <View testID="screen" className="flex-1 bg-background">
+      <View className="mac-drag flex-row items-center gap-3 px-5 py-3 border-b border-border bg-background">
+        <Text className="text-foreground text-[15px] font-semibold tracking-tight flex-1">配对设备</Text>
+      </View>
+
+      <ScrollView className="flex-1" contentContainerClassName="px-6 py-8">
+        <View className="w-full max-w-[520px] self-center gap-5">
+          {bridge?.bootstrap ? (
+            <View className="p-5 rounded-2xl border border-border bg-card gap-3">
+              <View className="flex-row items-center gap-2.5">
+                <View className="w-8 h-8 rounded-xl bg-accent/15 items-center justify-center">
+                  <View className="text-accent"><Icon name="server" size={16} /></View>
+                </View>
+                <View className="flex-1">
+                  <Text className="text-foreground text-sm font-semibold">新 VPS 还没装好？</Text>
+                  <Text className="text-muted-foreground text-xs">无需开终端，用本机 SSH 一键完成安装与配对</Text>
+                </View>
+              </View>
+              <Pressable
+                testID="pair-to-setup"
+                onPress={() => router.push('/setup')}
+                className="self-start flex-row items-center gap-1.5 px-4 py-2 rounded-xl bg-accent hover:opacity-90"
+              >
+                <Text className="text-accent-foreground text-sm font-medium">图形化首装 VPS（SSH）→</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          <View className="p-5 rounded-2xl border border-border bg-card gap-3.5">
+            <View className="flex-row items-center gap-2.5">
+              <View className="w-8 h-8 rounded-xl bg-secondary items-center justify-center">
+                <View className="text-foreground"><Icon name="key" size={16} /></View>
+              </View>
+              <View className="flex-1">
+                <Text className="text-foreground text-sm font-semibold">粘贴一次性配对码</Text>
+                <Text className="text-muted-foreground text-xs">在主实例跑 sbot pair（或私聊发 /pair）获取，10 分钟内有效</Text>
+              </View>
+            </View>
+
+            <View className="gap-1.5">
+              <Text className="text-muted-foreground text-xs">配对码或链接</Text>
+              <TextInput
+                testID="pair-input"
+                value={code}
+                onChangeText={setCode}
+                placeholder="粘贴 sstudiobot://pair#v1… 或 v1.…"
+                placeholderTextColorClassName="accent-muted-foreground"
+                autoCapitalize="none"
+                autoCorrect={false}
+                secureTextEntry={false}
+                className="border border-border rounded-xl px-3.5 py-2.5 text-sm text-foreground bg-background"
+              />
+            </View>
+
+            <View className="gap-1.5">
+              <Text className="text-muted-foreground text-xs">设备名称</Text>
+              <TextInput
+                testID="pair-name"
+                value={name}
+                onChangeText={setName}
+                maxLength={100}
+                placeholder="这台设备叫什么"
+                placeholderTextColorClassName="accent-muted-foreground"
+                className="border border-border rounded-xl px-3.5 py-2.5 text-sm text-foreground bg-background"
+              />
+            </View>
+
+            <View className="flex-row items-center gap-3 pt-1">
+              <Pressable
+                testID="pair-accept"
+                accessibilityRole="button"
+                disabled={busy || !code.trim()}
+                onPress={() => void accept()}
+                className={`px-5 py-2.5 rounded-xl bg-primary hover:opacity-90 ${busy || !code.trim() ? 'opacity-45' : ''}`}
+              >
+                <Text className="text-primary-foreground text-sm font-medium">{busy ? '配对中…' : '立即配对'}</Text>
+              </Pressable>
+              {msg ? <Text testID="pair-msg" className="text-foreground text-xs flex-1">{msg}</Text> : <Text testID="pair-msg" className="text-muted-foreground text-xs">{msg}</Text>}
+            </View>
+
+            <Scanner onCode={(t) => { setCode(t); void accept(t) }} />
+          </View>
+        </View>
+      </ScrollView>
     </View>
   )
 }

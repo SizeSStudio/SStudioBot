@@ -130,3 +130,22 @@ test("pi offers the model exactly this round's tools, ours, none of pi's own; ot
     assert.ok(!sent(hub.db).includes("好的，周五下午三点我一定到。"), "the draft waits for me");
   } finally { await hub.close(); await llm.close(); }
 });
+
+test("hot models.yaml: empty startup → write models.yaml while running → immediate model resolution without restart", async () => {
+  const llm = await fakeLlm(() => ({ text: "热加载成功。" }));
+  // Boot without models.yaml so PiRunner starts with an empty models.json
+  const h = await w1dHome("runner-hot-models");
+  const hub = await boot(h, { proxyPort: 0 });
+  try {
+    ingest(hub.db, mine("先试一次"));
+    await until(() => hub.db.one<{ n: number }>("SELECT COUNT(*) AS n FROM runs WHERE status = 'failed'")!.n === 1, 15_000, "initial run fails without models.yaml");
+    assert.equal(llm.seen.length, 0, "no upstream request before models.yaml exists");
+
+    // Configure models.yaml live without restarting the hub
+    writeFileSync(join(h.config, "models.yaml"), fakeModelsYaml(llm.port));
+    ingest(hub.db, mine("现在呢"));
+    await until(() => sent(hub.db).includes("热加载成功。"), 20_000, "reply after live models.yaml write");
+    assert.equal(llm.seen.length, 1);
+    assert.equal(llm.seen[0]!.body.model, "claude-fake-chat");
+  } finally { await hub.close(); await llm.close(); }
+});

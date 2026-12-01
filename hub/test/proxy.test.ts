@@ -99,6 +99,33 @@ test("thinking_budget: set on a tier, its requests get thinking on and that much
   await s.done();
 });
 
+test("per-turn thinking override: true enables thinking once, false suppresses tier thinking_budget", async () => {
+  const s = await setup((port) => fakeModelsYaml(port)
+    .replace("model: claude-fake-work, price: { in: 1, out: 2 } }", "model: claude-fake-work, price: { in: 1, out: 2 }, thinking_budget: 2048 }"));
+  try {
+    // 1) work tier has thinking_budget=2048, but turn explicitly disables thinking
+    const tokOff = issueToken(s.db, { run_id: "r_pt_off", tier: "work", requester: "main", thinking: false });
+    s.db.run("INSERT INTO runs(id, lane, session_key, role, tier, status, started) VALUES ('r_pt_off', 'client:main', 'client:main', 'main', 'work', 'running', ?)", Date.now());
+    const rOff = await ask(s.base, tokOff, { model: "sbot-work" });
+    assert.equal(rOff.status, 200);
+    await rOff.text();
+    // 2) chat tier has no thinking_budget, but turn explicitly enables thinking
+    const tokOn = issueToken(s.db, { run_id: "r_pt_on", tier: "chat", requester: "main", thinking: true });
+    s.db.run("INSERT INTO runs(id, lane, session_key, role, tier, status, started) VALUES ('r_pt_on', 'client:main', 'client:main', 'main', 'chat', 'running', ?)", Date.now());
+    const rOn = await ask(s.base, tokOn, { model: "sbot-chat" });
+    assert.equal(rOn.status, 200);
+    await rOn.text();
+
+    const [offBody, onBody] = s.llm.seen.map((x) => x.body as { max_tokens: number; thinking?: unknown });
+    assert.equal(offBody!.thinking, undefined, "thinking: false suppresses tier thinking_budget");
+    assert.equal(offBody!.max_tokens, 64);
+    assert.deepEqual(onBody!.thinking, { type: "enabled", budget_tokens: 10_000 });
+    assert.equal(onBody!.max_tokens, 10_064, "max_tokens inflated once (not doubled)");
+  } finally {
+    await s.done();
+  }
+});
+
 test("over budget: alerts once per line and keeps answering", async () => {
   // each fake answer spends 7 output tokens: the run line (10) is crossed on the 2nd call, the tier line (2 calls) too
   const s = await setup((port) => fakeModelsYaml(port, "budgets: { run_output_tokens: 10, daily_cost: 0.00001 }")
@@ -162,4 +189,121 @@ test("model change: thinking dropped, tool ids reshaped for the target family, p
   assert.match((toGpt.messages[0]!.content[0] as { id: string }).id, /^call_/);
   assert.equal((toGpt.messages[0]!.content[0] as { id: string }).id, (toGpt.messages[1]!.content[0] as { tool_use_id: string }).tool_use_id);
   await s.done();
+});
+
+test("OpenAI Chat Completions adapter: non-streaming, streaming (with tool_calls), keyless loopback, and NULL unpriced cost", async () => {
+  const http = await import("node:http");
+  const seenReqs: { url: string; auth?: string; body: Record<string, any> }[] = [];
+  const oaiServer = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c)).on("end", () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, any>;
+      seenReqs.push({ url: req.url ?? "", auth: req.headers.authorization, body });
+
+      if (body.stream === true) {
+        res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" });
+        const events = [
+          { id: "chatcmpl-s1", model: body.model, choices: [{ index: 0, delta: { role: "assistant", content: "先查一下" }, finish_reason: null }] },
+          { id: "chatcmpl-s1", model: body.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_stream_1", type: "function", function: { name: "lookup", arguments: '{"q":' } }] }, finish_reason: null }] },
+          { id: "chatcmpl-s1", model: body.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: '"天气"}' } }] }, finish_reason: null }] },
+          { id: "chatcmpl-s1", model: body.model, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+          { id: "chatcmpl-s1", model: body.model, choices: [], usage: { prompt_tokens: 42, completion_tokens: 19, prompt_tokens_details: { cached_tokens: 10 } } },
+        ];
+        for (const ev of events) res.write(`data: ${JSON.stringify(ev)}\n\n`);
+        res.end("data: [DONE]\n\n");
+        return;
+      }
+
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        id: "chatcmpl-j1",
+        model: body.model,
+        choices: [{
+          index: 0,
+          finish_reason: "stop",
+          message: { role: "assistant", content: "你好，这是 OpenAI 兼容回复。" },
+        }],
+        usage: { prompt_tokens: 25, completion_tokens: 13 },
+      }));
+    });
+  });
+  await new Promise<void>((r) => oaiServer.listen(0, "127.0.0.1", r));
+  const oaiPort = (oaiServer.address() as { port: number }).port;
+
+  // Notice: `local_oai` uses /v1 URL (auto-inferred as openai!), has NO price, and references an UNSET key_ref (keyless loopback!)
+  const s = await setup(() => [
+    "endpoints:",
+    "  local_oai:",
+    `    base_url: http://127.0.0.1:${oaiPort}/v1`,
+    "    auth: bearer",
+    "    key_ref: OLLAMA_UNSET_KEY",
+    "tiers:",
+    "  chat: { endpoint: local_oai, model: qwen2.5:14b, thinking_budget: 2048 }",
+    "  work: { endpoint: local_oai, model: deepseek-chat, price: { in: 1, out: 2 } }",
+    "  light: { endpoint: local_oai, model: qwen2.5:7b }",
+    "",
+  ].join("\n"));
+
+  try {
+    // 1) Non-streaming Anthropic request -> OpenAI /v1/chat/completions (keyless loopback, no Anthropic thinking injected!)
+    const tok1 = run(s.db, "r_oai_1", { tier: "chat" });
+    const r1 = await ask(s.base, tok1, {
+      model: "ut-chat",
+      stream: false,
+      system: "你是助手",
+      messages: [
+        { role: "user", content: "hi" },
+        { role: "assistant", content: [{ type: "tool_use", id: "toolu_1", name: "lookup", input: { q: "a" } }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "ok" }] },
+      ],
+      tools: [{ name: "lookup", description: "search", input_schema: { type: "object", properties: { q: { type: "string" } } } }],
+    });
+    assert.equal(r1.status, 200);
+    const j1 = (await r1.json()) as Record<string, any>;
+    assert.equal(j1.type, "message");
+    assert.equal(j1.stop_reason, "end_turn");
+    assert.equal(j1.content[0].type, "text");
+    assert.equal(j1.content[0].text, "你好，这是 OpenAI 兼容回复。");
+    assert.deepEqual(j1.usage, { input_tokens: 25, output_tokens: 13 });
+
+    // Upstream received normalized /v1/chat/completions (not /v1/v1/...), no auth header, no thinking param
+    assert.equal(seenReqs[0]!.url, "/v1/chat/completions");
+    assert.equal(seenReqs[0]!.auth, undefined);
+    assert.equal(seenReqs[0]!.body.thinking, undefined);
+    assert.equal(seenReqs[0]!.body.messages[0].role, "system");
+    assert.equal(seenReqs[0]!.body.messages[3].role, "tool");
+    assert.equal(seenReqs[0]!.body.tools[0].function.name, "lookup");
+
+    // Unpriced tier stores cost = NULL (never masks unpriced as 0)
+    const u1 = s.db.one<{ input_tokens: number; output_tokens: number; cost: number | null }>(
+      "SELECT input_tokens, output_tokens, cost FROM usage WHERE run_id = 'r_oai_1'",
+    )!;
+    assert.equal(u1.input_tokens, 25);
+    assert.equal(u1.output_tokens, 13);
+    assert.equal(u1.cost, null, "unpriced tier must store NULL cost");
+
+    // 2) Streaming SSE Anthropic request -> OpenAI SSE -> Anthropic SSE with text + tool_calls + usage
+    const tok2 = run(s.db, "r_oai_2", { tier: "work" });
+    const r2 = await ask(s.base, tok2, { model: "ut-work", stream: true });
+    assert.equal(r2.status, 200);
+    assert.match(r2.headers.get("content-type") ?? "", /text\/event-stream/);
+    const sseText = await r2.text();
+    assert.match(sseText, /event: message_start/);
+    assert.match(sseText, /"type":"text_delta","text":"先查一下"/);
+    assert.match(sseText, /"type":"tool_use","id":"call_stream_1","name":"lookup"/);
+    assert.match(sseText, /"type":"input_json_delta","partial_json":"\{\\"q\\":/);
+    assert.match(sseText, /"stop_reason":"tool_use"/);
+    assert.match(sseText, /event: message_stop/);
+
+    const u2 = s.db.one<{ input_tokens: number; output_tokens: number; cache_read: number; cost: number | null }>(
+      "SELECT input_tokens, output_tokens, cache_read, cost FROM usage WHERE run_id = 'r_oai_2'",
+    )!;
+    assert.equal(u2.input_tokens, 42);
+    assert.equal(u2.output_tokens, 19);
+    assert.equal(u2.cache_read, 10);
+    assert.ok(typeof u2.cost === "number" && u2.cost > 0);
+  } finally {
+    await s.done();
+    await new Promise<void>((r) => oaiServer.close(() => r()));
+  }
 });

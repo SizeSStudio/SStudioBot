@@ -2,9 +2,13 @@
 // 注意：DOM 事件的字段是原型上的 getter，不能用 {...e} 展开，要逐个取。
 export type KeyInfo = { key?: string; isComposing?: boolean; keyCode?: number; shiftKey?: boolean }
 
+export function isComposingKey(e: KeyInfo): boolean {
+  return Boolean(e.isComposing || e.keyCode === 229)
+}
+
 export function shouldSend(e: KeyInfo): boolean {
   if (e.key !== 'Enter' || e.shiftKey) return false
-  if (e.isComposing || e.keyCode === 229) return false
+  if (isComposingKey(e)) return false
   return true
 }
 

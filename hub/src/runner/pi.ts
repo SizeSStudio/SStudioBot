@@ -28,7 +28,7 @@ export const piDirs = (piRoot: string): PiDirs => ({ agentDir: join(piRoot, "age
 export function writePiModels(d: PiDirs, proxyBase: string) {
   mkdirSync(d.agentDir, { recursive: true });
   let tiers: Partial<Record<Tier, { context?: number; max_tokens?: number }>> = {};
-  try { tiers = modelsConf().tiers; } catch { /* models.yaml not filled in yet: no models, every run fails and says so */ }
+  try { tiers = modelsConf().tiers ?? {}; } catch { /* models.yaml not filled in yet: no models, every run fails and says so */ }
   writeFileSync(join(d.agentDir, "models.json"), JSON.stringify({
     providers: {
       sbot: {
@@ -63,10 +63,12 @@ type Live = { session: { steer(text: string): Promise<unknown>; isStreaming: boo
 
 export class PiRunner implements Runner {
   readonly dirs: PiDirs;
+  readonly #proxyBase: string;
   #live = new Map<string, Live>();
 
   constructor(piRoot: string, proxyBase: string) {
     this.dirs = piDirs(piRoot);
+    this.#proxyBase = proxyBase;
     for (const d of Object.values(this.dirs)) mkdirSync(d, { recursive: true });
     writePiModels(this.dirs, proxyBase);
   }
@@ -80,6 +82,9 @@ export class PiRunner implements Runner {
   }
 
   async run(o: RunOpts): Promise<RunResult> {
+    // Refresh models.json from the live models.yaml cache so configuring models from a client
+    // takes effect on the very next turn without restarting the hub.
+    writePiModels(this.dirs, this.#proxyBase);
     const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     const tools: string[] = [];
     const runtime = await pi.ModelRuntime.create({
@@ -102,6 +107,8 @@ export class PiRunner implements Runner {
       : pi.SessionManager.create(this.dirs.cwd, this.dirs.sessions);
     // two locks on pi's own tools (read, bash, edit, write): builtins off, and an allowlist of exactly this round's
     // names (a custom tool replaces a builtin of the same name, so our `bash` is ours). Typed, so a misspelt option fails tsc.
+    // thinkingLevel stays "off" here so proxy.ts is the single place that applies per-turn `o.thinking` / `thinking_budget`
+    // without double-inflating `max_tokens`.
     const opts = {
       cwd: this.dirs.cwd, agentDir: this.dirs.agentDir, model, thinkingLevel: "off", modelRuntime: runtime, resourceLoader,
       settingsManager, sessionManager: sm, noTools: "builtin", tools: o.tools.map((t) => t.name),
@@ -136,7 +143,19 @@ export class PiRunner implements Runner {
       }
     });
     try {
-      await session.prompt(o.input);
+      let promptText = o.input;
+      if (o.attachments && o.attachments.length > 0) {
+        const parts: string[] = [o.input];
+        for (const att of o.attachments) {
+          if (att.mime.startsWith("text/") || att.mime === "application/json" || att.mime === "application/xml" || att.mime.includes("yaml")) {
+            parts.push(`\n[附件: ${att.name} (${att.mime})]\n${att.data.toString("utf8").slice(0, 24_000)}`);
+          } else {
+            parts.push(`\n[附件: ${att.name} (${att.mime}, ${att.data.byteLength} bytes；当前 Pi 引擎不直接解析二进制图像，切换至 Antigravity agy 订阅即可原生多模态识图)]`);
+          }
+        }
+        promptText = parts.join("\n");
+      }
+      await session.prompt(promptText);
     } catch (e) {
       error = String((e as Error)?.message ?? e);
     } finally {

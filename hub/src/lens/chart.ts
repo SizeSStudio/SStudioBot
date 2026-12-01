@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { localStamp } from "../time.ts";
 import type { LensJob } from "./lens.ts";
 
-export const pluginDir = (): string => process.env.SBOT_LENS_PLUGIN ?? "/opt/sbot/plugins/sbot-lens";
+export const pluginDir = (env: NodeJS.ProcessEnv = process.env): string =>
+  env.UT_LENS_PLUGIN ?? env.SBOT_LENS_PLUGIN ?? (existsSync("/opt/ut/plugins/ut-lens") ? "/opt/ut/plugins/ut-lens" : "/opt/sbot/plugins/sbot-lens");
 export function pluginVersion(dir = pluginDir()): string {
   try { return String(JSON.parse(readFileSync(join(dir, ".claude-plugin", "plugin.json"), "utf8")).version ?? "?"); } catch { return "?"; }
 }

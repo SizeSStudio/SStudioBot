@@ -1,8 +1,8 @@
-// sbot-app://app/ ：只从包内 web/ 读（07 Electron「自定义协议」）。
+// ut-app://app/ ：只从包内 web/ 读（07 Electron「自定义协议」）。
 import { readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 
-export const SCHEME = 'sbot-app'
+export const SCHEME = 'ut-app'
 export const HOST = 'app'
 export const ORIGIN = `${SCHEME}://${HOST}`
 

@@ -19,7 +19,7 @@ export const CodeBlock = memo(function CodeBlock({ text, lang, open }: { text: s
   const runs = useMemo(() => (open ? [{ text: shown, cls: null }] : highlight(shown, lang)), [shown, lang, open])
   const byLine = useMemo(() => splitRuns(runs), [runs])
   return (
-    <View className="rounded-lg bg-muted p-3 my-1">
+    <View className="rounded-xl border border-border bg-secondary p-3.5 my-2">
       {/* 每行一个 Text：安卓的文字排版按 Text 分段，整块一个巨型 spannable 把 UI 线程卡 20 s 以上（P11 ⑤） */}
       {byLine.map((l, i) => <Text key={i} selectable style={MONO} className="text-foreground">{l.length ? spans(l) : ' '}</Text>)}
       {folded ? (

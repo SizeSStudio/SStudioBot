@@ -71,12 +71,12 @@ test("backup → restore round trip with a temp keypair", async () => {
   const db = openDb(h.db);
   const r = await runBackup(db, h, { recipient, to_nodes: ["mac"] }, Date.UTC(2026, 10, 28, 12));
   db.close();
-  assert.equal(r.file, join(h.staging, "sbot-2026-11-28.tar.age"));
+  assert.equal(r.file, join(h.staging, "ut-2026-11-28.tar.age"));
   assert.deepEqual(r.waiting, ["mac"], "W2 seam: nodes still waiting");
   assert.equal(statSync(r.file!).mode & 0o777, 0o600);
   assert.ok(!readFileSync(r.file!).includes(Buffer.from("FAKE=1")));
   const { manifest } = await openBackup(r.file!, [readFileSync(idFile, "utf8").split("\n")[1]!]);
-  assert.deepEqual(Object.keys(manifest.files).sort(), ["config.bundle", "keys/sub/fake.key", "sbot.db", "secrets.env"]);
+  assert.deepEqual(Object.keys(manifest.files).sort(), ["config.bundle", "keys/sub/fake.key", "ut.db", "secrets.env"].sort());
 
   const to = tempHome("bk-to");
   const empty: Home = { ...to, secrets: join(to.root, "secrets.env") };

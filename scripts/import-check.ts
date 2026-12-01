@@ -1,10 +1,11 @@
-// Dependency direction (docs/tech/01): hub, node, relay, clients import only protocol/ and never each other; relay
-// imports only protocol/envelope.ts; protocol/ imports nothing of ours; core/ and the new dirs never import each other.
+// Dependency direction (docs/tech/01): hub, relay, clients, kb import only protocol/ (never each other);
+// node imports protocol/ and kb/; relay imports only protocol/envelope.ts; protocol/ imports nothing of ours;
+// core/ and the new dirs never import each other.
 // Server-side relative imports end in .ts (type stripping). Usage: node scripts/import-check.ts [root]
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, dirname, sep } from "node:path";
 
-const UNITS = ["protocol", "hub", "node", "relay", "clients", "core", "scripts"] as const;
+const UNITS = ["protocol", "hub", "node", "relay", "clients", "core", "kb", "scripts"] as const;
 type Unit = (typeof UNITS)[number];
 const SKIP = new Set(["node_modules", ".expo", "dist", "build", "out", ".git", "android", "ios"]);
 const EXT = /\.(m?[jt]sx?)$/;
@@ -20,13 +21,25 @@ const unitOf = (rel: string): Unit | null => {
 const ALLOWED: Record<Unit, readonly Unit[]> = {
   protocol: ["protocol"],
   hub: ["hub", "protocol"],
-  node: ["node", "protocol"],
+  node: ["node", "protocol", "kb"],
   relay: ["relay", "protocol"],  // narrowed to envelope.ts below
   clients: ["clients", "protocol"],
   core: ["core"],
-  scripts: ["scripts", "protocol", "hub", "node", "relay"],  // tooling may look at everything server-side
+  kb: ["kb", "protocol"],
+  scripts: ["scripts", "protocol", "hub", "node", "relay", "kb"],  // tooling may look at everything server-side
 };
-const PKG: Record<string, Unit> = { "@sbot/protocol": "protocol", "@sbot/hub": "hub", "@sbot/node": "node", "@sbot/relay": "relay" };
+const PKG: Record<string, Unit> = {
+  "@ut/protocol": "protocol",
+  "@ut/hub": "hub",
+  "@ut/node": "node",
+  "@ut/relay": "relay",
+  "@ut/kb": "kb",
+  "@sbot/protocol": "protocol",
+  "@sbot/hub": "hub",
+  "@sbot/node": "node",
+  "@sbot/relay": "relay",
+  "@sbot/kb": "kb",
+};
 
 export function specifiers(src: string): string[] {
   const out: string[] = [];

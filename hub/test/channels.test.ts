@@ -2,14 +2,19 @@
 // Every id and secret here is made up; ids only have Feishu's shape so the routing code sees what it expects.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { ambientHome } from "./helpers.ts";
 import { channelHost } from "../src/channels/host.ts";
 import { FeishuChannel, OWNER_DM_LANE, CARD_LANE } from "../src/channels/feishu/plugin.ts";
 import type { Backend, Handler, Incoming } from "../src/channels/feishu/backend.ts";
-import type { Lark } from "../src/channels/feishu/user.ts";
+import { larkCli, type Lark } from "../src/channels/feishu/user.ts";
 import type { OutboxRow, SendResult } from "../src/channels/types.ts";
 import { contentText, postContent, renderCard } from "../src/channels/feishu/cards.ts";
 import { makeRedactor, safeSdkLogger, describeError } from "../src/channels/feishu/logger.ts";
+import { onConfigSaved, readConfigFile, saveConfigText } from "../src/config/write.ts";
+import { onSecretWritten, writeSecret } from "../src/secrets-edit.ts";
+import { loadSecrets } from "../src/secrets.ts";
 import { setQuiet } from "../src/log.ts";
 
 const OWNER = "ou_ownerfake0001", OTHER = "ou_otherfake0002";
@@ -222,6 +227,118 @@ test("redactor and the SDK logger never let a secret or an id through", () => {
   assert.ok(out.includes("http=500") && out.includes("[object]"));
   assert.equal(describeError("x"), "x");
   assert.ok(!describeError(axiosLike).includes(secret));
+});
+
+test("larkCli ENOENT returns clear installation guidance and honors UT_LARK_CLI / UT_LARK_HOME with SBOT_* fallback", async () => {
+  const missing = larkCli("/nonexistent/path/to/lark-cli-missing");
+  await assert.rejects(
+    missing(["auth", "status"]),
+    /主节点未安装 lark-cli.*@larksuite\/cli/,
+  );
+
+  const prev = {
+    UT_LARK_CLI: process.env.UT_LARK_CLI,
+    SBOT_LARK_CLI: process.env.SBOT_LARK_CLI,
+    UT_LARK_HOME: process.env.UT_LARK_HOME,
+    SBOT_LARK_HOME: process.env.SBOT_LARK_HOME,
+  };
+  try {
+    const { h } = await ambientHome("lark-env");
+    const utHome = join(h.root, "ut-lark-home");
+    process.env.SBOT_LARK_CLI = "/nonexistent/sbot-lark-cli";
+    process.env.UT_LARK_CLI = "/nonexistent/ut-lark-cli";
+    process.env.UT_LARK_HOME = utHome;
+    await assert.rejects(larkCli()(["auth", "status"]), /\/nonexistent\/ut-lark-cli/);
+
+    delete process.env.UT_LARK_CLI;
+    await assert.rejects(larkCli()(["auth", "status"]), /\/nonexistent\/sbot-lark-cli/);
+  } finally {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test("FeishuChannel.reload hot-reloads shadow↔live mode and credential changes without restart", async () => {
+  const { h, db } = await ambientHome("feishu-reload", { ...CONF, "channels.yaml": "feishu:\n  mode: shadow\n" });
+  const created: { creds: { appId: string; appSecret: string }; closed: boolean; b: FakeBackend }[] = [];
+  const { lark } = fakeLark();
+  const p = new FeishuChannel({
+    backend: (creds) => {
+      const b = new FakeBackend();
+      const rec = { creds, closed: false, b };
+      b.close = async () => { rec.closed = true; };
+      created.push(rec);
+      return b;
+    },
+    lark,
+    observe: false,
+  });
+  await p.start(channelHost(db));
+  assert.equal(p.state(), "shadow");
+  assert.equal(created.length, 0);
+
+  // Switch channels.yaml to live, still missing secrets -> no-bot
+  writeFileSync(join(h.config, "channels.yaml"), `feishu:\n  mode: live\n  admin_chat: ${ADMIN}\n`);
+  await p.reload();
+  assert.equal(p.state(), "no-bot");
+  assert.equal(created.length, 0);
+
+  // Write secrets and reload -> backend starts
+  writeFileSync(h.secrets, SECRETS, { mode: 0o600 });
+  loadSecrets(h.secrets, h.keys);
+  await p.reload();
+  assert.equal(p.state(), "open");
+  assert.equal(created.length, 1);
+  assert.equal(created[0]!.creds.appId, "cli_fakeappid0001");
+  assert.equal(created[0]!.closed, false);
+
+  // Idempotent reload with identical creds does not reconnect
+  await p.reload();
+  assert.equal(created.length, 1);
+  assert.equal(created[0]!.closed, false);
+
+  // Rotating app secret closes old backend and opens new one
+  writeFileSync(h.secrets, "FEISHU_APP_ID=cli_fakeappid0001\nFEISHU_APP_SECRET=fake-rotated-secret-999999\n", { mode: 0o600 });
+  loadSecrets(h.secrets, h.keys);
+  await p.reload();
+  assert.equal(created.length, 2);
+  assert.equal(created[0]!.closed, true);
+  assert.equal(created[1]!.creds.appSecret, "fake-rotated-secret-999999");
+  assert.equal(created[1]!.closed, false);
+
+  // Switching back to shadow closes backend cleanly
+  writeFileSync(join(h.config, "channels.yaml"), "feishu:\n  mode: shadow\n");
+  await p.reload();
+  assert.equal(p.state(), "shadow");
+  assert.equal(created[1]!.closed, true);
+
+  // Reload after stop is a no-op
+  await p.stop();
+  writeFileSync(join(h.config, "channels.yaml"), "feishu:\n  mode: live\n");
+  await p.reload();
+  assert.equal(created.length, 2);
+});
+
+test("onConfigSaved and onSecretWritten hooks fire after writes (secret hook receives name only)", async () => {
+  const { h, db } = await ambientHome("feishu-hooks", { ...CONF, "channels.yaml": "feishu:\n  mode: shadow\n" });
+  const savedFiles: string[] = [];
+  const writtenSecrets: string[] = [];
+  const unsubCfg = onConfigSaved((f) => { savedFiles.push(f); });
+  const unsubSec = onSecretWritten((n) => { writtenSecrets.push(n); });
+  try {
+    const cur = readConfigFile("channels.yaml");
+    await saveConfigText(db, "channels.yaml", `feishu:\n  mode: live\n  admin_chat: ${ADMIN}\n`, cur.hash, { source: "console", actor: "cli" });
+    assert.deepEqual(savedFiles, ["channels.yaml"]);
+
+    const r = writeSecret(db, { file: h.secrets, keysDir: h.keys, name: "FEISHU_APP_ID", value: "cli_fakeappid0001", actor: "cli" });
+    r.after();
+    assert.deepEqual(writtenSecrets, ["FEISHU_APP_ID"]);
+  } finally {
+    unsubCfg();
+    unsubSec();
+  }
 });
 
 setQuiet(true);

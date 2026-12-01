@@ -1,23 +1,36 @@
 #!/bin/bash
-# Install or update sbot-relay (docs/tech/06 「中继」) from a checkout. Run as root:
-#   sudo bash deploy/relay/install.sh [<git ref>]       (default HEAD)
-# Puts relay/ + protocol/envelope.ts at that ref into /opt/sbot-relay/releases/<sha> with only the relay's deps
-# (npm ci --ignore-scripts from the lockfile), switches /opt/sbot-relay/current, installs the unit and its journal
-# namespace, and (re)starts it on 127.0.0.1:7840. It does NOT touch nginx and opens nothing to the internet: the
-# public entrance (nginx-relay.conf.example, DNS, certificate) is the owner's decision, made by hand.
+# Install or update UnTread relay (docs/tech/06 「中继」) from a checkout. Run as root:
+#   sudo bash deploy/relay/install.sh [--ut] [<git ref>]       (default HEAD; --ut installs ut-relay instead of sbot-relay)
+# Puts relay/ + protocol/envelope.ts at that ref into /opt/{ut|sbot}-relay/releases/<sha> with only the relay's deps
+# (npm ci --ignore-scripts from the lockfile), switches current, installs the unit and its journal namespace, and
+# (re)starts it on 127.0.0.1:7840. It does NOT touch nginx and opens nothing to the internet.
 # Idempotent. relay.yaml is created empty once and never overwritten.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(git -C "$here" rev-parse --show-toplevel)"
+brand=sbot
+if [ "${1:-}" = "--ut" ]; then brand=ut; shift; fi
 ref=${1:-HEAD}
 sha=$(git -C "$repo" rev-parse --verify "$ref^{commit}")
-base=/opt/sbot-relay
+if [ "$brand" = ut ]; then
+  svc=ut-relay
+  unit_src="$here/ut-relay.service"
+  ns_src="$here/journald-ut-namespace.conf"
+  base=/opt/ut-relay
+  etc=/etc/ut-relay
+else
+  svc=sbot-relay
+  unit_src="$here/sbot-relay.service"
+  ns_src="$here/journald-namespace.conf"
+  base=/opt/sbot-relay
+  etc=/etc/sbot-relay
+fi
 node=/opt/node/bin/node
 npm=/opt/node/bin/npm
 
-getent group sbot-relay >/dev/null || groupadd --system sbot-relay
-id -u sbot-relay >/dev/null 2>&1 || useradd --system --gid sbot-relay --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin sbot-relay
+getent group "$svc" >/dev/null || groupadd --system "$svc"
+id -u "$svc" >/dev/null 2>&1 || useradd --system --gid "$svc" --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin "$svc"
 
 # 1) the release: only what the relay runs, owned by root, readable by the service
 install -d -m 0755 "$base" "$base/releases"
@@ -36,30 +49,28 @@ fi
 ln -sfn "releases/$sha" "$base/.current-new" && mv -Tf "$base/.current-new" "$base/current"
 
 # 2) relay.yaml: hub public keys and sha256 of their tokens; no secret, but nobody else needs to read it
-install -d -o root -g sbot-relay -m 0750 /etc/sbot-relay
-if [ ! -f /etc/sbot-relay/relay.yaml ]; then
-  cat > /etc/sbot-relay/relay.yaml <<'YAML'
-# docs/tech/06. One entry per hub allowed to register. After editing: systemctl reload sbot-relay
+install -d -o root -g "$svc" -m 0750 "$etc"
+if [ ! -f "$etc/relay.yaml" ]; then
+  cat > "$etc/relay.yaml" <<'YAML'
+# docs/tech/06. One entry per hub allowed to register. After editing: systemctl reload ut-relay
 listen: { host: 127.0.0.1, port: 7840 }
 hubs: []
-#  - { hub_pk: "<sbot status: relay.yaml 的 hub_pk>", token_hash: "<sha256 hex of RELAY_TOKEN>" }
+#  - { hub_pk: "<ut status: relay.yaml 的 hub_pk>", token_hash: "<sha256 hex of RELAY_TOKEN>" }
 # limits: { conn_per_min: 20, first_reply_ms: 10000, auth_fail_max: 10, ban_s: 3600 }   # 06's defaults
 YAML
-  chown root:sbot-relay /etc/sbot-relay/relay.yaml
-  chmod 0640 /etc/sbot-relay/relay.yaml
+  chown "root:$svc" "$etc/relay.yaml"
+  chmod 0640 "$etc/relay.yaml"
 fi
 
 # 3) unit + 14-day journal namespace
-install -m 0644 "$here/sbot-relay.service" /etc/systemd/system/sbot-relay.service
-# systemd reads a namespace's settings from journald@<namespace>.conf; the repo file has a plainer name
-ns=sbot-relay
-install -m 0644 "$here/journald-namespace.conf" "/etc/systemd/journald@$ns.conf"
+install -m 0644 "$unit_src" "/etc/systemd/system/$svc.service"
+install -m 0644 "$ns_src" "/etc/systemd/journald@$svc.conf"
 systemctl daemon-reload
-systemctl enable sbot-relay.service
-systemctl restart sbot-relay.service
+systemctl enable "$svc.service"
+systemctl restart "$svc.service"
 sleep 1
-systemctl --no-pager --lines=0 status sbot-relay.service || true
-curl -fsS http://127.0.0.1:7840/healthz || echo "healthz didn't answer; journalctl --namespace=sbot-relay -u sbot-relay" >&2
+systemctl --no-pager --lines=0 status "$svc.service" || true
+curl -fsS http://127.0.0.1:7840/healthz || echo "healthz didn't answer; journalctl --namespace=$svc -u $svc" >&2
 
 cat <<'MSG'
 

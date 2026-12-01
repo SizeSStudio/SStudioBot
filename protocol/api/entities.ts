@@ -41,6 +41,15 @@ export const Thread = z.object({
 });
 export type Thread = z.infer<typeof Thread>;
 
+/** Metadata for an owner-attached image/file stored in Hub blobs (never carries raw base64 over events). */
+export const InputAttachment = z.object({
+  name: z.string(),
+  mime: z.string(),
+  size: z.number().int().nonnegative(),
+  blob_ref: z.string().regex(/^blob:[0-9a-f]{64}$/).optional(),
+});
+export type InputAttachment = z.infer<typeof InputAttachment>;
+
 /** inbox (04 §1): one input of a lane. */
 export const Input = z.object({
   id: z.string(),
@@ -60,6 +69,8 @@ export const Input = z.object({
   /** true = I typed it (a client device, or the channel said the sender is me) */
   owner: z.boolean(),
   ts: ms,
+  /** optional multimodal attachments sent with this user input */
+  attachments: z.array(InputAttachment).optional(),
 });
 export type Input = z.infer<typeof Input>;
 
@@ -80,6 +91,11 @@ export const Run = z.object({
   device_id: z.string().nullable(),
   started: ms.nullable(),
   ended: ms.nullable(),
+  usage: z.object({
+    input: z.number().int().nonnegative(),
+    output: z.number().int().nonnegative(),
+    cost: z.number().nonnegative(),
+  }).nullable().optional(),
 });
 export type Run = z.infer<typeof Run>;
 

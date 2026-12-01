@@ -1,11 +1,11 @@
-// Threads, pinned on top, then newest first; open ones only (archived come with search, later waves). A new general
-// thread is work or personal (personal stays off Feishu, §读5.1); it shows at once and opens when the hub has made it.
+// Threads, pinned on top, then newest first; open ones only.
 import { useMemo, useState } from 'react'
 import { Link, useRouter } from 'expo-router'
-import { FlatList, Text, TextInput, View } from 'react-native'
+import { FlatList, Pressable, Text, TextInput, View } from 'react-native'
 import { ThreadRes } from '../../../../protocol/api/write.ts'
 import { actions, store, writes } from '../../src/conn/client.ts'
 import { useList, useWrites } from '../../src/store/hooks.ts'
+import { Icon } from '../../src/ui/Icon'
 import { Btn, Refusal, Row } from '../../src/ui/kit.tsx'
 
 const when = (ts: number | null) => (ts ? new Date(ts).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '')
@@ -31,43 +31,73 @@ export default function Threads() {
 
   return (
     <View testID="threads" className="flex-1 bg-background">
-      <View className="flex-row items-center px-3 py-2 border-b border-border">
-        <Text className="text-foreground font-semibold flex-1">线程</Text>
-        {form ? null : <Btn small label="新线程" onPress={() => setForm({ title: '', domain: 'work' })} testID="thread-new" />}
+      <View className="mac-drag flex-row items-center px-5 py-3 border-b border-border bg-background">
+        <Text className="text-foreground text-[15px] font-semibold tracking-tight flex-1">线程</Text>
+        <View className="mac-no-drag">
+          {form ? null : <Btn small variant="primary" label="新线程" onPress={() => setForm({ title: '', domain: 'work' })} testID="thread-new" />}
+        </View>
       </View>
+
       {form ? (
-        <View className="px-3 py-2 gap-2 border-b border-border">
-          <TextInput testID="thread-new-title" value={form.title} onChangeText={(title) => setForm({ ...form, title })} maxLength={200} placeholder="标题（可以不写）"
-            className="border border-border rounded-lg p-2 text-foreground" />
-          <Row>
-            <Btn small label="工作" variant={form.domain === 'work' ? 'primary' : 'outline'} onPress={() => setForm({ ...form, domain: 'work' })} />
-            <Btn small label="私人" variant={form.domain === 'personal' ? 'primary' : 'outline'} onPress={() => setForm({ ...form, domain: 'personal' })} testID="thread-new-personal" />
-            <Text className="text-muted-foreground text-xs flex-1">{form.domain === 'personal' ? '私人的不进飞书，只在我的设备上' : ''}</Text>
-          </Row>
-          <Row>
-            <Btn small variant="primary" label="开" onPress={() => void create()} testID="thread-new-create" />
-            <Btn small label="算了" onPress={() => setForm(null)} />
-          </Row>
+        <View className="px-5 py-4 border-b border-border bg-secondary/40">
+          <View className="w-full max-w-[780px] self-center rounded-2xl border border-border bg-card p-4 gap-3">
+            <TextInput
+              testID="thread-new-title"
+              value={form.title}
+              onChangeText={(title) => setForm({ ...form, title })}
+              maxLength={200}
+              placeholder="线程标题（可以不写）"
+              className="border border-border rounded-xl px-3.5 py-2 text-sm text-foreground bg-background"
+            />
+            <Row>
+              <Btn small label="工作" variant={form.domain === 'work' ? 'primary' : 'outline'} onPress={() => setForm({ ...form, domain: 'work' })} />
+              <Btn small label="私人" variant={form.domain === 'personal' ? 'primary' : 'outline'} onPress={() => setForm({ ...form, domain: 'personal' })} testID="thread-new-personal" />
+              <Text className="text-muted-foreground text-xs flex-1">{form.domain === 'personal' ? '私人的不进飞书，只在我的设备上' : ''}</Text>
+            </Row>
+            <Row>
+              <Btn small variant="primary" label="创建线程" onPress={() => void create()} testID="thread-new-create" />
+              <Btn small label="取消" onPress={() => setForm(null)} />
+            </Row>
+          </View>
         </View>
       ) : null}
-      <View className="px-3"><Refusal op={refusal} onDismiss={(id) => writes.dismiss(id)} /></View>
+
+      <View className="px-5"><View className="w-full max-w-[780px] self-center"><Refusal op={refusal} onDismiss={(id) => writes.dismiss(id)} /></View></View>
+
       <FlatList
         data={threads}
         keyExtractor={(t) => t.data.id}
-        ListEmptyComponent={<Text className="text-muted-foreground p-6 text-center">还没有线程</Text>}
+        contentContainerStyle={{ paddingVertical: 16, paddingHorizontal: 20 }}
+        ListEmptyComponent={(
+          <View className="items-center justify-center py-16 gap-2.5">
+            <View className="w-10 h-10 rounded-2xl bg-secondary items-center justify-center">
+              <View className="text-muted-foreground"><Icon name="thread" size={18} /></View>
+            </View>
+            <Text className="text-foreground text-sm font-medium">还没有其他线程</Text>
+            <Text className="text-muted-foreground text-xs">可以按话题新建独立线程，私人线程仅保存在你的设备与主实例之间。</Text>
+          </View>
+        )}
         renderItem={({ item: t }) => {
           const unread = (t.data.last_item_at ?? 0) > (readUpto.get(`thread:${t.data.id}`) ?? 0)
           const temp = t.data.id.startsWith('op:')
-          const line = (
-            <View className="gap-0.5">
-              <Text className={`text-foreground ${unread ? 'font-semibold' : ''}`} numberOfLines={1}>
-                {unread ? '● ' : ''}{t.data.pinned ? '📌 ' : ''}{t.data.title ?? '（没有标题）'}
-              </Text>
-              <Text className="text-muted-foreground text-xs">{t.data.domain === 'personal' ? '私人 · ' : ''}{t.data.kind} · {temp ? '在建…' : when(t.data.last_item_at ?? t.data.created_at)}</Text>
+          const card = (
+            <View className={`w-full max-w-[780px] self-center mb-2 rounded-2xl border border-border bg-card px-4 py-3.5 flex-row items-center gap-3 ${temp ? 'opacity-65' : 'hover:bg-muted/40'}`}>
+              <View className={`w-2 h-2 rounded-full ${unread ? 'bg-accent' : 'bg-transparent'}`} />
+              <View className="flex-1 gap-0.5">
+                <Text className={`text-foreground text-sm ${unread ? 'font-semibold' : 'font-medium'}`} numberOfLines={1}>
+                  {t.data.pinned ? '📌 ' : ''}{t.data.title ?? '（没有标题）'}
+                </Text>
+                <Text className="text-muted-foreground text-xs">
+                  {t.data.domain === 'personal' ? '私人 · ' : ''}{t.data.kind} · {temp ? '创建中…' : when(t.data.last_item_at ?? t.data.created_at)}
+                </Text>
+              </View>
+              {!temp ? <View className="text-muted-foreground"><Icon name="chevron" size={15} /></View> : null}
             </View>
           )
-          return temp ? <View className="px-3 py-3 border-b border-border opacity-70">{line}</View> : (
-            <Link href={{ pathname: '/thread/[id]', params: { id: t.data.id } }} className="px-3 py-3 border-b border-border">{line}</Link>
+          return temp ? card : (
+            <Link href={{ pathname: '/thread/[id]', params: { id: t.data.id } }} asChild>
+              <Pressable>{card}</Pressable>
+            </Link>
           )
         }}
       />

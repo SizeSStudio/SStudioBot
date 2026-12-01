@@ -308,7 +308,7 @@ test("W3a device writes over a paired client channel: require client_op_id, idem
   // invite from paired client works; retry with same client_op_id never replays the pairing secret (409)
   const inv1 = await ch.req("POST", "/api/v1/devices/invites", { role: "client" }, { client_op_id: "op-client-inv-1" });
   assert.equal(inv1.status, 200);
-  assert.match(inv1.body.link, /^sstudiobot:\/\/pair#v1\./);
+  assert.match(inv1.body.link, /^untread:\/\/pair#v1\./);
   const inv2 = await ch.req("POST", "/api/v1/devices/invites", { role: "client" }, { client_op_id: "op-client-inv-1" });
   assert.equal(inv2.status, 409);
   assert.ok(!JSON.stringify(inv2.body).includes(inv1.body.link), "invite retry never stores or echoes the pairing code");
@@ -335,11 +335,11 @@ test("W3a device writes over a paired client channel: require client_op_id, idem
 test("Feishu /pair and /devices: only in my own DM", async () => {
   const c = hub.link.command;
   const pairText = c("pair", "", OWNER_DM_LANE)!;
-  assert.match(pairText, /sstudiobot:\/\/pair#v1\./);
+  assert.match(pairText, /untread:\/\/pair#v1\./);
   assert.match(pairText, /飞书的服务器/);
-  const link = /sstudiobot:\/\/pair#\S+/.exec(pairText)![0];
+  const link = /untread:\/\/pair#\S+/.exec(pairText)![0];
   assert.equal(decodePairCode(link).role, "client");
-  assert.equal(decodePairCode(/sstudiobot:\/\/pair#\S+/.exec(c("pair", "node", OWNER_DM_LANE)!)![0]).role, "node");
+  assert.equal(decodePairCode(/untread:\/\/pair#\S+/.exec(c("pair", "node", OWNER_DM_LANE)!)![0]).role, "node");
   assert.match(c("pair", "x", OWNER_DM_LANE)!, /用法/);
   // anywhere else it isn't a command of ours: undefined, the dispatcher treats the row as text
   for (const lane of ["feishu:dm:someone", "feishu:wb:th1", "client:main", "console:main"]) {
@@ -363,7 +363,7 @@ test("sbot status and sbot pair show the fingerprint and the link, never the key
   const text = out.join("\n");
   assert.ok(text.includes(shortFingerprint(hubKey.fingerprint)));
   assert.ok(text.includes(`hub_pk: ${hubKey.publicB64u}`), "the public key, for relay.yaml");
-  assert.match(text, /sstudiobot:\/\/pair#v1\./);
+  assert.match(text, /untread:\/\/pair#v1\./);
   const secret = /^x25519:(\S+)/.exec(readFileSync(join(h.keys, "hub.key"), "utf8"))![1]!;
   assert.ok(!text.includes(secret));
   assert.ok(!relayLog.join("\n").includes(secret));

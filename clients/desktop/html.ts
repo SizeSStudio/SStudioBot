@@ -6,7 +6,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { lstat, mkdir, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
-export const HTML_DIR_NAME = 'sbot-html'
+export const HTML_DIR_NAME = 'ut-html'
 export const HTML_MAX_BYTES = 20 * 1024 * 1024
 export const HTML_MAX_AGE_MS = 24 * 60 * 60 * 1000
 

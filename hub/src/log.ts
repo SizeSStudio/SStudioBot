@@ -8,7 +8,7 @@ type Fields = Record<string, unknown>;
 let redact = (s: string) => s;
 export function setRedactor(fn: (s: string) => string) { redact = fn; }
 
-let quiet = process.env.SBOT_LOG === "off";
+let quiet = (process.env.UT_LOG ?? process.env.SBOT_LOG) === "off";
 export function setQuiet(q: boolean) { quiet = q; }
 
 export function log(mod: string, msg: string, fields: Fields = {}) {

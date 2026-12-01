@@ -1,5 +1,6 @@
 node_modules/
 app/dist/
+web/dist/
 app/android/
 app/ios/
 app/.expo/

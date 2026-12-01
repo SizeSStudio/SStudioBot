@@ -33,7 +33,7 @@ export function readPairCode(text: string, now = Date.now()): ReadPairCode {
 export const peerUrl = (relay: string, hubPk: string): string => `${relay}?hub=${hubPk}`
 
 export const PAIR_ERROR_TEXT: Record<PairCodeError, string> = {
-  format: '这不是配对码：要整段 sstudiobot://pair#v1… 或 v1. 开头的码',
+  format: '这不是配对码：要整段 untread://pair#v1… 或 v1. 开头的码',
   relay: '配对码里的中继地址不能用（只认 wss://；ws:// 只认本机）',
   expired: '配对码过期了（10 分钟有效），重新拿一个',
 }

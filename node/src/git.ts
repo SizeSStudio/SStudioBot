@@ -26,22 +26,23 @@ export async function headOf(dir: string): Promise<string | undefined> {
 }
 
 const TASK = /^t\d{1,15}$/;
-const WT = "/.sbot-wt/";
+const WTS = ["/.ut-wt/", "/.sbot-wt/"] as const;
 
-/** `<repo>/.sbot-wt/<task>` on branch `sbot/<task>` (or the one the hub named); an existing one is reused. */
+/** `<repo>/.ut-wt/<task>` on branch `ut/<task>` (or the one the hub named); an existing one is reused. */
 export async function makeWorktree(repo: string, task: string, branch?: string): Promise<{ path: string; repo: string; branch: string }> {
   if (!TASK.test(task)) throw new Error("bad task id");
   const root = realpathSync(resolve(repo));
-  const br = branch ?? `sbot/${task}`;
+  const br = branch ?? `ut/${task}`;
   if (!/^[\w./-]{1,200}$/.test(br) || br.startsWith("-") || br.includes("..")) throw new Error("bad branch name");
-  const path = join(root, ".sbot-wt", task);
+  const path = join(root, ".ut-wt", task);
   if (existsSync(join(path, ".git"))) return { path, repo: root, branch: br };
   // the worktrees stay out of `git status` of the repo itself
   const common = await git(root, ["rev-parse", "--git-common-dir"], 10_000);
   if (common.code !== 0) throw new Error(`不是 git 仓库：${root}`);
   const exclude = join(isAbsolute(common.out.trim()) ? common.out.trim() : join(root, common.out.trim()), "info", "exclude");
   mkdirSync(dirname(exclude), { recursive: true });
-  if (!existsSync(exclude) || !readFileSync(exclude, "utf8").split("\n").includes(".sbot-wt/")) appendFileSync(exclude, "\n.sbot-wt/\n");
+  const curExclude = existsSync(exclude) ? readFileSync(exclude, "utf8").split("\n") : [];
+  if (!curExclude.includes(".ut-wt/")) appendFileSync(exclude, "\n.ut-wt/\n");
   const has = (await git(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${br}`], 10_000)).code === 0;
   const r = await git(root, has ? ["worktree", "add", "--", path, br] : ["worktree", "add", "-b", br, "--", path], 120_000);
   if (r.code !== 0) throw new Error(`worktree 建不了：${r.err.trim().slice(0, 500)}`);
@@ -51,8 +52,9 @@ export async function makeWorktree(repo: string, task: string, branch?: string):
 /** I pressed 清理: only a path of ours, never --force (uncommitted work stops it), the branch stays. */
 export async function removeWorktree(path: string): Promise<{ removed: boolean; error?: string }> {
   const p = resolve(path);
-  const i = p.indexOf(WT);
-  if (i < 0 || !TASK.test(p.slice(i + WT.length))) return { removed: false, error: "不是节点建的 worktree（不在 .sbot-wt/<任务> 下）" };
+  let i = -1, wt = "";
+  for (const cand of WTS) { const idx = p.indexOf(cand); if (idx >= 0) { i = idx; wt = cand; break; } }
+  if (i < 0 || !TASK.test(p.slice(i + wt.length))) return { removed: false, error: "不是节点建的 worktree（不在 .ut-wt/<任务> 或 .sbot-wt/<任务> 下）" };
   if (!existsSync(p)) return { removed: true };
   const r = await git(p.slice(0, i), ["worktree", "remove", "--", p], 60_000);
   return r.code === 0 ? { removed: true } : { removed: false, error: r.err.trim().slice(0, 500) || "git worktree remove 失败" };

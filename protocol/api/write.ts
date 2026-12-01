@@ -71,12 +71,25 @@ export const ThreadPatchReq = z.object({
 });
 export type ThreadPatchReq = z.infer<typeof ThreadPatchReq>;
 
+/** One inline attachment uploaded with a chat message (stored into Hub blobs; total per-message payload stays within the 1 MiB Noise frame budget). */
+export const MessageAttachmentReq = z.object({
+  name: z.string().trim().min(1).max(200),
+  mime: z.string().trim().min(1).max(120),
+  data_b64: z.string().min(1).max(700_000),
+});
+export type MessageAttachmentReq = z.infer<typeof MessageAttachmentReq>;
+
 /**
  * POST /api/v1/threads/:id/messages — I typed this (it is `owner`, a turn I typed myself). It goes into the inbox of
  * the thread's lane; a task thread's input goes to that task's session (W4). Feishu mirror threads are read-only (D9):
  * 409. If the lane is busy the input waits its turn (`queued`); it can be withdrawn until it starts.
  */
-export const MessageReq = z.object({ text: z.string().min(1).max(20_000) });
+export const MessageReq = z.object({
+  text: z.string().min(1).max(20_000),
+  tier: z.enum(["chat", "work", "light", "expert"]).optional(),
+  thinking: z.boolean().optional(),
+  attachments: z.array(MessageAttachmentReq).max(4).optional(),
+});
 export type MessageReq = z.infer<typeof MessageReq>;
 export const MessageRes = z.object({
   input: Input,
@@ -216,6 +229,9 @@ export const WRITES: Readonly<Record<string, { kind: WriteKind; locked?: true }>
   "POST /api/v1/jobs/:name/run": { kind: "confirmed" },
   "POST /api/v1/groups/:id": { kind: "confirmed" },
   "POST /api/v1/memory/rollback": { kind: "confirmed" },
+  "POST /api/v1/connectors/feishu/qr/:id/apply": { kind: "confirmed" },
+  "POST /api/v1/connectors/feishu/sync-lark": { kind: "confirmed" },
+  "POST /api/v1/connectors/feishu/groups/review": { kind: "confirmed" },
 };
 
 /**

@@ -8,6 +8,7 @@ import { z } from "zod";
 import { ConfigChange, Item, Learned, Proposal, Run } from "./entities.ts";
 import { FormFieldError, FormPayload } from "./config-form.ts";
 import { Dismissal } from "./ledgers.ts";
+import { KbCapability } from "../node/kb.ts";
 
 const seq = z.number().int().nonnegative();
 const ms = z.number().int();
@@ -205,7 +206,29 @@ export type SecretRes = z.infer<typeof SecretRes>;
 
 // ── models (§办2) ───────────────────────────────────────────────────────────────────────────────────────────────
 
-/** GET /api/v1/models — tiers, endpoints (base_url masked, key by name only), budgets. Edit models.yaml via config. */
+export const HarnessModelOption = z.object({
+  id: z.string(),
+  name: z.string(),
+});
+export type HarnessModelOption = z.infer<typeof HarnessModelOption>;
+
+export const HarnessInfo = z.object({
+  kind: z.enum(["pi", "agy-acp"]),
+  binary: z.string().nullable(),
+  model: z.string().nullable(),
+  thought_level: z.enum(["low", "medium", "high", "xhigh"]).nullable(),
+  tier_models: z.record(z.string(), z.string()).optional(),
+  triage_via_harness: z.boolean(),
+  triage_model: z.string().nullable(),
+  sandbox: z.boolean(),
+  include_default_customizations: z.boolean(),
+  agy_available: z.boolean(),
+  agy_version: z.string().nullable(),
+  agy_models: z.array(HarnessModelOption),
+});
+export type HarnessInfo = z.infer<typeof HarnessInfo>;
+
+/** GET /api/v1/models — tiers, endpoints (base_url masked, key by name only), budgets, optional harness. Edit models.yaml via config. */
 export const ModelsRes = z.object({
   tiers: z.array(z.object({
     name: z.string(), endpoint: z.string().nullable(), model: z.string().nullable(), price: z.unknown(), today: money,
@@ -215,9 +238,136 @@ export const ModelsRes = z.object({
   })),
   budgets: z.unknown(),
   hash: z.string(),
+  harness: HarnessInfo.optional(),
 });
 /** PUT /api/v1/models/:tier { model, hash } — switch one tier's model (a models.yaml write: hash-locked, 409 like config). */
 export const TierModelReq = z.object({ model: z.string().regex(/^[\w./:@-]{2,120}$/), hash: z.string().min(1).max(100) });
+
+/**
+ * POST /api/v1/models/probe — read-only connectivity check and model catalog discovery against an upstream LLM
+ * endpoint (either a saved endpoint from models.yaml or an unsaved draft). Ephemeral `api_key` is never logged, stored
+ * or echoed; all errors are redacted.
+ */
+export const ModelProbeReq = z.object({
+  endpoint: z.string().min(1).max(64).optional(),
+  base_url: z.string().min(1).max(500).optional(),
+  auth: z.enum(["bearer", "x-api-key"]).optional(),
+  key_ref: SECRET_NAME.optional(),
+  api_key: z.string().min(1).max(8192).regex(/^[^\r\n\0]+$/).optional(),
+});
+export type ModelProbeReq = z.infer<typeof ModelProbeReq>;
+export const DiscoveredModel = z.object({
+  id: z.string(),
+  name: text.nullable().optional(),
+  owned_by: text.nullable().optional(),
+});
+export type DiscoveredModel = z.infer<typeof DiscoveredModel>;
+export const ModelProbeRes = z.object({
+  ok: z.boolean(),
+  status: int.nullable(),
+  latency_ms: int.nonnegative(),
+  path: z.string().nullable(),
+  models: z.array(DiscoveredModel),
+  error: text.nullable(),
+});
+export type ModelProbeRes = z.infer<typeof ModelProbeRes>;
+
+// ── connectors: Feishu status & QR onboarding / lark-cli user auth ──────────────────────────────────────────────
+
+/** Summary of discovered Feishu groups and observer review gate status. */
+export const FeishuGroupsSummary = z.object({
+  reviewed: z.boolean(),
+  default_act: z.enum(["always", "when_mentioned", "digest", "disabled"]),
+  total: int.nonnegative(),
+  always: int.nonnegative(),
+  digest: int.nonnegative(),
+  disabled: int.nonnegative(),
+});
+export type FeishuGroupsSummary = z.infer<typeof FeishuGroupsSummary>;
+
+/** GET /api/v1/connectors/feishu/status — live Feishu bot + lark-cli user identity readiness. */
+export const FeishuConnectorStatusRes = z.object({
+  app_configured: z.boolean(),
+  bot_connected: z.boolean(),
+  mode: z.enum(["live", "shadow", "off"]),
+  lark_cli_installed: z.boolean(),
+  lark_user_ready: z.boolean(),
+  lark_hint: text.nullable().optional(),
+  lark_bot_ready: z.boolean().optional(),
+  lark_app_id_masked: z.string().nullable().optional(),
+  lark_open_id: z.string().nullable().optional(),
+  lark_user_name: z.string().nullable().optional(),
+  lark_reused_host_home: z.boolean().optional(),
+  groups: FeishuGroupsSummary.optional(),
+});
+export type FeishuConnectorStatusRes = z.infer<typeof FeishuConnectorStatusRes>;
+
+/** POST /api/v1/connectors/feishu/groups/review — explicit owner confirmation to enable Feishu group observation. */
+export const FeishuGroupsReviewReq = z.object({
+  default: z.enum(["always", "when_mentioned"]),
+});
+export type FeishuGroupsReviewReq = z.infer<typeof FeishuGroupsReviewReq>;
+
+export const FeishuGroupsReviewRes = z.object({
+  ok: z.literal(true),
+  groups: FeishuGroupsSummary,
+});
+export type FeishuGroupsReviewRes = z.infer<typeof FeishuGroupsReviewRes>;
+
+/** POST /api/v1/connectors/feishu/sync-lark — sync existing lark-cli login (open_id + App ID) into hub config/secrets. */
+export const FeishuSyncLarkReq = z.object({
+  ack: z.array(z.string().min(1).max(400)).max(50).optional(),
+});
+export type FeishuSyncLarkReq = z.infer<typeof FeishuSyncLarkReq>;
+
+export const FeishuSyncLarkRes = z.object({
+  ok: z.literal(true),
+  app_id_synced: z.boolean(),
+  app_id_masked: z.string().nullable(),
+  open_id_synced: z.boolean(),
+  open_id: z.string().nullable(),
+  needs_app_secret: z.boolean(),
+});
+export type FeishuSyncLarkRes = z.infer<typeof FeishuSyncLarkRes>;
+
+export const FeishuQrMode = z.enum(["lark-login", "app-register"]);
+export type FeishuQrMode = z.infer<typeof FeishuQrMode>;
+
+/** POST /api/v1/connectors/feishu/qr/start — launch a short-TTL QR login / app-register flow on the hub. */
+export const FeishuQrStartReq = z.object({
+  mode: FeishuQrMode.optional(),
+});
+export type FeishuQrStartReq = z.infer<typeof FeishuQrStartReq>;
+
+export const FeishuQrStartRes = z.object({
+  flow_id: z.string().min(1).max(64),
+  url: z.string().min(1).max(2000),
+  expires_at: ms,
+  mode: FeishuQrMode,
+});
+export type FeishuQrStartRes = z.infer<typeof FeishuQrStartRes>;
+
+/** GET /api/v1/connectors/feishu/qr/:id — read-only poll; NEVER returns app_secret or raw tokens. */
+export const FeishuQrPollRes = z.object({
+  status: z.enum(["pending", "ready", "applied", "expired", "error"]),
+  app_id_masked: text.nullable().optional(),
+  open_id: text.nullable().optional(),
+  error: text.nullable().optional(),
+});
+export type FeishuQrPollRes = z.infer<typeof FeishuQrPollRes>;
+
+/** POST /api/v1/connectors/feishu/qr/:id/apply — user-confirmed persist with WidenAck + Feishu hot-reload. */
+export const FeishuQrApplyReq = z.object({
+  ack: z.array(z.string().min(1).max(400)).max(50).optional(),
+});
+export type FeishuQrApplyReq = z.infer<typeof FeishuQrApplyReq>;
+
+export const FeishuQrApplyRes = z.object({
+  ok: z.boolean(),
+  applied: z.array(z.string()),
+  mode: FeishuQrMode,
+});
+export type FeishuQrApplyRes = z.infer<typeof FeishuQrApplyRes>;
 
 // ── sources, jobs, dream, health, groups ────────────────────────────────────────────────────────────────────────
 
@@ -311,3 +461,29 @@ export const MemoryCommitRes = z.object({
 /** POST /api/v1/memory/rollback { sha } — undo that commit (a new revert commit). */
 export const MemoryRollbackReq = z.object({ sha: z.string().regex(/^[0-9a-f]{7,64}$/) });
 export const MemoryRollbackRes = z.object({ sha: z.string(), reverted: z.string() });
+/** GET /api/v1/memory/kb-status — live status of the connected Knowledge Base node (from online nodes.extra_json). */
+export const MemoryKbStatusRes = z.object({
+  connected: z.boolean(),
+  nodeId: z.string().nullable(),
+  nodeName: text.nullable().optional(),
+  kb: KbCapability.nullable(),
+});
+export type MemoryKbStatusRes = z.infer<typeof MemoryKbStatusRes>;
+
+/** GET /api/v1/memory/kb-query — owner-only live read query proxied to the online KB node (progressive search / claims / recent). */
+export const MemoryKbQueryQuery = z.object({
+  tool: z.enum(["kb_overview", "kb_search", "kb_claims", "kb_recent", "kb_browse", "kb_people"]),
+  q: z.string().max(200).optional(),
+  status: z.enum(["active", "superseded", "disputed", "rejected", "all"]).optional(),
+  domain: z.string().max(80).optional(),
+  limit: z.coerce.number().int().min(1).max(30).optional(),
+});
+export const MemoryKbQueryRes = z.object({
+  ok: z.boolean(),
+  connected: z.boolean(),
+  nodeId: z.string().nullable().optional(),
+  hitCount: z.number().int().nonnegative().optional(),
+  text: z.string().optional(),
+  error: z.string().optional(),
+});
+export type MemoryKbQueryRes = z.infer<typeof MemoryKbQueryRes>;

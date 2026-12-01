@@ -15,8 +15,8 @@ import { ExecRes, FsReadRes, Hello, type HelloRes } from "../../protocol/node/he
 import type { NodeClient } from "./tools/registry.ts";
 import { log } from "./log.ts";
 
-export const nodeSocketPath = (nodeDir: string) =>
-  process.env.SBOT_NODE_SOCK ?? (process.platform === "win32" ? "\\\\.\\pipe\\sbot-hub" : join(nodeDir, "hub.sock"));
+export const nodeSocketPath = (nodeDir: string, env: NodeJS.ProcessEnv = process.env) =>
+  env.UT_NODE_SOCK ?? env.SBOT_NODE_SOCK ?? (process.platform === "win32" ? "\\\\.\\pipe\\sbot-hub" : join(nodeDir, "hub.sock"));
 
 /** A group name (from /etc/group) or a numeric gid. */
 export function gidOf(group: string, groupFile = "/etc/group"): number {
@@ -32,7 +32,7 @@ export function gidOf(group: string, groupFile = "/etc/group"): number {
  * $SBOT_HOME/node/: ours, 0750, group = the node account's (so it can enter and connect, nobody else can). Returns
  * the gid it set, if any. Changing a directory's group needs the hub's account to be in that group (deploy, 05).
  */
-export function ensureNodeDir(dir: string, group = process.env.SBOT_NODE_GROUP): number | undefined {
+export function ensureNodeDir(dir: string, group = process.env.UT_NODE_GROUP ?? process.env.SBOT_NODE_GROUP): number | undefined {
   mkdirSync(dir, { recursive: true, mode: 0o750 });
   if (process.platform === "win32") return undefined;
   const st = statSync(dir);
@@ -69,7 +69,7 @@ export class NodeLink implements NodeClient {
 
   async listen(nodeDir: string): Promise<string> {
     const path = nodeSocketPath(nodeDir);
-    const gid = process.env.SBOT_NODE_SOCK ? undefined : ensureNodeDir(nodeDir);
+    const gid = (process.env.UT_NODE_SOCK ?? process.env.SBOT_NODE_SOCK) ? undefined : ensureNodeDir(nodeDir);
     if (process.platform !== "win32" && existsSync(path)) unlinkSync(path);
     this.#server = createServer((sock) => this.#accept(sock));
     await new Promise<void>((res, rej) => { this.#server!.once("error", rej); this.#server!.listen(path, () => { this.#server!.off("error", rej); res(); }); });

@@ -10,7 +10,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { Decrypter, Encrypter } from "age-encryption";
 import type { Db } from "./db/db.ts";
 import type { Home } from "./home.ts";
@@ -22,8 +22,8 @@ import { pack, unpack, type TarEntry } from "./tar.ts";
 
 const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 const day = (ms: number) => new Intl.DateTimeFormat("sv-SE", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
-export const BACKUP_RE = /^sbot-(\d{4}-\d{2}-\d{2})\.tar\.age$/;
-export const backupName = (d: string) => `sbot-${d}.tar.age`;
+export const BACKUP_RE = /^(?:ut|sbot)-(\d{4}-\d{2}-\d{2})\.tar\.age$/;
+export const backupName = (d: string) => `ut-${d}.tar.age`;
 
 export interface Manifest {
   format: 1;
@@ -61,11 +61,12 @@ export async function collect(db: Db, h: Home, now = Date.now()): Promise<{ entr
   try {
     const entries: TarEntry[] = [];
     // consistent snapshot while the hub keeps writing (WAL)
-    const snap = join(tmp, "sbot.db");
+    const dbFile = basename(h.db) === "ut.db" ? "ut.db" : "sbot.db";
+    const snap = join(tmp, dbFile);
     db.raw.exec(`VACUUM INTO '${snap.replace(/'/g, "''")}'`);
     const ok = integrityCheck(snap);
     if (ok !== "ok") throw new BackupError(`snapshot integrity_check: ${ok.slice(0, 200)}`);
-    entries.push({ name: "sbot.db", data: readFileSync(snap) });
+    entries.push({ name: dbFile, data: readFileSync(snap) });
     for (const [name, dir] of [["config", h.config], ["agent-home", h.agentHome]] as const) {
       const out = join(tmp, `${name}.bundle`);
       if (await bundle(dir, out)) entries.push({ name: `${name}.bundle`, data: readFileSync(out) });
@@ -182,7 +183,7 @@ export async function openBackup(file: string, identities: string[]): Promise<{ 
     if (got.length !== want.bytes || sha256(got) !== want.sha256) throw new BackupError(`${name} 的 sha256 对不上`);
   }
   for (const name of entries.keys()) if (name !== "manifest.json" && !manifest.files[name]) throw new BackupError(`备份里多了 manifest 没列的 ${name}`);
-  if (!entries.has("sbot.db")) throw new BackupError("备份里没有数据库");
+  if (!entries.has("ut.db") && !entries.has("sbot.db")) throw new BackupError("备份里没有数据库");
   return { manifest, entries };
 }
 
@@ -208,8 +209,10 @@ export async function restore(file: string, identityFile: string, h: Home, o: { 
   mkdirSync(work, { recursive: true, mode: 0o700 });
   try {
     // check everything in a scratch dir first, so a bad part leaves the home as it was
-    const snap = join(work, "sbot.db");
-    writeFileSync(snap, entries.get("sbot.db")!, { mode: 0o600 });
+    const dbEntry = entries.get("ut.db") ?? entries.get("sbot.db");
+    if (!dbEntry) throw new BackupError("备份里没有数据库");
+    const snap = join(work, basename(h.db));
+    writeFileSync(snap, dbEntry, { mode: 0o600 });
     const ok = integrityCheck(snap);
     if (ok !== "ok") throw new BackupError(`数据库快照 integrity_check 没过：${ok.slice(0, 200)}`);
     for (const name of ["config", "agent-home"]) {

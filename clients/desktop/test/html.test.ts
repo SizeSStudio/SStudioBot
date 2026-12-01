@@ -129,16 +129,30 @@ test('cleanupHtmlCache: deletes only cached .html/.tmp files older than 24 h; le
   assert.equal(await cleanupHtmlCache(sym), 0)
 })
 
-test('preload.cjs keeps the bridge narrow (device, pair, link, html, guarded bootstrap only)', () => {
+test('preload.cjs keeps the bridge narrow (no models.probe or modelVault.revealForRestore; localHub, localKb, guarded bootstrap only)', () => {
   const here = path.dirname(fileURLToPath(import.meta.url))
   const src = readFileSync(path.join(here, '../preload.cjs'), 'utf8')
   const channels = [...src.matchAll(/ipcRenderer\.invoke\(\s*'([^']+)'/g)].map((m) => m[1])
+  assert.equal(channels.includes('models.probe'), false, 'models.probe IPC must stay removed (P0)')
+  assert.equal(channels.includes('modelVault.revealForRestore'), false, 'modelVault.revealForRestore IPC must stay removed (P0)')
   assert.deepEqual(channels.sort(), [
-    'bootstrap.connectExisting', 'bootstrap.initialize', 'bootstrap.preflight', 'bootstrap.provision', 'bootstrap.tunnelStatus',
+    'bootstrap.connectExisting', 'bootstrap.initialize', 'bootstrap.migrateLocal', 'bootstrap.preflight',
+    'bootstrap.provision', 'bootstrap.restart', 'bootstrap.tunnelStatus', 'bootstrap.upgrade',
     'device.publicKey', 'device.sign',
     'html.open',
     'link.open',
+    'localHub.restart', 'localHub.startAndPair', 'localHub.status', 'localHub.stop',
+    'localKb.addMount', 'localKb.info', 'localKb.ingestNow', 'localKb.openInspector', 'localKb.removeMount',
+    'modelVault.list', 'modelVault.remove', 'modelVault.restoreToLocalHub', 'modelVault.save',
+    'notify.badge', 'notify.show',
     'pair.accept', 'pair.cancel', 'pair.current', 'pair.forget', 'pair.pending', 'pair.save', 'pair.takeLink',
     'updater.check', 'updater.download', 'updater.state',
   ])
+})
+
+test('main.ts uses mock keychain in --selftest so automated tests never trigger macOS Keychain prompts', () => {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  const src = readFileSync(path.join(here, '../main.ts'), 'utf8')
+  assert.match(src, /if \(SELFTEST\)[\s\S]*app\.commandLine\.appendSwitch\('use-mock-keychain'\)/)
+  assert.match(src, /backend\s*=\s*SELFTEST\s*\?\s*'mock-keychain'\s*:/)
 })

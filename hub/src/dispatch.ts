@@ -15,21 +15,22 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { Db, Row } from "./db/db.ts";
 import type { Home } from "./home.ts";
-import { measureConf, tierConf, TIERS, type Tier } from "./config/load.ts";
+import { measureConf, TIERS, type Tier } from "./config/load.ts";
+import { activeModelLabel } from "./runner/harness.ts";
 import { colOf, ownerTyped, payloadOf, seesPersonal, sourceLabel, turnOf, type TurnContext } from "./turn.ts";
 import { setKick } from "./inbox.ts";
 import { issueToken, revokeRun } from "./proxy.ts";
 import { classifyUpstream, nextAttempt, retryDeadline, type UpstreamFailure } from "./retry.ts";
-import { toolsFor, toolNamed, type NodeClient, type ToolCtx } from "./tools/registry.ts";
+import { toolsFor, toolNamed, type KbNodeTransport, type NodeClient, type ToolCtx } from "./tools/registry.ts";
 import { queueReply, replyGated } from "./reply.ts";
 import type { CommitChecker } from "./commit-check.ts";
 import { itemStart } from "./items.ts";
 import { touchThread } from "./api/threads.ts";
 import { mainlineOf } from "./api/views.ts";
-import { promptFiles, systemPrompt } from "./runner/prompt.ts";
+import { promptFiles, systemPrompt, liveSourcesSection } from "./runner/prompt.ts";
 import { learnedSection } from "./improve/learned.ts";
 import { submitApproval, invalidateForOwnerMessage } from "./approvals.ts";
-import { putBlob } from "./blobs.ts";
+import { getBlob, putBlob } from "./blobs.ts";
 import { localStamp } from "./time.ts";
 import { redact } from "./tools/redact.ts";
 import type { StreamHandle } from "./channels/types.ts";
@@ -131,7 +132,7 @@ export function replyTurn(rows: Row[]): TurnContext {
 type Active = { run_id: string; ac: AbortController; stopped: boolean; done: Promise<void> };
 
 export interface DispatchDeps {
-  db: Db; h: Home; runner: Runner; node?: NodeClient; batchMax?: number; onItem?: (run_id: string, lane: string, e: ItemEvent) => void;
+  db: Db; h: Home; runner: Runner; node?: NodeClient; kbNodes?: KbNodeTransport; batchMax?: number; onItem?: (run_id: string, lane: string, e: ItemEvent) => void;
   /** §底3.4 for the others column; missing → every agent-written reply there waits for approval */
   commitCheck?: CommitChecker;
   /** card clicks (kind `card`) answered by code (channels/card-rows.ts); set → card rows never become run input */
@@ -378,14 +379,14 @@ export class Dispatcher {
       const run_id = newRunId(), src = sourceLabel(rows), first = rows[0]!;
       const p = payloadOf(rows[rows.length - 1]!);
       const tier: Tier = TIERS.includes(p.tier) ? p.tier : "chat";
+      const thinking = typeof p.thinking === "boolean" ? p.thinking : undefined;
       const role: Role = "main";
       const sess = db.one<{ session_ref: string | null }>("SELECT session_ref FROM sessions WHERE key = ?", lane);
-      let model: string | null = null;
-      try { model = tierConf(tier).model; } catch { /* reported by the run */ }
+      const model = activeModelLabel(tier);
       db.run(`INSERT INTO runs(id, lane, session_key, session_ref, role, tier, model, status, device_id, started) VALUES (?,?,?,?,?,?,?, 'running', ?, ?)`,
         run_id, lane, lane, sess?.session_ref ?? null, role, tier, model, (first.device_id as string | null) ?? null, Date.now());
       for (const r of rows) db.run("UPDATE inbox SET status = 'processing', run_id = ?, tries = tries + 1 WHERE id = ?", run_id, Number(r.id));
-      return { rows, run_id, src, tier, role, session_ref: sess?.session_ref ?? undefined };
+      return { rows, run_id, src, tier, thinking, role, session_ref: sess?.session_ref ?? undefined };
     });
     if (!picked) return;
     const ac = new AbortController();
@@ -395,26 +396,45 @@ export class Dispatcher {
       .finally(() => { this.#active.delete(lane); this.kick(); });
   }
 
-  async #execute(lane: string, p: { rows: Row[]; run_id: string; src: string; tier: Tier; role: Role; session_ref?: string }, a: Active) {
+  async #execute(lane: string, p: { rows: Row[]; run_id: string; src: string; tier: Tier; thinking?: boolean; role: Role; session_ref?: string }, a: Active) {
     const { db, h, runner } = this.d;
-    const t0 = Date.now(), col = colOf(p.src), turn = { ...replyTurn(p.rows), src: p.src };
-    const ctx: ToolCtx = { db, h, run_id: p.run_id, lane, src: p.src, col, turn, node: this.d.node, replies: 0, commitCheck: this.d.commitCheck };
-    const token = issueToken(db, { run_id: p.run_id, tier: p.tier, requester: p.role });
+    const t0 = Date.now(), col = colOf(p.src), rawTurn = { ...replyTurn(p.rows), src: p.src };
+    // Scheduled/proactive turns falling back to desktop main (`channel: "console"`) deliver through the built-in
+    // `client` channel so Outbox never marks them `unrouted` while preserving `surface: "console:chat"`.
+    const turn = rawTurn.channel === "console" ? { ...rawTurn, channel: "client" } : rawTurn;
+    const ctx: ToolCtx = { db, h, run_id: p.run_id, lane, src: p.src, col, turn, node: this.d.node, kbNodes: this.d.kbNodes, replies: 0, commitCheck: this.d.commitCheck };
+    const token = issueToken(db, { run_id: p.run_id, tier: p.tier, requester: p.role, thinking: p.thinking });
     log("dispatch", "run start", { run: p.run_id, lane, src: p.src, n: p.rows.length });
     // only a run I typed streams: what goes back to someone else passes the commitment check first, and a job's card
     // would rule out a clean rerun (§底4.3) ※
     const card = col === "typed" ? this.d.stream?.({ runId: p.run_id, lane, turn }) : undefined;
-    let shownDone = "", shownCur = "";
+    let shownDone = "", shownCur = "", emittedAssistant = false;
     const show = () => card?.update([shownDone, shownCur].filter(Boolean).join("\n\n"));
     let res: RunResult;
+    const attachments: Array<{ name: string; mime: string; data: Buffer; blobRef?: string }> = [];
+    for (const r of p.rows) {
+      const rawAtt = payloadOf(r).attachments;
+      if (!Array.isArray(rawAtt)) continue;
+      for (const a of rawAtt) {
+        if (!a || typeof a !== "object") continue;
+        const { name, mime, blob_ref } = a as { name?: unknown; mime?: unknown; blob_ref?: unknown };
+        if (typeof name !== "string" || typeof mime !== "string" || typeof blob_ref !== "string") continue;
+        const data = getBlob(h.blobs, blob_ref);
+        if (data) attachments.push({ name, mime, data, blobRef: blob_ref });
+      }
+    }
     try {
       res = await runner.run({
-        lane, role: p.role, tier: p.tier, session_ref: p.session_ref,
+        lane, role: p.role, tier: p.tier, thinking: p.thinking, session_ref: p.session_ref,
         system: systemPrompt({ files: promptFiles(h.agentHome, col, lane), turn, src: p.src, col, lane, matter: matterContext(db, h.agentHome, lane),
-          learned: learnedSection(db, { mine: col !== "others", personal: col === "typed" && seesPersonal(lane) }) }),
-        input: turnText(p.rows), tools: toolsFor(col), ctx, token, signal: a.ac.signal,
+          learned: learnedSection(db, { mine: col !== "others", personal: col === "typed" && seesPersonal(lane) }),
+          sources: liveSourcesSection(db, col, lane) }),
+        input: turnText(p.rows), ...(attachments.length > 0 ? { attachments } : {}), tools: toolsFor(col), ctx, token, signal: a.ac.signal,
         onItem: (e) => {
-          if (e.k === "message") itemStart(db, h.blobs, { lane, run_id: p.run_id, kind: "assistant", body: { text: e.text }, status: "done" });
+          if (e.k === "message") {
+            emittedAssistant = true;
+            itemStart(db, h.blobs, { lane, run_id: p.run_id, kind: "assistant", body: { text: e.text }, status: "done" });
+          }
           // deltas are redacted by the runner; a finished message replaces its deltas
           if (card && e.k === "delta") { shownCur += e.text; show(); }
           if (card && e.k === "message") { shownDone = [shownDone, redact(e.text)].filter(Boolean).join("\n\n"); shownCur = ""; show(); }
@@ -434,7 +454,7 @@ export class Dispatcher {
       try { await replyGated(ctx, res.output.trim()); } catch (e) { log("dispatch", "gated reply failed", { run: p.run_id, err: String((e as Error)?.message ?? e).slice(0, 200) }); }
       ctx.replies++;
     }
-    this.#finish(lane, p, res, ctx, t0, carded);
+    this.#finish(lane, p, res, ctx, t0, carded, emittedAssistant);
   }
 
   /**
@@ -452,7 +472,7 @@ export class Dispatcher {
     return true;
   }
 
-  #finish(lane: string, p: { rows: Row[]; run_id: string; role: Role; tier: Tier }, res: RunResult, ctx: ToolCtx, t0: number, carded = false) {
+  #finish(lane: string, p: { rows: Row[]; run_id: string; role: Role; tier: Tier }, res: RunResult, ctx: ToolCtx, t0: number, carded = false, emittedAssistant = false) {
     const { db } = this.d;
     const failure: UpstreamFailure | undefined = res.stop === "error" ? classifyUpstream(res.error) : undefined;
     // §底4.3: a scheduled row whose run failed upstream, said nothing and changed nothing waits and tries again
@@ -460,6 +480,7 @@ export class Dispatcher {
     const fp = res.stop === "error" && !failure ? errFingerprint(p.role, lane, res.error ?? "") : null;
     const scheduled = rerunnable ? p.rows.filter(isScheduled) : [];
     let trip = false;
+    let notifyAssistantText: string | undefined;
     db.tx(() => {
       const steered = new Set(res.undelivered);
       for (const id of steered) db.run("UPDATE inbox SET status = ?, run_id = NULL WHERE id = ?", res.stop === "aborted" ? "dropped" : "received", id);
@@ -474,15 +495,27 @@ export class Dispatcher {
       if (carded) {
         // the card already said it, ending included
       } else if (res.stop === "done") {
-        if (ctx.replies === 0 && res.output.trim()) queueReply(ctx, res.output.trim());
+        if (ctx.replies === 0 && res.output.trim()) {
+          const outText = res.output.trim();
+          if (ctx.turn.channel === "client" && !emittedAssistant) {
+            itemStart(db, this.d.h.blobs, { lane, run_id: p.run_id, kind: "assistant", body: { text: outText }, status: "done" });
+            notifyAssistantText = outText;
+          }
+          queueReply(ctx, outText);
+        }
       } else if (res.stop === "aborted") {
         queueReply(ctx, "（已停下）");
       } else if (!scheduled.length || p.rows.some((r) => !isScheduled(r))) {
         // a scheduled row waiting for upstream says nothing yet; anything else in the batch hears about the error
-        const why = `这一轮出错了：${String(res.error ?? "").slice(0, 200)}`;
+        const why = `这一轮出错了：${redact(String(res.error ?? "")).slice(0, 200)}`;
         // the error text is ours, not for another person's conversation: system and others both go to the admin outlet ※
         if (ctx.col !== "typed") void notify.admin(`${lane}：${why}`);
-        else queueReply(ctx, `（${why}）`);
+        else {
+          queueReply(ctx, `（${why}）`);
+          if (ctx.turn.channel === "client") {
+            itemStart(db, this.d.h.blobs, { lane, run_id: p.run_id, kind: "notice", name: "run_error", body: { text: why }, status: "error" });
+          }
+        }
       }
       if (scheduled.length) this.#requeue(scheduled, failure!);
       const status = res.stop === "done" ? "done" : res.stop === "aborted" ? "aborted" : "failed";
@@ -501,6 +534,7 @@ export class Dispatcher {
         }
       }
     });
+    if (notifyAssistantText) this.d.onItem?.(p.run_id, lane, { k: "message", text: notifyAssistantText });
     if (trip) {
       const n = measureConf().breaker;
       submitApproval(db, {
@@ -529,8 +563,7 @@ export class Dispatcher {
     const { db, h, runner } = this.d;
     if (this.#closed) throw new Error("hub is stopping");
     const tier: Tier = "work", src = `group:${j.chat}`, col = colOf(src);
-    let model: string | null = null;
-    try { model = tierConf(tier).model; } catch { /* reported by the run */ }
+    const model = activeModelLabel(tier);
     db.run(`INSERT INTO runs(id, lane, session_key, role, tier, model, status, input_ref, versions_json, started) VALUES (?,?,NULL,'draft',?,?, 'running', ?, ?, ?)`,
       j.runId, j.lane, tier, model, putBlob(h.blobs, j.text), JSON.stringify({ ...j.versions, model }), Date.now());
     // channel "draft" has no plugin: even if something tried to reply, the outbox would mark it unrouted

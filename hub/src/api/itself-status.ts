@@ -8,12 +8,17 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import type { z } from "zod";
 import * as P from "../../../protocol/api/itself.ts";
 import {
-  HealthQuery, MemoryLogQuery, MemoryPageQuery, MemoryPagesQuery, MemoryRollbackReq, MemorySearchQuery, RunsQuery, UsageQuery,
+  FeishuQrStartReq, HealthQuery, MemoryKbQueryQuery, MemoryLogQuery, MemoryPageQuery, MemoryPagesQuery, MemoryRollbackReq, MemorySearchQuery, ModelProbeReq, RunsQuery, UsageQuery,
   DreamRes as DreamResSchema,
 } from "../../../protocol/api/itself.ts";
+import { KbCapability, KbQueryRes, type KbQueryReq } from "../../../protocol/node/kb.ts";
+import type { KbNodeTransport } from "../tools/registry.ts";
+import { feishuAuthFlows } from "../channels/feishu/auth-flow.ts";
+import { probeModelEndpoint } from "../models-probe.ts";
 import type { Req } from "../../../protocol/frames.ts";
 import { putBlob } from "../blobs.ts";
-import { alertLines, cached, dreamConf, gateConf, groupsConf, sourcesConf, TIERS, type Activation, type ModelsConf } from "../config/load.ts";
+import { alertLines, cached, dreamConf, gateConf, groupsConf, harnessConf, sourcesConf, TIERS, type Activation, type ModelsConf } from "../config/load.ts";
+import { getCachedAgyDetection, refreshAgyDetection } from "../runner/agy-acp.ts";
 import { readConfigFile } from "../config/write.ts";
 import type { Db, Row } from "../db/db.ts";
 import { home } from "../home.ts";
@@ -38,7 +43,7 @@ type OverviewRes = I<"OverviewRes">; type SourcesRes = I<"SourcesRes">; type Run
 type DreamRes = I<"DreamRes">; type HealthRes = I<"HealthRes">; type GroupsRes = I<"GroupsRes">; type ModelsRes = I<"ModelsRes">;
 type MemoryLogRes = I<"MemoryLogRes">; type MemoryPage = I<"MemoryPage">; type MemoryPagesRes = I<"MemoryPagesRes">;
 type MemoryPageRes = I<"MemoryPageRes">; type MemorySearchRes = I<"MemorySearchRes">; type MemoryCommitRes = I<"MemoryCommitRes">;
-type MemoryRollbackRes = I<"MemoryRollbackRes">;
+type MemoryRollbackRes = I<"MemoryRollbackRes">; type MemoryKbStatusRes = I<"MemoryKbStatusRes">;
 
 export interface StatusDeps {
   db: Db;
@@ -49,6 +54,8 @@ export interface StatusDeps {
   runJob?: (name: string) => boolean | Promise<boolean>;
   /** agent-home; default home().agentHome */
   memoryDir?: () => string;
+  /** connected KB node transport for owner-only GET /api/v1/memory/kb-query */
+  kbNodes?: KbNodeTransport;
   /** one line per channel plugin / relay, from whoever owns them (main.ts) */
   channelHealth?: () => { name: string; ok: boolean; detail: string | null; at: number | null }[];
   now?: () => number;
@@ -141,7 +148,7 @@ function runs(db: Db, lane: string | undefined, before: string | undefined): Out
     const rows = db.all<Row>(`SELECT * FROM runs WHERE ${where.join(" AND ")} ORDER BY COALESCE(started, 0) DESC, id DESC LIMIT ?`, ...args, RUNS_PAGE + 1);
     const page = rows.slice(0, RUNS_PAGE), last = page[page.length - 1];
     const body: RunsRes = {
-      seq: headSeq(db), runs: page.map(runView),
+      seq: headSeq(db), runs: page.map((r) => runView(r, db)),
       next_before: rows.length > RUNS_PAGE && last ? `${Number(last.started ?? 0)}.${String(last.id)}` : null,
     };
     return ok(body);
@@ -152,7 +159,7 @@ function oneRun(db: Db, blobs: string, id: string): Out {
   return db.tx(() => {
     const r = db.one<Row>("SELECT * FROM runs WHERE id = ?", id);
     if (!r) return bad("no such run", 404);
-    const body: RunRes = { seq: headSeq(db), run: runView(r), items: db.all<Row>("SELECT * FROM run_items WHERE run_id = ? ORDER BY id", id).map((i) => itemView(db, blobs, i)) };
+    const body: RunRes = { seq: headSeq(db), run: runView(r, db), items: db.all<Row>("SELECT * FROM run_items WHERE run_id = ? ORDER BY id", id).map((i) => itemView(db, blobs, i)) };
     return ok(body);
   });
 }
@@ -422,10 +429,35 @@ async function memoryRollback(dir: string, sha: string): Promise<Out> {
   }
 }
 
+/** Built-in Knowledge Base node status read from nodes.extra_json (prefers online local node first). */
+export function memoryKbStatus(db: Db): MemoryKbStatusRes {
+  const rows = db.all<Row>(
+    `SELECT n.device_id, n.status, n.extra_json, d.name AS device_name
+     FROM nodes n LEFT JOIN devices d ON d.id = n.device_id
+     ORDER BY CASE WHEN n.device_id = 'local' THEN 0 ELSE 1 END, n.status_at DESC`,
+  );
+  let fallback: MemoryKbStatusRes | null = null;
+  for (const r of rows) {
+    const extra = json(r.extra_json);
+    if (!isObj(extra) || !extra.kb) continue;
+    const parsed = KbCapability.safeParse(extra.kb);
+    if (!parsed.success) continue;
+    const nodeId = String(r.device_id);
+    const nodeName = nodeId === "local" ? "本机节点" : (r.device_name ? String(r.device_name) : nodeId.slice(0, 8));
+    if (String(r.status) === "online" && parsed.data.ready) {
+      return { connected: true, nodeId, nodeName, kb: parsed.data };
+    }
+    if (!fallback) fallback = { connected: false, nodeId, nodeName, kb: parsed.data };
+  }
+  return fallback ?? { connected: false, nodeId: null, nodeName: null, kb: null };
+}
+
 // ───────── models, groups ─────────
 
 function modelsView(db: Db, now: number): ModelsRes {
   const m = models();
+  const h = harnessConf();
+  const det = getCachedAgyDetection(h.binary);
   const today = localMidnight(now);
   const cost = new Map(db.all<{ tier: string; c: number | null }>("SELECT tier, SUM(cost) c FROM usage WHERE ts >= ? GROUP BY tier", today).map((r) => [String(r.tier), Number(r.c ?? 0)]));
   return {
@@ -438,6 +470,20 @@ function modelsView(db: Db, now: number): ModelsRes {
     })),
     budgets: safe(() => alertLines(), null),
     hash: safe(() => readConfigFile("models.yaml").hash, ""),
+    harness: {
+      kind: h.kind,
+      binary: h.binary,
+      model: h.model,
+      thought_level: h.thought_level,
+      tier_models: h.tier_models as Record<string, string>,
+      triage_via_harness: h.triage_via_harness,
+      triage_model: h.triage_model,
+      sandbox: h.sandbox,
+      include_default_customizations: h.include_default_customizations,
+      agy_available: det.available,
+      agy_version: det.version,
+      agy_models: det.models,
+    },
   };
 }
 
@@ -561,13 +607,75 @@ export function itselfStatusRoutes(d: StatusDeps): { method: Req["method"]; path
       refresh();
       return ok(memorySearch(db, q.q));
     } },
+    { method: "GET", path: "/api/v1/memory/kb-status", fn: () => ok(memoryKbStatus(db)) },
+    { method: "GET", path: "/api/v1/memory/kb-query", fn: async (req) => {
+      const q = parse(MemoryKbQueryQuery, req.query);
+      if (!q) return bad("tool must be one of kb_overview|kb_search|kb_claims|kb_recent|kb_browse|kb_people");
+      const target = d.kbNodes?.kbNode();
+      if (!d.kbNodes || !target) {
+        return ok({ ok: false, connected: false, nodeId: null, error: "本机知识库节点暂未连接" });
+      }
+      const args: Record<string, unknown> = {};
+      if (q.q?.trim()) {
+        if (q.tool === "kb_search" || q.tool === "kb_claims" || q.tool === "kb_people") args.query = q.q.trim();
+        else args.q = q.q.trim();
+      }
+      if (q.status && q.status !== "all") args.status = q.status;
+      if (q.domain?.trim()) args.domain = q.domain.trim();
+      if (q.limit !== undefined) args.limit = q.limit;
+      const kbReq: KbQueryReq = { tool: q.tool, args, scope: "owner", client: "untread-client" };
+      try {
+        const res = await d.kbNodes.request(target.deviceId, "POST", "/node/v1/kb/query", kbReq, 12_000);
+        if (res.status !== 200) {
+          const msg = (res.body as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`;
+          return ok({ ok: false, connected: true, nodeId: target.deviceId, error: msg });
+        }
+        const parsed = KbQueryRes.safeParse(res.body);
+        if (!parsed.success) {
+          return ok({ ok: false, connected: true, nodeId: target.deviceId, error: "知识库节点返回格式异常" });
+        }
+        return ok({
+          ok: parsed.data.ok,
+          connected: true,
+          nodeId: target.deviceId,
+          hitCount: parsed.data.hitCount,
+          text: parsed.data.text,
+          ...(parsed.data.error ? { error: parsed.data.error } : {}),
+        });
+      } catch (e) {
+        return ok({ ok: false, connected: false, nodeId: target.deviceId, error: String((e as Error)?.message ?? e).slice(0, 200) });
+      }
+    } },
     { method: "GET", path: "/api/v1/memory/commits/([0-9a-f]{7,64})", fn: (_q, _c, m) => memoryCommit(mem(), blobs, m[1]!) },
     { method: "POST", path: "/api/v1/memory/rollback", fn: (req, c) => withOpAsync(db, c, req, "memory.rollback", async () => {
       const b = parse(MemoryRollbackReq, req.body);
       return b ? memoryRollback(mem(), b.sha) : bad("body: { sha }");
     }) },
 
-    { method: "GET", path: "/api/v1/models", fn: () => ok(modelsView(db, now())) },
+    { method: "GET", path: "/api/v1/models", fn: async (req) => {
+      if (req.query?.refresh === "1") await refreshAgyDetection(harnessConf().binary).catch(() => {});
+      return ok(modelsView(db, now()));
+    } },
+    { method: "POST", path: "/api/v1/models/probe", fn: async (req) => {
+      const b = parse(ModelProbeReq, req.body);
+      if (!b) return bad("body: { endpoint?, base_url?, auth?, key_ref?, api_key? }");
+      const r = await probeModelEndpoint(b);
+      if (!r.ok && r.path === null && r.status === 403) return { status: 403, body: r };
+      return ok(r);
+    } },
     { method: "GET", path: "/api/v1/groups", fn: () => ok(groups(db)) },
+
+    // ── connectors: Feishu status & QR flow (read-only poll never returns secrets) ──
+    { method: "GET", path: "/api/v1/connectors/feishu/status", fn: async () => ok(await feishuAuthFlows.status()) },
+    { method: "POST", path: "/api/v1/connectors/feishu/qr/start", fn: async (req) => {
+      const b = parse(FeishuQrStartReq, req.body);
+      if (!b) return bad("body: { mode?: lark-login | app-register }");
+      const r = await feishuAuthFlows.startQr(b.mode);
+      return r.ok ? ok(r.res) : bad(r.error, r.status);
+    } },
+    { method: "GET", path: "/api/v1/connectors/feishu/qr/([A-Za-z0-9_-]{4,64})", fn: (_q, _c, m) => {
+      const r = feishuAuthFlows.pollQr(m[1]!);
+      return r ? ok(r) : bad("没有这个扫码流程（可能已过期或服务已重启）", 404);
+    } },
   ];
 }

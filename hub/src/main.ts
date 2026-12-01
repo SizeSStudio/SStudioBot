@@ -11,14 +11,16 @@ import { PROTOCOL } from "../../protocol/version.ts";
 import { StatusRes } from "../../protocol/api/status.ts";
 import type { Req } from "../../protocol/frames.ts";
 import { openDb, type Db } from "./db/db.ts";
-import { home as homeOf, type Home } from "./home.ts";
+import { home as homeOf, larkHomeEnv, type Home } from "./home.ts";
 import { log } from "./log.ts";
 import * as notify from "./notify.ts";
 import { backupConf, loadAll, useConfigDir } from "./config/load.ts";
 import { ensureAgentHome, ensureConfigRepo, seedNotice } from "./config/seed.ts";
+import { onConfigSaved } from "./config/write.ts";
 import { addDefaultJobs } from "./config/default-jobs.ts";
 import { startAdminSocket, type Handler } from "./admin-socket.ts";
 import { loadSecrets } from "./secrets.ts";
+import { onSecretWritten } from "./secrets-edit.ts";
 import { redact, refreshKnown } from "./tools/redact.ts";
 import { setRedactor } from "./log.ts";
 import { Outbox, toOutlet } from "./outbox.ts";
@@ -26,9 +28,13 @@ import { startProxy } from "./proxy.ts";
 import { NodeLink } from "./node-link.ts";
 import { Dispatcher } from "./dispatch.ts";
 import { proxyCommitChecker } from "./commit-check.ts";
-import { PiRunner } from "./runner/pi.ts";
+import { HarnessRunner, harnessCommitChecker, harnessComplete } from "./runner/harness.ts";
+import { AgyTriagePool } from "./runner/agy-triage.ts";
+import { refreshAgyDetection } from "./runner/agy-acp.ts";
+import { harnessConf } from "./config/load.ts";
 import type { Runner } from "./runner/types.ts";
 import { registerBuiltinTools } from "./tools/builtin.ts";
+import { registerKbTools, setKbNodes } from "./tools/kb.ts";
 import { allTools } from "./tools/registry.ts";
 import { invalidateForOwnerMessage, submitApproval, sweepApprovals } from "./approvals.ts";
 import { kickInbox } from "./inbox.ts";
@@ -39,8 +45,9 @@ import { cardRows } from "./channels/card-rows.ts";
 import { cardReplies, channelCommands } from "./channels/commands.ts";
 import { ensureMainThread } from "./api/writes.ts";
 import { FeishuChannel, feishuConfigured } from "./channels/feishu/plugin.ts";
+import { feishuAuthFlows } from "./channels/feishu/auth-flow.ts";
 import { observerHooks } from "./channels/feishu/observer.ts";
-import { userIdentityReady } from "./channels/feishu/user.ts";
+import { larkCli, userIdentityReady } from "./channels/feishu/user.ts";
 import { Scheduler } from "./timers/schedule.ts";
 import { Sentinel } from "./timers/sentinel.ts";
 import { Sources, configureSources } from "./sources/index.ts";
@@ -130,7 +137,7 @@ export const sentinelAlert = (db: Db) => (cat: "alert_ops" | "alert_security", t
  * The channel side (03 「channels」「timers 和 Sentinel」): Feishu when channels.yaml has it, then timers, Sentinel,
  * sources and triage. Every wake-up goes to the dispatcher (kickInbox). Returns the stop, in reverse order.
  */
-async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: Dispatcher, node: NodeLink, side: { triage?: Triage; scheduler?: Scheduler }, runner: Runner): Promise<() => Promise<void>> {
+async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: Dispatcher, node: NodeLink, side: { triage?: Triage; scheduler?: Scheduler }, runner: Runner, triagePool: AgyTriagePool): Promise<() => Promise<void>> {
   // the morning report's facts from push (夜里来的, 省心中 · 第 N 天); what it took is marked once its input is written ※
   // (approvals, tasks, matters, lens, tidy, outlook: the ledgers' half, ledgers/morning.ts)
   let tookNight: (() => void) | undefined;
@@ -139,15 +146,57 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
     tookNight = f.commit;
     return ["【早报：定时任务。下面是代码整理的事实，请据此给我发今天的早报】", j.text, morningLedgerText(), f.text].filter(Boolean).join("\n\n");
   };
-  const ours = feishuConfigured() && !channel("feishu");
+  const host = channelHost(db);
+  let ours = feishuConfigured() && !channel("feishu");
   if (ours) registerChannel(new FeishuChannel());
-  const feishu = () => channel("feishu") as FeishuChannel | undefined;
+  const feishu = () => {
+    const ch = channel("feishu");
+    return ch instanceof FeishuChannel ? ch : undefined;
+  };
   // a message I sent myself in a chat voids the pending drafts there (§触2.4, 03 作废)
   observerHooks.ownerMessage = (chat, ts) => { invalidateForOwnerMessage(db, { chat, after_ts: ts }); };
-  await startChannels(channelHost(db));
+  await startChannels(host);
   const f = feishu();
+  const fallbackLark = larkCli(undefined, larkHomeEnv() ?? join(h.root, "lark"));
   // a command plugin runs as its own user on Linux (worker-exec plugin mode, not built yet) — never as the hub ※
-  configureSources({ lark: f?.lark, runner: process.platform === "linux" ? undefined : localPluginRunner });
+  configureSources({ lark: f?.lark ?? fallbackLark, runner: process.platform === "linux" ? undefined : localPluginRunner });
+  // Hot-reload Feishu channel when channels.yaml or FEISHU_APP_ID/FEISHU_APP_SECRET changes (no hub restart needed).
+  let stopped = false;
+  let feishuSync: Promise<void> = Promise.resolve();
+  const syncFeishu = () => {
+    const step = async () => {
+      if (stopped) return;
+      if (feishuConfigured()) {
+        const cur = channel("feishu");
+        if (!cur) {
+          const ch = new FeishuChannel();
+          registerChannel(ch);
+          ours = true;
+          await startChannels(host);
+          configureSources({ lark: ch.lark });
+        } else if (cur instanceof FeishuChannel) {
+          await cur.reload();
+        }
+      } else if (ours) {
+        const cur = feishu();
+        if (cur) {
+          await cur.stop();
+          unregisterChannel("feishu");
+          ours = false;
+          configureSources({ lark: fallbackLark });
+        }
+      }
+    };
+    const next = feishuSync.then(step, step);
+    feishuSync = next.catch((e) => log("feishu", "hot-reload failed", { err: String((e as Error)?.message ?? e).slice(0, 200) }));
+    return next;
+  };
+  const unsubConfig = onConfigSaved((file) => {
+    if (file === "channels.yaml") return syncFeishu();
+  });
+  const unsubSecret = onSecretWritten((name) => {
+    if (name === "FEISHU_APP_ID" || name === "FEISHU_APP_SECRET") return syncFeishu();
+  });
   const scheduler = new Scheduler({
     onFire: kickInbox, check: nodeCheck(node, h.root),
     texts: { morning, ...ledgerTexts },
@@ -162,23 +211,32 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
       improve: async (_n, j) => { await runImprove({ db, blobs: h.blobs, llm: proxyLlm(db, proxyBase) }, j as ImproveJob); },
       improve_review: async () => { improveReview(db); await improveTick(); },
       // §读1.3 (W5d): the nightly tidy on the work tier, USER.md past the expert; the diff goes to the admin outlet
-      dream: async () => { await runDream({ db, h, runner, expert: dreamExpert(proxyComplete(db, proxyBase)) }); },
+      dream: async () => { await runDream({ db, h, runner, expert: dreamExpert(harnessComplete(db, proxyBase, triagePool)) }); },
       dream_diff: async () => { await postDreamDiff(db, h); },
       ...ledgerHandlers,
     },
   });
   side.scheduler = scheduler;
   // alerts go through push (03 Sentinel, §触1.1 D1): the route table decides night, FCM and the admin outlet
-  const sentinel = new Sentinel({ userReady: f ? () => userIdentityReady(f.lark) : undefined, alert: sentinelAlert(db) });
+  const sentinel = new Sentinel({
+    userReady: () => { const cur = feishu(); return cur ? userIdentityReady(cur.lark) : Promise.resolve(true); },
+    alert: sentinelAlert(db),
+  });
   const sources = new Sources();
   // a group draft: W1d's runner in the others' read-only scope, W1d's commitment check, out only as a send approval
   const triage = new Triage({
-    complete: proxyComplete(db, proxyBase), runDraft: (j) => dispatcher.runDraft(j), commitCheck: proxyCommitChecker(db, proxyBase),
-    submitSend: sendApproval(db), readIds: f ? readByMe(f.lark) : undefined, kick: kickInbox,
+    complete: harnessComplete(db, proxyBase, triagePool), runDraft: (j) => dispatcher.runDraft(j), commitCheck: harnessCommitChecker(db, proxyBase, triagePool),
+    submitSend: sendApproval(db),
+    readIds: (ids) => { const cur = feishu(); return cur ? readByMe(cur.lark)(ids) : Promise.resolve(new Set<string>()); },
+    kick: kickInbox,
   });
   side.triage = triage;
   scheduler.start(); sentinel.start(); sources.start(); triage.start();
   return async () => {
+    stopped = true;
+    unsubConfig();
+    unsubSecret();
+    await feishuSync;
     side.triage = undefined; side.scheduler = undefined;
     triage.stop(); sources.stop(); sentinel.stop(); scheduler.stop();
     await stopChannels();
@@ -234,6 +292,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     setRedactor(redact);
     if (!allTools().length) registerBuiltinTools();
     registerLedgerTools();
+    registerKbTools();
 
     const outbox = new Outbox(db);
     notify.setAdminSink((text) => { toOutlet(db, "admin", text, { lane: "outlet:admin" }); outbox.kick(); });
@@ -241,9 +300,15 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     const proxy = await startProxy(db, h.blobs, o.proxyPort);
     opened.push({ close: () => proxy.close() });
     const proxyBase = `http://127.0.0.1:${(proxy.address() as { port: number }).port}/llm`;
-    const runner = o.runner ? o.runner(proxyBase) : new PiRunner(h.pi, proxyBase);
+    const harnessRunner = o.runner ? undefined : new HarnessRunner(h.pi, proxyBase);
+    const runner = o.runner ? o.runner(proxyBase) : harnessRunner!;
+    const triagePool = new AgyTriagePool(h.pi);
+    opened.push({ close: () => { harnessRunner?.close(); triagePool.close(); } });
+    if (process.env.UT_SKIP_AGY_PROBE !== "1") void refreshAgyDetection(harnessConf().binary).catch(() => {});
     // nodes and tasks (W4a): the registry answers hello; the engine runs task lanes and talks to sessions on nodes
     const nodes = new NodeRegistry({ db, hubSha: () => revision().sha, tools: nodeTools });
+    setKbNodes(nodes);
+    opened.push({ close: () => setKbNodes(undefined) });
     let pumpItem: ((run: string, lane: string, e: import("./runner/types.ts").ItemEvent) => void) | undefined;
     const tasks = new TaskEngine({ db, h, nodes, onItem: (run, lane, e) => pumpItem?.(run, lane, e) });
     // the one role check (link/roles.ts) at the dispatcher's entry, for every transport
@@ -264,6 +329,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
       node: nodeRoutes({ blobs: h.blobs, nodes, engine: tasks }),
       itself: {
         status: {
+          kbNodes: nodes,
           runSource: (id) => { void runSourceNow(id).catch(() => {}); return true; },
           runJob: (name) => { const s = side.scheduler; if (!s) return false; void s.runNow(name).catch((e) => log("timer", "run now failed", { job: name, err: String((e as Error)?.message ?? e).slice(0, 200) })); return true; },
         },
@@ -275,7 +341,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     // the local node's requests: the same dispatcher, as device `local`, role `node`
     node.handle = (req, peer) => api.dispatch(req, { device_id: "local", role: "node", peer });
     node.onGone = () => nodes.gone("local");
-    const dispatcher = late.d = new Dispatcher({ db, h, runner, node, commitCheck: proxyCommitChecker(db, proxyBase),
+    const dispatcher = late.d = new Dispatcher({ db, h, runner, node, kbNodes: nodes, commitCheck: harnessCommitChecker(db, proxyBase, triagePool),
       onItem: (run, lane, e) => api.pump.onItem(run, lane, e),
       onCard: cardRows(db, () => channel("feishu") as FeishuChannel | undefined),
       stream: (c) => channel(c.turn.channel)?.stream?.(c),
@@ -290,8 +356,8 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     // channels before the outbox drains: a row for a channel that isn't registered yet would be marked unrouted
     setDb(db);   // the ported ledger/timer modules use the ambient db (db/ambient.ts)
     opened.push({ close: () => setDb(undefined) });
-    // the ledgers' model calls (tidy, body extract, imports) go through the proxy's light tier like triage's ※
-    const ledgerModel = proxyComplete(db, proxyBase);
+    // the ledgers' model calls (tidy, body extract, imports) follow active harness (agy Hydrogen when configured, else proxy)
+    const ledgerModel = harnessComplete(db, proxyBase, triagePool);
     setLedgerComplete((c) => ledgerModel({ ...c, tier: c.tier === "work" ? "work" : "light" }));
     setImportComplete((c) => ledgerModel({ tier: "light", system: c.system, user: c.user, maxTokens: c.maxTokens ?? 4000, json: true, requester: c.requester ?? "import" }));
     opened.push({ close: () => setLedgerComplete(undefined) });
@@ -305,7 +371,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     const onOnline = nodes.onOnline;
     nodes.onOnline = (dev, hello) => { onOnline(dev, hello); if (dev === LENS_NODE) void kickLens(); };
     void kickLens();
-    const stopSide = await startChannelSide(db, h, proxyBase, dispatcher, node, side, runner);
+    const stopSide = await startChannelSide(db, h, proxyBase, dispatcher, node, side, runner, triagePool);
     opened.push({ close: stopSide });
     outbox.start();
     opened.push({ close: () => outbox.stop() });
@@ -336,9 +402,13 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
         push.stop();
         api.stop();
         await dispatcher.stop();
+        harnessRunner?.close();
+        triagePool.close();
         outbox.stop();
         await outbox.idle();
+        feishuAuthFlows.closeAll();
         await stopSide();
+        setKbNodes(undefined);
         setDb(undefined);
         await node.close();
         await new Promise<void>((res) => proxy.close(() => res()));

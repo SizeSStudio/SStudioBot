@@ -70,7 +70,7 @@ export function costsConf(): Costs {
 export const TOKENS_PER_MESSAGE = { input: 65, output: 38 };
 function bulkPerMessage(): number | undefined {
   let p: { in: number; out: number } | undefined;
-  try { p = modelsConf().tiers.bulk?.price; } catch { return undefined; }
+  try { p = modelsConf().tiers?.bulk?.price; } catch { return undefined; }
   if (!p) return undefined;
   // 8 places: a cheap model's per-message cost is around 2e-5, and 6 would round a few percent off it
   return +((TOKENS_PER_MESSAGE.input * p.in + TOKENS_PER_MESSAGE.output * p.out) / 1e6).toFixed(8);
@@ -180,7 +180,7 @@ export async function plan(d: ImportDeps, o: { days?: number | null } = {}): Pro
       const imports = old.appliedImports().map((r) => {
         const f = originalOf(d.oldHome, r);
         let raw: "json" | "text" = "text";
-        if (f) { try { raw = JSON.parse(readFileSync(f, "utf8"))?.format === "sbot-import/1" ? "json" : "text"; } catch { /* text */ } }
+        if (f) { try { const fmt = JSON.parse(readFileSync(f, "utf8"))?.format; raw = fmt === "ut-import/1" || fmt === "sbot-import/1" ? "json" : "text"; } catch { /* text */ } }
         return { old_id: Number(r.id), raw, found: !!f };
       });
       if (imports.some((i) => !i.found)) errors.push(d.oldHome ? "有旧 import 的原件找不到（<旧 home>/imports/<id>.txt）" : "没给 --old-home：旧 import 的原件读不到");

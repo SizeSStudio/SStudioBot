@@ -8,6 +8,7 @@
 import type { Req, Res } from "../../../protocol/frames.ts";
 import { PROTOCOL } from "../../../protocol/version.ts";
 import { Hello, type HelloRes } from "../../../protocol/node/hello.ts";
+import type { KbCapability } from "../../../protocol/node/kb.ts";
 import { NodeStatus } from "../../../protocol/node/v1.ts";
 import type { Db } from "../db/db.ts";
 import type { NodePeer } from "../link/session.ts";
@@ -65,6 +66,18 @@ export class NodeRegistry {
    */
   defaultNode(): string { return "local"; }
 
+  /** Pick the best online node advertising `kb.ready === true` (prefers the local node first). */
+  kbNode(): { deviceId: string; kb: KbCapability } | undefined {
+    const localKb = this.#peers.has("local") ? this.#hellos.get("local")?.kb : undefined;
+    if (localKb?.ready) return { deviceId: "local", kb: localKb };
+    for (const [deviceId, hello] of this.#hellos) {
+      if (deviceId !== "local" && this.#peers.has(deviceId) && hello.kb?.ready) {
+        return { deviceId, kb: hello.kb };
+      }
+    }
+    return undefined;
+  }
+
   hello(device: string, body: unknown, peer: NodePeer | undefined): Out {
     const h = Hello.safeParse(body);
     if (!h.success) return { status: 400, body: { error: "bad hello" } };
@@ -74,6 +87,8 @@ export class NodeRegistry {
     db.tx(() => {
       const prev = db.one<{ extra_json: string | null }>("SELECT extra_json FROM nodes WHERE device_id = ?", device);
       const extra = { ...parseJson(prev?.extra_json), sha: hello.sha, target_sha: target } as Record<string, unknown>;
+      if (hello.kb) extra.kb = hello.kb;
+      else delete extra.kb;
       if (hello.upgrade) extra.upgrade_failed = hello.upgrade.ok ? null : { from: hello.upgrade.from, to: hello.upgrade.to, error: hello.upgrade.error ? redact(hello.upgrade.error).slice(0, 500) : null, at: now };
       db.run(
         `INSERT INTO nodes(device_id, os, version, caps_json, agents_json, quota_json, max_parallel, status, status_at, extra_json)

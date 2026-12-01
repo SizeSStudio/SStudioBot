@@ -19,6 +19,7 @@ import { ctlPath, serveCtl, type Tool } from "./mcp.ts";
 import type { Peer } from "./peer.ts";
 import { Sessions } from "./sessions.ts";
 import { prChecks, removeWorktree } from "./git.ts";
+import { createNodeKb } from "./kb.ts";
 import * as up from "./upgrade.ts";
 
 const BACKOFF = [1, 2, 5, 10, 30];
@@ -26,10 +27,12 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const CLI = join(HERE, "cli.ts");
 
 export function sockPath(env = process.env): string {
-  if (env.SBOT_NODE_SOCK) return env.SBOT_NODE_SOCK;
+  const sock = env.UT_NODE_SOCK ?? env.SBOT_NODE_SOCK;
+  if (sock) return sock;
   if (platform() === "win32") return "\\\\.\\pipe\\sbot-hub";
-  if (!env.SBOT_HOME) throw new Error("set SBOT_NODE_SOCK or SBOT_HOME");
-  return join(resolve(env.SBOT_HOME), "node", "hub.sock");
+  const h = env.UT_HOME ?? env.SBOT_HOME;
+  if (!h) throw new Error("set UT_NODE_SOCK/SBOT_NODE_SOCK or UT_HOME/SBOT_HOME");
+  return join(resolve(h), "node", "hub.sock");
 }
 
 export function sha(): string {
@@ -39,14 +42,14 @@ export function sha(): string {
 
 const appVersion = (): string | undefined => { try { return JSON.parse(readFileSync(join(HERE, "..", "package.json"), "utf8")).version; } catch { return undefined; } };
 
-/** Where commands run and relative paths point when the hub names no directory: SBOT_NODE_CWD, else this account's home. */
-export const defaultCwd = (env = process.env) => resolve(env.SBOT_NODE_CWD || homedir());
+/** Where commands run and relative paths point when the hub names no directory: UT_NODE_CWD / SBOT_NODE_CWD, else this account's home. */
+export const defaultCwd = (env = process.env) => resolve(env.UT_NODE_CWD || env.SBOT_NODE_CWD || homedir());
 
 /** hello without sessions or agents (the W1d shape; the daemon adds the rest). */
 export const helloOf = (): Hello => ({ version: PROTOCOL.current, sha: sha(), os: platform(), agents: [], capabilities: {}, quotas: {}, cwd: defaultCwd() });
 
 export const log: Logger = (msg, fields = {}) => {
-  if (process.env.SBOT_LOG === "off") return;
+  if ((process.env.UT_LOG ?? process.env.SBOT_LOG) === "off") return;
   process.stderr.write(JSON.stringify({ t: new Date().toISOString(), mod: "node", msg, ...fields }) + "\n");
 };
 
@@ -60,9 +63,9 @@ export function readHubJson(dir = configDir()): HubJson | undefined {
 export type Target = { kind: "local"; path: string } | { kind: "remote"; hub: HubJson };
 
 export function targetOf(env = process.env): Target {
-  if (env.SBOT_NODE_SOCK || env.SBOT_HOME || platform() === "win32" && env.SBOT_NODE_LOCAL) return { kind: "local", path: sockPath(env) };
+  if (env.UT_NODE_SOCK || env.SBOT_NODE_SOCK || env.UT_HOME || env.SBOT_HOME || platform() === "win32" && (env.UT_NODE_LOCAL || env.SBOT_NODE_LOCAL)) return { kind: "local", path: sockPath(env) };
   const hub = readHubJson(configDir(env));
-  if (!hub) throw new Error("还没配对：先跑 sbot-node pair '<链接>'（本机节点设 SBOT_HOME 或 SBOT_NODE_SOCK）");
+  if (!hub) throw new Error("还没配对：先跑 ut-node pair '<链接>'（本机节点设 UT_HOME 或 UT_NODE_SOCK）");
   return { kind: "remote", hub };
 }
 
@@ -78,7 +81,8 @@ export async function runNode(o: NodeOpts): Promise<{ removed?: boolean }> {
   const conf = loadConf(configDir(env));
   const state = ensureDir(stateDir(env));
   const agents = o.agents ?? detect(conf, state);
-  const root = env.SBOT_NODE_ROOT ? up.layout(resolve(env.SBOT_NODE_ROOT)) : undefined;
+  const nodeRoot = env.UT_NODE_ROOT ?? env.SBOT_NODE_ROOT;
+  const root = nodeRoot ? up.layout(resolve(nodeRoot)) : undefined;
   const me = sha();
   const boot = root ? up.startup(root, me) : {};
   if (boot.rollback) { log("upgrade trial failed: rolled back"); process.exit(up.EXIT_RESTART); }
@@ -117,15 +121,21 @@ export async function runNode(o: NodeOpts): Promise<{ removed?: boolean }> {
     },
   });
 
-  const hello = (): Hello => ({
-    ...helloOf(), sha: me, cwd: defaultCwd(env),
-    agents: agents.map((a) => ({ kind: a.kind, ...(a.version ? { version: a.version } : {}) })),
-    capabilities: sessions.caps(), quotas: sessions.quotas,
-    ...(conf.max_parallel ? { max_parallel: conf.max_parallel } : {}),
-    ...(appVersion() ? { app_version: appVersion()! } : {}),
-    sessions: sessions.helloSessions(),
-    ...(boot.report ? { upgrade: boot.report } : {}),
-  });
+  const kb = createNodeKb({ env, log });
+
+  const hello = (): Hello => {
+    const kbStatus = kb.status();
+    return {
+      ...helloOf(), sha: me, cwd: defaultCwd(env),
+      agents: agents.map((a) => ({ kind: a.kind, ...(a.version ? { version: a.version } : {}) })),
+      capabilities: sessions.caps(), quotas: sessions.quotas,
+      ...(conf.max_parallel ? { max_parallel: conf.max_parallel } : {}),
+      ...(appVersion() ? { app_version: appVersion()! } : {}),
+      sessions: sessions.helloSessions(),
+      ...(boot.report ? { upgrade: boot.report } : {}),
+      ...(kbStatus ? { kb: kbStatus } : {}),
+    };
+  };
 
   const serve = async (req: Req, signal: AbortSignal): Promise<{ status: number; body?: unknown }> => {
     const [path] = req.path.split("?", 1) as [string];
@@ -170,6 +180,9 @@ export async function runNode(o: NodeOpts): Promise<{ removed?: boolean }> {
       if (!x.success) return { status: 400, body: { error: "bad cleanup" } };
       return { status: 200, body: await removeWorktree(x.data.path) };
     }
+    if (post && path === "/node/v1/kb/query") {
+      return kb.query(req.body);
+    }
     return { status: 404, body: { error: `no route ${req.method} ${path}` } };
   };
 
@@ -194,6 +207,7 @@ export async function runNode(o: NodeOpts): Promise<{ removed?: boolean }> {
   async function shutdown(code: number) {
     stop.now = true;
     await sessions.closeAll();
+    kb.close();
     ctl.close();
     peer?.close();
     process.exit(code);
@@ -253,6 +267,7 @@ export async function runNode(o: NodeOpts): Promise<{ removed?: boolean }> {
     await new Promise((r) => setTimeout(r, BACKOFF[Math.min(i, BACKOFF.length - 1)]! * 1000));
   }
   await sessions.closeAll();
+  kb.close();
   ctl.close();
   return removed ? { removed } : {};
 }

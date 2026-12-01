@@ -35,9 +35,9 @@ jobs:
       - name: web export
         run: npm run web
       - name: bundle size and built-in addresses
-        run: node scripts/bundle-report.ts app/dist
+        run: node scripts/bundle-report.ts web/dist
       - name: nothing instance-shaped in the bundle
-        run: bash ../scripts/leak-guard.sh --dir app/dist
+        run: bash ../scripts/leak-guard.sh --dir web/dist
       - name: electron binary (install.js checks it against the SHASUMS256 the electron package ships)
         run: node node_modules/electron/install.js
       - name: desktop selftest (evil samples, zero external requests, CSP canary)

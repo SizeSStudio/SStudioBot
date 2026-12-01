@@ -1,0 +1,120 @@
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { KbConfig, LoadedKbConfig } from "./types.ts";
+
+export const KB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+export function expandHome(p: string): string {
+  if (p === "~") return homedir();
+  if (p.startsWith("~/")) return join(homedir(), p.slice(2));
+  return p;
+}
+
+export function resolveConfigPathField(value: string, configDir: string): string {
+  const expanded = expandHome(value);
+  return isAbsolute(expanded) ? expanded : resolve(configDir, expanded);
+}
+
+export function resolvePluginScriptPath(script: string, configDir: string, kbRoot: string = KB_ROOT): string {
+  const expanded = expandHome(script);
+  if (isAbsolute(expanded)) return expanded;
+  const fromConfig = resolve(configDir, expanded);
+  if (existsSync(fromConfig)) return fromConfig;
+  return resolve(kbRoot, expanded);
+}
+
+/**
+ * Resolve host-side KB config path.
+ * Priority:
+ *   1. explicit path argument
+ *   2. process.env.UNTREAD_KB_CONFIG
+ *   3. join(process.env.UT_HOME, "kb.json")
+ *   4. ~/.config/ut/kb.json
+ *   5. join(process.env.SBOT_HOME, "kb.json")   (legacy fallback)
+ *   6. ~/.config/sbot/kb.json                   (legacy fallback)
+ * Returns null when no config file exists (so callers such as node/ can report unconfigured cleanly).
+ */
+export function resolveKbConfigPath(explicit?: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (explicit && explicit.trim()) {
+    const p = resolve(expandHome(explicit.trim()));
+    return existsSync(p) ? p : null;
+  }
+  const envCfg = env.UNTREAD_KB_CONFIG?.trim();
+  if (envCfg) {
+    const p = resolve(expandHome(envCfg));
+    return existsSync(p) ? p : null;
+  }
+  const utHome = env.UT_HOME?.trim();
+  if (utHome) {
+    const p = join(resolve(expandHome(utHome)), "kb.json");
+    if (existsSync(p)) return p;
+  }
+  const userHome = env.HOME?.trim() ? resolve(env.HOME.trim()) : homedir();
+  const utUserCfg = join(userHome, ".config", "ut", "kb.json");
+  if (existsSync(utUserCfg)) return utUserCfg;
+  const sbotHome = env.SBOT_HOME?.trim();
+  if (sbotHome) {
+    const p = join(resolve(expandHome(sbotHome)), "kb.json");
+    if (existsSync(p)) return p;
+  }
+  const sbotUserCfg = join(userHome, ".config", "sbot", "kb.json");
+  if (existsSync(sbotUserCfg)) return sbotUserCfg;
+  return null;
+}
+
+function normalizeConfig(raw: KbConfig, configDir: string, kbRoot: string): KbConfig {
+  const dbPath = resolveConfigPathField(raw.dbPath || "./data/kb.sqlite", configDir);
+  const snapshotHtmlPath = resolveConfigPathField(
+    raw.snapshotHtmlPath || "./data/inspector-snapshot.html",
+    configDir,
+  );
+  const mcpLogPath = resolveConfigPathField(raw.mcpLogPath || "./data/mcp-usage.jsonl", configDir);
+  const wikiViewDir = resolveConfigPathField(raw.wikiViewDir || join(dirname(dbPath), "wiki-view"), configDir);
+  const ocrBinaryPath = raw.ocrBinaryPath
+    ? resolveConfigPathField(raw.ocrBinaryPath, configDir)
+    : join(dirname(dbPath), "vision-ocr");
+
+  const onlineSources = (raw.onlineSources ?? []).map((src) => ({
+    ...src,
+    script: resolvePluginScriptPath(src.script, configDir, kbRoot),
+  }));
+
+  return {
+    ...raw,
+    dbPath,
+    snapshotHtmlPath,
+    mcpLogPath,
+    wikiViewDir,
+    ocrBinaryPath,
+    sessionLookbackDays: Number(raw.sessionLookbackDays ?? 30),
+    maxFileBytes: Number(raw.maxFileBytes ?? 35_000_000),
+    excludePatterns: raw.excludePatterns ?? [],
+    repoRoots: raw.repoRoots ?? [],
+    wikiMounts: raw.wikiMounts ?? [],
+    agentLogSources: raw.agentLogSources ?? [],
+    onlineSources,
+  };
+}
+
+export function loadKbConfig(
+  configPath?: string,
+  opts?: { fallbackExample?: boolean },
+): LoadedKbConfig | null {
+  let resolved = resolveKbConfigPath(configPath);
+  if (!resolved && opts?.fallbackExample) {
+    const examplePath = join(KB_ROOT, "config.example.json");
+    if (existsSync(examplePath)) resolved = examplePath;
+  }
+  if (!resolved) return null;
+
+  const parsed = JSON.parse(readFileSync(resolved, "utf8")) as KbConfig;
+  const configDir = dirname(resolved);
+  return {
+    cfg: normalizeConfig(parsed, configDir, KB_ROOT),
+    configPath: resolved,
+    configDir,
+    kbRoot: KB_ROOT,
+  };
+}

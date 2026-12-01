@@ -73,9 +73,9 @@ export function serveCtl(path: string, d: CtlDeps): Promise<Server> {
 
 /** `sbot-node mcp`: MCP over stdio (newline-delimited JSON-RPC 2.0), backed by the daemon's ctl socket. */
 export async function runMcp(env = process.env, stdin: NodeJS.ReadableStream = process.stdin, stdout: NodeJS.WritableStream = process.stdout) {
-  const key = env.SBOT_NODE_MCP_KEY || undefined;
-  const path = env.SBOT_NODE_CTL;
-  if (!path) throw new Error("SBOT_NODE_CTL not set");
+  const key = env.UT_NODE_MCP_KEY || env.SBOT_NODE_MCP_KEY || undefined;
+  const path = env.UT_NODE_CTL || env.SBOT_NODE_CTL;
+  if (!path) throw new Error("UT_NODE_CTL / SBOT_NODE_CTL not set");
   let next = 1;
   const wait = new Map<number, (r: CtlRes) => void>();
   let sock: Socket | undefined;

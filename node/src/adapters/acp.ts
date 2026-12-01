@@ -17,7 +17,7 @@ type S = { ch: Channel; rpc: JsonRpc; sp: Spawned; caps: any; running: boolean; 
 export interface AcpOpts { name: string; cmd: string[] }
 
 const servers = (x: OpenOpts) => [{ name: "sbot", command: x.mcp.command, args: x.mcp.args, env: Object.entries(x.mcp.env).map(([name, value]) => ({ name, value })) }];
-const OWN = /^sbot:|mcp__sbot__/;
+const OWN = /^(?:ut|sbot):|mcp__(?:ut|sbot)__/;
 
 export function acpAdapter(o: AcpOpts): AgentAdapter {
   const t = new Table<S>();

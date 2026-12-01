@@ -39,7 +39,20 @@ export const DEFAULTS = {
       presence: { enabled: true, away_seconds: 180 }, snooze_tonight: "20:00", suggestions: { agent_daily: 3, expire_days: 7 },
     },
   },
-  models: { run_output_tokens: 60000, expert_daily_alert: 20 },
+  models: {
+    run_output_tokens: 60000,
+    expert_daily_alert: 20,
+    harness: {
+      kind: "pi" as "pi" | "agy-acp",
+      binary: "agy",
+      model: "gemini-4-neon",
+      thought_level: "high" as "low" | "medium" | "high" | "xhigh",
+      triage_via_harness: true,
+      triage_model: "gemini-4-hydrogen-low",
+      sandbox: true,
+      include_default_customizations: false,
+    },
+  },
   dream: { max_delete: 0.2, max_add: 6, archive_days: 90 },
   measure: {
     fade_days: 180, see_off_after: 3, restore_after: 2,
@@ -78,16 +91,41 @@ const outlet = z.string().regex(/^(client|[a-z][a-z0-9_-]*(:[A-Za-z0-9_:.-]+)?)$
 
 export const SCHEMAS: Record<string, z.ZodType> = {
   "models.yaml": z.object({
-    endpoints: z.record(z.string(), z.object({ base_url: z.string().min(1), auth: z.enum(["bearer", "x-api-key"]), key_ref: secretName }).passthrough()),
-    tiers: z.object({ chat: tier, work: tier, light: tier, expert: tier.optional(), bulk: tier.optional() }).passthrough(),
+    harness: z.object({
+      kind: z.enum(["pi", "agy-acp"]).optional(),
+      binary: z.string().min(1).optional(),
+      model: z.string().min(1).optional(),
+      thought_level: z.enum(["low", "medium", "high", "xhigh"]).optional(),
+      tier_models: z.object({
+        chat: z.string().min(1).optional(),
+        work: z.string().min(1).optional(),
+        light: z.string().min(1).optional(),
+        expert: z.string().min(1).optional(),
+        bulk: z.string().min(1).optional(),
+      }).passthrough().optional(),
+      triage_via_harness: z.boolean().optional(),
+      triage_model: z.string().min(1).optional(),
+      sandbox: z.boolean().optional(),
+      include_default_customizations: z.boolean().optional(),
+    }).passthrough().optional(),
+    endpoints: z.record(z.string(), z.object({ base_url: z.string().min(1), auth: z.enum(["bearer", "x-api-key"]), key_ref: secretName }).passthrough()).optional(),
+    tiers: z.object({ chat: tier.optional(), work: tier.optional(), light: tier.optional(), expert: tier.optional(), bulk: tier.optional() }).passthrough().optional(),
     // R7: both are alert lines now; nothing is refused when they are reached
     budgets: z.object({ run_output_tokens: z.number().int().positive().optional(), daily_cost: z.number().positive().optional() }).passthrough().optional(),
-    // 09 `sbot import`: run refuses when plan's estimate is over max_usd (unless --accept-cost); the rates make the estimate
+    // 09 `ut import`: run refuses when plan's estimate is over max_usd (unless --accept-cost); the rates make the estimate
     import: z.object({
       max_usd: z.number().min(0).optional(), per_message_usd: z.number().min(0).optional(),
       per_event_usd: z.number().min(0).optional(), per_raw_import_usd: z.number().min(0).optional(),
     }).passthrough().optional(),
   }).passthrough().superRefine((m, ctx) => {
+    const isAgy = m.harness?.kind === "agy-acp";
+    if (!isAgy) {
+      if (!m.endpoints) ctx.addIssue({ code: "custom", path: ["endpoints"], message: "使用内置 Pi 时必须配置 endpoints" });
+      if (!m.tiers) ctx.addIssue({ code: "custom", path: ["tiers"], message: "使用内置 Pi 时必须配置 tiers" });
+      for (const reqTier of ["chat", "work", "light"] as const) {
+        if (!m.tiers?.[reqTier]) ctx.addIssue({ code: "custom", path: ["tiers", reqTier], message: `缺少 ${reqTier} 档模型配置` });
+      }
+    }
     for (const [name, t] of Object.entries(m.tiers ?? {}) as [string, { endpoint?: string } | undefined][])
       if (t?.endpoint && !m.endpoints?.[t.endpoint]) ctx.addIssue({ code: "custom", path: ["tiers", name, "endpoint"], message: `no endpoint named ${t.endpoint}` });
   }),

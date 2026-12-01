@@ -47,41 +47,54 @@ test('parseSha256Sums matches exact filename and rejects malformed hashes', () =
   assert.equal(parseSha256Sums('notahash  SStudioBot-0.1.1-unsigned.dmg', 'SStudioBot-0.1.1-unsigned.dmg'), null)
 })
 
-test('pickReleaseUpdate selects newest client-v* release with macOS DMG and SHA256SUMS', () => {
-  const releases = [
-    {
-      tag_name: 'client-v0.1.0',
-      html_url: 'https://github.com/SizeSStudio/SStudioBot/releases/tag/client-v0.1.0',
-      assets: [{ name: 'SStudioBot-0.1.0-unsigned.dmg', browser_download_url: 'https://github.com/SizeSStudio/SStudioBot/releases/download/client-v0.1.0/SStudioBot-0.1.0-unsigned.dmg' }],
-    },
+test('pickReleaseUpdate selects newest client-v* UnTread release and ignores retired SStudioBot DMGs', () => {
+  const legacyOnly = [
     {
       tag_name: 'client-v0.1.2',
-      draft: true,
-      assets: [{ name: 'SStudioBot-0.1.2-unsigned.dmg', browser_download_url: 'https://github.com/SizeSStudio/SStudioBot/releases/download/client-v0.1.2/SStudioBot-0.1.2-unsigned.dmg' }],
-    },
-    {
-      tag_name: 'client-v0.1.1',
-      html_url: 'https://github.com/SizeSStudio/SStudioBot/releases/tag/client-v0.1.1',
+      html_url: 'https://github.com/SizeSStudio/SStudioBot/releases/tag/client-v0.1.2',
       assets: [
-        { name: 'SStudioBot-0.1.1-unsigned.dmg', browser_download_url: 'https://github.com/SizeSStudio/SStudioBot/releases/download/client-v0.1.1/SStudioBot-0.1.1-unsigned.dmg' },
-        { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/SizeSStudio/SStudioBot/releases/download/client-v0.1.1/SHA256SUMS.txt' },
+        { name: 'SStudioBot-0.1.2-unsigned.dmg', browser_download_url: 'https://github.com/SizeSStudio/SStudioBot/releases/download/client-v0.1.2/SStudioBot-0.1.2-unsigned.dmg' },
+        { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/SizeSStudio/SStudioBot/releases/download/client-v0.1.2/SHA256SUMS.txt' },
       ],
     },
   ]
-  const found = pickReleaseUpdate(releases, '0.1.0', 'darwin')
-  assert.ok(found)
-  assert.equal(found.version, '0.1.1')
-  assert.equal(found.assetName, 'SStudioBot-0.1.1-unsigned.dmg')
-  assert.ok(found.sumsUrl?.endsWith('SHA256SUMS.txt'))
+  assert.equal(pickReleaseUpdate(legacyOnly, '0.1.0', 'darwin'), null)
 
-  assert.equal(pickReleaseUpdate(releases, '0.1.1', 'darwin'), null)
-  assert.equal(pickReleaseUpdate(releases, '0.1.0', 'linux'), null)
+  const utReleases = [
+    {
+      tag_name: 'client-v0.2.0',
+      html_url: 'https://github.com/SizeSStudio/SStudioBot/releases/tag/client-v0.2.0',
+      assets: [{ name: 'UnTread-0.2.0-unsigned.dmg', browser_download_url: 'https://github.com/SizeSStudio/SStudioBot/releases/download/client-v0.2.0/UnTread-0.2.0-unsigned.dmg' }],
+    },
+    {
+      tag_name: 'client-v0.4.0',
+      draft: true,
+      assets: [{ name: 'UnTread-0.4.0-unsigned.dmg', browser_download_url: 'https://github.com/SizeSStudio/SStudioBot/releases/download/client-v0.4.0/UnTread-0.4.0-unsigned.dmg' }],
+    },
+    {
+      tag_name: 'client-v0.3.0',
+      html_url: 'https://github.com/SizeSStudio/SStudioBot/releases/tag/client-v0.3.0',
+      assets: [
+        { name: 'UnTread-0.3.0-unsigned.dmg', browser_download_url: 'https://github.com/SizeSStudio/SStudioBot/releases/download/client-v0.3.0/UnTread-0.3.0-unsigned.dmg' },
+        { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/SizeSStudio/SStudioBot/releases/download/client-v0.3.0/SHA256SUMS.txt' },
+      ],
+    },
+  ]
+  const utFound = pickReleaseUpdate(utReleases, '0.2.0', 'darwin')
+  assert.ok(utFound)
+  assert.equal(utFound.version, '0.3.0')
+  assert.equal(utFound.assetName, 'UnTread-0.3.0-unsigned.dmg')
+  assert.ok(utFound.sumsUrl?.endsWith('SHA256SUMS.txt'))
+
+  assert.equal(pickReleaseUpdate(utReleases, '0.3.0', 'darwin'), null)
+  assert.equal(pickReleaseUpdate(utReleases, '0.2.0', 'linux'), null)
 })
 
-test('detectAppBundlePath identifies packaged SStudioBot.app and ignores dev Electron.app', () => {
-  assert.equal(detectAppBundlePath('/Applications/SStudioBot.app/Contents/MacOS/SStudioBot', 'darwin'), '/Applications/SStudioBot.app')
+test('detectAppBundlePath identifies packaged UnTread.app and ignores legacy SStudioBot.app / dev Electron.app', () => {
+  assert.equal(detectAppBundlePath('/Applications/UnTread.app/Contents/MacOS/UnTread', 'darwin'), '/Applications/UnTread.app')
+  assert.equal(detectAppBundlePath('/Applications/SStudioBot.app/Contents/MacOS/SStudioBot', 'darwin'), null)
   assert.equal(detectAppBundlePath('/Users/example/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron', 'darwin'), null)
-  assert.equal(detectAppBundlePath('/usr/bin/sbot', 'linux'), null)
+  assert.equal(detectAppBundlePath('/usr/bin/ut', 'linux'), null)
 })
 
 test('downloadAndVerify enforces exact SHA-256 and deletes tampered files', async () => {

@@ -74,7 +74,7 @@ function dpapiStore(dir: string): Store {
 }
 
 export function keyStore(configDir: string, env = process.env): Store {
-  if (env.SBOT_NODE_KEYSTORE === "file") return fileStore(configDir);
+  if ((env.UT_NODE_KEYSTORE ?? env.SBOT_NODE_KEYSTORE) === "file") return fileStore(configDir);
   if (process.platform === "darwin") return keychainStore(configDir);   // one entry per config dir (tests, two nodes)
   if (process.platform === "win32") return dpapiStore(configDir);
   return fileStore(configDir);

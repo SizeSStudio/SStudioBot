@@ -14,6 +14,7 @@ import {
 import { DeviceRename, InviteReq, type InviteRes } from "../../../protocol/api/devices.ts";
 import type { Req } from "../../../protocol/frames.ts";
 import type { Db, Row } from "../db/db.ts";
+import { putBlob } from "../blobs.ts";
 import { choose, decide, editDraft, requestRedraft, snoozeApproval, type Decider, type Refused } from "../approvals.ts";
 import { ingest, withdraw } from "../inbox.ts";
 import { redact } from "../tools/redact.ts";
@@ -53,6 +54,12 @@ function parse<T extends z.ZodType>(s: T, v: unknown): z.infer<T> | undefined {
 }
 const STATUS: Record<Refused["code"], number> = { not_me: 403, missing: 404, bad: 400, decided: 409, stale: 409, gone: 410 };
 const MAIN_LANE = "console:main";
+const MAX_MESSAGE_ATTACHMENTS_BYTES = 512 * 1024;
+const ALLOWED_ATTACHMENT_MIMES = new Set([
+  "image/png", "image/jpeg", "image/webp", "image/gif",
+  "text/plain", "text/markdown", "text/csv", "text/html", "text/css", "text/javascript", "text/typescript", "text/yaml", "text/x-yaml",
+  "application/json", "application/pdf", "application/xml", "application/x-yaml", "application/yaml",
+]);
 
 /** The route table entries for index.ts. */
 export function writeRoutes(d: WriteDeps): { method: Req["method"]; path: string; fn: H }[] {
@@ -129,10 +136,40 @@ export function writeRoutes(d: WriteDeps): { method: Req["method"]; path: string
         if (t.kind === "feishu") return conflict(409, { thread: threadView(db, t) }, "飞书的 thread 在客户端只读，到飞书里回");
         if (t.kind === "task") return conflict(409, { thread: threadView(db, t) }, "任务 thread 里说话走 POST /api/v1/tasks/:id/steer（W4a）");
         const lane = String(t.lane), now = Date.now();
+        let storedAttachments: Array<{ name: string; mime: string; size: number; blob_ref: string }> | undefined;
+        if (b.attachments && b.attachments.length > 0 && !command) {
+          let totalBytes = 0;
+          storedAttachments = [];
+          for (const att of b.attachments) {
+            const mime = att.mime.toLowerCase().split(";")[0]!.trim();
+            if (!ALLOWED_ATTACHMENT_MIMES.has(mime)) {
+              return bad(`不支持的附件格式：${mime}（支持常见图片、纯文本、Markdown、JSON、CSV、代码与 PDF）`);
+            }
+            const cleanB64 = att.data_b64.replace(/\s+/g, "");
+            if (!/^[A-Za-z0-9+/]*={0,2}$/.test(cleanB64) || cleanB64.length % 4 !== 0) {
+              return bad(`附件 ${att.name} 的 base64 数据无效`);
+            }
+            const buf = Buffer.from(cleanB64, "base64");
+            if (buf.byteLength === 0) return bad(`附件 ${att.name} 内容为空`);
+            totalBytes += buf.byteLength;
+            if (totalBytes > MAX_MESSAGE_ATTACHMENTS_BYTES) {
+              return bad(`单条消息附件总大小不能超过 ${Math.round(MAX_MESSAGE_ATTACHMENTS_BYTES / 1024)} KB`);
+            }
+            const safeName = att.name.replace(/[\\/\0\r\n]+/g, "_").slice(0, 120) || "attachment";
+            const blob_ref = putBlob(blobs, buf);
+            storedAttachments.push({ name: safeName, mime, size: buf.byteLength, blob_ref });
+          }
+        }
         if (t.status === "archived") db.run("UPDATE threads SET status = 'open' WHERE id = ?", String(t.id));   // I wrote in it: back in the list
         const r = ingest(db, {
           lane, kind: command ? "command" : "user", source, source_msg_id: opId, device_id: c.device_id, ts: now,
-          payload: { text: said, ts: now },
+          payload: {
+            text: said,
+            ts: now,
+            ...(b.tier ? { tier: b.tier } : {}),
+            ...(b.thinking !== undefined ? { thinking: b.thinking } : {}),
+            ...(storedAttachments?.length ? { attachments: storedAttachments } : {}),
+          },
           turn: { channel: "client", surface: "client", lane, device_id: c.device_id },
         });
         if (!command && !r.dup) {
@@ -163,7 +200,7 @@ export function writeRoutes(d: WriteDeps): { method: Req["method"]; path: string
       const lane = String(run.lane ?? "");
       const stopped = run.status === "running" && !!d.runs && d.runs.activeRun(lane) === run.id && d.runs.stopLane(lane);
       if (stopped) log("api", "run stopped from a client", { run: run.id });
-      return { status: 200, body: { run: runView(run), stopped } satisfies RunStopRes };
+      return { status: 200, body: { run: runView(run, db), stopped } satisfies RunStopRes };
     }) },
 
     // ── approvals (§底3.3, §办3.3) ──

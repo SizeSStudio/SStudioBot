@@ -13,7 +13,7 @@ writeFileSync(path.join(web, '_expo', 'a.js'), 'x')
 writeFileSync(path.join(root, 'secret.txt'), 'nope')
 symlinkSync(path.join(root, 'secret.txt'), path.join(web, 'link.txt'))
 const h = makeHandler(web, () => buildCsp({ unsafeInlineStyle: true }))
-const get = (p: string, dest = 'script') => h(new Request('sbot-app://app' + p, { headers: { 'sec-fetch-dest': dest } }))
+const get = (p: string, dest = 'script') => h(new Request('ut-app://app' + p, { headers: { 'sec-fetch-dest': dest } }))
 
 test('extensionless routes get index.html with CSP header', async () => {
   for (const p of ['/', '/ban', '/self/devices', '/item/abc']) {
@@ -34,7 +34,7 @@ test('path escapes are 404', async () => {
   for (const p of ['/../secret.txt', '/%2e%2e/secret.txt', '/%2e%2e%2fsecret.txt', '/..%5csecret.txt', '/_expo/../../secret.txt', '/%00index.html', '/link.txt', '/%E0%A4%A']) {
     assert.equal((await get(p)).status, 404, p)
   }
-  assert.equal((await h(new Request('sbot-app://other/index.html'))).status, 404)
+  assert.equal((await h(new Request('ut-app://other/index.html'))).status, 404)
 })
 
 test('CSP: connect-src gets the relay only after pairing (wss anywhere, ws loopback only)', () => {

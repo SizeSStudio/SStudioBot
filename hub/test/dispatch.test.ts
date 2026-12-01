@@ -106,7 +106,7 @@ test("labels and columns per source; timer/approval/task/system runs can't read 
   for (const l of ["job:morning", "sys:approval", "sys:task", "sys:system"]) {
     assert.equal(seen[l]!.col, "system", l);
     assert.match(seen[l]!.self, /^error: .*self_list/, l);
-    assert.deepEqual(seen[l]!.tools, ["memory_read", "reply", "send"], l);
+    assert.deepEqual(seen[l]!.tools, ["memory_read", "memory_search", "reply", "send"], l);
   }
   assert.equal(seen["feishu:chat:oc_fake"]!.col, "others");
   assert.match(seen["feishu:chat:oc_fake"]!.self, /^error: /);
@@ -252,5 +252,48 @@ test("a channel command the link answers (/pair, /devices) is replied to and nev
   await s.d.idle();
   assert.deepEqual(seen, ["pair|node|feishu:dm:owner", "nope||feishu:dm:owner"]);
   assert.match(r.calls[0]!.input, /\/nope/);
+  await s.done();
+});
+
+test("failed client turn emits a redacted run_error notice item and redacted reply", async () => {
+  const leaked = "abcdefgh-test-only-1234"; // loaded as TEST_TOKEN_X by w1dHome
+  const r = new FakeRunner(() => ({ stop: "error", error: `upstream 401 with token ${leaked} rejected` }));
+  const s = await setup(r);
+  s.d.start(30);
+  ingest(s.db, mine("client:main", "帮我查一下"));
+  await s.d.idle();
+  const reply = texts(s.db)[0] ?? "";
+  assert.match(reply, /这一轮出错了/);
+  assert.ok(!reply.includes(leaked), `secret leaked in reply: ${reply}`);
+  const notice = s.db.one<{ kind: string; name: string; status: string; body_json: string }>(
+    "SELECT kind, name, status, body_json FROM run_items WHERE name = 'run_error'",
+  );
+  assert.ok(notice, "client turn error must emit a run_error notice item");
+  assert.equal(notice.kind, "notice");
+  assert.equal(notice.status, "error");
+  const body = JSON.parse(notice.body_json) as { text: string };
+  assert.match(body.text, /这一轮出错了/);
+  assert.ok(!body.text.includes(leaked), `secret leaked in run_error item: ${body.text}`);
+  await s.done();
+});
+
+test("per-turn tier & thinking propagate from inbox payload to RunOpts and runView aggregates usage", async () => {
+  const { runView } = await import("../src/api/views.ts");
+  const r = new FakeRunner(() => ({ output: "收到。" }));
+  const s = await setup(r);
+  s.d.start(30);
+  ingest(s.db, mine("client:main", "用专家档深度想", { payload: { text: "用专家档深度想", tier: "expert", thinking: true } }));
+  await s.d.idle();
+  assert.equal(r.calls.length, 1);
+  assert.equal(r.calls[0]!.tier, "expert");
+  assert.equal(r.calls[0]!.thinking, true);
+
+  const runRow = s.db.one<Record<string, unknown>>("SELECT * FROM runs ORDER BY started DESC LIMIT 1")!;
+  assert.equal(runView(runRow, s.db).usage, null);
+  s.db.run(
+    "INSERT INTO usage(ts, source, run_id, tier, endpoint, model, requester_id, input_tokens, output_tokens, cache_read, cache_write, cost, status, ms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    Date.now(), "proxy", String(runRow.id), "expert", "fake", "claude-fake-expert", "main", 120, 45, 0, 0, 0.0125, 200, 320,
+  );
+  assert.deepEqual(runView(runRow, s.db).usage, { input: 120, output: 45, cost: 0.0125 });
   await s.done();
 });

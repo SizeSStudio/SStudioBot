@@ -2,7 +2,7 @@
 // secret is treated as a password: only sha256(secret) is stored, it lasts 10 minutes and works once.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db/db.ts";
-import { b64u, deviceIdOf, encodePairCode, PAIR_LINK_PREFIX } from "../../../protocol/pair.ts";
+import { b64u, deviceIdOf, encodePairCode, UT_PAIR_LINK_PREFIX } from "../../../protocol/pair.ts";
 import type { InviteRes } from "../../../protocol/api/devices.ts";
 import { audit, type Actor } from "./devices.ts";
 
@@ -25,7 +25,7 @@ export function createInvite(db: Db, o: { role: Role; created_by: Actor; hubPk: 
     audit(db, { action: "invite", actor: o.created_by, detail: JSON.stringify({ invite: id, role: o.role }) });
   });
   const code = encodePairCode({ v: 1, hub_pk: o.hubPk, relay: o.relayUrl, secret: b64u(secret), role: o.role, exp: expires });
-  return { link: PAIR_LINK_PREFIX + code, code, expires, relay_enabled: o.relayEnabled };
+  return { link: UT_PAIR_LINK_PREFIX + code, code, expires, relay_enabled: o.relayEnabled };
 }
 
 export type Paired = { id: string; role: Role; name: string; platform: string };

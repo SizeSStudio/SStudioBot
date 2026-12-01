@@ -1,13 +1,14 @@
 {
-  "name": "@sbot-clients/desktop",
+  "name": "@ut-clients/desktop",
   "private": true,
-  "version": "0.1.0",
-  "productName": "SStudioBot",
+  "version": "0.2.0",
+  "productName": "UnTread",
   "main": "main.ts",
   "type": "module",
   "scripts": {
     "install-electron": "node ../node_modules/electron/install.js",
-    "package:mac": "node ../scripts/stage-desktop.ts && electron-packager stage SStudioBot --platform=darwin --arch=arm64 --out=release --overwrite --prune=false --no-osx-sign",
+    "package:mac": "node ../scripts/stage-desktop.ts && electron-packager stage UnTread --platform=darwin --arch=arm64 --out=release --overwrite --prune=false --no-asar --no-osx-sign",
+    "sign:mac": "node ../scripts/sign-mac.ts",
     "start": "electron .",
     "selftest": "electron . --selftest"
   },

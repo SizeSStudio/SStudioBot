@@ -1,5 +1,5 @@
 // The P11 ③ evil samples, rendered the normal way. The desktop's `--selftest` loads this and counts every request that
-// isn't sbot-app:// and every CSP error: both must be zero (CI `clients` job). The same samples run in node in
+// isn't ut-app:// and every CSP error: both must be zero (CI `clients` job). The same samples run in node in
 // test/render.test.ts. W4: the hostile diffs too, through DiffView (on the desktop @pierre/diffs), every file open;
 // their paths and lines are checked in node in test/task.test.ts.
 import { useEffect, useMemo, useState } from 'react'

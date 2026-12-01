@@ -7,6 +7,7 @@ import type { Db } from "../db/db.ts";
 import type { Home } from "../home.ts";
 import { privacyCol, type Col, type TurnContext } from "../turn.ts";
 import type { ExecRes } from "../../../protocol/node/hello.ts";
+import type { KbCapability } from "../../../protocol/node/kb.ts";
 import type { CommitChecker } from "../commit-check.ts";
 import { submitApproval, type ApprovalSpec } from "../approvals.ts";
 import { itemEnd, itemStart } from "../items.ts";
@@ -24,9 +25,15 @@ export interface NodeClient {
   writeFile(path: string, data: Buffer, append?: boolean): Promise<void>;
 }
 
+/** The node registry subset KB tools need (tasks/nodes.ts implements it). */
+export interface KbNodeTransport {
+  kbNode(): { deviceId: string; kb: KbCapability } | undefined;
+  request(device: string, method: "POST", path: string, body: unknown, timeoutMs?: number): Promise<{ status: number; body?: unknown }>;
+}
+
 export interface ToolCtx {
   db: Db; h: Home; run_id: string; lane: string; src: string; col: Col; turn: TurnContext;
-  node?: NodeClient; signal?: AbortSignal; call_id?: string;
+  node?: NodeClient; kbNodes?: KbNodeTransport; signal?: AbortSignal; call_id?: string;
   /** replies queued by this run (the dispatcher sends the final text only when there were none) */
   replies: number;
   /** §底3.4: the others column's commitment check; missing = every reply there goes to approval (fail closed) */

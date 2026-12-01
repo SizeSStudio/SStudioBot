@@ -68,20 +68,46 @@ export const threadView = (db: Db, r: Row): Thread => {
 export function inputView(r: Row): Input {
   const p = (json(r.payload_json) ?? {}) as Record<string, unknown>;
   const owner = (r.kind === "user" || r.kind === "command") && ((typeof r.device_id === "string" && r.device_id !== "") || p.owner === true);
+  const rawAtt = Array.isArray(p.attachments) ? p.attachments : [];
+  const attachments = rawAtt
+    .filter((a): a is { name: string; mime: string; size: number; blob_ref?: string } =>
+      Boolean(a && typeof a === "object" && typeof (a as { name?: unknown }).name === "string" && typeof (a as { mime?: unknown }).mime === "string" && typeof (a as { size?: unknown }).size === "number"),
+    )
+    .map((a) => ({
+      name: a.name,
+      mime: a.mime,
+      size: Math.max(0, Math.round(a.size)),
+      ...(typeof a.blob_ref === "string" && /^blob:[0-9a-f]{64}$/.test(a.blob_ref) ? { blob_ref: a.blob_ref } : {}),
+    }));
   return {
     id: String(r.id), lane: String(r.lane), kind: String(r.kind), source: String(r.source), status: String(r.status),
     run_id: str(r.run_id), device_id: str(r.device_id),
     text: typeof p.text === "string" ? p.text : null,
     sender_name: typeof p.sender_name === "string" ? p.sender_name : null,
     owner, ts: Number(r.ts),
+    ...(attachments.length > 0 ? { attachments } : {}),
   };
 }
 
-export const runView = (r: Row): Run => ({
-  id: String(r.id), lane: str(r.lane), role: str(r.role), tier: str(r.tier), model: str(r.model), status: String(r.status),
-  stop_reason: str(r.stop_reason), error: red(r.error), task_id: str(r.task_id), device_id: str(r.device_id),
-  started: int(r.started), ended: int(r.ended),
-});
+export const runView = (r: Row, db?: Db): Run => {
+  const id = String(r.id);
+  let usage: Run["usage"];
+  if (db) {
+    const u = db.one<{ n: number; i: number; o: number; c: number }>(
+      "SELECT COUNT(*) AS n, COALESCE(SUM(input_tokens), 0) AS i, COALESCE(SUM(output_tokens), 0) AS o, COALESCE(SUM(cost), 0) AS c FROM usage WHERE run_id = ?",
+      id,
+    );
+    usage = u && Number(u.n) > 0
+      ? { input: Math.max(0, Math.round(Number(u.i))), output: Math.max(0, Math.round(Number(u.o))), cost: Math.max(0, Number(u.c)) }
+      : null;
+  }
+  return {
+    id, lane: str(r.lane), role: str(r.role), tier: str(r.tier), model: str(r.model), status: String(r.status),
+    stop_reason: str(r.stop_reason), error: red(r.error), task_id: str(r.task_id), device_id: str(r.device_id),
+    started: int(r.started), ended: int(r.ended),
+    ...(db ? { usage } : {}),
+  };
+};
 
 /**
  * The `delta.item` a row finishes (protocol/api/stream.ts). An assistant message's deltas stream before its row
@@ -285,7 +311,7 @@ export function fromRow<E extends EntityName>(db: Db, blobs: string, entity: E, 
   switch (entity) {
     case "thread": return threadView(db, r) as EntityData[E];
     case "input": return inputView(r) as EntityData[E];
-    case "run": return runView(r) as EntityData[E];
+    case "run": return runView(r, db) as EntityData[E];
     case "item": return itemView(db, blobs, r) as EntityData[E];
     case "approval": return approvalView(db, blobs, r) as EntityData[E];
     case "task": return taskView(blobs, r, db) as EntityData[E];

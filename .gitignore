@@ -5,3 +5,4 @@ deploy/lens/out/
 .secrets*
 *.local.md
 CLAUDE.local.md
+.ut-work/

@@ -2,7 +2,7 @@
 // Runs `relay/src/main.ts` and `hub/src/main.ts` as child processes via Electron's embedded Node 24
 // (`ELECTRON_RUN_AS_NODE=1`), with zero external Node dependency and zero imports from `hub/` or `relay/`.
 // All secrets (`keys/hub.key`, `secrets.env`, `RELAY_TOKEN`, single-use pairing link) stay strictly in main process.
-import { spawn, type ChildProcess } from 'node:child_process'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
@@ -455,6 +455,8 @@ export class LocalHubManager {
   #port: number | null = null
   #hubPk: string | null = null
   #error: string | undefined
+  #external = false
+  #externalNodeConnected = false
   #relayProc: ChildProcess | null = null
   #hubProc: ChildProcess | null = null
   #nodeProc: ChildProcess | null = null
@@ -615,6 +617,10 @@ export class LocalHubManager {
 
   status(): LocalHubState {
     const hubPk = this.#hubPk ?? readExistingHubPk(this.#dataDir)
+    const managedBy: LocalHubState['managedBy'] =
+      this.#state === 'running'
+        ? (this.#external ? 'launchd' : 'embedded')
+        : this.#readSavedMeta().managedBy
     return {
       state: this.#state,
       dataDir: this.#dataDir,
@@ -622,6 +628,7 @@ export class LocalHubManager {
       hubPk,
       hasExistingData: hasLocalHubData(this.#dataDir),
       migratedBackups: listMigratedBackups(this.#dataDir),
+      ...(managedBy ? { managedBy } : {}),
       ...(this.#error ? { error: this.#error } : {}),
     }
   }
@@ -634,28 +641,113 @@ export class LocalHubManager {
     this.#onProgress?.(step)
   }
 
-  #readSavedPort(): number | undefined {
+  #readSavedMeta(): { port?: number; managedBy?: 'embedded' | 'launchd' } {
     try {
-      const raw = JSON.parse(readFileSync(path.join(this.#dataDir, 'local-hub.json'), 'utf8')) as { port?: unknown }
+      const raw = JSON.parse(readFileSync(path.join(this.#dataDir, 'local-hub.json'), 'utf8')) as {
+        port?: unknown
+        managedBy?: unknown
+      }
       const p = Number(raw.port)
+      const port = Number.isInteger(p) && p >= 1024 && p <= 65535 ? p : undefined
+      const managedBy = raw.managedBy === 'launchd' || raw.managedBy === 'embedded' ? raw.managedBy : undefined
+      return { port, managedBy }
+    } catch {
+      return {}
+    }
+  }
+
+  #readSavedPort(): number | undefined {
+    return this.#readSavedMeta().port
+  }
+
+  #readRelayYamlPort(): number | undefined {
+    try {
+      const raw = readFileSync(path.join(this.#dataDir, 'local-relay.yaml'), 'utf8')
+      const m = /port:\s*(\d+)/.exec(raw)
+      if (!m) return undefined
+      const p = Number(m[1])
       return Number.isInteger(p) && p >= 1024 && p <= 65535 ? p : undefined
     } catch {
       return undefined
     }
   }
 
-  #savePort(port: number) {
+  #savePort(port: number, managedBy: 'embedded' | 'launchd' = 'embedded') {
     try {
       const f = path.join(this.#dataDir, 'local-hub.json')
-      writeFileSync(f, `${JSON.stringify({ port })}\n`, { mode: 0o600 })
+      writeFileSync(f, `${JSON.stringify({ port, managedBy })}\n`, { mode: 0o600 })
     } catch { /* convenience only */ }
   }
 
+  /**
+   * Detect an already-running external local backend (e.g. macOS launchd user services com.untread.{relay,hub,node})
+   * serving this exact dataDir so the desktop app attaches cleanly instead of spawning a duplicate Hub.
+   */
+  async #probeExternalRunning(): Promise<{ port: number; hubPk: string; nodeConnected: boolean } | null> {
+    const runDir = path.join(this.#dataDir, 'run')
+    const sockFile = adminSockPath(runDir)
+    if (process.platform !== 'win32' && !existsSync(sockFile)) return null
+
+    let hubPk = readExistingHubPk(this.#dataDir)
+    try {
+      const res = await adminSocketRequest(runDir, 'GET', '/api/v1/status', undefined, 1200)
+      const st = res.body as { relay?: { connected?: boolean }; hub_pk?: string } | undefined
+      if (res.status !== 200 || st?.relay?.connected !== true) return null
+      if (typeof st.hub_pk === 'string' && st.hub_pk.length > 0) {
+        if (hubPk && hubPk !== st.hub_pk) return null
+        hubPk = st.hub_pk
+      }
+      if (!hubPk) return null
+    } catch {
+      return null
+    }
+
+    const candidates = [
+      this.#readSavedPort(),
+      this.#readRelayYamlPort(),
+      this.#preferredPort > 0 ? this.#preferredPort : undefined,
+      DEFAULT_LOCAL_RELAY_PORT,
+    ].filter((p, idx, arr): p is number => typeof p === 'number' && p >= 1024 && p <= 65535 && arr.indexOf(p) === idx)
+
+    let relayPort: number | null = null
+    for (const port of candidates) {
+      if (await probeHealthz(port, 700)) {
+        relayPort = port
+        break
+      }
+    }
+    if (relayPort === null) return null
+
+    let nodeConnected = false
+    try {
+      const kbRes = await adminSocketRequest(runDir, 'GET', '/api/v1/memory/kb-status', undefined, 800)
+      const kbBody = kbRes.body as { connected?: boolean; nodeId?: string | null; kb?: unknown } | undefined
+      nodeConnected = kbRes.status === 200 && Boolean(kbBody?.connected === true || (kbBody?.nodeId === 'local' && kbBody?.kb != null))
+    } catch { /* non-fatal */ }
+
+    return { port: relayPort, hubPk, nodeConnected }
+  }
+
+  /** Non-throwing probe for an already-running external backend (updates status when found). */
+  async probeExternal(): Promise<boolean> {
+    if (this.#isAlive()) return true
+    const ext = await this.#probeExternalRunning()
+    if (!ext) return false
+    this.#external = true
+    this.#externalNodeConnected = ext.nodeConnected
+    this.#port = ext.port
+    this.#hubPk = ext.hubPk
+    this.#startedAt = Date.now()
+    this.#state = 'running'
+    this.#error = undefined
+    this.#emitStatus()
+    return true
+  }
+
   #isAlive(): boolean {
+    if (this.#state !== 'running' || this.#port === null || !this.#hubPk) return false
+    if (this.#external) return true
     return Boolean(
-      this.#state === 'running' &&
-      this.#port !== null &&
-      this.#hubPk &&
       this.#relayProc && this.#relayProc.exitCode === null &&
       this.#hubProc && this.#hubProc.exitCode === null,
     )
@@ -664,7 +756,21 @@ export class LocalHubManager {
   /** Start (or reuse running) local loopback Relay + Hub and wait until hub registers with relay. */
   async ensureStarted(): Promise<{ port: number; hubPk: string; relayUrl: string }> {
     if (this.#isAlive()) {
-      return { port: this.#port!, hubPk: this.#hubPk!, relayUrl: `ws://127.0.0.1:${this.#port!}/v1/peer` }
+      if (!this.#external) {
+        return { port: this.#port!, hubPk: this.#hubPk!, relayUrl: `ws://127.0.0.1:${this.#port!}/v1/peer` }
+      }
+      // Verify the external launchd/system backend is still answering before reusing cached handle
+      const ext = await this.#probeExternalRunning()
+      if (ext) {
+        this.#port = ext.port
+        this.#hubPk = ext.hubPk
+        this.#externalNodeConnected = ext.nodeConnected
+        return { port: ext.port, hubPk: ext.hubPk, relayUrl: `ws://127.0.0.1:${ext.port}/v1/peer` }
+      }
+      this.#external = false
+      this.#externalNodeConnected = false
+      this.#state = 'stopped'
+      this.#port = null
     }
     if (this.#starting) return this.#starting
     this.#starting = this.#startInternal().finally(() => { this.#starting = null })
@@ -680,6 +786,24 @@ export class LocalHubManager {
 
     try {
       this.#emitProgress('init')
+
+      // Reuse already-running external backend (e.g. macOS launchd com.untread.{relay,hub,node}) without spawning duplicates
+      const ext = await this.#probeExternalRunning()
+      if (ext) {
+        this.#external = true
+        this.#externalNodeConnected = ext.nodeConnected
+        this.#port = ext.port
+        this.#hubPk = ext.hubPk
+        this.#startedAt = Date.now()
+        this.#state = 'running'
+        this.#error = undefined
+        this.#emitProgress('hub')
+        this.#emitStatus()
+        return { port: ext.port, hubPk: ext.hubPk, relayUrl: `ws://127.0.0.1:${ext.port}/v1/peer` }
+      }
+      this.#external = false
+      this.#externalNodeConnected = false
+
       const runtimeRoot = this.#resolveRoot()
       const relayEntry = path.join(runtimeRoot, 'relay', 'src', 'main.ts')
       const hubEntry = path.join(runtimeRoot, 'hub', 'src', 'main.ts')
@@ -890,9 +1014,45 @@ export class LocalHubManager {
     return { link, port, hubPk }
   }
 
+  async #kickLaunchAgent(label: string): Promise<boolean> {
+    if (process.platform !== 'darwin' || typeof process.getuid !== 'function') return false
+    const domain = `gui/${process.getuid()}`
+    return new Promise((resolve) => {
+      execFile('launchctl', ['kickstart', '-k', `${domain}/${label}`], { timeout: 5000 }, (err) => {
+        resolve(!err)
+      })
+    })
+  }
+
   async restart(): Promise<{ ok: true } | { ok: false; error: string }> {
     try {
       this.#crashCount = 0
+      if (this.#external) {
+        // Only kickstart macOS launchd when this dataDir is explicitly managed by launchd;
+        // otherwise detach and re-probe cleanly without killing unmanaged external processes.
+        if (this.#readSavedMeta().managedBy === 'launchd') {
+          await this.#kickLaunchAgent('com.untread.hub')
+          await this.#kickLaunchAgent('com.untread.node')
+          const deadline = Date.now() + 15_000
+          while (Date.now() < deadline) {
+            const ext = await this.#probeExternalRunning()
+            if (ext) {
+              this.#external = true
+              this.#externalNodeConnected = ext.nodeConnected
+              this.#port = ext.port
+              this.#hubPk = ext.hubPk
+              this.#state = 'running'
+              this.#error = undefined
+              this.#emitStatus()
+              return { ok: true }
+            }
+            await new Promise((r) => setTimeout(r, 200))
+          }
+        }
+        await this.stop()
+        await this.ensureStarted()
+        return { ok: true }
+      }
       await this.stop()
       await this.ensureStarted()
       return { ok: true }
@@ -927,6 +1087,20 @@ export class LocalHubManager {
     this.#stopping = true
     this.#clearTimers()
     await this.#starting?.catch(() => {})
+    if (this.#external) {
+      // External launchd backend survives Electron quit/restart: detach only, never kill it.
+      const inspector = this.#inspectorProc
+      this.#inspectorProc = null
+      this.#inspectorPort = null
+      await stopChild(inspector, 2500)
+      this.#external = false
+      this.#externalNodeConnected = false
+      this.#state = 'stopped'
+      this.#port = null
+      this.#error = undefined
+      this.#emitStatus()
+      return { ok: true }
+    }
     await this.#stopProcs()
     this.#state = 'stopped'
     this.#port = null
@@ -956,7 +1130,14 @@ export class LocalHubManager {
   }
 
   async #restartLocalNodeIfRunning() {
-    if (this.#stopping || this.#state !== 'running' || !this.#hubProc || this.#hubProc.exitCode !== null) return
+    if (this.#stopping || this.#state !== 'running') return
+    if (this.#external) {
+      if (this.#readSavedMeta().managedBy === 'launchd') {
+        await this.#kickLaunchAgent('com.untread.node')
+      }
+      return
+    }
+    if (!this.#hubProc || this.#hubProc.exitCode !== null) return
     const prev = this.#nodeProc
     this.#nodeProc = null
     if (prev) await stopChild(prev, 3500)
@@ -1013,7 +1194,7 @@ export class LocalHubManager {
     }
     return {
       configPath,
-      nodeRunning: Boolean(this.#nodeProc && this.#nodeProc.exitCode === null),
+      nodeRunning: Boolean((this.#nodeProc && this.#nodeProc.exitCode === null) || (this.#external && this.#externalNodeConnected)),
       mounts,
       dbPath,
       hasInspector,

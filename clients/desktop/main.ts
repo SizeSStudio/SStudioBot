@@ -371,8 +371,14 @@ function registerBridge() {
   handle('bootstrap.restart', (target: unknown) => restartHub({ host: String((target as { host?: unknown })?.host ?? '') }))
   handle('bootstrap.tunnelStatus', () => getTunnel().status())
 
-  // Built-in zero-VPS local Hub + loopback Relay
-  handle('localHub.status', () => getLocalHub().status())
+  // Built-in zero-VPS local Hub + loopback Relay (or external launchd backend)
+  handle('localHub.status', async () => {
+    const h = getLocalHub()
+    if (!SELFTEST && h.status().state === 'stopped') {
+      await h.probeExternal().catch(() => {})
+    }
+    return h.status()
+  })
   handle('localHub.startAndPair', async () => {
     if (SELFTEST) return { ok: false, error: 'selftest disabled' }
     if (!canHoldKeys(backend)) return { ok: false, error: new BackendRefused(backend).message }
@@ -502,6 +508,9 @@ app.whenReady().then(async () => {
       }
     } else if (current?.relay?.startsWith('ws://')) {
       getTunnel().resume()
+    } else if (!current) {
+      // Detect an already-running launchd backend even before the desktop app has paired
+      void getLocalHub().probeExternal().catch(() => {})
     }
     // Silent background update check a few seconds after launch (never runs during --selftest)
     setTimeout(() => { void getUpdater().check() }, 4000).unref()

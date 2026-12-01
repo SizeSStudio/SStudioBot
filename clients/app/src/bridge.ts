@@ -15,6 +15,7 @@ export type LocalHubState = {
   hubPk: string | null
   hasExistingData: boolean
   migratedBackups: string[]
+  managedBy?: 'embedded' | 'launchd'
   error?: string
 }
 

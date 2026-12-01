@@ -1,6 +1,7 @@
 // Real loopback tests for built-in zero-VPS LocalHubManager (Wave 3).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
@@ -216,5 +217,110 @@ test('LocalHubManager boots real loopback relay + hub + built-in KB node, mints 
   } finally {
     await mgr.stop().catch(() => {})
     rmSync(userData, { recursive: true, force: true })
+  }
+})
+
+test('LocalHubManager auto-detects and reuses an already-running external backend without spawning duplicates or killing it on stop()', async () => {
+  const userData = mkdtempSync(path.join(os.tmpdir(), 'ut-lh-ext-'))
+  const dataDir = path.join(userData, 'local-hub')
+  const fakeHome = path.join(userData, 'h')
+  mkdirSync(fakeHome, { recursive: true })
+
+  // Manager 1 simulates an independent launchd-managed backend running on dataDir
+  const daemon = new LocalHubManager({
+    dataDir,
+    nodeExec: process.execPath,
+    userHome: fakeHome,
+    preferredPort: 0,
+  })
+  // Manager 2 simulates the Electron desktop app opening against the same dataDir
+  const desktop = new LocalHubManager({
+    dataDir,
+    nodeExec: process.execPath,
+    userHome: fakeHome,
+    preferredPort: 0,
+  })
+
+  try {
+    const started = await daemon.ensureStarted()
+    assert.equal(daemon.status().managedBy, 'embedded')
+
+    // Desktop should detect and attach to the already-running backend without spawning a second Hub
+    const attached = await desktop.ensureStarted()
+    assert.equal(attached.port, started.port)
+    assert.equal(attached.hubPk, started.hubPk)
+    assert.equal(attached.relayUrl, started.relayUrl)
+    assert.equal(desktop.status().state, 'running')
+    assert.equal(desktop.status().managedBy, 'launchd')
+    assert.equal(desktop.kbInfo().nodeRunning, true)
+
+    // Desktop can mint a single-use pair link through the external hub-admin.sock
+    const pair = await desktop.requestPairLink()
+    assert.ok(pair.link.startsWith(UT_PAIR_LINK_PREFIX))
+    assert.equal(pair.hubPk, started.hubPk)
+    assert.equal(pair.port, started.port)
+
+    // Quitting desktop (stop) must detach ONLY and leave the external backend 100% alive
+    await desktop.stop()
+    assert.equal(desktop.status().state, 'stopped')
+    assert.equal(daemon.status().state, 'running')
+    const statusRes = await adminSocketRequest(path.join(dataDir, 'run'), 'GET', '/api/v1/status', undefined, 3000)
+    assert.equal(statusRes.status, 200)
+    assert.equal((statusRes.body as { relay?: { connected?: boolean } })?.relay?.connected, true)
+
+    // probeExternal() re-attaches cleanly
+    assert.equal(await desktop.probeExternal(), true)
+    assert.equal(desktop.status().state, 'running')
+    assert.equal(desktop.status().managedBy, 'launchd')
+  } finally {
+    await desktop.stop().catch(() => {})
+    await daemon.stop().catch(() => {})
+    rmSync(userData, { recursive: true, force: true })
+  }
+})
+
+test('scripts/install-mac-services.sh renders valid LaunchAgent plists in --no-load mode and preserves data on uninstall', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'ut-mac-svc-'))
+  const dataDir = path.join(root, 'UnTread Data', 'local-hub')
+  const agentsDir = path.join(root, 'LaunchAgents')
+  const repoRoot = resolveRuntimeRoot()
+  const script = path.join(repoRoot, 'scripts', 'install-mac-services.sh')
+
+  try {
+    const out = execFileSync(
+      'bash',
+      [script, 'install', '--no-load', '--home', dataDir, '--agents-dir', agentsDir, '--port', '17942', '--node', process.execPath],
+      { encoding: 'utf8' },
+    )
+    assert.match(out, /Rendered LaunchAgents/)
+    assert.equal(existsSync(path.join(dataDir, 'keys', 'hub.key')), true)
+    assert.equal(statSync(path.join(dataDir, 'secrets.env')).mode & 0o777, 0o600)
+    const meta = JSON.parse(readFileSync(path.join(dataDir, 'local-hub.json'), 'utf8')) as { port?: number; managedBy?: string }
+    assert.equal(meta.port, 17942)
+    assert.equal(meta.managedBy, 'launchd')
+
+    for (const label of ['com.untread.relay', 'com.untread.hub', 'com.untread.node']) {
+      const plist = path.join(agentsDir, `${label}.plist`)
+      assert.equal(existsSync(plist), true, `missing ${plist}`)
+      const xml = readFileSync(plist, 'utf8')
+      assert.match(xml, new RegExp(`<string>${label}</string>`))
+      assert.ok(xml.includes(dataDir), `${label}.plist should reference UT_HOME`)
+      assert.doesNotMatch(xml, /@[A-Z_]+@/, `${label}.plist has unsubstituted placeholder`)
+      if (process.platform === 'darwin') {
+        execFileSync('plutil', ['-lint', plist], { stdio: 'pipe' })
+      }
+    }
+
+    // Uninstall removes only plists and managedBy marker while preserving UT_HOME data & hub.key
+    execFileSync('bash', [script, 'uninstall', '--no-load', '--home', dataDir, '--agents-dir', agentsDir, '--node', process.execPath], {
+      encoding: 'utf8',
+    })
+    assert.equal(existsSync(path.join(agentsDir, 'com.untread.hub.plist')), false)
+    assert.equal(existsSync(path.join(dataDir, 'keys', 'hub.key')), true)
+    const afterMeta = JSON.parse(readFileSync(path.join(dataDir, 'local-hub.json'), 'utf8')) as { port?: number; managedBy?: string }
+    assert.equal(afterMeta.port, 17942)
+    assert.equal(afterMeta.managedBy, undefined)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })

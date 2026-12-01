@@ -1,0 +1,21 @@
+# UnTread 本机 1.0 落地计划（`feat/harness-agy-untread`）
+
+> 退路分支：`backup/pre-v1-goal-20261201`（基线提交 `98358ea`）
+> 执行原则：每完成一个里程碑，统一跑门禁、做 1 笔干净 commit 并回写本文件；同一阻塞连续修 2 轮不过立刻记录阻塞与前提复核，绝不死循环；全部测试与 E2E 只在临时 `mkdtemp` 目录运行，不触碰用户现有 `~/Library/Application Support/UnTread/local-hub` 实例数据。
+
+## 里程碑总览
+
+| 里程碑 | 目标 | 核心机器验收命令 | 状态 | 提交 |
+|---|---|---|---|---|
+| **M0** | 消除 `--selftest` 钥匙串弹窗（`use-mock-keychain`）并补单测 | `cd clients && npm run typecheck && node --test desktop/test/*.test.ts` + 限时 15s `--selftest` | `done` | M0 |
+| **M1** | Mac `launchd` 独立常驻后端（`relay`/`hub`/`node` 拆出 Electron）+ `scripts/install-mac-services.sh` + 客户端自动发现并复用本机常驻服务 | `bash -n scripts/install-mac-services.sh` + `node --test clients/desktop/test/local-hub.test.ts` + `npm run typecheck` | `in_progress` | — |
+| **M2** | 全仓清退 `sbot` 历史包名/CLI/配置默认路径/可见文案（保留平滑回退兼容与迁移说明） | `npm run typecheck` + `UT_SKIP_AGY_PROBE=1 node --test hub/test/*.test.ts` + `cd clients && npm run typecheck && npm test` + `import-check` + `protocol-check` + `leak-guard` | `pending` | — |
+| **M3** | 客户端第 1 刀：主对话多模态图片/文件附件透传至 `agy acp`（`image`/`embeddedContext`）、工具折叠与流式排版打磨、清理非必要设置横幅 | `npm run typecheck` + `node --test hub/test/harness-agy.test.ts` + `cd clients && npm run typecheck && npm test && npm run web` | `pending` | — |
+| **M4** | 客户端第 2 刀：WorkView 与侧栏呈现本机常驻服务/节点状态、飞书事件流与零跳转审批卡 | `cd clients && npm run typecheck && npm test && npm run web` | `pending` | — |
+| **M5** | 客户端第 3 刀：ReflectView / SelfView 惯性小环卡（看见→认可想改→送一程→放下）、多视角互参对照与 `kb/` 联邦知识库查验面板 | `cd clients && npm run typecheck && npm test && npm run web` | `pending` | — |
+| **M6** | 最终验收交付：本地 Vite 无头浏览器逐页截图盲检 M3–M5 + 临时目录零 API Key 真 `agy acp + Hydrogen` E2E + 最终打包签名 `--selftest` + 本机一键切换安装与回滚说明 | 全量门禁 + 无头截图自查 + 真机 E2E + `package:mac` / `sign:mac` / `--selftest` | `pending` | — |
+
+## 进度与阻塞日志
+
+- `2026-12-01 21:57`：初始化任务单，创建退路分支 `backup/pre-v1-goal-20261201`，启动 M0。
+- `2026-12-01 21:58`：完成 M0（`main.ts` `--selftest` 启用 `use-mock-keychain` 并跳过真实 `safeStorage`，47/47 桌面单测 + 无弹窗实测 `--selftest` 全过）；进入 M1。

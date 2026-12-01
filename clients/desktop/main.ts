@@ -38,7 +38,11 @@ const isPairLink = (url: string | undefined): url is string =>
   typeof url === 'string' && PAIR_LINK_PREFIXES.some((prefix) => url.startsWith(prefix))
 
 protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }])
-if (SELFTEST) app.setPath('userData', mkdtempSync(path.join(os.tmpdir(), 'ut-selftest-')))
+if (SELFTEST) {
+  // Never touch the host's real macOS Keychain during headless selftests (prevents OS Keychain popups).
+  app.commandLine.appendSwitch('use-mock-keychain')
+  app.setPath('userData', mkdtempSync(path.join(os.tmpdir(), 'ut-selftest-')))
+}
 
 // ── pairing ───────────────────────────────────────────────────────────────────────────────────────────────────
 // What stays on disk: hub key, relay, device id, role, optional mode/host (07: no secrets). The code's secret is
@@ -480,7 +484,7 @@ function registerBridge() {
 
 // ── start ─────────────────────────────────────────────────────────────────────────────────────────────────────
 app.whenReady().then(async () => {
-  backend = await backendOf(safeStorage, process.platform)
+  backend = SELFTEST ? 'mock-keychain' : await backendOf(safeStorage, process.platform)
   if (!SELFTEST) {
     void cleanupHtmlCache(path.join(app.getPath('temp'), HTML_DIR_NAME))
     // One-time read-only snapshot of existing local-hub model config into encrypted model-vault.enc

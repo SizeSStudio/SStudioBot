@@ -149,3 +149,10 @@ test('preload.cjs keeps the bridge narrow (no models.probe or modelVault.revealF
     'updater.check', 'updater.download', 'updater.state',
   ])
 })
+
+test('main.ts uses mock keychain in --selftest so automated tests never trigger macOS Keychain prompts', () => {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  const src = readFileSync(path.join(here, '../main.ts'), 'utf8')
+  assert.match(src, /if \(SELFTEST\)[\s\S]*app\.commandLine\.appendSwitch\('use-mock-keychain'\)/)
+  assert.match(src, /backend\s*=\s*SELFTEST\s*\?\s*'mock-keychain'\s*:/)
+})

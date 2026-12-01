@@ -624,7 +624,7 @@ export function WorkbenchShell({
       {/* ── Top Titlebar (42px macOS-native draggable chrome) ── */}
       <header
         data-testid="workbench-titlebar"
-        className={`h-[42px] shrink-0 flex items-center justify-between px-3 border-b border-[var(--border-subtle)] bg-[var(--bg-rail)]/90 backdrop-blur-md ut-drag select-none ${
+        className={`relative z-30 h-[42px] shrink-0 flex items-center justify-between px-3 border-b border-[var(--border-subtle)] bg-[var(--bg-rail)]/90 backdrop-blur-md ut-drag select-none ${
           IS_ELECTRON_MAC ? 'pl-[78px]' : ''
         }`}
       >

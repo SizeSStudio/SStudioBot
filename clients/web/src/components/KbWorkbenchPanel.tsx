@@ -360,7 +360,7 @@ export function KbWorkbenchPanel() {
         {/* Result Area */}
         {!kbStatus?.connected ? (
           <div className="p-4 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/55 text-xs text-[var(--ink-tertiary)] leading-relaxed">
-            本机知识库节点当前未在线。若已安装 Mac `launchd` 服务，请检查 <code className="font-mono">com.untread.node</code>；或点击上方「立即扫描」初始化本地索引。
+            本机知识库节点当前未在线。若已安装 Mac <code className="font-mono">launchd</code> 服务，请检查 <code className="font-mono">com.untread.node</code>；或点击上方「立即扫描」初始化本地索引。
           </div>
         ) : loading ? (
           <div className="p-4 text-xs text-[var(--ink-tertiary)] flex items-center gap-2">

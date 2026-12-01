@@ -12,8 +12,8 @@
 | **M2** | 全仓清退 `sbot` 历史包名/CLI/配置默认路径/可见文案（保留平滑回退兼容与迁移说明） | `npm run typecheck` + `UT_SKIP_AGY_PROBE=1 node --test hub/test/*.test.ts` + `cd clients && npm run typecheck && npm test` + `import-check` + `protocol-check` + `leak-guard` | `done` | `175db66` |
 | **M3** | 客户端第 1 刀：主对话多模态图片/文件附件透传至 `agy acp`（`image`/`embeddedContext`）、工具折叠与流式排版打磨、清理非必要设置横幅 | `npm run typecheck` + `node --test hub/test/harness-agy.test.ts` + `cd clients && npm run typecheck && npm test && npm run web` | `done` | `c9fc61a` |
 | **M4** | 客户端第 2 刀：WorkView 与侧栏呈现本机常驻服务/节点状态、飞书事件流与零跳转审批卡 | `cd clients && npm run typecheck && npm test && npm run web` | `done` | `3789a64` |
-| **M5** | 客户端第 3 刀：ReflectView / SelfView 惯性小环卡（看见→认可想改→送一程→放下）、多视角互参对照与 `kb/` 联邦知识库查验面板 | `cd clients && npm run typecheck && npm test && npm run web` | `done` | M5 |
-| **M6** | 最终验收交付：本地 Vite 无头浏览器逐页截图盲检 M3–M5 + 临时目录零 API Key 真 `agy acp + Hydrogen` E2E + 最终打包签名 `--selftest` + 本机一键切换安装与回滚说明 | 全量门禁 + 无头截图自查 + 真机 E2E + `package:mac` / `sign:mac` / `--selftest` | `in_progress` | — |
+| **M5** | 客户端第 3 刀：ReflectView / SelfView 惯性小环卡（看见→认可想改→送一程→放下）、多视角互参对照与 `kb/` 联邦知识库查验面板 | `cd clients && npm run typecheck && npm test && npm run web` | `done` | `cad0f96` |
+| **M6** | 最终验收交付：本地 Vite 无头浏览器逐页截图盲检 M3–M5 + 临时目录零 API Key 真 `agy acp + Hydrogen` E2E + 最终打包签名 `--selftest` + 本机一键切换安装与回滚说明 | 全量门禁 + 无头截图自查 + 真机 E2E + `package:mac` / `sign:mac` / `--selftest` | `done` | M6 |
 
 ## 进度与阻塞日志
 
@@ -24,6 +24,10 @@
 - `2026-12-01 22:22`：完成 M3（新增协议加法字段 `MessageReq.attachments` 与 `Input.attachments`，Hub 将附件落盘至 `blobs/` 并由 `AgyAcpRunner` 编码为原生 ACP `image`/`resource` 块；前端 `ChatView` 支持选图/粘贴截图/拖拽与客户端自动压缩，优化 `ToolActionsGroup` 中文语义与实时运行态，并去除主对话非必要设置横幅；服务端 67/67 + 客户端 173/173 + `npm run web` + 全量门禁全过）；进入 M4。
 - `2026-12-01 22:25`：完成 M4（侧栏、标题栏诊断与 `WorkView` 顶部呈现本机 `launchd` 常驻/节点/飞书监听状态；收件事件流补齐飞书/邮件/其他来源筛选、高优高亮与所属事项跳转；`ChatView` 新增跨会话零跳转待审批条，并完善 `ApprovalCard` 编辑草稿后一键「保存并批准」；客户端 173/173 + `npm run web` + `import-check` + `leak-guard` 全过）；进入 M5。
 - `2026-12-01 22:31`：完成 M5（新增只读 `GET /api/v1/memory/kb-query` 接口；升级 `SelfView` 四阶段概览条与结构化惯性小环卡（同意态徽章、出处证据、矛盾提示）；升级 `ReflectView` 多视角互参「对得上 / 对不上」双栏对照卡片，并在「回看」页内置一等公民 `联邦知识库 KB` 查验/Claims 筛选/目录挂载面板；服务端 67/67 + 客户端 173/173 + `npm run web` + 全量门禁全过）；进入 M6。
+- `2026-12-01 22:44`：完成 M6 最终验收：
+  1. 零 API Key 真实闭环 E2E（临时 `mkdtemp` 目录）：新实例落 `db/ut.db`；真 `agy acp`（v1.5.21）经 Hub MCP `memory_read` 准确读出暗码 `墨水-8848`；真多模态 1×1 红图 PNG + Markdown 附件经 `blobs/` 透传至 `agy acp` 识别纯红图片并复述暗码 `青瓷-2026`；真 Hydrogen（`gemini-4-hydrogen-low`）返回合法分拣 JSON。
+  2. 真实 Electron `ut-app://app/` + Noise NK 配对态 1440×900 逐页截图盲检 8 张（0 console error），发现并修复 2 处真实缺陷：标题栏诊断浮层被右侧检查器遮挡（`<header>` 补 `relative z-30`）、`KbWorkbenchPanel` 字面反引号渲染（改为 `<code>launchd</code>`），并将 `createInvite` 统一切换为 `untread://pair#v1.`。
+  3. 全量门禁与打包签发通过：服务端/协议/节点/KB 441/441、客户端 173/173、`typecheck`、`lock-check`、`import-check`、`protocol-check`（316 schemas / 166 routes）、`leak-guard` 全绿；已打包并签名 `clients/desktop/release/UnTread-darwin-arm64/UnTread.app`（`UnTread Local Dev`，`codesign --verify --deep --strict` 通过），包内 `--selftest` 零钥匙串弹窗退出 0（`samples: 27, injected: 0, cspErrors: []`）。
 
 ## M2 命名清退与平滑迁移说明
 

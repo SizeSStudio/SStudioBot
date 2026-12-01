@@ -8,10 +8,10 @@ import { useEntity } from '../../../src/store/hooks.ts'
 import { Btn } from '../../../src/ui/kit.tsx'
 import { Chips, Field, GetLine, Go, Md, Muted, Page, Section, TargetRefusal, Txt, useTarget } from '../../../src/ui/page.tsx'
 import { when } from '../../../src/w5/dates.ts'
-import { describe } from '../../../src/w5/describe.ts'
 import { feelingName } from '../../../src/w5/labels.ts'
 import { refRoute } from '../../../src/w5/refs.ts'
 import { useGet } from '../../../src/w5/useGet.ts'
+import { DisputeView } from '../../../src/w5ui/Dispute.tsx'
 import { FEELINGS } from '../../../src/w5ui/Outlook.tsx'
 
 const SLOT: Record<string, string> = { facts: '事实', lens: '视角', body: '身体', others: '别人说的', mine: '我说的' }
@@ -36,7 +36,7 @@ export default function CrosscheckPage() {
           {c.divergences ? <Section title="不一致的"><Md text={c.divergences} /></Section> : null}
           {c.blind_spots ? <Section title="没看到的"><Md text={c.blind_spots} /></Section> : null}
           {c.suggestion ? <Section title="建议"><Md text={c.suggestion} /></Section> : null}
-          {c.disputes.length ? <Section title="说不清的（取信）">{c.disputes.flatMap((d, i) => describe(d, 4).map((l, k) => <Muted key={`${i}:${k}`}>{l}</Muted>))}</Section> : null}
+          {c.disputes.length ? <Section title="说不清的（取信）">{c.disputes.map((d, i) => <DisputeView key={i} d={d} />)}</Section> : null}
           <Section title="用到的">
             {c.sources.map((s) => (
               <Muted key={s.slot}>{SLOT[s.slot] ?? s.slot}：{s.refs.length}</Muted>

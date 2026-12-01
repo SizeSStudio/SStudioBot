@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { ProposalDecideRes, ProposalRes } from '../../../../protocol/api/itself.ts'
 import type { MatterRes } from '../../../../protocol/api/ledgers.ts'
 import { actions, conn, store, w5 } from '../../../app/src/conn/client.ts'
 import { pullBlob } from '../../../app/src/html/pull.ts'
@@ -8,7 +9,11 @@ import { parseMarkdown } from '../../../app/src/render/md.ts'
 import { useEntity, useList, useTimeline } from '../../../app/src/store/hooks.ts'
 import { decodeText, DIFF_MAX, shaOf, splitDiff } from '../../../app/src/task/diff.ts'
 import { can, isEnded, steerHint, steerOutcome, taskLine } from '../../../app/src/task/status.ts'
+import { describe } from '../../../app/src/w5/describe.ts'
+import { disputeOf, sideLabel } from '../../../app/src/w5/disagree.ts'
+import { proposalStatus } from '../../../app/src/w5/labels.ts'
 import { ApprovalCard } from '../components/ApprovalCard.tsx'
+import { refToInspectorSelection } from '../components/DisagreementsSection.tsx'
 import { Icon } from '../lib/icons.tsx'
 import { fmtTime, RefusalBanner, useTarget } from '../lib/runtime.tsx'
 import { useHubGet, type InspectorSelection, type NavTab } from '../lib/workbench.ts'
@@ -435,7 +440,7 @@ function MatterInspector({ id, onSelectThread }: { id: string; onSelectThread: (
   )
 }
 
-function ReflectInspector({ kind, id }: { kind: 'crosscheck' | 'reading' | 'outlook' | 'review'; id: string }) {
+function ReflectInspector({ kind, id, onSelect }: { kind: 'crosscheck' | 'reading' | 'outlook' | 'review'; id: string; onSelect: (sel: InspectorSelection) => void }) {
   const cc = useEntity(store, 'crosscheck', kind === 'crosscheck' ? id : undefined)?.data
   const rd = useEntity(store, 'reading', kind === 'reading' ? id : undefined)?.data
   const ol = useEntity(store, 'outlook', kind === 'outlook' ? id : undefined)?.data
@@ -495,6 +500,47 @@ function ReflectInspector({ kind, id }: { kind: 'crosscheck' | 'reading' | 'outl
           <div>
             <SectionLabel>当下建议</SectionLabel>
             <div className="text-xs leading-relaxed text-[var(--ink-primary)] whitespace-pre-wrap">{cc.suggestion}</div>
+          </div>
+        ) : null}
+        {cc.disputes.length ? (
+          <div data-testid="inspector-crosscheck-disputes">
+            <SectionLabel>待取信分歧 ({cc.disputes.length})</SectionLabel>
+            <div className="flex flex-col gap-2">
+              {cc.disputes.map((raw, i) => {
+                const d = disputeOf(raw)
+                if (!d) {
+                  return (
+                    <div key={i} className="p-2.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)] text-xs text-[var(--ink-secondary)]">
+                      {describe(raw, 4).map((l, k) => <div key={k} className="break-words">{l}</div>)}
+                    </div>
+                  )
+                }
+                const renderSide = (tag: string, s: typeof d.a) => {
+                  if (!s) return <div className="text-[11.5px] text-[var(--ink-tertiary)]">{tag}：（未注明出处）</div>
+                  const sel = refToInspectorSelection(s.ref)
+                  const lbl = sideLabel(s)
+                  return (
+                    <div className="text-[11.5px] text-[var(--ink-primary)]">
+                      <span className="text-[var(--ink-secondary)] font-medium">{tag}：</span>
+                      {sel ? (
+                        <button type="button" onClick={() => onSelect(sel)} className="font-mono text-[11px] text-[var(--accent)] hover:underline break-all text-left">
+                          {lbl}
+                        </button>
+                      ) : (
+                        <span className="font-mono text-[11px] break-all">{lbl}</span>
+                      )}
+                    </div>
+                  )
+                }
+                return (
+                  <div key={i} className="p-2.5 rounded-[var(--r-inset)] bg-[var(--status-warn)]/8 border border-[var(--status-warn)]/25 flex flex-col gap-1">
+                    {renderSide('一方', d.a)}
+                    {renderSide('另一方', d.b)}
+                    {d.note ? <div className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed break-words pt-0.5">{d.note}</div> : null}
+                  </div>
+                )
+              })}
+            </div>
           </div>
         ) : null}
         {cc.sources.length ? (
@@ -875,6 +921,99 @@ function DefaultFocusSummary({
   )
 }
 
+function ProposalInspector({ id }: { id: string }) {
+  const stored = useEntity(store, 'proposal', id)?.data
+  const { data: fetched } = useHubGet(
+    stored ? null : `/api/v1/proposals/${encodeURIComponent(id)}`,
+    undefined,
+    (body) => ProposalRes.parse(body),
+  )
+  useEffect(() => {
+    if (fetched?.proposal) store.current('proposal', fetched.proposal, fetched.seq)
+  }, [fetched])
+  const p = stored ?? fetched?.proposal ?? null
+  const [note, setNote] = useState('')
+  const { busy, refusal } = useTarget(`proposal:${id}`)
+
+  if (!p) return <div className="text-xs text-[var(--ink-tertiary)]">正在加载提案…</div>
+
+  const canDecide = p.status === 'proposed' || p.status === 'held'
+  const decide = async (action: 'approve' | 'reject') => {
+    const r = await w5.decideProposal(p.id, { action, ...(note.trim() ? { note: note.trim() } : {}) })
+    const parsed = r.ok ? ProposalDecideRes.safeParse(r.body) : null
+    if (parsed?.success) store.current('proposal', parsed.data.proposal)
+    if (r.ok) setNote('')
+  }
+
+  return (
+    <div data-testid="inspector-proposal" className="flex flex-col gap-3.5">
+      <div>
+        <div className="text-[11px] text-[var(--ink-tertiary)] mb-1">
+          {[ `${p.tier} 级`, proposalStatus(p.status), p.ts ? fmtTime(p.ts) : null ].filter(Boolean).join(' · ')}
+        </div>
+        <h3 className="text-[15px] font-semibold leading-snug break-words">{p.problem || p.target}</h3>
+        <div className="text-[11px] font-mono text-[var(--ink-tertiary)] mt-1 break-all">{p.target}</div>
+      </div>
+      {p.held ? (
+        <div className="p-3 rounded-[var(--r-inset)] bg-[var(--status-warn)]/8 border border-[var(--status-warn)]/25 flex flex-col gap-2">
+          <SectionLabel>挂起原因：我说的和我做的不一样</SectionLabel>
+          <div className="flex flex-col gap-1 text-xs">
+            <div className="text-[11px] font-medium text-[var(--ink-secondary)]">我说（{p.held.said.length}）</div>
+            {p.held.said.map((s, i) => <div key={`s${i}`} className="leading-relaxed break-words">· {s}</div>)}
+          </div>
+          <div className="flex flex-col gap-1 text-xs pt-1 border-t border-[var(--border-subtle)]">
+            <div className="text-[11px] font-medium text-[var(--ink-secondary)]">我做（{p.held.used.length}）</div>
+            {p.held.used.map((s, i) => <div key={`u${i}`} className="leading-relaxed break-words">· {s}</div>)}
+          </div>
+        </div>
+      ) : null}
+      {p.hypothesis ? (
+        <div>
+          <SectionLabel>判断依据</SectionLabel>
+          <div className="text-xs leading-relaxed whitespace-pre-wrap break-words">{p.hypothesis}</div>
+        </div>
+      ) : null}
+      {p.change ? (
+        <div>
+          <SectionLabel>拟议改动</SectionLabel>
+          <div className="text-xs leading-relaxed whitespace-pre-wrap break-words">{p.change}</div>
+        </div>
+      ) : null}
+      {p.evidence.length > 0 ? (
+        <div>
+          <SectionLabel>出处依据 ({p.evidence.length})</SectionLabel>
+          <div className="flex flex-wrap gap-1.5">
+            {p.evidence.map((ev) => (
+              <span key={ev} className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] font-mono text-[11px] text-[var(--ink-secondary)]">{ev}</span>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      {canDecide ? (
+        <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-col gap-2">
+          <SectionLabel>由你表态</SectionLabel>
+          <input
+            type="text"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="可选备注（如放行或拒绝的理由）…"
+            className="w-full px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none"
+          />
+          <div className="flex items-center gap-2">
+            <button type="button" disabled={Boolean(busy)} onClick={() => void decide('approve')} className="ut-btn-primary px-3 py-1.5 text-xs font-medium">
+              {busy ? '提交中…' : '批准放行'}
+            </button>
+            <button type="button" disabled={Boolean(busy)} onClick={() => void decide('reject')} className="px-3 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]">
+              不要了
+            </button>
+          </div>
+        </div>
+      ) : null}
+      <RefusalBanner op={refusal} />
+    </div>
+  )
+}
+
 const SELECTION_TITLES: Record<NonNullable<InspectorSelection>['kind'], string> = {
   approval: '审批详情',
   matter: '事项详情',
@@ -885,6 +1024,7 @@ const SELECTION_TITLES: Record<NonNullable<InspectorSelection>['kind'], string> 
   outlook: '前瞻回看详情',
   review: '复盘详情',
   self_item: '觉察项详情',
+  proposal: '提案详情',
 }
 
 export function InspectorPane({
@@ -947,8 +1087,10 @@ export function InspectorPane({
           <MatterInspector id={selection.id} onSelectThread={(tid) => { onSelectThread(tid); onNavigate('chat') }} />
         ) : selection.kind === 'self_item' ? (
           <SelfItemInspector id={selection.id} onDeleted={onClear} />
+        ) : selection.kind === 'proposal' ? (
+          <ProposalInspector id={selection.id} />
         ) : selection.kind === 'crosscheck' || selection.kind === 'reading' || selection.kind === 'outlook' || selection.kind === 'review' ? (
-          <ReflectInspector kind={selection.kind} id={selection.id} />
+          <ReflectInspector kind={selection.kind} id={selection.id} onSelect={onSelect} />
         ) : (
           <div className="text-xs text-[var(--ink-tertiary)]">选择一项查看详情</div>
         )}

@@ -25,6 +25,7 @@ export type InspectorSelection =
   | { kind: 'outlook'; id: string }
   | { kind: 'review'; id: string }
   | { kind: 'self_item'; id: string }
+  | { kind: 'proposal'; id: string }
   | null
 
 /** Read a persisted number from localStorage, clamped to [min, max]. */

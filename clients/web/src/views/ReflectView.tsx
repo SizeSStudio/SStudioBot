@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { z } from 'zod'
-import type { Body, Crosscheck, Outlook, Reading, Review } from '../../../../protocol/api/entities.ts'
+import type { Body, Crosscheck, Outlook, Reading, Review, SelfItem } from '../../../../protocol/api/entities.ts'
 import type {
   BodyRes as BodyResSchema,
+  DisagreementsRes as DisagreementsResSchema,
   LensesRes as LensesResSchema,
   ReviewsRes as ReviewsResSchema,
+  SelfItemsRes as SelfItemsResSchema,
   TimelineRes,
 } from '../../../../protocol/api/ledgers.ts'
 import { store, w5 } from '../../../app/src/conn/client.ts'
 import { isComposingKey } from '../../../app/src/render/ime.ts'
 import { useList } from '../../../app/src/store/hooks.ts'
+import { DisagreementsSection } from '../components/DisagreementsSection.tsx'
 import { KbWorkbenchPanel } from '../components/KbWorkbenchPanel.tsx'
 import { Icon } from '../lib/icons.tsx'
 import { fmtTime, RefusalBanner, useTarget, useViewing } from '../lib/runtime.tsx'
@@ -18,6 +21,8 @@ import { localDateStr, useHubGet, type InspectorSelection, type SettingsPane } f
 type LensesRes = z.infer<typeof LensesResSchema>
 type ReviewsRes = z.infer<typeof ReviewsResSchema>
 type BodyRes = z.infer<typeof BodyResSchema>
+type DisagreementsRes = z.infer<typeof DisagreementsResSchema>
+type SelfItemsRes = z.infer<typeof SelfItemsResSchema>
 type OutlooksRes = { seq: number; outlooks: Outlook[] }
 type CrosschecksRes = { seq: number; crosschecks: Crosscheck[] }
 type ReadingsRes = { seq: number; readings: Reading[] }
@@ -117,6 +122,8 @@ export function ReflectView({
   })
   const { data: outlooksRes } = useHubGet<OutlooksRes>('/api/v1/outlooks')
   const { data: crosschecksRes } = useHubGet<CrosschecksRes>('/api/v1/crosschecks')
+  const { data: disagreementsRes, reload: reloadDisagreements } = useHubGet<DisagreementsRes>('/api/v1/disagreements')
+  const { data: endorsedSelfItemsRes } = useHubGet<SelfItemsRes>('/api/v1/self/items', { status: 'endorsed' })
   const { data: readingsRes, reload: reloadReadings } = useHubGet<ReadingsRes>('/api/v1/readings')
   const { data: lensesRes } = useHubGet<LensesRes>('/api/v1/lenses')
   const { data: timelineRes, reload: reloadTimeline } = useHubGet<TimelineRes>('/api/v1/timeline', {
@@ -137,6 +144,14 @@ export function ReflectView({
     if (crosschecksRes?.crosschecks) for (const c of crosschecksRes.crosschecks) store.current('crosscheck', c, crosschecksRes.seq)
   }, [crosschecksRes])
   useEffect(() => {
+    if (!disagreementsRes) return
+    for (const s of disagreementsRes.self_items) store.current('self_item', s, disagreementsRes.seq)
+    for (const p of disagreementsRes.held) store.current('proposal', p, disagreementsRes.seq)
+  }, [disagreementsRes])
+  useEffect(() => {
+    if (endorsedSelfItemsRes?.items) for (const s of endorsedSelfItemsRes.items) store.current('self_item', s, endorsedSelfItemsRes.seq)
+  }, [endorsedSelfItemsRes])
+  useEffect(() => {
     if (readingsRes?.readings) for (const r of readingsRes.readings) store.current('reading', r, readingsRes.seq)
   }, [readingsRes])
 
@@ -145,6 +160,34 @@ export function ReflectView({
   const storeOutlooks = useList(store, 'outlook')
   const storeCrosschecks = useList(store, 'crosscheck')
   const storeReadings = useList(store, 'reading')
+  const storeSelfItems = useList(store, 'self_item')
+  const storeProposals = useList(store, 'proposal')
+
+  const endorsedById = useMemo(() => {
+    const m = new Map<string, SelfItem>()
+    for (const r of storeSelfItems) {
+      if (r.data.status === 'endorsed') m.set(r.data.id, r.data)
+    }
+    for (const s of endorsedSelfItemsRes?.items ?? []) m.set(s.id, s)
+    return m
+  }, [storeSelfItems, endorsedSelfItemsRes])
+
+  const liveDisagreements = useMemo<DisagreementsRes | null>(() => {
+    if (!disagreementsRes) return null
+    const ccMap = new Map(storeCrosschecks.map((r) => [r.data.id, r.data]))
+    const siMap = new Map(storeSelfItems.map((r) => [r.data.id, r.data]))
+    const prMap = new Map(storeProposals.map((r) => [r.data.id, r.data]))
+    return {
+      ...disagreementsRes,
+      self_items: disagreementsRes.self_items
+        .map((s) => siMap.get(s.id) ?? s)
+        .filter((s) => s.mismatch.length > 0 && (s.status === 'candidate' || s.status === 'endorsed' || s.status === 'seeing_off')),
+      held: disagreementsRes.held
+        .map((p) => prMap.get(p.id) ?? p)
+        .filter((p) => p.status === 'held'),
+      disputes: disagreementsRes.disputes.filter((d) => ccMap.get(d.crosscheck_id)?.status !== 'revisited'),
+    }
+  }, [disagreementsRes, storeCrosschecks, storeSelfItems, storeProposals])
 
   const reviews: Review[] = useMemo(() => {
     const list = storeReviews.map((r) => r.data)
@@ -395,6 +438,15 @@ export function ReflectView({
             <RefusalBanner op={askRefusal} />
           </div>
         ) : null}
+
+        {/* Section 00: Disagreements (对不上 · US-17，空态克制不占位) */}
+        <DisagreementsSection
+          data={liveDisagreements}
+          selection={selection}
+          onSelect={onSelect}
+          endorsedById={endorsedById}
+          onReload={reloadDisagreements}
+        />
 
         {/* Section 0A: Daily / Weekly Reviews */}
         <section data-testid="reflect-reviews-section" className="flex flex-col gap-2.5">

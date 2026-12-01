@@ -17,3 +17,16 @@ test('web render layer never uses dangerouslySetInnerHTML, innerHTML, raw <a>, o
     assert.equal(/<img[\s>]/.test(src), false, `${f} must not render untrusted <img>`)
   }
 })
+
+test('DisagreementsSection and ReflectView wire /api/v1/disagreements safely without raw HTML or remote assets', () => {
+  const webSrc = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src')
+  const reflectSrc = readFileSync(path.join(webSrc, 'views/ReflectView.tsx'), 'utf8')
+  const disagreeSrc = readFileSync(path.join(webSrc, 'components/DisagreementsSection.tsx'), 'utf8')
+  assert.ok(reflectSrc.includes('/api/v1/disagreements'), 'ReflectView must query /api/v1/disagreements')
+  assert.ok(reflectSrc.includes('DisagreementsSection'), 'ReflectView must render DisagreementsSection')
+  for (const [name, src] of [['ReflectView.tsx', reflectSrc], ['DisagreementsSection.tsx', disagreeSrc]] as const) {
+    assert.equal(/dangerouslySetInnerHTML|\.innerHTML\b/.test(src), false, `${name} must not inject raw HTML`)
+    assert.equal(/<img[\s>]/.test(src), false, `${name} must not load remote images`)
+    assert.equal(/https?:\/\//.test(src), false, `${name} must not embed remote URLs`)
+  }
+})

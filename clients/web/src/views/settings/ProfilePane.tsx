@@ -17,6 +17,7 @@ import { Icon } from '../../lib/icons.tsx'
 import { RefusalBanner, useTarget } from '../../lib/runtime.tsx'
 import { useHubGet, type SettingsPane } from '../../lib/workbench.ts'
 import { FormFieldRenderer } from './SystemPanes.tsx'
+import { VoiceSetup, takeVoiceSetupRequest, useVoiceState } from './VoiceSetup.tsx'
 
 type ModelsData = z.infer<typeof ModelsRes>
 type ConfigRefusedData = z.infer<typeof ConfigRefused>
@@ -33,6 +34,8 @@ export function ProfilePane({
   const { data: modelsData } = useHubGet<ModelsData>('/api/v1/models')
   const { data: peopleForm, loading: peopleLoading, reload: reloadPeople } = useHubGet<FormPayload>('/api/v1/config/people.yaml/form')
   const { data: profileForm, loading: profileLoading, reload: reloadProfile } = useHubGet<FormPayload>('/api/v1/self/profile')
+  const voice = useVoiceState()
+  const [voiceOpen, setVoiceOpen] = useState(takeVoiceSetupRequest)
 
   const [tab, setTab] = useState<ProfileTab>('identity')
   const [peopleValues, setPeopleValues] = useState<unknown>(null)
@@ -52,7 +55,7 @@ export function ProfilePane({
   const { busy: peopleBusy, refusal: peopleRefusal } = useTarget('config:people.yaml')
   const { busy: profileBusy, refusal: profileRefusal } = useTarget('profile')
 
-  // Live readiness checks for the 4-step Init Checklist
+  // Live readiness checks for the 5-step Init Checklist
   const modelsReady = useMemo(() => {
     const eps = modelsData?.endpoints ?? []
     const chat = (modelsData?.tiers ?? []).find((t) => t.name === 'chat')
@@ -90,7 +93,12 @@ export function ProfilePane({
         setToast('已保存主人身份与认人信息（people.yaml）')
       } else {
         reloadProfile()
-        setToast('已保存出生信息与命盘视角（仅存在主节点 self.yaml）')
+        // §寸7 起头: after birth info, the voice is set together next — said out loud, not skipped silently
+        if (voice.confirmed) setToast('已保存出生信息与命盘视角（仅存在主节点 self.yaml）')
+        else {
+          setToast('已保存出生信息与命盘视角。下一步：在下方确定沟通口吻（你点确认才会写入）')
+          setVoiceOpen(true)
+        }
       }
       return
     }
@@ -120,7 +128,7 @@ export function ProfilePane({
         actions={
           <button
             type="button"
-            onClick={() => { reloadPeople(); reloadProfile() }}
+            onClick={() => { reloadPeople(); reloadProfile(); voice.reload() }}
             className="ut-btn-ghost px-2.5 py-1.5 text-xs inline-flex items-center gap-1"
           >
             <Icon name="refresh" size={12} />
@@ -129,7 +137,7 @@ export function ProfilePane({
         }
       />
 
-      {/* 4-Step Live Init Checklist */}
+      {/* 5-Step Live Init Checklist */}
       <SettingsSection
         title="初始化清单"
         description="按顺序补齐基础信息后，主节点就能认出你是谁、调通对话模型并开启个性化回看与视角。"
@@ -192,7 +200,47 @@ export function ProfilePane({
             </div>
           }
         />
+        <SettingsRow
+          icon="chat"
+          title="5. 确定沟通口吻（仅你可见）"
+          badge={
+            <span data-testid="voice-step-status">
+              <StatusPill tone={voice.confirmed ? 'ok' : 'warn'} dot>{voice.confirmed ? '已确认' : '待确认'}</StatusPill>
+            </span>
+          }
+          description="默认说透、直接；按你的话调一版，看过两组回复对比、你点「就按这个来」才写进 VOICE.md。之后在对话里随时能改，每月复盘最多提 1 条，你点头才改。"
+          control={
+            <button
+              type="button"
+              data-testid="voice-step-open"
+              onClick={() => setVoiceOpen((v) => !v)}
+              className={`px-2.5 py-1 text-xs ${voiceOpen || !voice.confirmed ? 'ut-btn-primary font-medium' : 'ut-btn-sec'}`}
+            >
+              {voiceOpen ? '收起' : voice.confirmed ? '重新调口吻' : '确定口吻'}
+            </button>
+          }
+        />
       </SettingsSection>
+
+      {ownerReady && voice.loaded && !voice.confirmed && !voiceOpen ? (
+        <div
+          data-testid="voice-next-step"
+          className="px-3.5 py-2.5 rounded-[var(--r-inset)] border border-[var(--accent)]/40 bg-[var(--accent-soft)] text-xs text-[var(--ink-primary)] flex items-center justify-between gap-3"
+        >
+          <span>下一步：和它一起确定沟通口吻。现在用的是默认口吻，还没按你调过。</span>
+          <button type="button" onClick={() => setVoiceOpen(true)} className="ut-btn-primary px-3 py-1 text-xs font-medium shrink-0">
+            现在确定
+          </button>
+        </div>
+      ) : null}
+
+      {voiceOpen ? (
+        <VoiceSetup
+          birthReady={birthReady}
+          onClose={() => setVoiceOpen(false)}
+          onSaved={() => { setToast(null); voice.reload() }}
+        />
+      ) : null}
 
       {/* Inline Editor Switcher */}
       <div className="flex items-center justify-between gap-3 flex-wrap">

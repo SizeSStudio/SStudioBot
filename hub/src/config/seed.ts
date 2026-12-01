@@ -35,10 +35,11 @@ export async function ensureConfigRepo(dir: string, seedDir = join(SEED_DIR, "co
 /** the instance's own notes from day one (dream writes them): copied once, never synced */
 const SEED_ONCE = new Set(["USER.md", "MEMORY.md"]);
 /**
- * The agent's own instructions, which only I change (AGENTS, SOUL, method skills, tuning; §读1.1, §底3.7, §进2.3 B).
- * Seed PRs can be merged without me reading them, so a new version waits for 「更新 seed」 from me.
+ * The agent's own instructions, which only I change (AGENTS, SOUL, VOICE, method skills, tuning; §读1.1, §底3.7,
+ * §进2.3 B, §寸7). Seed PRs can be merged without me reading them, so a new version waits for 「更新 seed」 from me.
+ * A missing one is still copied (an older instance gets VOICE.md's default the first start after this seed).
  */
-export const seedAsks = (rel: string) => rel === "AGENTS.md" || rel === "SOUL.md" || /^(skills|tuning)\//.test(rel);
+export const seedAsks = (rel: string) => rel === "AGENTS.md" || rel === "SOUL.md" || rel === "VOICE.md" || /^(skills|tuning)\//.test(rel);
 /** at: hash installed; was: what it replaced (a rollback brings that back, and that is my answer); told: seed already reported */
 type SeedState = Record<string, { at?: string; was?: string; told?: string }>;
 export interface SeedReport { rev: string; added: string[]; updated: string[]; commit?: string; waiting: string[]; diverged: string[]; failed: string[] }

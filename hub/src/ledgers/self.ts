@@ -1,6 +1,7 @@
 // My own material (DESIGN §读5.1), ported from core/src/self-profile.ts: birth info and lens settings in
-// config/self.yaml, and the pages under self/. The client (GET/PUT /api/v1/self/…) and the main agent's self_profile /
-// self_page tools share these functions; who may call them at all is R1 (memory/self-guard.ts), not this file.
+// config/self.yaml, the pages under self/, and VOICE.md at the agent-home root (how it talks to me, §寸7) — the one
+// root file allowed here, so the client and self_page can show, edit and roll it back like self/practice.md.
+// The client (GET/PUT /api/v1/self/…) and the main agent's self_profile / self_page tools share these functions; who may call them at all is R1 (memory/self-guard.ts), not this file.
 // Every change is one git commit plus a config_changes row and can be put back. Commit subjects and the ledger never
 // carry the values.
 //
@@ -133,13 +134,27 @@ const WRITE_REFUSED: [RegExp, string][] = [
 const refusal = (rel: string) => WRITE_REFUSED.find(([re]) => re.test(rel))?.[1];
 const pageHash = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 16);
 
+/**
+ * Root files allowed next to self/: VOICE.md only (§寸7). Exact, case-sensitive name, so AGENTS.md, SOUL.md and the
+ * rest of the root stay out, and "voice.md" can't reach the same file on a case-insensitive disk.
+ */
+export const ROOT_PAGES: ReadonlySet<string> = new Set(["VOICE.md"]);
+/** runner/prompt.ts LIMITS["VOICE.md"]: a longer file would be cut in the prompt, so it is refused here instead */
+export const VOICE_MAX = 3_000;
+
 export function selfPath(rel: string): { rel: string; abs: string } {
   const n = normalize(rel.replace(/^\/+/, "")).split(sep).join("/").replace(/\/$/, "");
-  if (n !== "self" && !n.startsWith("self/")) throw new ConfigError(`只能是 self/ 下的路径：${rel}`);
+  const rootPage = ROOT_PAGES.has(n);
+  if (!rootPage && n !== "self" && !n.startsWith("self/")) throw new ConfigError(`只能是 self/ 下的路径或 VOICE.md：${rel}`);
   if (n.split("/").some((x) => x === ".." || x === ".git")) throw new ConfigError(`路径不对：${rel}`);
-  const agent = home().agentHome, abs = join(agent, n), root = join(agent, "self");
-  // nothing should put a link here; if something did, it must not lead out of self/
-  if (existsSync(abs) && existsSync(root) && !`${realpathSync(abs)}/`.startsWith(`${realpathSync(root)}/`)) throw new ConfigError(`路径不对：${rel}`);
+  const agent = home().agentHome, abs = join(agent, n);
+  // nothing should put a link here; if something did, it must not lead out of self/ (or away from the root file)
+  if (rootPage) {
+    if (existsSync(abs) && (lstatSync(abs).isSymbolicLink() || realpathSync(abs) !== join(realpathSync(agent), n))) throw new ConfigError(`路径不对：${rel}`);
+  } else {
+    const root = join(agent, "self");
+    if (existsSync(abs) && existsSync(root) && !`${realpathSync(abs)}/`.startsWith(`${realpathSync(root)}/`)) throw new ConfigError(`路径不对：${rel}`);
+  }
   return { rel: n, abs };
 }
 
@@ -205,6 +220,7 @@ export async function writeSelfPage(path: string, text: string, o: { hash?: stri
     if (o.hash !== undefined && pageHash(had ?? "") !== o.hash) throw new PageConflict(selfPage(rel));
     const next = o.mode === "append" && had ? `${had.replace(/\n*$/, "\n")}${text}\n` : text === "" || text.endsWith("\n") ? text : `${text}\n`;
     if (next.length > PAGE_MAX) throw new ConfigError("页面太长了");
+    if (rel === "VOICE.md" && [...next].length > VOICE_MAX) throw new ConfigError(`VOICE.md 只写怎么说话，最多 ${VOICE_MAX} 字（提示词里只载这么多）`);
     if (next === had) return { sha: null as string | null, note: "" };
     await mkdir(dirname(abs), { recursive: true });
     await writeFile(abs, next);
@@ -223,6 +239,7 @@ export async function writeSelfPage(path: string, text: string, o: { hash?: stri
 export function listSelfText(dir = "self"): string {
   const { rel, abs } = selfPath(dir);
   if (!existsSync(abs)) return `（没有这个目录：${rel}）`;
+  if (!lstatSync(abs).isDirectory()) return `${rel}（${lstatSync(abs).size} 字节）`;
   return readdirSync(abs, { withFileTypes: true }).filter((e) => !e.name.startsWith(".")).sort((a, b) => a.name.localeCompare(b.name))
     .map((e) => e.isDirectory() ? `${rel}/${e.name}/` : `${rel}/${e.name}（${lstatSync(join(abs, e.name)).size} 字节）`).join("\n") || "（空）";
 }
@@ -245,16 +262,39 @@ export async function selfHistoryText(path: string): Promise<string> {
   } catch { return "（还没有历史）"; }
 }
 
+export interface PageVersion { sha: string; at: number; subject: string; via: string | null }
+
+/**
+ * GET /api/v1/self/page/history: the page's commits, newest first. `via` is who wrote it through writeSelfPage
+ * (console, chat…); null for the seed and other commits, so the client can tell "still the default" from "I set it".
+ */
+export async function selfPageHistory(path: string, limit = 30): Promise<{ path: string; entries: PageVersion[] }> {
+  const { rel } = selfPath(path);
+  let out = "";
+  try { out = await git(home().agentHome, "log", "-n", String(limit), "--format=%h%x09%ct%x09%s", "--", rel); } catch { /* no history yet */ }
+  const entries = out.split("\n").filter(Boolean).map((l) => {
+    const [sha = "", ct = "0", ...rest] = l.split("\t");
+    const subject = rest.join("\t");
+    return { sha, at: Number(ct) * 1000, subject, via: /\(via ([\w-]+)\)$/.exec(subject)?.[1] ?? null };
+  });
+  return { path: rel, entries };
+}
+
 /** put the page back as it was at `sha`; a new commit, so this too can be undone */
-export async function restoreSelfPage(path: string, sha: string, o: { source: Source; actor?: string }): Promise<string> {
+export async function rollbackSelfPage(path: string, sha: string, o: { source: Source; actor?: string }): Promise<Awaited<ReturnType<typeof writeSelfPage>>> {
   const { rel } = selfPath(path);
   if (!/^[0-9a-f]{6,40}$/.test(sha)) throw new ConfigError("版本号不对");
   const refused = refusal(rel);
   if (refused) throw new ConfigError(refused);
   let text: string;
   try { text = await git(home().agentHome, "show", `${sha}:${rel}`); } catch { throw new ConfigError(`版本 ${sha} 里没有 ${rel}`, 404); }
-  const r = await writeSelfPage(rel, text, { source: o.source, actor: o.actor });
-  return r.changed ? `${rel} 回到了版本 ${sha}（新版本 ${r.sha}）` : `${rel} 已经是这个版本`;
+  return writeSelfPage(rel, text, { source: o.source, actor: o.actor });
+}
+
+/** the tool's text form of rollbackSelfPage */
+export async function restoreSelfPage(path: string, sha: string, o: { source: Source; actor?: string }): Promise<string> {
+  const r = await rollbackSelfPage(path, sha, o);
+  return r.changed ? `${r.page.path} 回到了版本 ${sha}（新版本 ${r.sha}）` : `${r.page.path} 已经是这个版本`;
 }
 
 // ───────────── frozen charts ─────────────

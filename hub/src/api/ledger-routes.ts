@@ -11,7 +11,7 @@ import {
   DismissalsQuery, DismissReq, EventPatchReq, EventsQuery, GraphPathQuery, GraphQuery, ImportApplyReq, ImportPreviewReq,
   MatterRegroupReq, MattersQuery, MorningQuery, NoteReq, OutlooksQuery, PersonMergeReq, PersonPatchReq, PersonSplitReq,
   PersonsQuery, ReadingAskReq, ReadingsQuery, RelationActReq, RelationReq, ReviewsQuery, RevisitReq, SelfItemCreateReq,
-  SelfItemPatchReq, SelfItemsQuery, SelfMarkReq, SelfPagePutReq, SelfPageQuery, SuggestionActReq, SuggestionsQuery,
+  SelfItemPatchReq, SelfItemsQuery, SelfMarkReq, SelfPagePutReq, SelfPageQuery, SelfPageRollbackReq, SuggestionActReq, SuggestionsQuery,
   TidyActReq, TimelineQuery, TopicLinkReq, TopicQuery, TopicsQuery,
   type GraphEdge as GraphEdgeS, type GraphNode as GraphNodeS, type ImportRow as ImportRowS, type Person, type Relation,
 } from "../../../protocol/api/ledgers.ts";
@@ -31,7 +31,9 @@ import { attachMatters, closeMatter, createMainline, detachMatter, eventAction, 
 import { OPEN_MATTER, familyIds } from "../ledgers/matters.ts";
 import { morningView } from "../ledgers/morning.ts";
 import { openReviews } from "../ledgers/reflect.ts";
-import { PageConflict, profileForm, rollbackProfile, saveProfileForm, selfCharts, selfPage, selfPages, writeSelfPage } from "../ledgers/self.ts";
+import {
+  PageConflict, profileForm, rollbackProfile, rollbackSelfPage, saveProfileForm, selfCharts, selfPage, selfPageHistory, selfPages, writeSelfPage,
+} from "../ledgers/self.ts";
 import { SuggestError, actOnSuggestion, dismiss, dismissalView, dismissalsList, liftDismissal, suggestionsList } from "../ledgers/suggest.ts";
 import { TidyError, actOnTidy, tidyWaiting, undoTidy } from "../ledgers/tidy.ts";
 import { LensRefused, lensList, periodFor, requestReading, revisitReading } from "../lens/lens.ts";
@@ -507,7 +509,22 @@ export function ledgerRoutes(d: { db: Db; blobs: string }): LedgerRoute[] {
       const b = parse(SelfPagePutReq, req.body);
       if (!b) return bad("body: { path, text, hash }");
       const r = await writeSelfPage(b.path, b.text, { hash: b.hash, source: "console", actor: via(c) });
-      return { status: 200, body: { page: r.page, changed: r.changed } };
+      return { status: 200, body: { page: r.page, changed: r.changed, sha: r.sha } };
+    }) },
+
+    // the versions of one page (VOICE.md's history in 自己; self/practice.md too)
+    { method: "GET", path: "/api/v1/self/page/history", fn: (req) => attemptAsync(async () => {
+      const q = parse(SelfPageQuery, req.query);
+      if (!q) return bad("path is a page under self/, or VOICE.md");
+      return { status: 200, body: await selfPageHistory(q.path) };
+    }) },
+
+    // back to a version as a new commit; running it again after a crash writes the same text, so nothing changes
+    { method: "POST", path: "/api/v1/self/page/rollback", fn: writeAsync("self_page.rollback", async (req, c) => {
+      const b = parse(SelfPageRollbackReq, req.body);
+      if (!b) return bad("body: { path, sha }");
+      const r = await rollbackSelfPage(b.path, b.sha, { source: "console", actor: via(c) });
+      return { status: 200, body: { page: r.page, changed: r.changed, sha: r.sha } };
     }) },
 
     { method: "GET", path: "/api/v1/self/charts", fn: read(() => ({ status: 200, body: { charts: selfCharts() } })) },

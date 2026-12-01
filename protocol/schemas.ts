@@ -116,6 +116,7 @@ export const ROUTES: readonly string[] = [
   "PUT /api/v1/body/sync", "POST /api/v1/body/sync/days",
   "GET /api/v1/self/items", "POST /api/v1/self/items", "PATCH /api/v1/self/items/:id", "POST /api/v1/self/items/:id/mark", "DELETE /api/v1/self/items/:id",
   "GET /api/v1/self/pages", "GET /api/v1/self/page", "PUT /api/v1/self/page", "GET /api/v1/self/charts",
+  "GET /api/v1/self/page/history", "POST /api/v1/self/page/rollback",
   "GET /api/v1/self/profile", "PUT /api/v1/self/profile", "POST /api/v1/self/profile/rollback",
   "GET /api/v1/lenses", "GET /api/v1/readings", "GET /api/v1/readings/:id", "POST /api/v1/readings", "POST /api/v1/readings/:id/revisits",
   "GET /api/v1/crosschecks", "GET /api/v1/crosschecks/:id", "POST /api/v1/crosschecks/:id/revisit", "GET /api/v1/disagreements",

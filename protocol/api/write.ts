@@ -207,6 +207,7 @@ export const WRITES: Readonly<Record<string, { kind: WriteKind; locked?: true }>
   "POST /api/v1/self/items/:id/mark": { kind: "optimistic" },
   "DELETE /api/v1/self/items/:id": { kind: "confirmed" },
   "PUT /api/v1/self/page": { kind: "locked", locked: true },
+  "POST /api/v1/self/page/rollback": { kind: "confirmed" },
   "PUT /api/v1/self/profile": { kind: "locked", locked: true },
   "POST /api/v1/self/profile/rollback": { kind: "confirmed" },
   "POST /api/v1/readings": { kind: "confirmed" },

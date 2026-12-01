@@ -7,6 +7,10 @@ import { setQuiet } from "../src/log.ts";
 
 setQuiet(true);
 
+// A shell started by a real hub inherits its UT_* / SBOT_* (home, secrets, UT_NODE_SOCK…), and those win over a test's
+// own: a test hub would then listen on the real hub's socket. Tests start from none, like CI, and set what they need.
+for (const k of Object.keys(process.env)) if (/^(UT|SBOT)_/.test(k)) delete process.env[k];
+
 export function tempHome(tag = "hub"): Home {
   const root = mkdtempSync(join(tmpdir(), `sbot-${tag}-`));
   const prev = process.env.SBOT_SECRETS;

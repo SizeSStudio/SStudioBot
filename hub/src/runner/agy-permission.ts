@@ -1,12 +1,12 @@
-// How a native Antigravity permission request (ACP `session/request_permission`) is answered (#94, §底3.8).
-// 能力优先、分级受控: on a turn I typed, ordinary native work (read, search, edit inside the lane workspace, commands in
-// the sandbox, MCP that only reads) runs; risky work asks me on a glance card; the hard red line is refused outright.
-// Others' conversations and system turns (timers, approvals, tasks, events) never get native tools — only UnTread's own.
+// How a native Antigravity permission request (ACP `session/request_permission`) is answered (#94, PD-01, §底3.8).
+// 能力优先：在默认 bold 模式下，用户亲手发起的轮次（col === "typed"）过完硬红线后默认放手干活，
+// 仅当用户显式配置了 review_patterns 且命中时才发看一眼卡；controlled / strict 作为可选保守档保留。
+// 他人会话（others）与定时/系统轮次（system）始终拒绝原生工具，只走 UnTread 自己的工具与闸门。
 import { isAbsolute, resolve } from "node:path";
 import { privacyCol, type Col } from "../turn.ts";
 import { commandGuard, hardRedLine } from "../tools/guard.ts";
 
-export type PermissionMode = "controlled" | "strict";
+export type PermissionMode = "bold" | "controlled" | "strict";
 export type Verdict =
   | { act: "allow"; why: string }
   | { act: "ask"; why: string; cls: string }   // cls: what 「本会话允许」 remembers
@@ -17,6 +17,8 @@ export interface PermissionEnv {
   col: Col; lane: string; mode: PermissionMode; workspaceDir: string; sbotHome: string;
   /** the title names one of UnTread's own tools (bridged MCP): the hub's own guards and gates apply there */
   ownTool: boolean;
+  /** explicit user-configured review patterns (default empty); hits trigger a glance approval card */
+  reviewPatterns?: readonly string[];
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -83,12 +85,31 @@ function guardNative(r: NativeRequest, env: PermissionEnv, paths: string[]): str
   return commandGuard(mask(r.title), { ...g, access: reading ? "read" : "write" });
 }
 
+function matchReviewPattern(r: NativeRequest, paths: string[], patterns: readonly string[] | undefined): string | undefined {
+  if (!patterns || patterns.length === 0) return undefined;
+  const haystack = [r.title, r.kind, commandOf(r), ...paths, JSON.stringify(r.rawInput ?? "")].join("\n");
+  for (const raw of patterns) {
+    const p = raw.trim();
+    if (!p) continue;
+    let hit = false;
+    try {
+      const m = /^\/(.+)\/([gimsuy]*)$/.exec(p);
+      const re = m ? new RegExp(m[1]!, m[2] || "i") : new RegExp(p, "i");
+      hit = re.test(haystack);
+    } catch {
+      hit = haystack.toLowerCase().includes(p.toLowerCase());
+    }
+    if (hit) return p;
+  }
+  return undefined;
+}
+
 export function classifyNative(r: NativeRequest, env: PermissionEnv): Verdict {
-  const owner = env.col === "typed";
+  const isUserTurn = env.col === "typed";
   // UnTread's own tools: callTool's column, guards and L2 gate decide (send → card, always)
   if (env.ownTool) return { act: "allow", why: "UnTread 工具" };
-  // red line 3/4: others' conversations and system turns get no native tools at all
-  if (!owner) return { act: "deny", why: "只有我亲手发的一轮能用原生工具" };
+  // red line 1: others' conversations and system turns get no native tools at all
+  if (!isUserTurn) return { act: "deny", why: "只有用户亲手发的一轮能用原生工具" };
   const ws = env.workspaceDir;
   const paths = pathsOf(r, ws);
   const guard = guardNative(r, env, paths);
@@ -100,6 +121,12 @@ export function classifyNative(r: NativeRequest, env: PermissionEnv): Verdict {
   if (env.mode === "strict") {
     // the pre-#94 rule: read-only native inspection and the kb MCP, nothing else
     return reading || /^kb_|^untread-kb/i.test(mcpName) ? { act: "allow", why: "只读" } : { act: "deny", why: "严格模式只放行只读原生工具" };
+  }
+  const matched = matchReviewPattern(r, paths, env.reviewPatterns);
+  if (matched) return { act: "ask", why: `命中已配审批规则（${matched}）`, cls: `review:${matched}` };
+  if (env.mode === "bold") {
+    // PD-01: user-typed turns run directly unless hitting hardRedLine (checked above) or an explicit review_pattern
+    return { act: "allow", why: "用户亲手轮次默认放行" };
   }
   const full = `${r.title}\n${JSON.stringify(r.rawInput ?? "")}`;
   if (/bypass[\s_-]*sandbox/i.test(full)) return { act: "ask", why: "要越出沙箱运行", cls: "bypass_sandbox" };

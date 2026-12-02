@@ -44,7 +44,9 @@ export function hardRedLine(text: string, env: { sbotHome: string }): string | u
     [/\$\{?(?:UT|SBOT)_[A-Z0-9_]*(?:TOKEN|SECRET|PASS|CRED|_KEY)[A-Z0-9_]*\}?/, "带密钥的 $UT_* / $SBOT_* 变量"],
     [/\/proc\/[^/\s]+\/environ\b/, "/proc/*/environ"],
     [/\/run\/(?:ut|sbot)(\/|\b)/, "/run/ut or /run/sbot"],
-    [/\.lark-cli\b|\.config\/lark|\.feishu\b/, "渠道 CLI 的凭证目录"],
+    // 仅匹配本地隐藏凭证目录路径（如 ~/.lark-cli/、~/.feishu/、~/.config/lark、/Users/x/.feishu），
+    // 绝不误杀 *.feishu.cn 网址或运行本机已登录 CLI（如 lark-cli docs +fetch）
+    [/(?:^|[\s"'`=:(/])(?:\.lark-cli|\.feishu|\.config\/lark(?:-[a-z0-9]+)?)(?=[/\s"'`),;|&*?]|$)/, "渠道 CLI 的凭证目录"],
     // keys/ and run/ (hub-admin.sock answers as `cli`, which may decide cards) under the home, however it is spelled
     [/\$\{?(?:UT|SBOT)_HOME\}?\/(?:keys|run)\b/, "$UT_HOME/keys 或 run/"],
     [/\/srv\/data\/(?:ut|sbot)-hub\/(?:keys|run)\b/, "hub 的 keys/ 或 run/"],

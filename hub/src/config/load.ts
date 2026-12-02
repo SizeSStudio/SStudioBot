@@ -144,8 +144,10 @@ export interface HarnessConf {
   triage_model: string;
   sandbox: boolean;
   include_default_customizations: boolean;
-  /** #94: how native agy tools are treated on turns I typed (others / system turns are always strict) */
-  permission_mode: "controlled" | "strict";
+  /** #94 / PD-01: how native agy tools are treated on user-typed turns (others / system turns are always strict) */
+  permission_mode: "bold" | "controlled" | "strict";
+  /** #94 / PD-01: explicit patterns that trigger a glance review card in bold / controlled modes (default empty) */
+  review_patterns: string[];
 }
 export interface TierConf { endpoint: string; model: string; price?: { in: number; out: number; cache_read?: number; cache_write?: number }; context?: number; max_tokens?: number; thinking_budget?: number; daily_alert?: number; fallback?: Obj }
 export interface ModelsConf { harness?: Partial<HarnessConf>; endpoints?: Record<string, EndpointSpec>; tiers?: Partial<Record<Tier, TierConf>>; budgets?: { run_output_tokens?: number; daily_cost?: number } }
@@ -178,7 +180,10 @@ export function harnessConf(): HarnessConf {
     triage_model: typeof h.triage_model === "string" && h.triage_model.trim() ? h.triage_model.trim() : d.triage_model,
     sandbox: typeof h.sandbox === "boolean" ? h.sandbox : d.sandbox,
     include_default_customizations: typeof h.include_default_customizations === "boolean" ? h.include_default_customizations : d.include_default_customizations,
-    permission_mode: h.permission_mode === "strict" ? "strict" : h.permission_mode === "controlled" ? "controlled" : d.permission_mode,
+    permission_mode: h.permission_mode === "strict" ? "strict" : h.permission_mode === "controlled" ? "controlled" : h.permission_mode === "bold" ? "bold" : d.permission_mode,
+    review_patterns: Array.isArray(h.review_patterns)
+      ? h.review_patterns.filter((x): x is string => typeof x === "string").map((s) => s.trim()).filter(Boolean)
+      : [...d.review_patterns],
   };
 }
 export function tierConf(t: Tier): TierConf {

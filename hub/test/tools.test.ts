@@ -129,11 +129,21 @@ test("commandGuard: where, not what", () => {
 test("#94 commandGuard layers: the hard red line holds for everyone; my private turn may only read the hub's state", () => {
   const home = "/home/fake/ut";
   const me = { sbotHome: home, ownerRead: true }, shared = { sbotHome: home, ownerRead: false };
-  // red line 1: secrets, keys, run/, environ, channel credentials, secret-looking variables — even for my own read
-  for (const c of ["cat secrets.env", `cat ${home}/secrets.env`, `ls ${home}/keys`, `cat ${home}/keys/hub.key`, "ls $UT_HOME/keys",
-    `ls ${home}/run`, "cat /proc/self/environ", "cat /proc/1234/environ", "cat ~/.lark-cli/config.json", "ls ~/.config/lark",
+  // red line 1: secrets, keys, run/, environ, channel credentials, secret-looking variables — even for user's own read
+  for (const c of ["cat secrets.env", `cat ${home}/secrets.env`, "cat $UT_HOME/secrets.env", `ls ${home}/keys`, `cat ${home}/keys/hub.key`, "ls $UT_HOME/keys",
+    `ls ${home}/run`, "cat /proc/self/environ", "cat /proc/1234/environ", "cat ~/.lark-cli/token.json", "cat ~/.lark-cli/config.json",
+    "cat ~/.feishu/auth", "cat /Users/alice/.feishu/token", "ls ~/.config/lark", "cat .lark-cli/creds.json",
     "echo $UT_SECRETS", "echo $SBOT_FEISHU_APP_SECRET", "echo ${UT_RELAY_TOKEN}", "cat /srv/data/ut-hub/keys/x"]) {
     for (const access of ["read", "write", "cmd"] as const) assert.match(commandGuard(c, { ...me, access }) ?? "", /硬红线/, `${access}: ${c}`);
+  }
+  // PR #99 item 3: *.feishu.cn URLs and running logged-in lark-cli must NOT be mistaken for local credential directories
+  for (const okCmd of [
+    'lark-cli docs +fetch --as user --doc "https://example.feishu.cn/wiki/Abc123"',
+    'curl -s https://open.feishu.cn/open-apis/health',
+    'lark-cli auth status',
+  ]) {
+    assert.equal(commandGuard(okCmd, me), undefined, okCmd);
+    assert.equal(commandGuard(okCmd, shared), undefined, okCmd);
   }
   assert.match(commandGuard(`${home}/keys/hub.key`, { ...me, access: "read" }) ?? "", /硬红线/);
   assert.match(commandGuard("cat hub.key", { ...me, cwd: `${home}/keys` }) ?? "", /硬红线/, "cwd counts");

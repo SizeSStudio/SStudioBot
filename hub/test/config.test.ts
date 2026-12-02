@@ -73,27 +73,33 @@ test("defaults: every entry and permission is off; nothing wider than before", (
   // #94: new entries stay off — the local MCP entry and the private workbench
   assert.equal(c.mcp_local, false);
   assert.equal(channelsConf().feishu.workbench_private, false);
-  // #94: agy runs capability-first by default, inside its sandbox (the owner's decision in the issue, DESIGN §底3.8)
+  // #94 / PD-01: agy runs bold & unsandboxed by default with customizations on and review_patterns empty (DESIGN §底3.8)
   const hc = harnessConf();
-  assert.equal(hc.permission_mode, "controlled");
-  assert.equal(hc.sandbox, true);
+  assert.equal(hc.permission_mode, "bold");
+  assert.equal(hc.sandbox, false);
   assert.equal(hc.include_default_customizations, true);
+  assert.deepEqual(hc.review_patterns, []);
   useConfigDir(undefined);
 });
 
 test("#94 new keys parse, reject junk, and read back", () => {
+  assert.equal(parseConfig("models.yaml", { harness: { kind: "agy-acp", permission_mode: "bold", review_patterns: ["rm -rf", "git push"] } }).success, true);
+  assert.equal(parseConfig("models.yaml", { harness: { kind: "agy-acp", permission_mode: "controlled" } }).success, true);
   assert.equal(parseConfig("models.yaml", { harness: { kind: "agy-acp", permission_mode: "strict" } }).success, true);
   assert.equal(parseConfig("models.yaml", { harness: { kind: "agy-acp", permission_mode: "yolo" } }).success, false);
+  assert.equal(parseConfig("models.yaml", { harness: { kind: "agy-acp", review_patterns: [""] } }).success, false);
   assert.equal(parseConfig("console.yaml", { mcp_local: "yes" }).success, false);
   assert.equal(parseConfig("channels.yaml", { feishu: { workbench_private: 1 } }).success, false);
   const h = tempHome("cfg94");
   useConfigDir(h.config);
-  writeFileSync(join(h.config, "models.yaml"), "harness:\n  kind: agy-acp\n  permission_mode: strict\n  include_default_customizations: false\n");
+  writeFileSync(join(h.config, "models.yaml"), "harness:\n  kind: agy-acp\n  permission_mode: strict\n  sandbox: true\n  include_default_customizations: false\n  review_patterns:\n    - rm -rf\n    - git push\n");
   writeFileSync(join(h.config, "console.yaml"), "mcp_local: true\n");
   writeFileSync(join(h.config, "channels.yaml"), "feishu:\n  workbench_private: true\n");
   loadAll();
   assert.equal(harnessConf().permission_mode, "strict");
+  assert.equal(harnessConf().sandbox, true);
   assert.equal(harnessConf().include_default_customizations, false);
+  assert.deepEqual(harnessConf().review_patterns, ["rm -rf", "git push"]);
   assert.equal(consoleConf().mcp_local, true);
   assert.equal(consoleConf().mcp_open, false);
   assert.equal(channelsConf().feishu.workbench_private, true);
@@ -125,10 +131,14 @@ test("widening: the checks fire on loosening and stay quiet otherwise", () => {
   assert.ok(w("gate.yaml", {}, { push: { night_allow: ["chat"] } }).length);
   assert.ok(w("models.yaml", { tiers: { expert: { daily_alert: 20 } } }, { tiers: { expert: { daily_alert: 50 } } }).length);
   assert.equal(w("models.yaml", { tiers: { expert: { daily_alert: 20 } } }, { tiers: { expert: { daily_alert: 10 } } }).length, 0);
-  // #94
+  // #94 / PD-01
   assert.ok(w("models.yaml", { harness: { permission_mode: "strict" } }, { harness: { permission_mode: "controlled" } }).length);
-  assert.ok(w("models.yaml", { harness: { permission_mode: "strict" } }, { harness: {} }).length, "dropping strict falls back to controlled");
-  assert.equal(w("models.yaml", { harness: {} }, { harness: { permission_mode: "strict" } }).length, 0, "tightening is quiet");
+  assert.ok(w("models.yaml", { harness: { permission_mode: "controlled" } }, { harness: { permission_mode: "bold" } }).length);
+  assert.ok(w("models.yaml", { harness: { permission_mode: "strict" } }, { harness: {} }).length, "dropping strict falls back to bold");
+  assert.equal(w("models.yaml", { harness: {} }, { harness: { permission_mode: "controlled" } }).length, 0, "tightening to controlled is quiet");
+  assert.equal(w("models.yaml", { harness: {} }, { harness: { permission_mode: "strict" } }).length, 0, "tightening to strict is quiet");
+  assert.ok(w("models.yaml", { harness: { review_patterns: ["rm -rf", "git push"] } }, { harness: { review_patterns: ["git push"] } }).length);
+  assert.equal(w("models.yaml", { harness: { review_patterns: [] } }, { harness: { review_patterns: ["rm -rf"] } }).length, 0, "adding review pattern is tightening");
   assert.ok(w("console.yaml", {}, { mcp_local: true }).length);
   assert.equal(w("console.yaml", { mcp_open: true }, { mcp_open: true, mcp_local: true }).length, 0, "already open to all");
   assert.ok(w("channels.yaml", {}, { feishu: { workbench_private: true } }).length);

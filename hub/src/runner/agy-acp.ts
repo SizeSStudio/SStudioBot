@@ -208,9 +208,10 @@ interface ActiveTurn {
   ctx: ToolCtx;
   signal: AbortSignal;
   called: string[];
-  /** native requests not let through this turn (refused by the boundary or by me on the card), for the empty-turn notice */
+  /** native requests not let through this turn (refused by the boundary or by the user on the card), for the empty-turn notice */
   denied: string[];
   mode: PermissionMode;
+  reviewPatterns: readonly string[];
   onItem: RunOpts["onItem"];
   stream: StreamRedactor;
   textBuf: string;
@@ -262,28 +263,36 @@ function mcpSchemaOf(tools: ToolDef[]) {
   });
 }
 
-/** AGENTS.md (#94): what the agent can do first, then where the line is. Capabilities follow permission_mode. */
-export function buildAgentsMd(systemPrompt: string, mode: PermissionMode = "controlled"): string {
-  const can = mode === "controlled"
+/** AGENTS.md (#94, PD-01/PD-02): capability-first instructions matching permission_mode, followed by the 4 red lines. */
+export function buildAgentsMd(systemPrompt: string, mode: PermissionMode = "bold", reviewPatterns: readonly string[] = []): string {
+  const can = mode === "bold"
     ? [
-      "- 我亲手发的这一轮，Antigravity 的原生能力都可以直接用：读文件、搜索、联网查、在这个工作区里建和改文件、在沙箱里跑命令、用本机装好的 MCP 和自定义能力。不用先问。",
-      "- 有风险的操作会先给我发一张审批卡（允许本次 / 本会话允许 / 拒绝），我选完这一轮接着跑：删除、写到工作区外、绕过沙箱、危险命令（sudo、git push、发布、往外传、改系统服务等）、会往外写的 MCP。照常发起就行，不要换个写法绕开卡片。",
+      "- 用户亲手交代的本机任务默认直接放手去办——像本地 Antigravity / Claude Code 一样，直接读写本机工作目录、跑常规 shell 命令、调用本机已装的 skills / MCP 与已登录 CLI（例如用 `lark-cli docs +fetch` 只读拉取飞书云文档），不用自我设限、不用先请示。",
+      reviewPatterns.length > 0
+        ? `- 用户已显式配置需审批的动作规则（${reviewPatterns.slice(0, 6).join("、")}），命中时会弹出看一眼审批卡（允许本次 / 本会话允许 / 拒绝），用户点完原地继续；不要绕开卡片。`
+        : "- 只有触发用户显式配置的审批规则或四条硬红线时才停下或说明；其余操作直接办成再汇报结果。",
     ]
-    : ["- 现在是严格模式：原生工具只放行只读的（读、搜索、联网查）和知识库；改文件、跑命令请用 `untread` 的 bash / write_file，或说明要怎么做让我决定。"];
+    : mode === "controlled"
+      ? [
+        "- 用户亲手发的这一轮，Antigravity 的原生能力都可以直接用：读文件、搜索、联网查、在工作区里建和改文件、跑常规命令、用本机装好的只读 MCP 和自定义能力。不用先问。",
+        "- 高风险操作会先发一张审批卡（允许本次 / 本会话允许 / 拒绝），用户选完这一轮接着跑：删除、写到工作区外、绕过沙箱、危险命令（sudo、git push、发布、往外传、改系统服务等）、会往外写的 MCP。照常发起就行，不要换个写法绕开卡片。",
+      ]
+      : ["- 现在是严格模式：原生工具只放行只读的（读、搜索、联网查）和知识库；改文件、跑命令请用 `untread` 的 bash / write_file，或说明要怎么做由用户决定。"];
   return [
     systemPrompt.trim(),
     "",
     "---",
     "## 能做什么（UnTread × Antigravity）",
     ...can,
-    "- 记忆、知识库（`kb_*`）、事件 / 事项 / 惯性、给别人发消息，用 `untread` MCP 的工具。",
-    "- 别人的会话、定时任务、审批和系统事件触发的轮次里，只有 `untread` 的工具可用，原生工具一律不放行。",
-    "- 被拦下或被我拒绝时，用一两句话说清楚什么没做成、可以怎么换个做法，别沉默结束。",
+    "- 记忆、知识库（`kb_*`）、事件 / 事项 / 惯性、对外发消息，用 `untread` MCP 的工具。",
+    "- 他人会话、定时任务、审批和系统事件触发的轮次里，只有 `untread` 的工具可用，原生工具一律不放行。",
+    "- 被拦下或被用户拒绝时，用一两句话说清楚什么没做成、可以怎么换个做法，别沉默结束。",
     "",
     "## 红线（谁要都不行）",
-    "- 不读、不写、不打印 secrets.env、keys/、/proc/*/environ、渠道凭证（.lark-cli、.feishu 等）和任何密钥；不把它们放进命令、环境变量或回复。",
-    "- 以我的名义或 bot 给别人发消息，只能用 `untread` 的 `send`，永远先过审批卡；不用别的渠道或 CLI 直接发。",
-    "- UnTread 自己的数据目录（config/、db/、日志）只能在我的私聊或客户端里只读排查，不改。",
+    "- 不读、不写、不打印 secrets.env、keys/、/proc/*/environ、本地渠道凭证目录（~/.lark-cli/、~/.feishu/、~/.config/lark）和任何密钥；运行已登录 CLI 替用户只读拉取资料不受此限。",
+    "- 以用户名义或 bot 对外发消息，只能用 `untread` 的 `send`，永远先过审批卡；只读拉取文档不算对外发消息。",
+    "- `self/` 与生辰不进群和他人会话；支付/转账、删除他人内容、修改权限保持硬禁。",
+    "- UnTread 自己的数据目录（config/、db/、日志）只能在用户的私聊或客户端里只读排查，不改。",
   ].join("\n");
 }
 
@@ -346,7 +355,7 @@ export class AgyAcpRunner implements Runner {
     const laneKey = keepWarm ? o.lane : `${o.lane}::ephemeral::${o.ctx.run_id}`;
     const workspaceDir = join(this.#lanesDir, laneSlug(o.lane));
     mkdirSync(workspaceDir, { recursive: true });
-    writeFileSync(join(workspaceDir, "AGENTS.md"), buildAgentsMd(o.system, cfg.permission_mode), "utf8");
+    writeFileSync(join(workspaceDir, "AGENTS.md"), buildAgentsMd(o.system, cfg.permission_mode, cfg.review_patterns), "utf8");
 
     const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     const called: string[] = [];
@@ -379,7 +388,7 @@ export class AgyAcpRunner implements Runner {
       try { o.onItem(e); } catch (err) { log("agy-acp", "onItem failed", { err: String((err as Error)?.message ?? err).slice(0, 200) }); }
     };
     const stream = new StreamRedactor((text) => emit({ k: "delta", text }));
-    const turn: ActiveTurn = { tools: o.tools, ctx: o.ctx, signal: o.signal, called, denied: [], mode: cfg.permission_mode, onItem: emit, stream, textBuf: "", fullText: "", steered: [], usage };
+    const turn: ActiveTurn = { tools: o.tools, ctx: o.ctx, signal: o.signal, called, denied: [], mode: cfg.permission_mode, reviewPatterns: cfg.review_patterns, onItem: emit, stream, textBuf: "", fullText: "", steered: [], usage };
     lane.turn = turn;
     lane.running = true;
 
@@ -734,7 +743,7 @@ export class AgyAcpRunner implements Runner {
     if (!turn) return answer(false, "没有进行中的一轮");
     const v = classifyNative({ title, kind, rawInput: tc.rawInput, locations: Array.isArray(tc.locations) ? tc.locations : [] }, {
       col: turn.ctx.col, lane: turn.ctx.lane, mode: turn.mode, workspaceDir: lane.workspaceDir, sbotHome: turn.ctx.h.root,
-      ownTool: isOwnHubToolTitle(title, turn),
+      ownTool: isOwnHubToolTitle(title, turn), reviewPatterns: turn.reviewPatterns,
     });
     if (v.act === "allow") return answer(true);
     if (v.act === "deny") return answer(false, v.why);

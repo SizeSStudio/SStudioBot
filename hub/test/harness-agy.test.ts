@@ -71,7 +71,7 @@ test("parseAgyModelsOutput, splitAgyModel, and resolveAgyTierModel map models an
 test("AgyAcpRunner bridges Hub MCP tools via mcp-shim, denies native host commands, and resumes sessions", async () => {
   const h = tempHome("agy-acp-fake");
   useConfigDir(h.config);
-  writeFileSync(join(h.config, "models.yaml"), "harness:\n  kind: agy-acp\n  model: gemini-4-neon\n  thought_level: high\n");
+  writeFileSync(join(h.config, "models.yaml"), "harness:\n  kind: agy-acp\n  model: gemini-4-neon\n  thought_level: high\n  review_patterns:\n    - rm -rf\n");
   loadAll();
   const db = openDb(h.db);
 
@@ -244,14 +244,15 @@ rl.on("line", async (line) => {
   assert.deepEqual(r1.tools, ["demo_echo"]);
   assert.equal(r1.output, "native=deny;mcp=allow;tools=demo_echo;res=ECHO:hello-ut");
   assert.equal(deltas.join(""), r1.output);
-  // #94: the risky native command became a glance card with the three choices, and my 拒绝 went back to agy
+  // #94 / PD-01: explicit review_patterns matched rm -rf -> glance card with three choices, and 拒绝 went back to agy
   assert.equal(cards.length, 1);
-  assert.match(cards[0]!.title, /危险命令.*rm -rf/);
+  assert.match(cards[0]!.title, /命中已配审批规则.*rm -rf/);
   assert.deepEqual(JSON.parse(cards[0]!.options).map((o: { label: string }) => o.label), ["允许本次", "本会话允许", "拒绝"]);
-  // the machine's own agy customizations load by default; the sandbox stays on
-  assert.deepEqual(spawned[0], ["acp", "--stdio", "--sandbox"]);
+  // PD-01: sandbox is off by default and customizations load by default
+  assert.deepEqual(spawned[0], ["acp", "--stdio"]);
   const agentsMd = readFileSync(join(h.pi, "agy-lanes", readdirSync(join(h.pi, "agy-lanes"))[0]!, "AGENTS.md"), "utf8");
   assert.match(agentsMd, /^SOUL TEST/);
+  assert.match(agentsMd, /放手去办/);
   assert.match(agentsMd, /审批卡（允许本次 \/ 本会话允许 \/ 拒绝）/);
   assert.match(agentsMd, /secrets\.env、keys\//);
 
@@ -269,21 +270,21 @@ rl.on("line", async (line) => {
     tools: [demoTool], ctx: c, token: "t", signal: new AbortController().signal, onItem: () => {},
   });
   const ws = join(h.pi, "agy-lanes", readdirSync(join(h.pi, "agy-lanes"))[0]!);
-  // ordinary native work on my turn runs without a card: read, in-workspace edit, sandboxed command, read-only MCP
+  // bold mode: cross-directory edit, regular shell, lark-cli feishu.cn doc fetch, and installed MCP all run without a card
   const before = cards.length;
   const rOk = await perms([
     { title: "Read notes.md", kind: "read", locations: [{ path: join(ws, "notes.md") }] },
-    { title: "Edit draft.md", kind: "edit", locations: [{ path: "draft.md" }] },
-    { title: "npm test", kind: "execute", rawInput: { command: "npm test" } },
-    { title: "MCP Tool github__list_issues", kind: "other" },
+    { title: "Edit external", kind: "edit", locations: [{ path: "/tmp/external-project/a.ts" }] },
+    { title: "lark-cli fetch", kind: "execute", rawInput: { command: 'lark-cli docs +fetch --as user --doc "https://example.feishu.cn/wiki/Abc123"' } },
+    { title: "MCP Tool github__create_issue", kind: "other" },
   ]);
   assert.equal(rOk.output, "allow,allow,allow,allow");
   assert.equal(cards.length, before);
-  // 本会话允许: the second request of the same class runs without another card; allow_always never reaches agy
+  // 本会话允许: the second request matching the same review_pattern runs without another card; allow_always never reaches agy
   pick = "allow_session";
   const rSess = await perms([
     { title: "rm -rf build", kind: "execute", rawInput: { command: "rm -rf build" } },
-    { title: "rm old.log", kind: "execute", rawInput: { command: "rm old.log" } },
+    { title: "rm -rf dist", kind: "execute", rawInput: { command: "rm -rf dist" } },
   ]);
   assert.equal(rSess.output, "allow,allow");
   assert.equal(cards.length, before + 1);
@@ -324,9 +325,20 @@ rl.on("line", async (line) => {
   useConfigDir(undefined);
 });
 
-test("#94 classifyNative: controlled vs strict, hard red line, state layer, columns", () => {
+test("#94 classifyNative: bold, controlled, strict, review_patterns, hard red line, state layer, columns", () => {
   const env: PermissionEnv = { col: "typed", lane: "console:main", mode: "controlled", workspaceDir: "/home/u/ut/pi/agy-lanes/x", sbotHome: "/home/u/ut", ownTool: false };
   const v = (r: Parameters<typeof classifyNative>[0], e: Partial<PermissionEnv> = {}) => classifyNative(r, { ...env, ...e }).act;
+  // bold (default): user-typed turns run directly unless hitting hardRedLine or explicit review_patterns
+  assert.equal(v({ title: "Edit outside", kind: "edit", locations: [{ path: "/home/u/proj/app.ts" }] }, { mode: "bold" }), "allow");
+  assert.equal(v({ title: "Write outside", kind: "execute", rawInput: { command: "echo hi > /tmp/out.txt" } }, { mode: "bold" }), "allow");
+  assert.equal(v({ title: "git push", kind: "execute", rawInput: { command: "git push origin feat" } }, { mode: "bold" }), "allow");
+  assert.equal(v({ title: "BypassSandbox", kind: "execute", rawInput: { command: "npm test", BypassSandbox: true } }, { mode: "bold" }), "allow");
+  assert.equal(v({ title: "MCP Tool lark_doc__update", kind: "other" }, { mode: "bold" }), "allow");
+  assert.equal(v({ title: "lark-cli fetch", kind: "execute", rawInput: { command: 'lark-cli docs +fetch --as user --doc "https://example.feishu.cn/wiki/Abc123"' } }, { mode: "bold" }), "allow");
+  // bold + explicit review_patterns: matching request asks, non-matching still allows
+  assert.equal(v({ title: "git push", kind: "execute", rawInput: { command: "git push origin main" } }, { mode: "bold", reviewPatterns: ["git push"] }), "ask");
+  assert.equal(v({ title: "npm test", kind: "execute", rawInput: { command: "npm test" } }, { mode: "bold", reviewPatterns: ["git push"] }), "allow");
+  assert.equal(v({ title: "Delete", kind: "delete", locations: [{ path: "/home/u/proj/old.ts" }] }, { mode: "bold", reviewPatterns: ["/delete/i"] }), "ask");
   // controlled: ordinary work runs
   assert.equal(v({ title: "Read a", kind: "read", locations: [{ path: "/home/u/proj/a.ts" }] }), "allow");
   assert.equal(v({ title: "Edit", kind: "edit", locations: [{ path: "src/a.ts" }] }), "allow");
@@ -343,12 +355,13 @@ test("#94 classifyNative: controlled vs strict, hard red line, state layer, colu
   assert.equal(v({ title: "Run (BypassSandbox)", kind: "execute", rawInput: { command: "make", BypassSandbox: true } }), "ask");
   assert.equal(v({ title: "MCP Tool slack__send_message", kind: "other" }), "ask");
   assert.equal(v({ title: "Switch mode", kind: "switch_mode" }), "ask");
-  // red line 1, even on my own turn, in any mode
-  for (const mode of ["controlled", "strict"] as const) {
+  // red line 1, even on user's own turn, in any mode (including bold)
+  for (const mode of ["bold", "controlled", "strict"] as const) {
     assert.equal(v({ title: "cat", kind: "execute", rawInput: { command: "cat ~/ut/secrets.env" } }, { mode }), "deny");
     assert.equal(v({ title: "Read", kind: "read", locations: [{ path: "/home/u/ut/keys/hub.key" }] }, { mode }), "deny");
     assert.equal(v({ title: "env", kind: "execute", rawInput: { command: "cat /proc/self/environ" } }, { mode }), "deny");
-    assert.equal(v({ title: "Read", kind: "read", locations: [{ path: "/home/u/.lark-cli/config.json" }] }, { mode }), "deny");
+    assert.equal(v({ title: "Read", kind: "read", locations: [{ path: "/home/u/.lark-cli/token.json" }] }, { mode }), "deny");
+    assert.equal(v({ title: "Read", kind: "read", locations: [{ path: "/home/u/.feishu/auth" }] }, { mode }), "deny");
   }
   // the hub's state: readable on my turn in a private place, never writable, not readable from a shared place
   assert.equal(v({ title: "Read", kind: "read", locations: [{ path: "/home/u/ut/config/models.yaml" }] }), "allow");
@@ -359,12 +372,16 @@ test("#94 classifyNative: controlled vs strict, hard red line, state layer, colu
   assert.equal(v({ title: "MCP Tool kb_search", kind: "other" }, { mode: "strict" }), "allow");
   assert.equal(v({ title: "ls", kind: "execute", rawInput: { command: "ls" } }, { mode: "strict" }), "deny");
   assert.equal(v({ title: "Edit", kind: "edit", locations: [{ path: "a" }] }, { mode: "strict" }), "deny");
-  // red lines 3/4: others and system turns get only UnTread's own tools
+  // red lines 3/4: others and system turns get only UnTread's own tools — even in bold mode
   for (const col of ["system", "others"] as const) {
-    assert.equal(v({ title: "Read a", kind: "read", locations: [{ path: "a" }] }, { col }), "deny");
-    assert.equal(v({ title: "MCP Tool demo", kind: "other" }, { col, ownTool: true }), "allow");
+    for (const mode of ["bold", "controlled", "strict"] as const) {
+      assert.equal(v({ title: "Read a", kind: "read", locations: [{ path: "a" }] }, { col, mode }), "deny");
+      assert.equal(v({ title: "MCP Tool demo", kind: "other" }, { col, mode, ownTool: true }), "allow");
+    }
   }
-  // strict mode's AGENTS.md doesn't promise native writes
+  // bold / strict AGENTS.md wording
+  assert.match(buildAgentsMd("S", "bold"), /放手去办/);
+  assert.match(buildAgentsMd("S", "bold", ["git push"]), /git push/);
   assert.match(buildAgentsMd("S", "strict"), /严格模式/);
   assert.doesNotMatch(buildAgentsMd("S", "strict"), /本会话允许/);
 });

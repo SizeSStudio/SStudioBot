@@ -39,7 +39,7 @@ const DANGER: [RegExp, string][] = [
   [/\b(curl|wget)\b[^|]*\|\s*(ba|z)?sh\b/, "下载即执行"],
   [/\b(scp|rsync|sftp|ssh)\s|\b(curl|wget|http)\b[^|;&]*\s(-X\s*(POST|PUT|DELETE|PATCH)|--data|-d\s|-T\s|--upload|-F\s)/, "往外传"],
   [/\b(brew|apt|apt-get|yum|dnf|port)\s+(install|uninstall|remove|upgrade)\b|\b(npm|pnpm|yarn)\s+(i|install|add)\s+-g\b/, "装卸全局软件"],
-  [/secrets\.env|\/proc\/[^/\s]+\/environ|\.lark-cli|\.ssh\/|\.aws\/|\.config\/gh\b/, "密钥和凭证"],
+  [/secrets\.env|\/proc\/[^/\s]+\/environ|(?:^|[\s"'`=:(/])(?:\.lark-cli|\.feishu|\.config\/lark(?:-[a-z0-9]+)?)(?=[/\s"'`),;|&*?]|$)|\.ssh\/|\.aws\/|\.config\/gh\b/, "密钥和凭证"],
 ];
 const MCP_WRITE = /(^|[_\-.:\s])(send|post|reply|comment|create|update|delete|remove|write|edit|patch|put|insert|upload|publish|push|merge|move|archive|invite|transfer|pay|share|set|approve|close)/i;
 
@@ -84,7 +84,7 @@ export class TaskPolicy {
   auto(r: WorkerAsk): boolean {
     if (this.mode !== "workspace-auto") return false;
     const all = `${r.command ?? ""} ${(r.paths ?? []).join(" ")}`;
-    if (/secrets\.env|\/proc\/[^/\s]+\/environ|\.lark-cli|\.ssh\/|\.aws\//.test(all)) return false;
+    if (/secrets\.env|\/proc\/[^/\s]+\/environ|(?:^|[\s"'`=:(/])(?:\.lark-cli|\.feishu|\.config\/lark(?:-[a-z0-9]+)?)(?=[/\s"'`),;|&*?]|$)|\.ssh\/|\.aws\//.test(all)) return false;
     if (r.tool === "read") return true;
     if (r.tool === "edit") return !!r.paths?.length && r.paths.every((p) => !p.includes("..") && !this.#out(p));
     if (r.tool === "command") {

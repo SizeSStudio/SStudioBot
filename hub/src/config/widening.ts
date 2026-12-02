@@ -72,9 +72,15 @@ export function widening(file: string, before: unknown, after: unknown): string[
     const bCustom = typeof bh.include_default_customizations === "boolean" ? bh.include_default_customizations : DEFAULTS.models.harness.include_default_customizations;
     const aCustom = typeof ah.include_default_customizations === "boolean" ? ah.include_default_customizations : DEFAULTS.models.harness.include_default_customizations;
     if (!bCustom && aCustom) out.push("开启了 agy 全局定制插件加载");
-    const bMode = bh.permission_mode === "strict" || bh.permission_mode === "controlled" ? bh.permission_mode : DEFAULTS.models.harness.permission_mode;
-    const aMode = ah.permission_mode === "strict" || ah.permission_mode === "controlled" ? ah.permission_mode : DEFAULTS.models.harness.permission_mode;
-    if (bMode === "strict" && aMode === "controlled") out.push("agy 原生工具权限 严格只读 → 受控放行：你亲手发的那一轮能跑命令、改文件，高风险的先发审批卡");
+    const modeRank: Record<string, number> = { strict: 0, controlled: 1, bold: 2 };
+    const modeLabel: Record<string, string> = { strict: "严格只读", controlled: "受控审批", bold: "放手干活" };
+    const parseMode = (v: unknown) => (v === "strict" || v === "controlled" || v === "bold" ? v : DEFAULTS.models.harness.permission_mode);
+    const bMode = parseMode(bh.permission_mode), aMode = parseMode(ah.permission_mode);
+    if (modeRank[aMode]! > modeRank[bMode]!) out.push(`agy 原生工具权限 ${modeLabel[bMode]} → ${modeLabel[aMode]}：用户亲手发的那一轮里 agy 会直接执行更多本机操作`);
+    const bRev = Array.isArray(bh.review_patterns) ? strs(bh.review_patterns) : DEFAULTS.models.harness.review_patterns;
+    const aRev = Array.isArray(ah.review_patterns) ? strs(ah.review_patterns) : DEFAULTS.models.harness.review_patterns;
+    const droppedRev = bRev.filter((p) => !aRev.includes(p));
+    if (droppedRev.length) out.push(`去掉了 agy 需审批动作：${droppedRev.join("、")}`);
     const bb: Obj = b.budgets ?? {}, ab: Obj = a.budgets ?? {};
     if (num(ab.daily_cost, Infinity) > num(bb.daily_cost, Infinity)) out.push(`每日花费提醒线 $${bb.daily_cost ?? "不提醒"} → $${ab.daily_cost ?? "不提醒"}`);
     // `sbot import`'s cost cap: a higher cap, or a lower rate (a smaller estimate under the same cap), lets more through

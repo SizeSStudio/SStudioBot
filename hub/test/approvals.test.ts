@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { fakeChannel, OWNER_FEISHU, w1dHome } from "./w1d-helpers.ts";
 import { openDb } from "../src/db/db.ts";
 import { registerChannel, unregisterChannel } from "../src/channels/registry.ts";
-import { decide, invalidateForOwnerMessage, submitApproval, supersede, sweepApprovals } from "../src/approvals.ts";
+import { decide, draftProblem, invalidateForOwnerMessage, submitApproval, supersede, sweepApprovals } from "../src/approvals.ts";
 
 async function setup() {
   const h = await w1dHome("approvals");
@@ -31,6 +31,107 @@ test("a card goes to the admin outlets that show cards, never as a client row", 
   assert.ok(card.lines.includes("周五见"));
   assert.equal(card.question, "原样发出去吗？");
   done();
+});
+
+// a triage draft as main.ts sendApproval files it (fictional chat, people and link)
+const triageSpec = (draft: string, msgId = "om_trigger2") => ({
+  kind: "send" as const, title: "回复 · 虚构项目群", draft, requester: "分拣起草", run_id: "d_fake1", channel: "feishu", as_identity: "user" as const,
+  origin_lane: "triage", target: { channel: "feishu", chat_id: "oc_fakechat01", message_id: msgId, in_thread: false, surface: "feishu:group" },
+  context: { chat_name: "虚构项目群", sender_name: "张三", trigger_text: "装卸船系统的方案周五能给吗？", in_thread: false, link: `https://example.invalid/msg/${msgId}`,
+    context_text: "12-02 10:00 李四：图纸已经发了\n12-02 10:05 王五：报价还在算\n12-02 10:10 李四：等张三确认\n12-02 10:20 王五：收到" },
+  checks: { hits: [] as string[] }, trigger: { chat: "oc_fakechat01", msg_id: msgId, ts: 2000 },
+});
+
+test("a triage send card has three parts: context (words, recent lines, link), the draft, what follows (#105)", async () => {
+  const { db, done } = await setup();
+  const id = submitApproval(db, triageSpec("周五下午给到"));
+  const card = JSON.parse(db.one<{ payload: string }>("SELECT payload FROM outbox WHERE kind = 'card'")!.payload);
+  assert.equal(card.kind, "send");
+  const text = card.lines.join("\n");
+  const at = (s: string) => text.indexOf(s);
+  assert.ok(at("【上下文】") >= 0 && at("【上下文】") < at("【准备回啥】") && at("【准备回啥】") < at("【回完做啥】"), text);
+  assert.match(text, /来源：群「虚构项目群」 · 张三/);
+  assert.match(text, /原话：装卸船系统的方案周五能给吗？/);
+  assert.match(text, /王五：收到/);
+  assert.doesNotMatch(text, /图纸已经发了/, "only the last three lines of context");
+  assert.match(text, /原消息：https:\/\/example\.invalid\/msg\/om_trigger2/);
+  assert.match(text, /发到：群「虚构项目群」（用我的身份）/);
+  assert.ok(card.lines.includes("周五下午给到"), "the draft is its own line, exactly");
+  assert.match(text, /【回完做啥】\n批了：用你的身份回到原处，这条「要你回」随之关闭/);
+  assert.match(text, /前没批：不发，这张卡作废/);
+  assert.deepEqual(card.options.map((o: { id: string }) => o.id), ["approve", "reject"]);
+  // the push line says who said what and what's drafted, not just the title
+  const push = db.one<{ text: string }>("SELECT text FROM push_queue WHERE ref = ?", `approval:${id}`)!.text;
+  assert.match(push, /^等你过目：回复 · 虚构项目群\n张三：装卸船系统的方案周五能给吗？\n拟回：周五下午给到\n原消息：https:\/\/example\.invalid/);
+
+  // work matter appears in 【回完做啥】; personal matter is never named on a shared card (§读5.1)
+  const workMatterId = Number(db.run("INSERT INTO matters(title, domain, status, opened_at) VALUES ('虚构项目推进', 'work', 'open', 1000)").lastInsertRowid);
+  const workEventId = Number(db.run("INSERT INTO events(ts, source, ref, kind, level, summary, domain, matter_id, state) VALUES (2000, 'feishu', 'om_trigger_work', 'ask', 'reply', '问方案', 'work', ?, 'open')", workMatterId).lastInsertRowid);
+  db.run("INSERT INTO messages(id, surface, chat_id, sender_kind, ts, text, event_id) VALUES ('om_trigger_work', 'feishu:group', 'oc_fakechat01', 'other', 2000, '周五能给吗', ?)", workEventId);
+  const idWork = submitApproval(db, triageSpec("周五下午给到", "om_trigger_work"));
+  const workCard = JSON.parse(db.one<{ payload: string }>("SELECT payload FROM outbox WHERE idem_key = ?", `approval:${idWork}:card:feishu:chat:admin`)!.payload);
+  assert.match(workCard.lines.join("\n"), /继续挂在「虚构项目推进」上跟踪/);
+
+  const privMatterId = Number(db.run("INSERT INTO matters(title, domain, status, opened_at) VALUES ('私人体检跟进', 'personal', 'open', 1000)").lastInsertRowid);
+  const privEventId = Number(db.run("INSERT INTO events(ts, source, ref, kind, level, summary, domain, matter_id, state) VALUES (2001, 'feishu', 'om_trigger_priv', 'ask', 'reply', '问事', 'personal', ?, 'open')", privMatterId).lastInsertRowid);
+  db.run("INSERT INTO messages(id, surface, chat_id, sender_kind, ts, text, event_id) VALUES ('om_trigger_priv', 'feishu:group', 'oc_fakechat01', 'other', 2001, '问事', ?)", privEventId);
+  const idPriv = submitApproval(db, triageSpec("好的", "om_trigger_priv"));
+  const privCard = JSON.parse(db.one<{ payload: string }>("SELECT payload FROM outbox WHERE idem_key = ?", `approval:${idPriv}:card:feishu:chat:admin`)!.payload);
+  assert.doesNotMatch(privCard.lines.join("\n"), /私人体检跟进/);
+  done();
+});
+
+test("an intercept/refusal notice or empty draft never becomes a send card: a reminder with context instead (#105)", async () => {
+  for (const bad of [
+    "这一轮有操作被 UnTread 安全边界拦截（MCP Tool kb_search），因此未继续生成。如需改文件或跑命令，请让我通过 UnTread 的节点任务或受控工具来办。",
+    "这一轮有操作没放行：MCP Tool kb_search（只有用户亲手发的一轮能用原生工具）。模型没再接着说。想继续的话，换个做法跟我说一声；要放行的，在审批卡上选「允许本次」或「本会话允许」后再说一次。",
+    "拒绝：这条命令或路径碰到了 secrets.env（密钥和凭证谁都不给碰，§底3.8 硬红线）。换个不碰它的做法。",
+    "Antigravity 本轮未返回文本内容，请重试",
+    "   ",
+    "error: tool kb_search is not available in this turn",
+  ]) {
+    const { db, done } = await setup();
+    const id = submitApproval(db, triageSpec(bad));
+    const a = db.one<{ kind: string; draft: string | null; as_identity: string | null; title: string; context_json: string }>("SELECT * FROM approvals WHERE id = ?", id)!;
+    assert.equal(a.kind, "glance", bad);
+    assert.equal(a.draft, null);
+    assert.equal(a.as_identity, null);
+    assert.match(a.title, /^要你自己回 · 虚构项目群$/);
+    assert.ok(JSON.parse(a.context_json).not_drafted);
+    const card = JSON.parse(db.one<{ payload: string }>("SELECT payload FROM outbox WHERE kind = 'card'")!.payload);
+    const text = card.lines.join("\n");
+    assert.doesNotMatch(text, /安全边界|有操作没放行|拒绝：这条命令|未返回文本内容|error:/);
+    assert.match(text, /【上下文】[\s\S]*原消息：https:\/\/example\.invalid[\s\S]*【准备回啥】这次没有稿[\s\S]*【回完做啥】/);
+    assert.deepEqual(card.options.map((o: { id: string }) => o.id), ["ok"]);
+    // approving it sends nothing
+    const r = decide(db, id, { decision: "approve", by: { kind: "device", device_id: "dev_fake1" }, answer: { option_id: "ok" } });
+    assert.ok(r.ok);
+    assert.equal(db.one<{ n: number }>("SELECT COUNT(*) AS n FROM outbox WHERE kind = 'text'")!.n, 0);
+    assert.doesNotMatch(db.one<{ text: string }>("SELECT text FROM push_queue WHERE ref = ?", `approval:${id}`)!.text, /安全边界|有操作没放行|拒绝：这条命令|等你过目/);
+    done();
+  }
+});
+
+test("draftProblem: real replies pass, empty and old/new system refusal/error texts don't", () => {
+  assert.equal(draftProblem("好的，周五给"), undefined);
+  assert.equal(draftProblem("我看了，error 处理那块周五前改好"), undefined, "a word in the middle is not a system text");
+  assert.equal(draftProblem("码头那边今天还没放行，我再催一下"), undefined, "domain wording about release/clearance must pass");
+  assert.equal(draftProblem("拒绝：这个报价太高，我们先不签"), undefined, "normal refusal reply must pass");
+  assert.equal(draftProblem("这一轮先这样，明天再对齐"), undefined, "normal phrasing with 这一轮 must pass");
+  assert.ok(draftProblem(""));
+  assert.ok(draftProblem(null));
+  assert.ok(draftProblem("这一轮有操作被 UnTread 安全边界拦截（kb_search）"));
+  assert.ok(draftProblem("这一轮有操作没放行：rm -rf /tmp/demo（我在卡上拒绝了）。模型没再接着说。"));
+  assert.ok(draftProblem("拒绝：这条命令或路径碰到了 $UT_HOME/config（主自己的数据不给工具改）"));
+  assert.ok(draftProblem("拒绝：只读排查 UnTread 自己的目录时，要点名具体文件或子目录"));
+  assert.ok(draftProblem("只有用户亲手发的一轮能用原生工具"));
+  assert.ok(draftProblem("Antigravity 本轮未返回文本内容，请重试"));
+  assert.ok(draftProblem("Antigravity (agy acp) 启动失败：ENOENT"));
+  assert.ok(draftProblem("agy acp 停止：refusal"));
+  assert.ok(draftProblem("这一轮出错了：timeout"));
+  assert.ok(draftProblem("（这一轮出错了：timeout）"));
+  assert.ok(draftProblem("（已停下）"));
+  assert.ok(draftProblem("（已分条发出）"));
 });
 
 test("only I decide: a node, a stranger on the channel, a removed device are refused", async () => {

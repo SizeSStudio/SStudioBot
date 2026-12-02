@@ -62,17 +62,120 @@ const OPTIONS: Record<string, Card["options"]> = {
   rollback: [{ id: "approve", label: "回滚" }, { id: "reject", label: "不回滚" }],
 };
 
+/**
+ * Text a runner, guard or the hub writes when a run failed or was blocked. It is never a draft to send in the user's
+ * name (#105: an intercept notice once became a draft for a project group).
+ */
+const NOT_A_DRAFT = [
+  /安全边界拦截/,
+  /这一轮(?:有操作(?:被|没放行)|出错了)/,
+  /拒绝：(?:这条命令或路径碰到了|只读排查\s*UnTread)/,
+  /只有用户亲手发的一轮能用原生工具/,
+  /本轮未返回文本内容/,
+  /^Antigravity\s*\(agy acp\)\s*启动失败/i,
+  /^error:/i,
+  /^agy acp /i,
+  /^（(?:已停下|已分条发出)）$/,
+];
+
+/** Why this text can't be a send draft, or undefined when it can. */
+export function draftProblem(draft: string | null | undefined): string | undefined {
+  const t = (draft ?? "").trim();
+  if (!t) return "草稿是空的";
+  if (NOT_A_DRAFT.some((re) => re.test(t))) return "起草那一轮出错或被拦下了，产出的是系统提示，不是要发的话";
+  return undefined;
+}
+
+/** A send whose draft is unusable becomes a reminder: the context and the link, no send button (#105). */
+function asReminder(s: ApprovalSpec, why: string): ApprovalSpec {
+  const { draft: _d, checks: _c, as_identity: _i, ...rest } = s;
+  return { ...rest, kind: "glance", title: `要你自己回 · ${s.title.replace(/^回复\s*·\s*/, "")}`, options: [{ id: "ok", label: "知道了" }],
+    context: { ...(s.context ?? {}), not_drafted: why } };
+}
+
+/** What a triage card (and the like) carries in context_json; all optional, all shown as data. */
+interface CardContext {
+  chat_name?: string; sender_name?: string; trigger_text?: string; context_text?: string; in_thread?: boolean; link?: string;
+  hold?: boolean; matter?: string; not_drafted?: string;
+}
+
+const clip = (s: unknown, n: number) => {
+  const t = String(s ?? "").replace(/\s+/g, " ").trim();
+  return t.length > n ? `${t.slice(0, n)}…` : t;
+};
+
+function contextOf(a: Row): CardContext {
+  try { return a.context_json ? (JSON.parse(String(a.context_json)) as CardContext) : {}; } catch { return {}; }
+}
+
+/** 【上下文】 who said what where, the last few lines around it, the link to the original message. */
+function contextSection(c: CardContext): string | undefined {
+  const out: string[] = [];
+  const place = c.chat_name ? `群「${clip(c.chat_name, 40)}」${c.in_thread ? "的话题" : ""}` : "";
+  if (place || c.sender_name) out.push(`来源：${[place, c.sender_name ? clip(c.sender_name, 30) : ""].filter(Boolean).join(" · ")}`);
+  if (c.trigger_text) out.push(`原话：${clip(c.trigger_text, 300)}`);
+  const recent = String(c.context_text ?? "").split("\n").map((l) => l.trim()).filter(Boolean).slice(-3);
+  if (recent.length) out.push("近期：", ...recent.map((l) => `· ${clip(l, 160)}`));
+  if (c.link) out.push(`原消息：${c.link}`);
+  return out.length ? ["【上下文】", ...out].join("\n") : undefined;
+}
+
+/** 【回完做啥】 what approving (or not) leads to, as the code actually does it. */
+function afterSection(a: Row, c: CardContext): string {
+  const out: string[] = [];
+  if (a.kind === "send") {
+    if (c.trigger_text || a.origin_lane === "triage") {
+      out.push(`批了：${a.as_identity === "user" ? "用你的身份" : ""}${c.in_thread ? "在原话题里" : ""}回到原处，这条「要你回」随之关闭${c.matter ? `，继续挂在「${clip(c.matter, 40)}」上跟踪` : ""}；对方再说话会重新分拣。`);
+    } else out.push("批了：原样发出，只发一次。");
+    const by = a.expires_at != null ? `${localStamp(Number(a.expires_at)).slice(5, 16)} 前` : "到时";
+    out.push(c.hold ? `不批或${by}没批：不发这稿，给对方发固定的超时说明。` : `不批或${by}没批：不发，这张卡作废。`);
+    if (a.origin_lane && !String(a.origin_lane).startsWith("draft:")) out.push("要改：直接改字，或回一句让它重写。");
+  } else {
+    out.push("你在原处回了，这张自动作废；点「知道了」收起。");
+  }
+  return ["【回完做啥】", ...out].join("\n");
+}
+
+/** The one push line for a card (DM, phone): what it is, who said what, what's drafted, and where it came from. */
+function pushText(a: Row): string {
+  const c = contextOf(a);
+  const head = c.not_drafted ? String(a.title ?? "") : `等你${a.kind === "send" ? "过目" : "拍板"}：${String(a.title ?? "")}`;
+  const lines = [head];
+  if (c.trigger_text) lines.push(`${c.sender_name ? `${clip(c.sender_name, 20)}：` : ""}${clip(c.trigger_text, 60)}`);
+  if (a.kind === "send" && a.draft) lines.push(`拟回：${clip(a.draft, 60)}`);
+  if (c.not_drafted) lines.push(`没起草成：${c.not_drafted}`);
+  if (c.link) lines.push(`原消息：${c.link}`);
+  return redact(lines.join("\n"));
+}
+
+/** The work matter a triage trigger hangs on, for 【回完做啥】; a personal one is never named on a shared card (§读5.1). */
+function matterOfTrigger(db: Db, msgId: string | undefined): string | undefined {
+  if (!msgId) return undefined;
+  try {
+    const m = db.one<{ title: string | null; domain: string | null }>(
+      `SELECT mt.title, mt.domain FROM messages g JOIN events e ON e.id = g.event_id JOIN matters mt ON mt.id = e.matter_id WHERE g.id = ?`, msgId);
+    return m?.title && m.domain !== "personal" ? m.title : undefined;
+  } catch { return undefined; }
+}
+
 export function cardOf(a: Row): Card {
   const kind = a.kind as ApprovalKind;
   const req = a.request_json ? JSON.parse(String(a.request_json)) : undefined;
   const opts = a.options_json ? (JSON.parse(String(a.options_json)) as { id: string; label: string }[]) : OPTIONS[kind] ?? OPTIONS.plan!;
   const target = a.target_json ? JSON.parse(String(a.target_json)) : undefined;
+  const c = contextOf(a);
+  const ctxText = contextSection(c);
   const lines: string[] = [];
-  if (kind === "send" && target) lines.push(`发到：${a.channel ?? ""} ${target.to ?? target.chat ?? ""}`.trim() + (a.as_identity === "user" ? "（用我的身份）" : ""));
+  if (ctxText) lines.push(ctxText);
+  if (kind === "send" && target) {
+    const to = c.chat_name ? `群「${clip(c.chat_name, 40)}」` : `${a.channel ?? ""} ${target.to ?? target.chat ?? ""}`.trim();
+    lines.push(`【准备回啥】发到：${to}${a.as_identity === "user" ? "（用我的身份）" : ""}`);
+  } else if (c.not_drafted) lines.push(`【准备回啥】这次没有稿：${c.not_drafted}。不替你发，你自己回。`);
   if (a.draft) lines.push(String(a.draft));
   const checks = a.checks_json ? (JSON.parse(String(a.checks_json)) as { hits?: string[] }) : undefined;
   if (checks?.hits?.length) lines.push(`⚠️ 承诺检测：${checks.hits.join("；")}`);
   if (a.revise_notes && a.status === "pending") lines.push(`✏️ 在改稿：${String(a.revise_notes)}`);
+  if (kind === "send" || c.not_drafted) lines.push(afterSection(a, c));
   const detailText = req ? String(req.command ?? req.path ?? JSON.stringify(req, null, 1)) : undefined;
   return redactDeep({
     approval_id: Number(a.id), kind, title: String(a.title ?? ""), lines, draft_version: Number(a.draft_version ?? 1),
@@ -89,9 +192,20 @@ export function cardOf(a: Row): Card {
  * The draft is redacted before it is stored: what the card shows is exactly what approving sends (03 tools: anything
  * leaving the process is redacted).
  */
-export function submitApproval(db: Db, s: ApprovalSpec): number {
-  assertLoud("approval", s.run_id, s.requester, s.origin_lane);   // no cards from `sbot import` (import/quiet.ts)
+export function submitApproval(db: Db, spec: ApprovalSpec): number {
+  assertLoud("approval", spec.run_id, spec.requester, spec.origin_lane);   // no cards from `sbot import` (import/quiet.ts)
   const now = Date.now();
+  let s = spec;
+  if (s.kind === "send") {
+    // an empty draft or a system / error text is never a send card: a reminder with the context instead (#105)
+    const bad = draftProblem(s.draft);
+    if (bad) {
+      log("approvals", "unusable draft, filed as a reminder", { run: s.run_id, why: bad });
+      s = asReminder(s, bad);
+    }
+    const matter = s.context && !s.context.matter ? matterOfTrigger(db, s.trigger?.msg_id) : undefined;
+    if (matter) s = { ...s, context: { ...s.context, matter } };
+  }
   const id = db.tx(() => {
     const id = Number(db.run(
       `INSERT INTO approvals(kind, origin_lane, run_id, task_id, attempt, session_ref, tool_use_id, requester, channel, target_json, as_identity,
@@ -107,7 +221,7 @@ export function submitApproval(db: Db, s: ApprovalSpec): number {
     // the card goes to the admin outlet above; push tells me where I am (DM, phone) by the route table (§触1.1)
     pushEnqueue(db, {
       cat: s.kind === "ask" ? "ask" : "approval", ref: `approval:${id}`, lane: s.origin_lane ?? null, domain: approvalDomain(db, a),
-      text: `等你${s.kind === "send" ? "过目" : "拍板"}：${String(a.title ?? "")}`, expires_at: a.expires_at != null ? Number(a.expires_at) : null,
+      text: pushText(a), expires_at: a.expires_at != null ? Number(a.expires_at) : null,
     }, now);
     // 改稿 (requestRedraft): the new draft from the same place replaces the card that asked for it ※ — same lane,
     // kind and trigger message, so a triage card for another chat never replaces it
@@ -407,7 +521,7 @@ export function snoozeApproval(
          state = excluded.state, quota = excluded.quota, not_before = excluded.not_before,
          deadline = NULL, snooze = excluded.snooze, expires_at = excluded.expires_at, closed_at = NULL`,
       cat, `approval:${id}`, (a.origin_lane as string | null) ?? null, approvalDomain(db, a), quota,
-      String(a.title ?? ""), state, until_ts, s.until, a.expires_at != null ? Number(a.expires_at) : null, now,
+      pushText(a), state, until_ts, s.until, a.expires_at != null ? Number(a.expires_at) : null, now,
     );
     db.emit("approval", id);
     log("approvals", "snoozed", { id, until: s.until, until_ts });

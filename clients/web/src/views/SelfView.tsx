@@ -7,11 +7,13 @@ import { parseMarkdown } from '../../../app/src/render/md.ts'
 import { useList } from '../../../app/src/store/hooks.ts'
 import inkDark from '../assets/ink-hero-dark.jpg'
 import inkLight from '../assets/ink-hero-light.jpg'
+import { VoiceCard } from '../components/VoiceCard.tsx'
 import { Icon } from '../lib/icons.tsx'
 import { fmtTime, RefusalBanner, useTarget, useViewing } from '../lib/runtime.tsx'
 import { useTheme } from '../lib/theme.ts'
-import { useHubGet, type InspectorSelection } from '../lib/workbench.ts'
+import { useHubGet, type InspectorSelection, type SettingsPane } from '../lib/workbench.ts'
 import { Markdown } from '../render/Markdown.tsx'
+import { requestVoiceSetup } from './settings/VoiceSetup.tsx'
 
 type SelfPagesRes = { pages: { path: string; title: string | null; editable: boolean }[] }
 type SelfPageRes = { path: string; text: string; hash: string; mtime: number | null }
@@ -239,9 +241,11 @@ function HabitLoopCard({
 export function SelfView({
   selection,
   onSelect,
+  onOpenSettings,
 }: {
   selection: InspectorSelection
   onSelect: (sel: InspectorSelection) => void
+  onOpenSettings?: (pane: SettingsPane) => void
 }) {
   useViewing('self')
   const { resolved } = useTheme()
@@ -427,6 +431,9 @@ export function SelfView({
             <RefusalBanner op={pageRefusal} className="mt-3" />
           </div>
         </section>
+
+        {/* 说话的方式 (VOICE.md, §寸7): same level and restraint as 当下功课 */}
+        <VoiceCard onOpenSetup={onOpenSettings ? () => { requestVoiceSetup(); onOpenSettings('profile') } : undefined} />
 
         {/* Unified Habit & Rhythm Loop */}
         <section className="flex flex-col gap-3">

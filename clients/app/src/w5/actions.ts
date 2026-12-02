@@ -148,6 +148,10 @@ export function makeW5Actions(w: Writes, _store: Store, now: () => number = Date
     putSelfPage(path: string, text: string, hash: string): Promise<WriteResult> {
       return w.write({ method: "PUT", path: "/api/v1/self/page", body: { path, text, hash }, target: `self_page:${path}` });
     },
+    /** back to a version from GET /api/v1/self/page/history, as a new commit (VOICE.md's one-click rollback) */
+    rollbackSelfPage(path: string, sha: string): Promise<WriteResult> {
+      return w.write({ method: "POST", path: "/api/v1/self/page/rollback", body: { path, sha }, target: `self_page:${path}` });
+    },
     saveProfile(values: unknown, hash: string, ack?: string[]): Promise<WriteResult> {
       return w.write({ method: "PUT", path: "/api/v1/self/profile", body: { values, hash, ...(ack ? { ack } : {}) }, target: "profile" });
     },

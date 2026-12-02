@@ -80,7 +80,7 @@ export async function appendJournal(text: string, o: { run?: string; src: string
 
 /** files loaded into every run of mine (§读1.2), each with a cap so a runaway file can't eat the context */
 export const PROMPT_CAPS: Record<string, number> = {
-  "AGENTS.md": 12_000, "SOUL.md": 6_000, "VOICE.md": 4_000, "USER.md": 4_000, "MEMORY.md": 4_000, "self/practice.md": 4_000,
+  "AGENTS.md": 12_000, "SOUL.md": 6_000, "VOICE.md": 3_000, "USER.md": 4_000, "MEMORY.md": 4_000, "self/practice.md": 4_000,
 };
 export function promptFiles(): { name: string; text: string }[] {
   return Object.entries(PROMPT_CAPS).map(([name, cap]) => {

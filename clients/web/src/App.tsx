@@ -107,7 +107,7 @@ function WorkbenchApp() {
       ) : activeTab === 'reflect' ? (
         <ReflectView selection={selection} onSelect={setSelection} onOpenSettings={handleOpenSettings} />
       ) : activeTab === 'self' ? (
-        <SelfView selection={selection} onSelect={setSelection} />
+        <SelfView selection={selection} onSelect={setSelection} onOpenSettings={handleOpenSettings} />
       ) : (
         <SettingsView activePane={settingsPane} onSelectPane={setSettingsPane} />
       )}

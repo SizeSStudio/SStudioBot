@@ -356,7 +356,7 @@ export const SelfPage = z.object({
   editable: z.boolean(),
 });
 export const SelfPagesRes = z.object({ pages: z.array(SelfPage) });
-/** GET /api/v1/self/page?path= */
+/** GET /api/v1/self/page?path= — a page under self/, or VOICE.md (the agent-home root file for how it talks to me, §寸7) */
 export const SelfPageQuery = z.object({ path: z.string().min(1).max(300) });
 export const SelfPageRes = z.object({ path: z.string(), text, hash: z.string(), mtime: ms.nullable() });
 /**
@@ -364,7 +364,19 @@ export const SelfPageRes = z.object({ path: z.string(), text, hash: z.string(), 
  * the current page. One git commit each; config_changes notes only version and length.
  */
 export const SelfPagePutReq = z.object({ path: z.string().min(1).max(300), text: z.string().max(200_000), hash: z.string().min(1).max(100) });
-export const SelfPagePutRes = z.object({ page: SelfPageRes, changed: z.boolean() });
+export const SelfPagePutRes = z.object({
+  page: SelfPageRes, changed: z.boolean(),
+  /** the new version (short git sha) when it changed: the receipt shows it and history / rollback use it */
+  sha: z.string().nullable().optional(),
+});
+/**
+ * GET /api/v1/self/page/history?path= — the page's versions, newest first (at most 30). `via` is who wrote it through
+ * the hub (console, chat…); null for the seed's default and other commits.
+ */
+export const SelfPageVersion = z.object({ sha: z.string(), at: ms, subject: text, via: z.string().nullable() });
+export const SelfPageHistoryRes = z.object({ path: z.string(), entries: z.array(SelfPageVersion) });
+/** POST /api/v1/self/page/rollback { path, sha } — the page as it was at `sha`, as a new commit (so it can be undone too). Answers SelfPagePutRes. */
+export const SelfPageRollbackReq = z.object({ path: z.string().min(1).max(300), sha: z.string().regex(/^[0-9a-f]{6,40}$/) });
 
 /** GET /api/v1/self/charts — the frozen fact charts, one per lens and profile version. */
 export const Chart = z.object({

@@ -401,9 +401,9 @@ export function registerLedgerTools() {
 
   registerTool({
     name: "self_page", level: "L1", readOnly: false, cols: { typed: true, system: false, others: false },
-    description: "self/ 下我自己的页面（功课、笔记、镜头心得、命盘、复盘……），在我的私聊或客户端、我要时用。list 看目录；read 读整个文件（长的分段，照提示的 offset 接着读），原样给我看；write 写 .md 页面（replace 或 append）；history；rollback 回到 history 里的 sha。每次写都是单独的 git 提交。会被拒的：habits.md / rhythms.md（生成的，用 self_mark）、charts/ 和 outlooks/（冻结）、reviews/（review_submit 落档）、body/（身体页改）。",
+    description: "self/ 下我自己的页面（功课、笔记、镜头心得、命盘、复盘……），以及根目录的 VOICE.md（跟我说话的口吻，§寸7），在我的私聊或客户端、我要时用。list 看目录；read 读整个文件（长的分段，照提示的 offset 接着读），原样给我看；write 写 .md 页面（replace 或 append）；history；rollback 回到 history 里的 sha。每次写都是单独的 git 提交。VOICE.md 只在我点头或亲口要你改口吻时写，只写怎么说话（依据只记 readings id 和我原话的日期），最多 3000 字，写完告诉我改了哪条和版本号。会被拒的：根目录其他文件、habits.md / rhythms.md（生成的，用 self_mark）、charts/ 和 outlooks/（冻结）、reviews/（review_submit 落档）、body/（身体页改）。",
     schema: z.object({
-      action: z.enum(["list", "read", "write", "history", "rollback"]), path: z.string().max(300).default("self").describe("self/ 下，比如 self/practice.md"),
+      action: z.enum(["list", "read", "write", "history", "rollback"]), path: z.string().max(300).default("self").describe("self/ 下，比如 self/practice.md；或者 VOICE.md"),
       text: z.string().max(100_000).optional(), mode: z.enum(["replace", "append"]).default("replace"), offset: z.number().int().min(0).default(0), sha: z.string().max(40).optional(),
     }),
     // the guards see the path too (selfGuard), on top of the whole-turn check in exec

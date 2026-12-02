@@ -1,7 +1,7 @@
 // The system prompt (03 runner 「提示词」, R7): promptFiles() loads the agent-home files with their own limits; a file
 // over its limit is cut and the prompt says so, never silently. VOICE.md and self/practice.md load only in a round I
 // typed myself; self/practice.md not even then in a shared place (workbench, admin chat; turn.ts seesPersonal,
-// §读5.1). The assembly order is decided here, in systemPrompt(), and nowhere else. Recall snippets and
+// §读5.1). Others' conversations and dream never get VOICE.md (§寸7); the seed ships its default. The assembly order is decided here, in systemPrompt(), and nowhere else. Recall snippets and
 // "memory changed" notes go into the user message, not here.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";

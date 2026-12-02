@@ -607,7 +607,7 @@
         ? `<span class="tag ${km.cls}">${esc(km.label)}</span>`
         : `<span class="tag mono">${esc(kind)}</span>`;
       const priv = (km?.priv || sensitivity === "private_self")
-        ? ' <span class="tag rejected" title="仅主人可见 · work_only 自动屏蔽">私密</span>'
+        ? ' <span class="tag rejected" title="仅你本人可见 · work_only 自动屏蔽">私密</span>'
         : "";
       return main + priv;
     }

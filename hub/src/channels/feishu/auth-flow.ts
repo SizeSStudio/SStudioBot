@@ -267,10 +267,10 @@ export class FeishuAuthFlowManager {
 
     if (auth.openId) {
       const cur = readConfigFile("people.yaml");
-      const doc = parseDocument(cur.text || "owner:\n  name: 主人\n  ids: {}\n");
+      const doc = parseDocument(cur.text || "owner:\n  name: 用户\n  ids: {}\n");
       const currentOwnerFeishu = doc.getIn(["owner", "ids", "feishu"]);
       if (currentOwnerFeishu !== auth.openId) {
-        if (!doc.has("owner")) doc.set("owner", doc.createNode({ name: "主人", ids: { feishu: auth.openId } }));
+        if (!doc.has("owner")) doc.set("owner", doc.createNode({ name: "用户", ids: { feishu: auth.openId } }));
         else doc.setIn(["owner", "ids", "feishu"], auth.openId);
         const nextText = doc.toString();
         const before = cur.exists ? parseText("people.yaml", cur.text) : {};
@@ -490,10 +490,10 @@ export class FeishuAuthFlowManager {
 
     if (f.openId) {
       const cur = readConfigFile("people.yaml");
-      const doc = parseDocument(cur.text || "owner:\n  name: 主人\n  ids: {}\n");
+      const doc = parseDocument(cur.text || "owner:\n  name: 用户\n  ids: {}\n");
       const currentOwnerFeishu = doc.getIn(["owner", "ids", "feishu"]);
       if (currentOwnerFeishu !== f.openId) {
-        if (!doc.has("owner")) doc.set("owner", doc.createNode({ name: "主人", ids: { feishu: f.openId } }));
+        if (!doc.has("owner")) doc.set("owner", doc.createNode({ name: "用户", ids: { feishu: f.openId } }));
         else doc.setIn(["owner", "ids", "feishu"], f.openId);
         const nextText = doc.toString();
         const before = cur.exists ? parseText("people.yaml", cur.text) : {};

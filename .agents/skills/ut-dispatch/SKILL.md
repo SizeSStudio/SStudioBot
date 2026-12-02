@@ -15,7 +15,7 @@ description: Pin 3 Issue 调度与合入官规范：分诊 GitHub Issues，过�
    gh issue list --state open --limit 30
    git worktree list
    ```
-2. **立项预检**：对照 `.ut-work/living/decisions.md` 与 `AGENTS.md`，检查该 Issue 是否违背愿景或触碰 D 级红线（权限、预算、auto、审批/闸门、鉴权、配对、LLM 代理、沙箱、改进机制本身）。若明显违背愿景，先打回 Pin 2 或请主人确认，不盲目派活。
+2. **立项预检**：对照 `.ut-work/living/decisions.md` 与 `AGENTS.md`，检查该 Issue 是否违背愿景或触碰 D 级红线（权限、预算、auto、审批/闸门、鉴权、配对、LLM 代理、沙箱、改进机制本身）。若明显违背愿景，先打回 Pin 2 或请用户确认，不盲目派活。
 3. **建独立 worktree 并派 Worker 会话**（强制隔离，绝不共用主工作目录）：
    - 先决定基线分支（默认最新 `main`，或当前活跃集成分支）与目标目录 `.ut-work/issue-<N>`、分支 `ut/issue-<N>`。
    - 调用 Antigravity `ConversationService/CreateConversation`（见内置 `conversations` skill）：
@@ -29,7 +29,7 @@ description: Pin 3 Issue 调度与合入官规范：分诊 GitHub Issues，过�
 当收到 Worker 通过 `agentapi send-message` 发来的 PR 就绪通知后，按顺序执行：
 1. **红线与愿景审查**：
    - 检查 `gh pr diff <PR>`：是否违背 `.ut-work/living/decisions.md` 任意一条？
-   - **D 级 / 安全底座硬闸门**：凡动到闸门、审批、鉴权、设备配对、权限、预算、LLM 代理、worker 沙箱、`deploy/worker/` 或改进机制本身的 PR，**禁止自动合并**——在 PR 顶标明风险并汇报主人手动合并。
+   - **D 级 / 安全底座硬闸门**：凡动到闸门、审批、鉴权、设备配对、权限、预算、LLM 代理、worker 沙箱、`deploy/worker/` 或改进机制本身的 PR，**禁止自动合并**——在 PR 顶标明风险并汇报用户手动合并。
 2. **代码映射与门禁复验**：
    ```bash
    node scripts/stories-check.ts --code-dir .ut-work/issue-<N> --living-dir .ut-work/living --strict

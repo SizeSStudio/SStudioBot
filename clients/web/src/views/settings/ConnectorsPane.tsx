@@ -841,7 +841,7 @@ export function ConnectorsPane({
               {syncAckKeys?.length && !feishuSetupOpen ? (
                 <div className="p-2.5 rounded-[var(--r-inset)] border border-[var(--status-warn)]/35 bg-[var(--status-pending-bg)] flex flex-col gap-2">
                   <div className="text-[11.5px] text-[var(--ink-primary)]">
-                    绑定主人飞书 open_id 属于放宽认人边界，请确认后同步：
+                    绑定你的飞书 open_id 属于放宽认人边界，请确认后同步：
                   </div>
                   <div className="font-mono text-[11px] text-[var(--ink-secondary)]">{syncAckKeys.join(', ')}</div>
                   <div className="flex justify-end gap-1.5">
@@ -1073,7 +1073,7 @@ export function ConnectorsPane({
               {syncAckKeys?.length ? (
                 <div className="p-2.5 rounded-[var(--r-inset)] border border-[var(--status-warn)]/35 bg-[var(--status-pending-bg)] flex flex-col gap-2">
                   <div className="text-[11.5px] text-[var(--ink-primary)]">
-                    绑定主人飞书 open_id 属于放宽认人边界，请二次确认：
+                    绑定你的飞书 open_id 属于放宽认人边界，请二次确认：
                   </div>
                   <ul className="list-disc pl-4 font-mono text-[11px] text-[var(--ink-secondary)]">
                     {syncAckKeys.map((k) => <li key={k}>{k}</li>)}
@@ -1259,7 +1259,7 @@ export function ConnectorsPane({
                     {qrAckKeys?.length ? (
                       <div className="mt-1 p-2.5 rounded-[var(--r-inset)] border border-[var(--status-warn)]/35 bg-[var(--status-pending-bg)] flex flex-col gap-2">
                         <div className="text-[11.5px] text-[var(--ink-primary)]">
-                          绑定主人飞书 open_id 属于放宽认人边界，请二次确认：
+                          绑定你的飞书 open_id 属于放宽认人边界，请二次确认：
                         </div>
                         <ul className="list-disc pl-4 font-mono text-[11px] text-[var(--ink-secondary)]">
                           {qrAckKeys.map((k) => <li key={k}>{k}</li>)}

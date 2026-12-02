@@ -172,7 +172,7 @@ describe("Wave 6 · Track 1 (Feishu observer unblock, events_query, live prompt,
     assert.match(ownOut, /Q2 架构评审纪要/);
     assert.match(ownOut, /个人体检报告已出/);
     assert.match(ownOut, /lark-email/);
-    assert.match(ownOut, /飞书群观察：待主人确认开启/);
+    assert.match(ownOut, /飞书群观察：待用户确认开启/);
 
     // 3. System run only sees domain='work' (§读5.1)
     const sysCtx: ToolCtx = {

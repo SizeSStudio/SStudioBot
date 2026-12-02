@@ -161,7 +161,7 @@ export function registerLedgerTools() {
       const g = groupsReviewSummary(ctx.db);
       const obsLine = g.reviewed
         ? `飞书群观察：监听中（默认 ${ACT_LABEL[g.default_act]} · 已发现 ${g.total} 个群，全部 ${g.always} / 摘要 ${g.digest} / 敏感词关闭 ${g.disabled}）`
-        : `飞书群观察：待主人确认开启（已发现 ${g.total} 个群）`;
+        : `飞书群观察：待用户确认开启（已发现 ${g.total} 个群）`;
 
       return [
         `## 近期抓取事件（近 ${a.days} 天，共 ${rows.length} 条${workOnly ? "，仅 work 域" : ""}）`,

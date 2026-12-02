@@ -29,6 +29,6 @@ export function waitMinutes(chat: string, surface: string, action: string): numb
   return action === "escalate" ? Math.min(a.escalate_wait_minutes, base) : base;
 }
 
-/** how ledgers name me in text meant for me; never 「主人」 (DESIGN §0 平等的用词) */
+/** how ledgers name me in text meant for me; no master/servant titles (DESIGN §0 平等的用词) */
 export const ownerName = () => peopleConf().owner?.name || "我";
 export const ownerFeishu = (): string | undefined => peopleConf().owner?.ids?.feishu;

@@ -90,7 +90,7 @@ export function ProfilePane({
       setPendingAck(null)
       if (kind === 'identity') {
         reloadPeople()
-        setToast('已保存主人身份与认人信息（people.yaml）')
+        setToast('已保存身份与认人信息（people.yaml）')
       } else {
         reloadProfile()
         // §寸7 起头: after birth info, the voice is set together next — said out loud, not skipped silently
@@ -124,7 +124,7 @@ export function ProfilePane({
     <div className="flex flex-col gap-6" data-testid="profile-init-pane">
       <SettingsPageHeader
         title="个人资料与初始化"
-        description="首次使用 UnTread 的一站式初始化入口：集中配置主人身份、出生信息与命盘视角，并核对模型与接入源就绪状态。"
+        description="首次使用 UnTread 的一站式初始化入口：集中配置你的身份、出生信息与命盘视角，并核对模型与接入源就绪状态。"
         actions={
           <button
             type="button"
@@ -155,7 +155,7 @@ export function ProfilePane({
         />
         <SettingsRow
           icon="self"
-          title="2. 我是谁（主人身份与认人 ID）"
+          title="2. 我是谁（身份与认人 ID）"
           badge={<StatusPill tone={ownerReady ? 'ok' : 'warn'} dot>{ownerReady ? '已填写' : '未填写'}</StatusPill>}
           description="在 people.yaml 填你的称呼及飞书/微信/GitHub 账号 ID，用于区分「你本人说的话」与别人"
           control={
@@ -248,7 +248,7 @@ export function ProfilePane({
           value={tab}
           onChange={(next) => { setTab(next); setLocalErr(null); setToast(null) }}
           options={[
-            { value: 'identity', label: '主人身份与关系 (people.yaml)' },
+            { value: 'identity', label: '我的身份与关系 (people.yaml)' },
             { value: 'birth', label: '出生信息与命盘视角 (self.yaml)' },
           ]}
         />
@@ -291,7 +291,7 @@ export function ProfilePane({
         <EmptyCard
           icon="self"
           title="尚未连上主节点"
-          description="完成设备配对后，即可在此直接填写主人身份、出生信息与命盘视角。"
+          description="完成设备配对后，即可在此直接填写你的身份、出生信息与命盘视角。"
         />
       ) : (
         <div className="flex flex-col gap-5">

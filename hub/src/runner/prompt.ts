@@ -68,7 +68,7 @@ export function liveSourcesSection(db: Db, col: Col, lane?: string): string | un
   const g = groupsReviewSummary(db);
   const feishuLine = g.reviewed
     ? `飞书群观察：监听中（默认 ${ACT_LABEL[g.default_act]}，已同步 ${g.total} 个群，敏感词关闭 ${g.disabled} 个）`
-    : `飞书群观察：待主人确认开启（已发现 ${g.total} 个群）`;
+    : `飞书群观察：待用户确认开启（已发现 ${g.total} 个群）`;
 
   let kbLine = "ut-kb 联邦知识库：当前离线（可回落 memory_search / memory_read）";
   try {

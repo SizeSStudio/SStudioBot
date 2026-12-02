@@ -214,14 +214,14 @@ describe("feishu auth-flow (QR onboarding & lark-cli auth)", () => {
   it("status() exposes host lark-cli login metadata & reuse hint, and syncLark enforces WidenAck without leaking secrets", async () => {
     const { h, db } = await ambientHome("feishu-sync-lark", {
       "channels.yaml": "feishu:\n  mode: shadow\n",
-      "people.yaml": "owner:\n  name: 主人\n  ids: {}\n",
+      "people.yaml": "owner:\n  name: 用户\n  ids: {}\n",
     });
     const fakeStatusJson = JSON.stringify({
       appId: "cli_fakehost4321",
       brand: "feishu",
       identities: {
         bot: { status: "ready", available: true },
-        user: { status: "ready", openId: "ou_fakehost001", userName: "测试主人" },
+        user: { status: "ready", openId: "ou_fakehost001", userName: "测试用户" },
       },
     });
     const mgr = new FeishuAuthFlowManager({
@@ -238,7 +238,7 @@ describe("feishu auth-flow (QR onboarding & lark-cli auth)", () => {
     assert.equal(st.lark_bot_ready, true);
     assert.equal(st.lark_app_id_masked, "cli_****4321");
     assert.equal(st.lark_open_id, "ou_fakehost001");
-    assert.equal(st.lark_user_name, "测试主人");
+    assert.equal(st.lark_user_name, "测试用户");
     assert.equal(st.lark_reused_host_home, true);
     assert.match(st.lark_hint ?? "", /一键同步本机飞书身份/);
     assert.match(st.lark_hint ?? "", /App Secret/);

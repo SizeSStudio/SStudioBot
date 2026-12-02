@@ -7,7 +7,7 @@
 - 「照搬」= 复制函数体，改 import 和命名，不改逻辑；写明哪几个函数。「改写」= 保留思路和数据形状，重写代码。「丢」= 新主里没有。
 - 行号是 2026-11-27 对着 `core/` 现状核过的。核过和 §附2.21 不一致的写了对的。
 - ※ = 我从设计推出来的、或改了我定过的行为的，主的模块文件里要拍板。
-- 旧代码里的 owner、known、other 三个 Principal 名字沿用（§底2.1）。旧代码里的 `主人` 字样（提示词、注释、卡片文案）搬时一律改成「我」或「你」。
+- 旧代码里的 owner、known、other 三个 Principal 名字沿用（§底2.1）。旧代码里对 owner 的旧称谓（提示词、注释、卡片文案）搬时一律改成「我」或「你」。
 
 ## 总表
 
@@ -21,7 +21,7 @@
 | `schemas.ts` | 每个 yaml 的 zod schema + `widening()` | hub/config | 照搬 | `SCHEMAS`、`CONFIG_FILES`、`widening()` 原样搬，passthrough 规则保留（新文件不坏旧核）。丢 `console.yaml`；补 `worker.yaml`（旧代码没有 schema，`workerConf` 裸读）；新键见 R7、Y11 |
 | `config-write.ts` | 整份配置唯一写路径：哈希 → YAML → schema → 写 → commit → `config_changes` → 通知 | hub/config | 照搬 | `configHash`、`saveConfigText` 的步骤顺序、`ConfigError`。`notifyAdmin` 改走「管理通知出口」（R3）。保留「self.yaml 的内容不进群，只说改了」（:57 起那段） |
 | `config-form.ts` | 表单提交 → 新 YAML 文本 + 放宽提示 | hub/config | 照搬 | `evaluateForm`、`mergeDraft`、`renderYaml`、`changedLines`、`formWidening`、`specProblems`。纯函数，无 IO，直接搬 |
-| `config-form-specs.ts` | 每个配置文件的表单描述（标签、帮助、范围） | hub/config | 改写 | 结构照搬；`console.yaml` 的整块丢（:233）；`min_days` 删（:69，Y11）；文案里「主人」改「你」。同步规则见 Y11 |
+| `config-form-specs.ts` | 每个配置文件的表单描述（标签、帮助、范围） | hub/config | 改写 | 结构照搬；`console.yaml` 的整块丢（:233）；`min_days` 删（:69，Y11）；文案里对 owner 的旧称谓改「你」。同步规则见 Y11 |
 | `memory.ts` | agent-home：git 读写、journal、seed 同步、路径校验、提示词文件 | hub/memory | 照搬为主 | 照搬 `blobHash`、`ensureAgentHome`、`seedNotice`、`applyWaitingSeed`、`seedAsks`、`safePath`、`cleanRel`、`readPage`、`appendJournal`、`localStamp/localNow`、`editConfig`。改写：`git()` 是同步 `execFileSync`，要换成每仓一条异步写队列（§底1.3）；`promptFiles()`（:234）加载表扩充（R7）；`commitIfDirty` 进队列 |
 | `wiki.ts` | 页面可见性、`pages_fts`、index.md、log.md、检索 | hub/memory | 照搬 + 改 | 照搬 `visibilityOf`、`visibleTo`、`syncPages`、`rebuildIndex`、`appendLog`、`commitMemory`。`searchWiki` 要报完整度（R7） |
 | `dream.ts` | 每晚整理：只能交 memory_patch，代码决定能碰什么 | hub/memory | 照搬 + 改 | 照搬 `CAPS`、`OWNER_ONLY_PAGES`、引用校验、补丁校验、先过 expert 再改 USER.md。`OWNER_SRC` 正则（:32）按渠道串写死，改成按来源标签（R3、R1）。`expert_daily_limit` 检查（:142）看 R7 ※ |

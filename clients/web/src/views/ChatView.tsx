@@ -3,6 +3,7 @@ import type { z } from 'zod'
 import type { FormPayload } from '../../../../protocol/api/config-form.ts'
 import type { Approval, Input, Item, Task, Thread } from '../../../../protocol/api/entities.ts'
 import type { ModelsRes } from '../../../../protocol/api/itself.ts'
+import type { MorningRes } from '../../../../protocol/api/ledgers.ts'
 import { ThreadItemsRes } from '../../../../protocol/api/read.ts'
 import {
   bridge,
@@ -19,6 +20,7 @@ import { taskLine } from '../../../app/src/task/status.ts'
 import inkDark from '../assets/ink-hero-dark.jpg'
 import inkLight from '../assets/ink-hero-light.jpg'
 import { ApprovalCard } from '../components/ApprovalCard.tsx'
+import { MorningNoticeCard } from '../components/chat/MorningNoticeCard.tsx'
 import { SetupBanner, type SetupIssueKind } from '../components/chat/SetupBanner.tsx'
 import {
   DEFAULT_SLASH_COMMANDS,
@@ -600,10 +602,19 @@ export function ChatView({
 
   useViewing(thread ? `thread:${thread.id}` : null)
 
-  // Live Hub data for TierSwitcher & SetupBanner
+  // Live Hub data for TierSwitcher, SetupBanner & MorningNoticeCard
   const { data: modelsData, reload: reloadModels } = useHubGet<ModelsData>(pairing ? '/api/v1/models' : null)
   const { data: peopleForm } = useHubGet<FormPayload>(pairing ? '/api/v1/config/people.yaml/form' : null)
   const { error: feishuStatusErr } = useHubGet<unknown>(pairing ? '/api/v1/connectors/feishu/status' : null)
+  const { data: morningData } = useHubGet<MorningRes>(pairing ? '/api/v1/morning' : null)
+
+  // Hydrate today's morning entities into store so InspectorPane can open outlook/reading details directly.
+  useEffect(() => {
+    if (!morningData) return
+    for (const r of morningData.readings ?? []) store.current('reading', r, morningData.seq)
+    for (const o of morningData.outlooks ?? []) store.current('outlook', o, morningData.seq)
+    for (const t of morningData.timers ?? []) store.current('timer', t, morningData.seq)
+  }, [morningData])
 
   // Local Keychain Model Vault summary for one-click restore in SetupBanner (never holds secrets in React state)
   const [savedModelProfile, setSavedModelProfile] = useState<SavedModelProfileSummary | null>(null)
@@ -1050,6 +1061,9 @@ export function ChatView({
           ) : null}
         </div>
       ) : null}
+
+      {/* Quiet Collapsible Morning Notice (US-03 · zero placeholder when no facts) */}
+      <MorningNoticeCard data={morningData} onSelect={onSelect} />
 
       {/* Scrollable Timeline */}
       <div

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { isComposingKey } from '../../../../app/src/render/ime.ts'
 import { Icon, type IconName } from '../../lib/icons.tsx'
+import { usePresence } from '../../lib/motion.ts'
 
 export type SlashCommand = {
   name: string
@@ -99,7 +100,14 @@ export function SlashPopover({
 }: SlashPopoverProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const focusedRef = useRef<HTMLButtonElement>(null)
-  const filtered = useMemo(() => filterSlashCommands(commands, query), [commands, query])
+  const { mounted, closing } = usePresence(open)
+  // While exiting, keep showing what was on screen when it closed (the composer has usually
+  // cleared the `/query` already) so the fade-out doesn't flash the full command list.
+  const shown = useRef({ query, focusedIndex })
+  if (open) shown.current = { query, focusedIndex }
+  const viewQuery = open ? query : shown.current.query
+  const viewIndex = open ? focusedIndex : shown.current.focusedIndex
+  const filtered = useMemo(() => filterSlashCommands(commands, viewQuery), [commands, viewQuery])
 
   useEffect(() => {
     if (!open || filtered.length === 0) return
@@ -120,7 +128,7 @@ export function SlashPopover({
     return () => document.removeEventListener('mousedown', onPointerDown)
   }, [open, onClose])
 
-  if (!open) return null
+  if (!mounted) return null
 
   return (
     <div
@@ -128,7 +136,9 @@ export function SlashPopover({
       role="listbox"
       aria-label="斜杠命令"
       data-testid="slash-popover"
-      className="absolute left-0 bottom-full mb-2 z-30 w-[min(360px,100%)] ut-card shadow-[var(--shadow-lg)] overflow-hidden"
+      data-closing={closing || undefined}
+      aria-hidden={closing || undefined}
+      className="ut-pop ut-pop-up origin-bottom-left absolute left-0 bottom-full mb-2 z-30 w-[min(360px,100%)] ut-card shadow-[var(--shadow-lg)] overflow-hidden"
     >
       <div className="px-3 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 flex items-center justify-between text-[11px] text-[var(--ink-tertiary)]">
         <span>斜杠命令</span>
@@ -137,11 +147,11 @@ export function SlashPopover({
       <div className="max-h-[280px] overflow-y-auto py-1">
         {filtered.length === 0 ? (
           <div className="px-3.5 py-5 text-center text-xs text-[var(--ink-tertiary)]">
-            没有匹配的命令「/{query.replace(/^\/+/, '')}」
+            没有匹配的命令「/{viewQuery.replace(/^\/+/, '')}」
           </div>
         ) : (
           filtered.map((cmd, idx) => {
-            const active = idx === focusedIndex
+            const active = idx === viewIndex
             const prevGroup = idx > 0 ? filtered[idx - 1]!.group : null
             const showGroup = cmd.group !== prevGroup
             return (

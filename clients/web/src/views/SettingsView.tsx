@@ -90,6 +90,7 @@ export function SettingsView({
             {search ? (
               <button
                 type="button"
+                aria-label="清除搜索"
                 onClick={() => setSearch('')}
                 className="text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]"
               >

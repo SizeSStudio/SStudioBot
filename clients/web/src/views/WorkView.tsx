@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormPayload } from '../../../../protocol/api/config-form.ts'
 import type { Event, Matter, Tidy } from '../../../../protocol/api/entities.ts'
 import type { FeishuConnectorStatusRes } from '../../../../protocol/api/itself.ts'
@@ -10,6 +10,7 @@ import { useList } from '../../../app/src/store/hooks.ts'
 import { agentsOf, isEnded, nodeStatusText, quotaLines, taskLine, taskRank } from '../../../app/src/task/status.ts'
 import { ApprovalCard } from '../components/ApprovalCard.tsx'
 import { Icon } from '../lib/icons.tsx'
+import { MotionIndicator, useFlipList } from '../lib/motion.ts'
 import { fmtTime, RefusalBanner, useTarget, useViewing } from '../lib/runtime.tsx'
 import { useHubGet, type InspectorSelection } from '../lib/workbench.ts'
 
@@ -166,6 +167,12 @@ export function WorkView({
   )
   const { busy: dispatchBusy, refusal: dispatchRefusal } = useTarget('task-new')
 
+  // Approve/reject removes a card: the rest glide up instead of snapping; new ones fade in.
+  const approvalListRef = useRef<HTMLDivElement>(null)
+  const matterGridRef = useRef<HTMLDivElement>(null)
+  useFlipList(approvalListRef, pendingApprovals.map((r) => r.data.id).join('|'))
+  useFlipList(matterGridRef, shownMatters.map((m) => m.id).join('|'))
+
   const confirmFeishuObserver = async (defaultAct: 'always' | 'when_mentioned') => {
     if (feishuReviewBusy) return
     setFeishuReviewBusy(true)
@@ -233,23 +240,28 @@ export function WorkView({
               审批授权、主线事项、节点派活与每日整理 · 点击任意条目在右侧检查器实时处理
             </p>
           </div>
-          <div className="flex items-center gap-1 p-1 rounded-[var(--r-card)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
+          <div data-motion-group role="tablist" aria-label="办事分区" className="flex items-center gap-1 p-1 rounded-[var(--r-card)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
             {tabs.map((t) => (
               <button
                 key={t.id}
                 type="button"
+                role="tab"
+                aria-selected={tab === t.id}
                 data-testid={`work-tab-${t.id}`}
                 onClick={() => setTab(t.id)}
-                className={`px-3 py-1.5 rounded-[var(--r-inset)] text-xs font-medium transition-colors inline-flex items-center gap-1.5 ${
+                className={`relative isolate px-3 py-1.5 rounded-[var(--r-inset)] text-xs font-medium transition-colors inline-flex items-center gap-1.5 ${
                   tab === t.id
-                    ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-[var(--shadow-sm)]'
+                    ? 'text-[var(--ink-primary)]'
                     : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                 }`}
               >
+                {tab === t.id ? (
+                  <MotionIndicator className="rounded-[var(--r-inset)] bg-[var(--bg-surface)] shadow-[var(--shadow-sm)]" />
+                ) : null}
                 <span>{t.label}</span>
                 {t.count > 0 ? (
                   <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10px] ut-num ${
+                    className={`px-1.5 rounded-full text-[10px] ut-num ${
                       t.id === 'approvals'
                         ? 'bg-[var(--status-warn)] text-white'
                         : 'bg-[var(--bg-subtle)] text-[var(--ink-tertiary)]'
@@ -349,13 +361,17 @@ export function WorkView({
                   </div>
                 </div>
               ) : (
-                pendingApprovals.map((r) => (
-                  <ApprovalCard
-                    key={r.data.id}
-                    approval={r.data}
-                    onInspect={() => onSelect({ kind: 'approval', id: r.data.id })}
-                  />
-                ))
+                // Same gap as the parent column, so the wrapper is layout-neutral; it scopes the FLIP.
+                <div ref={approvalListRef} className="flex flex-col gap-4">
+                  {pendingApprovals.map((r) => (
+                    <div key={r.data.id} data-flip-key={r.data.id}>
+                      <ApprovalCard
+                        approval={r.data}
+                        onInspect={() => onSelect({ kind: 'approval', id: r.data.id })}
+                      />
+                    </div>
+                  ))}
+                </div>
               )}
 
               {showHistoryApprovals && historyApprovals.length > 0 ? (
@@ -403,12 +419,13 @@ export function WorkView({
               {shownMatters.length === 0 ? (
                 <div className="ut-card p-8 text-center text-xs text-[var(--ink-tertiary)]">暂无主线事项</div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div ref={matterGridRef} className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {shownMatters.map((m) => {
                     const selected = selection?.kind === 'matter' && selection.id === m.id
                     return (
                       <button
                         key={m.id}
+                        data-flip-key={m.id}
                         type="button"
                         data-testid={`matter-card-${m.id}`}
                         onClick={() => onSelect({ kind: 'matter', id: m.id })}
@@ -743,7 +760,7 @@ export function WorkView({
               {feishuReviewMsg ? (
                 <div className="px-3.5 py-2.5 rounded-[var(--r-inset)] bg-[var(--status-online-bg)] border border-[var(--status-ok)]/25 text-xs text-[var(--status-ok)] flex items-center justify-between gap-2">
                   <span>{feishuReviewMsg}</span>
-                  <button type="button" onClick={() => setFeishuReviewMsg(null)} className="opacity-70 hover:opacity-100">
+                  <button type="button" aria-label="关闭提示" onClick={() => setFeishuReviewMsg(null)} className="opacity-70 hover:opacity-100">
                     <Icon name="close" size={11} />
                   </button>
                 </div>

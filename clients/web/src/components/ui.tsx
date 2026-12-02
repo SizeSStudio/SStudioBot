@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { Icon, type IconName } from '../lib/icons.tsx'
+import { MotionIndicator, usePresence } from '../lib/motion.ts'
 
 /** Cindy-style Settings page header with title, subtitle, and right-aligned action slot. */
 export function SettingsPageHeader({
@@ -141,7 +142,7 @@ export function Switch({
       } ${disabled ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'}`}
     >
       <span
-        className={`inline-block h-[16px] w-[16px] rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.28)] transition-transform duration-150 ${
+        className={`ut-switch-thumb inline-block h-[16px] w-[16px] rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.28)] transition-transform duration-150 ease-[var(--ease-ui)] ${
           checked ? 'translate-x-[19px]' : 'translate-x-[2px]'
         }`}
       />
@@ -165,21 +166,28 @@ export function SegmentedControl<T extends string>({
 }) {
   const pad = size === 'xs' ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1 text-xs'
   return (
-    <div className="inline-flex items-center p-0.5 rounded-[var(--r-inset)] bg-[var(--bg-track)] border border-[var(--border-subtle)]">
+    <div
+      data-motion-group
+      className="inline-flex items-center p-0.5 rounded-[var(--r-inset)] bg-[var(--bg-track)] border border-[var(--border-subtle)]"
+    >
       {options.map((opt) => {
         const active = opt.value === value
         return (
           <button
             key={opt.value}
             type="button"
+            aria-pressed={active}
             disabled={disabled}
             onClick={() => onChange(opt.value)}
-            className={`${pad} rounded-[6px] font-medium transition-all inline-flex items-center gap-1 ${
+            className={`${pad} relative isolate rounded-[6px] font-medium transition-colors inline-flex items-center gap-1 ${
               active
-                ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-[var(--shadow-sm)]'
+                ? 'text-[var(--ink-primary)]'
                 : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
             } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
           >
+            {active ? (
+              <MotionIndicator className="rounded-[6px] bg-[var(--bg-surface)] shadow-[var(--shadow-sm)]" />
+            ) : null}
             <span>{opt.label}</span>
             {opt.badge !== undefined && opt.badge > 0 ? (
               <span className="px-1 rounded-full text-[10px] ut-num bg-[var(--accent-soft)] text-[var(--accent)]">
@@ -313,6 +321,8 @@ export function ModalSheet({
   children: ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)
+  // Keep the body rendered through the dialog's 180ms exit fade instead of fading an empty box.
+  const { mounted } = usePresence(open, 200)
   useEffect(() => {
     const d = ref.current
     if (!d) return
@@ -329,12 +339,13 @@ export function ModalSheet({
       className="ut-dialog ut-dialog-scale m-auto max-h-[84vh]"
       onClose={onClose}
       onClick={(e) => {
-        if (e.target !== ref.current) return
+        // Fallback light-dismiss for runtimes without closedby; skip if it already closed natively.
+        if (e.target !== ref.current || !ref.current.open) return
         const r = ref.current.getBoundingClientRect()
         if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) onClose()
       }}
     >
-      {open ? (
+      {mounted ? (
         <div className="ut-card flex flex-col max-h-[84vh] overflow-hidden">
           <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
             <div className="min-w-0">
@@ -343,6 +354,7 @@ export function ModalSheet({
             </div>
             <button
               type="button"
+              aria-label="关闭"
               onClick={onClose}
               className="p-1.5 rounded-[var(--r-inset)] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
             >

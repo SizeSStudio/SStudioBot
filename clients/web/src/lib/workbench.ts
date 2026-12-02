@@ -82,48 +82,60 @@ export function useHubGet<T>(
   parse?: (body: unknown) => T,
 ): { data: T | null; loading: boolean; error: string | null; reload: () => void } {
   const c = useConn()
-  const [data, setData] = useState<T | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [tick, setTick] = useState(0)
+  // Results are tagged with the resource they came from: after path/query changes, the previous
+  // resource's data must not be shown (or saved/acted on) as if it belonged to the new one.
+  // Reloads and reconnects keep the same key, so they still refresh in place without a flash.
   const qKey = query ? JSON.stringify(query) : ''
+  const resKey = path ? `${path}?${qKey}` : null
+  const [result, setResult] = useState<{ key: string | null; data: T | null; error: string | null }>({ key: null, data: null, error: null })
+  const [loading, setLoading] = useState(false)
+  const [tick, setTick] = useState(0)
   const parseRef = useRef(parse)
   parseRef.current = parse
 
   const reload = useCallback(() => setTick((t) => t + 1), [])
 
   useEffect(() => {
-    if (!path || c.s !== 'live') return
+    if (!path || c.s !== 'live') {
+      setLoading(false)
+      return
+    }
+    const key = resKey
     let active = true
     setLoading(true)
-    setError(null)
+    setResult((r) => (r.key === key ? { ...r, error: null } : { key, data: null, error: null }))
     void conn
       .request('GET', path, query ? { query } : undefined)
       .then((res) => {
         if (!active) return
         if (res.status >= 200 && res.status < 300) {
           try {
-            setData(parseRef.current ? parseRef.current(res.body) : (res.body as T))
+            const parsed = parseRef.current ? parseRef.current(res.body) : (res.body as T)
+            setResult({ key, data: parsed, error: null })
           } catch (e) {
-            setError(e instanceof Error ? e.message : '数据解析失败')
+            setResult((r) => ({ ...r, key, error: e instanceof Error ? e.message : '数据解析失败' }))
           }
         } else {
           const msg = (res.body as { error?: string } | null)?.error
-          setError(msg ? `${res.status}: ${msg}` : `请求失败（${res.status}）`)
+          setResult((r) => ({ ...r, key, error: msg ? `${res.status}: ${msg}` : `请求失败（${res.status}）` }))
         }
       })
       .catch((e) => {
         if (!active) return
-        setError(e instanceof Error ? e.message : '连接中断')
+        setResult((r) => ({ ...r, key, error: e instanceof Error ? e.message : '连接中断' }))
       })
       .finally(() => {
         if (active) setLoading(false)
       })
-    return () => { active = false }
+    return () => {
+      active = false
+      setLoading(false)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, qKey, c.s, tick])
 
-  return { data, loading, error, reload }
+  const fresh = result.key !== null && result.key === resKey
+  return { data: fresh ? result.data : null, loading, error: fresh ? result.error : null, reload }
 }
 
 /** Local YYYY-MM-DD date string shifted by offsetDays (0 = today, -6 = 6 days ago). */

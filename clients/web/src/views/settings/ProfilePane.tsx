@@ -266,7 +266,7 @@ export function ProfilePane({
       {toast ? (
         <div className="px-3.5 py-2.5 rounded-[var(--r-inset)] bg-[var(--status-online-bg)] border border-[var(--status-ok)]/25 text-xs text-[var(--status-ok)] flex items-center justify-between">
           <span>{toast}</span>
-          <button type="button" onClick={() => setToast(null)} className="opacity-70 hover:opacity-100">
+          <button type="button" aria-label="关闭提示" onClick={() => setToast(null)} className="opacity-70 hover:opacity-100">
             <Icon name="close" size={12} />
           </button>
         </div>

@@ -3,6 +3,7 @@ import type { Approval } from '../../../../protocol/api/entities.ts'
 import { answersOf, detailOf, pick, type Picks, type Question } from '../../../app/src/chat/permission.ts'
 import { actions, conn } from '../../../app/src/conn/client.ts'
 import { pullBlob } from '../../../app/src/html/pull.ts'
+import { isComposingKey } from '../../../app/src/render/ime.ts'
 import { decodeText, DIFF_MAX, shaOf, splitDiff } from '../../../app/src/task/diff.ts'
 import { Icon } from '../lib/icons.tsx'
 import { fmtTime, RefusalBanner, useTarget } from '../lib/runtime.tsx'
@@ -161,7 +162,7 @@ export function ApprovalCard({
   }
 
   const handleRedraft = async () => {
-    if (!note.trim()) return
+    if (busy || !note.trim()) return
     const r = await actions.redraft(a.id, note.trim(), a.draft_version)
     if (r.ok) {
       setNote('')
@@ -170,6 +171,8 @@ export function ApprovalCard({
   }
 
   const handleReject = async () => {
+    // Enter in the note field bypasses the disabled button: never send a second decision.
+    if (busy) return
     const r = await actions.decide(a, a.draft_version, { action: 'reject', ...(note.trim() ? { note: note.trim() } : {}) })
     if (r.ok) {
       setNote('')
@@ -343,7 +346,7 @@ export function ApprovalCard({
               <span>{busy ? '处理中…' : isAsk ? '提交回答' : editing && draftText !== (a.draft ?? '') ? '保存并批准' : '批准通过'}</span>
             </button>
 
-            {a.draft !== null && !editing ? (
+            {a.draft != null && !editing ? (
               <button
                 type="button"
                 disabled={Boolean(busy)}
@@ -387,13 +390,19 @@ export function ApprovalCard({
           </div>
 
           {mode === 'redraft' || mode === 'reject' ? (
-            <div className="flex items-center gap-1.5">
+            <div key={mode} className="ut-reveal flex items-center gap-1.5">
               <input
                 type="text"
+                autoFocus
+                aria-label={mode === 'redraft' ? '重写要求' : '拒绝原因'}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  if (e.key === 'Escape') {
+                    // Collapse the note row only; don't also clear the inspector selection.
+                    e.preventDefault()
+                    setMode('none')
+                  } else if (e.key === 'Enter' && !isComposingKey(e.nativeEvent)) {
                     if (mode === 'redraft') void handleRedraft()
                     else void handleReject()
                   }
@@ -413,7 +422,7 @@ export function ApprovalCard({
           ) : null}
 
           {mode === 'snooze' ? (
-            <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="ut-reveal flex items-center gap-1.5 flex-wrap">
               <span className="text-[11px] text-[var(--ink-tertiary)] mr-1">暂缓到：</span>
               {SNOOZE_OPTS.map((s) => (
                 <button

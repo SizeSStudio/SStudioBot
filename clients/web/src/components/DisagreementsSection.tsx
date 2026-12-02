@@ -256,6 +256,8 @@ export function DisagreementsSection({
                   data-testid={`disagreement-crosscheck-${entry.crosscheck_id}`}
                   onClick={() => onSelect({ kind: 'crosscheck', id: entry.crosscheck_id })}
                   onKeyDown={(e) => {
+                    // Keys from the nested side-ref buttons bubble here; let them activate their own target.
+                    if (e.target !== e.currentTarget) return
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault()
                       onSelect({ kind: 'crosscheck', id: entry.crosscheck_id })

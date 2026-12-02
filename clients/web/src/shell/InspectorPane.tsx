@@ -1053,7 +1053,9 @@ export function InspectorPane({
   return (
     <aside
       data-testid="inspector-pane"
-      className="h-full flex flex-col bg-[var(--bg-rail)] border-l border-[var(--border-subtle)] select-none"
+      tabIndex={-1}
+      aria-label="检查器"
+      className="h-full flex flex-col bg-[var(--bg-rail)] border-l border-[var(--border-subtle)] select-none outline-none"
     >
       <div className="h-[42px] shrink-0 px-3.5 flex items-center justify-between border-b border-[var(--border-subtle)]">
         <div className="flex items-center gap-2 min-w-0">
@@ -1076,13 +1078,19 @@ export function InspectorPane({
           data-testid="inspector-close"
           onClick={onClose}
           title="收起检查器 (⌘\)"
+          aria-label="收起检查器"
           className="p-1 rounded-[var(--r-micro)] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
         >
           <Icon name="close" size={14} />
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3.5 select-text">
+      {/* Keyed by selection: switching items fades the new body in (panel stays opaque, no
+          ghosting) and drops per-item draft state such as a half-typed steer/note. */}
+      <div
+        key={selection ? `${selection.kind}:${selection.id}` : 'focus'}
+        className="ut-fade flex-1 overflow-y-auto p-3.5 select-text"
+      >
         {!selection ? (
           <DefaultFocusSummary onSelect={onSelect} onNavigate={onNavigate} />
         ) : selection.kind === 'approval' ? (

@@ -216,6 +216,8 @@ interface ActiveTurn {
   stream: StreamRedactor;
   textBuf: string;
   fullText: string;
+  /** most recent complete assistant message block emitted in this turn (preserved whole across internal blank lines) */
+  lastMessage: string;
   steered: number[];
   usage: { input: number; output: number; cacheRead: number; cacheWrite: number };
 }
@@ -388,7 +390,7 @@ export class AgyAcpRunner implements Runner {
       try { o.onItem(e); } catch (err) { log("agy-acp", "onItem failed", { err: String((err as Error)?.message ?? err).slice(0, 200) }); }
     };
     const stream = new StreamRedactor((text) => emit({ k: "delta", text }));
-    const turn: ActiveTurn = { tools: o.tools, ctx: o.ctx, signal: o.signal, called, denied: [], mode: cfg.permission_mode, reviewPatterns: cfg.review_patterns, onItem: emit, stream, textBuf: "", fullText: "", steered: [], usage };
+    const turn: ActiveTurn = { tools: o.tools, ctx: o.ctx, signal: o.signal, called, denied: [], mode: cfg.permission_mode, reviewPatterns: cfg.review_patterns, onItem: emit, stream, textBuf: "", fullText: "", lastMessage: "", steered: [], usage };
     lane.turn = turn;
     lane.running = true;
 
@@ -418,6 +420,7 @@ export class AgyAcpRunner implements Runner {
       const tail = turn.textBuf.trim();
       if (tail) {
         turn.fullText = turn.fullText ? `${turn.fullText}\n\n${tail}` : tail;
+        turn.lastMessage = tail;
         emit({ k: "message", text: tail });
         turn.textBuf = "";
       }
@@ -431,6 +434,7 @@ export class AgyAcpRunner implements Runner {
           // #94: not an error — say what didn't go through and how to go on
           const notice = `这一轮有操作没放行：${[...new Set(turn.denied)].slice(0, 3).join("；")}。模型没再接着说。想继续的话，换个做法跟我说一声；要放行的，在审批卡上选「允许本次」或「本会话允许」后再说一次。`;
           turn.fullText = notice;
+          turn.lastMessage = notice;
           emit({ k: "message", text: notice });
         } else {
           error = "Antigravity 本轮未返回文本内容，请重试";
@@ -459,7 +463,7 @@ export class AgyAcpRunner implements Runner {
     }
 
     const session_ref = lane.sessionId ? `${SESSION_PREFIX}${lane.sessionId}` : (o.session_ref ?? "");
-    const output = turn.fullText.split(/\n\n/).pop()?.trim() ?? "";
+    const output = (turn.lastMessage || turn.fullText).trim();
     return {
       output,
       fullText: turn.fullText,
@@ -692,6 +696,7 @@ export class AgyAcpRunner implements Runner {
         const t = turn.textBuf.trim();
         if (t) {
           turn.fullText = turn.fullText ? `${turn.fullText}\n\n${t}` : t;
+          turn.lastMessage = t;
           turn.onItem({ k: "message", text: t });
           turn.textBuf = "";
         }

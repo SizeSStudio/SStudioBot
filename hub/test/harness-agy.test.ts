@@ -510,3 +510,132 @@ test("buildAcpPromptBlocks encodes image & embeddedContext blocks, and POST /mes
   void readFileSync;
   db.close();
 });
+
+test("#110 AgyAcpRunner preserves full multi-paragraph res.output with and without tool calls", async () => {
+  const h = tempHome("agy-acp-multiparagraph");
+  useConfigDir(h.config);
+  writeFileSync(join(h.config, "models.yaml"), "harness:\n  kind: agy-acp\n  model: gemini-4-neon\n  thought_level: high\n");
+  loadAll();
+  const db = openDb(h.db);
+
+  const multiPara = [
+    "今天主要推进了三件事：",
+    "- 整理了接口文档与回归用例\n- 核对了下周发布清单\n- 补齐了日志告警阈值",
+    "> 注：有两项外部依赖还在等回复，明早再跟进。",
+    "需要你确认的只有一点：下周版本要不要一并清理旧开关？",
+    "要是累了就不用回，今晚早点歇着。",
+  ].join("\n\n");
+
+  const prelude = "先查一下今天的记录和待确认事项。";
+  const afterTool = [
+    "查完了，今天的情况整理如下：",
+    "1. 方案初稿已提交审阅\n2. 两项联调问题已定位根因\n3. 发布窗口初定周四下午",
+    "> 提醒：明天 10:00 前需要确认测试环境是否释放。",
+    "另外还有一条低优先级工单，可以排到下周再看。",
+    "今晚先休息，明早我再把待确认项推给你。",
+  ].join("\n\n");
+
+  const preOnly = "已收到，这就记进待办里。";
+
+  const fakeScript = join(h.root, "fake-agy-multi.mjs");
+  writeFileSync(
+    fakeScript,
+    `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+const chunk = (text) => send({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } });
+const MULTI = ${JSON.stringify(multiPara)};
+const PRELUDE = ${JSON.stringify(prelude)};
+const AFTER = ${JSON.stringify(afterTool)};
+const PRE_ONLY = ${JSON.stringify(preOnly)};
+
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (msg.method === "session/new") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "fake-multi-1" } });
+  } else if (msg.method === "session/set_config_option") {
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+  } else if (msg.method === "session/prompt") {
+    const txt = msg.params?.prompt?.[0]?.text || "";
+    if (txt === "multi-only") {
+      // Stream in multiple chunks cutting across \\n\\n paragraph boundaries
+      const mid = Math.floor(MULTI.length / 2);
+      chunk(MULTI.slice(0, mid));
+      chunk(MULTI.slice(mid));
+    } else if (txt === "tool-then-multi") {
+      chunk(PRELUDE);
+      send({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "tool_call", toolCallId: "tc-1", title: "lookup_notes" } } });
+      send({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "tool_call_update", toolCallId: "tc-1", title: "lookup_notes", status: "completed" } } });
+      const mid = Math.floor(AFTER.length / 2);
+      chunk(AFTER.slice(0, mid));
+      chunk(AFTER.slice(mid));
+    } else if (txt === "tool-no-tail") {
+      chunk(PRE_ONLY);
+      send({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "tool_call", toolCallId: "tc-2", title: "record_note" } } });
+      send({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "tool_call_update", toolCallId: "tc-2", title: "record_note", status: "completed" } } });
+    }
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+    "utf8",
+  );
+
+  const runner = new AgyAcpRunner(h.pi, {
+    spawnFn: ((_cmd: string, _args: readonly string[], opts: any) => spawn(process.execPath, [fakeScript], opts)) as typeof spawn,
+  });
+
+  const ctx: ToolCtx = {
+    db, h, run_id: "r-multi", lane: "job:review_day", src: "job@review_day", col: "system",
+    turn: { channel: "outlet:main", surface: "outlet", lane: "job:review_day", src: "job@review_day" },
+    replies: 0,
+  };
+
+  try {
+    // 1) Multi-paragraph reply without tool calls (4 blank-line paragraph breaks, list, blockquote)
+    const msgs1: string[] = [];
+    const r1 = await runner.run({
+      lane: "job:review_day", role: "main", tier: "chat", system: "SOUL TEST", input: "multi-only",
+      tools: [], ctx, token: "t", signal: new AbortController().signal,
+      onItem: (e) => { if (e.k === "message") msgs1.push(e.text); },
+    });
+    assert.equal(r1.stop, "done");
+    assert.equal(r1.output, multiPara);
+    assert.equal(r1.fullText, multiPara);
+    assert.equal(r1.output, r1.fullText.trim());
+    assert.deepEqual(msgs1, [multiPara]);
+
+    // 2) Transitional short phrase before tool_call + multi-paragraph final reply after tool_call
+    const msgs2: string[] = [];
+    const r2 = await runner.run({
+      lane: "job:review_day", role: "main", tier: "chat", session_ref: r1.session_ref,
+      system: "SOUL TEST", input: "tool-then-multi",
+      tools: [], ctx, token: "t", signal: new AbortController().signal,
+      onItem: (e) => { if (e.k === "message") msgs2.push(e.text); },
+    });
+    assert.equal(r2.stop, "done");
+    assert.equal(r2.output, afterTool);
+    assert.equal(r2.fullText, `${prelude}\n\n${afterTool}`);
+    assert.deepEqual(msgs2, [prelude, afterTool]);
+
+    // 3) Pre-tool message with no post-tool text keeps the last emitted block as res.output
+    const msgs3: string[] = [];
+    const r3 = await runner.run({
+      lane: "job:review_day", role: "main", tier: "chat", session_ref: r2.session_ref,
+      system: "SOUL TEST", input: "tool-no-tail",
+      tools: [], ctx, token: "t", signal: new AbortController().signal,
+      onItem: (e) => { if (e.k === "message") msgs3.push(e.text); },
+    });
+    assert.equal(r3.stop, "done");
+    assert.equal(r3.output, preOnly);
+    assert.equal(r3.fullText, preOnly);
+    assert.deepEqual(msgs3, [preOnly]);
+  } finally {
+    runner.close();
+    db.close();
+    useConfigDir(undefined);
+  }
+});

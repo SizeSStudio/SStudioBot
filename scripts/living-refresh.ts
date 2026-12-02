@@ -180,7 +180,7 @@ function readJsonFile<T>(filePath: string): T | null {
 
 function computeInputHash(livingDir: string): string {
   const hash = createHash("sha256");
-  for (const name of ["arch-notes.json", "stories.json"]) {
+  for (const name of ["arch-notes.json", "stories.json", "decisions.md"]) {
     const p = join(livingDir, name);
     hash.update(name);
     hash.update("\0");

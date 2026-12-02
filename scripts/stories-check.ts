@@ -7,6 +7,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { renderStoriesHtml } from "./living/stories-html.ts";
+import { buildStoriesModel } from "./living/stories-model.ts";
+import type { VerifiedStoriesModel } from "./living/stories-model.ts";
 
 export type VisionAnchor = { id: string; title: string; rule: string };
 
@@ -66,6 +68,7 @@ export type StoriesReport = {
     brokenRefs: number;
   };
   stories: CheckedStory[];
+  model: VerifiedStoriesModel;
 };
 
 function runGit(cwd: string, args: string[]): string {
@@ -212,6 +215,7 @@ export function checkStories(codeDir: string, livingDir: string, opts?: CheckSto
       brokenRefs,
     },
     stories: checked,
+    model: buildStoriesModel(checked, livingDir),
   };
 }
 

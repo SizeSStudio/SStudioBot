@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { store } from '../../../app/src/conn/client.ts'
 import { isComposingKey } from '../../../app/src/render/ime.ts'
 import { useList } from '../../../app/src/store/hooks.ts'
 import { Icon, type IconName } from '../lib/icons.tsx'
+import { MotionIndicator } from '../lib/motion.ts'
 import { useTheme } from '../lib/theme.ts'
 import type { NavTab, SettingsPane } from '../lib/workbench.ts'
 
@@ -36,6 +37,8 @@ export function CommandPalette({
 }) {
   const dlgRef = useRef<HTMLDialogElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const listId = useId()
   const [query, setQuery] = useState('')
   const [idx, setIdx] = useState(0)
   const { resolved, toggle } = useTheme()
@@ -43,14 +46,16 @@ export function CommandPalette({
   const threads = useList(store, 'thread', (r) => r.data.status !== 'archived')
   const matters = useList(store, 'matter', (r) => r.data.status === 'open' || r.data.status === 'active')
 
-  useEffect(() => {
+  // Layout effect: the query reset re-renders before the first painted frame, so the enter
+  // transition never flashes the previous search. Closing restores focus to the opener natively.
+  useLayoutEffect(() => {
     const d = dlgRef.current
     if (!d) return
     if (open) {
       setQuery('')
       setIdx(0)
       if (!d.open) d.showModal()
-      requestAnimationFrame(() => inputRef.current?.focus())
+      inputRef.current?.focus()
     } else if (d.open) {
       d.close()
     }
@@ -118,6 +123,12 @@ export function CommandPalette({
     setIdx((prev) => (filtered.length ? Math.min(prev, filtered.length - 1) : 0))
   }, [filtered.length])
 
+  // Keep the keyboard-selected row visible inside the 360px scroller.
+  useEffect(() => {
+    if (!open) return
+    listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [open, idx, filtered])
+
   const execute = (item: CmdItem | undefined) => {
     if (!item) return
     onClose()
@@ -133,7 +144,8 @@ export function CommandPalette({
       className="ut-dialog ut-dialog-scale mx-auto mt-[14vh] w-[min(560px,calc(100vw-32px))]"
       onClose={onClose}
       onClick={(e) => {
-        if (e.target !== dlgRef.current) return
+        // Fallback light-dismiss for runtimes without closedby; skip if it already closed natively.
+        if (e.target !== dlgRef.current || !dlgRef.current.open) return
         const r = dlgRef.current.getBoundingClientRect()
         if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) onClose()
       }}
@@ -145,6 +157,10 @@ export function CommandPalette({
             ref={inputRef}
             data-testid="cmd-input"
             type="text"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-activedescendant={filtered[idx] ? `${listId}-${filtered[idx].id}` : undefined}
             value={query}
             onChange={(e) => { setQuery(e.target.value); setIdx(0) }}
             onKeyDown={(e) => {
@@ -166,41 +182,49 @@ export function CommandPalette({
           <kbd className="ut-kbd">ESC</kbd>
         </div>
 
-        <div className="max-h-[360px] overflow-y-auto py-1.5">
+        <div ref={listRef} className="max-h-[360px] overflow-y-auto py-1.5">
           {filtered.length === 0 ? (
-            <div className="px-4 py-8 text-center text-xs text-[var(--ink-tertiary)]">没有找到匹配项</div>
+            <div className="ut-fade px-4 py-8 text-center text-xs text-[var(--ink-tertiary)]">没有找到匹配项</div>
           ) : (
-            filtered.map((item, i) => {
-              const prevGroup = i > 0 ? filtered[i - 1]!.group : null
-              const showGroup = item.group !== prevGroup
-              const active = i === idx
-              return (
-                <div key={item.id}>
-                  {showGroup ? (
-                    <div className="px-4 pt-2 pb-1 text-[11px] font-medium text-[var(--ink-tertiary)]">
-                      {item.group}
-                    </div>
-                  ) : null}
-                  <button
-                    type="button"
-                    data-testid={`cmd-item-${item.id}`}
-                    onMouseEnter={() => setIdx(i)}
-                    onClick={() => execute(item)}
-                    className={`w-full flex items-center gap-2.5 px-4 py-2 text-left text-[13px] transition-colors ${
-                      active
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
-                        : 'text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]'
-                    }`}
-                  >
-                    <Icon name={item.icon} size={15} className={active ? 'text-[var(--accent)]' : 'text-[var(--ink-tertiary)]'} />
-                    <span className="flex-1 truncate">{item.label}</span>
-                    {item.hint ? (
-                      <span className="text-[11px] text-[var(--ink-tertiary)] font-mono shrink-0">{item.hint}</span>
+            // Motion group lives inside the scroller so scrolling never reads as indicator movement.
+            <div id={listId} role="listbox" aria-label="命令" data-motion-group>
+              {filtered.map((item, i) => {
+                const prevGroup = i > 0 ? filtered[i - 1]!.group : null
+                const showGroup = item.group !== prevGroup
+                const active = i === idx
+                return (
+                  <div key={item.id}>
+                    {showGroup ? (
+                      <div className="px-4 pt-2 pb-1 text-[11px] font-medium text-[var(--ink-tertiary)]">
+                        {item.group}
+                      </div>
                     ) : null}
-                  </button>
-                </div>
-              )
-            })
+                    <button
+                      type="button"
+                      id={`${listId}-${item.id}`}
+                      role="option"
+                      aria-selected={active}
+                      tabIndex={-1}
+                      data-testid={`cmd-item-${item.id}`}
+                      onMouseMove={() => { if (!active) setIdx(i) }}
+                      onClick={() => execute(item)}
+                      className={`relative isolate w-full flex items-center gap-2.5 px-4 py-2 text-left text-[13px] transition-colors ${
+                        active
+                          ? 'text-[var(--accent)] font-medium'
+                          : 'text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]'
+                      }`}
+                    >
+                      {active ? <MotionIndicator className="bg-[var(--accent-soft)]" /> : null}
+                      <Icon name={item.icon} size={15} className={active ? 'text-[var(--accent)]' : 'text-[var(--ink-tertiary)]'} />
+                      <span className="flex-1 truncate">{item.label}</span>
+                      {item.hint ? (
+                        <span className="text-[11px] text-[var(--ink-tertiary)] font-mono shrink-0">{item.hint}</span>
+                      ) : null}
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
           )}
         </div>
       </div>

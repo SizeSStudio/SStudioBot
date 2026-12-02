@@ -447,7 +447,7 @@ export function MemoryPane() {
       {memErr ? (
         <div className="px-3.5 py-2.5 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] border border-[var(--status-danger)]/25 text-xs text-[var(--status-danger)] flex items-center justify-between gap-2">
           <span>{memErr}</span>
-          <button type="button" onClick={() => setMemErr(null)} className="opacity-70 hover:opacity-100">
+          <button type="button" aria-label="关闭提示" onClick={() => setMemErr(null)} className="opacity-70 hover:opacity-100">
             <Icon name="close" size={11} />
           </button>
         </div>

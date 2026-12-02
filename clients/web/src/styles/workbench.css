@@ -48,6 +48,8 @@
 
   --status-online: light-dark(#2e7d63, #4da88a);
   --status-ok: light-dark(#2e7d63, #4da88a);
+  /* Referenced by ChatView / DevicesPane but previously undefined (rendered transparent). */
+  --status-ok-bg: var(--status-online-bg);
   --status-online-bg: light-dark(rgba(46, 125, 99, 0.10), rgba(77, 168, 138, 0.14));
   --status-pending: light-dark(#9e5e24, #e8b173);
   --status-warn: light-dark(#a86221, #e8b173);
@@ -75,7 +77,15 @@
   --r-btn: 7px;
   --r-tag: 6px;
   --r-micro: 6px;
+  --r-pill: 999px; /* used by DevicesPane chips; was undefined (square corners) */
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Continuity motion tokens (#109) — mirrored by DUR / EASE_UI in src/lib/motion.ts.
+     Tool-style desktop: switches 150–240ms, list stagger ≤ 24ms, transform/opacity only. */
+  --ease-ui: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-fast: 150ms;
+  --dur-base: 200ms;
+  --dur-slow: 240ms;
+  --dur-exit: 120ms;
 
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Inter", "Hiragino Sans GB", "Noto Sans SC", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
@@ -262,6 +272,77 @@ dialog.ut-dialog::backdrop {
 }
 @media (prefers-reduced-motion: reduce) {
   dialog.ut-dialog, dialog.ut-dialog::backdrop { transition-duration: 80ms; }
+}
+
+/* ── Continuity enter/exit primitives (#109) ──
+   Enter via @starting-style, exit via [data-closing] (kept mounted by usePresence).
+   Both are plain transitions, so re-opening mid-exit reverses from the current frame.
+   Exit fades in the first ~third of the enter time so old/new content never ghost. */
+
+/* Anchored popover / menu: grows from its trigger (set origin with Tailwind origin-*). */
+.ut-pop {
+  --ut-pop-y: -4px;
+  transition: opacity var(--dur-fast) var(--ease-ui), transform var(--dur-fast) var(--ease-ui);
+  @starting-style { opacity: 0; transform: translateY(var(--ut-pop-y)) scale(0.97); }
+}
+.ut-pop-up { --ut-pop-y: 4px; }
+.ut-pop[data-closing] {
+  opacity: 0;
+  transform: translateY(var(--ut-pop-y)) scale(0.97);
+  transition-duration: var(--dur-exit);
+  pointer-events: none;
+}
+
+/* Side panel content (inspector, hover-peek sidebar): short slide + fade. */
+.ut-panel {
+  --ut-panel-x: 16px;
+  transition: opacity var(--dur-base) var(--ease-ui), transform var(--dur-slow) var(--ease-ui);
+  @starting-style { opacity: 0; transform: translateX(var(--ut-panel-x)); }
+}
+.ut-panel-left { --ut-panel-x: -12px; }
+.ut-panel[data-closing] {
+  opacity: 0;
+  transform: translateX(var(--ut-panel-x));
+  transition-duration: var(--dur-fast);
+  pointer-events: none;
+}
+
+/* Plain fade (scrims, swapped panel bodies, inline expanders). */
+.ut-fade {
+  transition: opacity var(--dur-base) var(--ease-ui);
+  @starting-style { opacity: 0; }
+}
+.ut-fade[data-closing] { opacity: 0; transition-duration: var(--dur-exit); pointer-events: none; }
+
+/* Inline expander (approval note/snooze row): tiny drop-in, no height animation. */
+.ut-reveal {
+  transition: opacity var(--dur-base) var(--ease-ui), transform var(--dur-base) var(--ease-ui);
+  @starting-style { opacity: 0; transform: translateY(-3px); }
+}
+
+/* Window resize / breakpoint changes: nothing animates (set by installMotionGuards). */
+:root[data-motion="off"] *,
+:root[data-motion="off"] *::before,
+:root[data-motion="off"] *::after {
+  transition: none !important;
+}
+
+/* Global reduced-motion fallback: no translate/scale anywhere, keep ≤150ms fades. */
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 150ms; --dur-base: 150ms; --dur-slow: 150ms; --dur-exit: 100ms; }
+  html { scroll-behavior: auto !important; }
+  *, *::before, *::after { transition-delay: 0s !important; }
+  .ut-pop, .ut-pop[data-closing],
+  .ut-panel, .ut-panel[data-closing],
+  .ut-reveal { transform: none !important; }
+  .ut-btn-primary:active:not(:disabled),
+  .ut-btn-sec:active:not(:disabled) { transform: none; }
+  .ut-switch-thumb, .ut-chevron { transition: none !important; }
+  :root .ut-pulse span { animation-name: utPulseFade; }
+}
+@keyframes utPulseFade {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 0.92; }
 }
 
 /* Ink streaming pulse */

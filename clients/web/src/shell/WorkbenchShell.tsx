@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { bridge, type LocalHubState, type Pairing as BridgePairing, type TunnelStatus } from '../../../app/src/bridge.ts'
 import { actions, conn, store, useConn, useHubMeta, usePairing } from '../../../app/src/conn/client.ts'
 import { isComposingKey } from '../../../app/src/render/ime.ts'
 import { useList } from '../../../app/src/store/hooks.ts'
 import { BrandMark, Icon, type IconName } from '../lib/icons.tsx'
 import { UpdateBanner } from '../lib/runtime.tsx'
+import { MotionIndicator, usePresence } from '../lib/motion.ts'
 import { useTheme } from '../lib/theme.ts'
 import {
   usePersistedBool,
@@ -188,6 +189,41 @@ export function WorkbenchShell({
     if (selection) setInspectorOpen(true)
   }, [selection, setInspectorOpen])
 
+  // Inspector enter/exit presence (docked vs. narrow-window overlay) + focus hand-off.
+  const inspectorShown = activeTab !== 'settings' && inspectorOpen
+  const docked = usePresence(inspectorShown && !narrowWindow)
+  const overlay = usePresence(inspectorShown && narrowWindow)
+  const inspectorHostRef = useRef<HTMLDivElement>(null)
+  const inspectorToggleRef = useRef<HTMLButtonElement>(null)
+  const inspectorReturnRef = useRef<HTMLElement | null>(null)
+  const focusInspectorRef = useRef(false)
+  const toggleInspector = useCallback(() => {
+    // Explicit open (button / ⌘\ / palette) moves focus into the panel; auto-open on selection doesn't.
+    if (!inspectorOpen) focusInspectorRef.current = true
+    setInspectorOpen((v) => !v)
+  }, [inspectorOpen, setInspectorOpen])
+  useEffect(() => {
+    if (inspectorShown) {
+      const active = document.activeElement
+      inspectorReturnRef.current = active instanceof HTMLElement && active !== document.body ? active : null
+      if (!focusInspectorRef.current && !narrowWindow) return
+      focusInspectorRef.current = false
+      const id = requestAnimationFrame(() => {
+        inspectorHostRef.current?.querySelector<HTMLElement>('[data-testid="inspector-pane"]')?.focus({ preventScroll: true })
+      })
+      return () => cancelAnimationFrame(id)
+    }
+    // Closing: if focus was inside the panel, hand it back to whoever opened it.
+    const host = inspectorHostRef.current
+    if (host && host.contains(document.activeElement)) {
+      const back = inspectorReturnRef.current
+      const target = back && back.isConnected && !host.contains(back) ? back : inspectorToggleRef.current
+      target?.focus({ preventScroll: true })
+    }
+    inspectorReturnRef.current = null
+    // Edge-triggered on open/close only; narrowWindow is read, not tracked.
+  }, [inspectorShown])
+
   // Track window width for overlay inspector below 1040px (keeps 820px Electron minWidth crisp)
   useEffect(() => {
     const onResize = () => {
@@ -213,7 +249,7 @@ export function WorkbenchShell({
         setSidebarCollapsed((v) => !v)
       } else if (mod && e.key === '\\') {
         e.preventDefault()
-        setInspectorOpen((v) => !v)
+        toggleInspector()
       } else if (mod && e.key.toLowerCase() === 'n') {
         e.preventDefault()
         onNewThread(e.shiftKey ? 'personal' : 'work')
@@ -232,7 +268,8 @@ export function WorkbenchShell({
       } else if (mod && e.key === '4') {
         e.preventDefault()
         onNavigate('self')
-      } else if (e.key === 'Escape' && !cmdOpen) {
+      } else if (e.key === 'Escape' && !cmdOpen && !e.defaultPrevented) {
+        // defaultPrevented: a local Escape (slash popover, inline edit, menu) already consumed it.
         if (diagOpen) setDiagOpen(false)
         else if (newMenuOpen) setNewMenuOpen(false)
         else if (renamingId) setRenamingId(null)
@@ -242,12 +279,14 @@ export function WorkbenchShell({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [cmdOpen, diagOpen, newMenuOpen, renamingId, selection, narrowWindow, inspectorOpen, onNavigate, onNewThread, onOpenSettings, onSelect, setSidebarCollapsed, setInspectorOpen])
+  }, [cmdOpen, diagOpen, newMenuOpen, renamingId, selection, narrowWindow, inspectorOpen, onNavigate, onNewThread, onOpenSettings, onSelect, setSidebarCollapsed, setInspectorOpen, toggleInspector])
 
   // Pointer drag resizers
   const draggingRef = useRef<'left' | 'right' | null>(null)
   const startDrag = (side: 'left' | 'right') => (e: React.PointerEvent) => {
     e.preventDefault()
+    // Capture so a release outside the window still ends the drag; cancel/blur end it too.
+    try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* pointer already gone */ }
     draggingRef.current = side
     document.body.style.cursor = 'col-resize'
     document.body.style.userSelect = 'none'
@@ -261,9 +300,13 @@ export function WorkbenchShell({
       document.body.style.userSelect = ''
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+      window.removeEventListener('blur', onUp)
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+    window.addEventListener('blur', onUp)
   }
 
   const connMeta = connStatusMeta(c)
@@ -419,7 +462,7 @@ export function WorkbenchShell({
       </div>
 
       {/* Primary 4-Tab Nav */}
-      <nav className="px-2 flex flex-col gap-0.5" aria-label="主导航">
+      <nav data-motion-group className="px-2 flex flex-col gap-0.5" aria-label="主导航">
         {NAV_ITEMS.map((item) => {
           const active = activeTab === item.id
           const badge = item.id === 'work' ? pendingApprovals.length : 0
@@ -428,13 +471,15 @@ export function WorkbenchShell({
               key={item.id}
               type="button"
               data-testid={`nav-${item.id}`}
+              aria-current={active ? 'page' : undefined}
               onClick={() => { onNavigate(item.id); setHoverPeek(false) }}
-              className={`group w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[var(--r-inset)] text-[13px] transition-colors ${
+              className={`group relative isolate w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[var(--r-inset)] text-[13px] transition-colors ${
                 active
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
+                  ? 'text-[var(--accent)] font-semibold'
                   : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]'
               }`}
             >
+              {active ? <MotionIndicator className="rounded-[var(--r-inset)] bg-[var(--accent-soft)]" /> : null}
               <Icon name={item.icon} size={15} />
               <span className="flex-1 text-left">{item.label}</span>
               {badge > 0 ? (
@@ -475,7 +520,7 @@ export function WorkbenchShell({
               <Icon name="chevronDown" size={11} />
             </button>
             {newMenuOpen ? (
-              <div className="absolute right-0 top-full mt-1 z-30 w-44 ut-card shadow-[var(--shadow-lg)] py-1 text-xs">
+              <div className="ut-pop origin-top-right absolute right-0 top-full mt-1 z-30 w-44 ut-card shadow-[var(--shadow-lg)] py-1 text-xs">
                 <button
                   type="button"
                   data-testid="new-thread-work"
@@ -515,6 +560,7 @@ export function WorkbenchShell({
               {threadQuery ? (
                 <button
                   type="button"
+                  aria-label="清除筛选"
                   onClick={() => setThreadQuery('')}
                   className="text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]"
                 >
@@ -700,7 +746,7 @@ export function WorkbenchShell({
                 {diagOpen ? (
                   <div
                     data-testid="conn-diag-popover"
-                    className="absolute right-0 top-full mt-1.5 z-40 w-[316px] ut-card shadow-[var(--shadow-lg)] p-3.5 flex flex-col gap-2.5 text-xs select-text"
+                    className="ut-pop origin-top-right absolute right-0 top-full mt-1.5 z-40 w-[316px] ut-card shadow-[var(--shadow-lg)] p-3.5 flex flex-col gap-2.5 text-xs select-text"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 font-semibold text-[var(--ink-primary)]">
@@ -824,9 +870,12 @@ export function WorkbenchShell({
 
           {activeTab !== 'settings' ? (
             <button
+              ref={inspectorToggleRef}
               type="button"
               data-testid="toggle-inspector"
-              onClick={() => setInspectorOpen((v) => !v)}
+              aria-pressed={inspectorOpen}
+              aria-label="显示 / 隐藏右侧检查器"
+              onClick={toggleInspector}
               title="显示 / 隐藏右侧检查器 (⌘\)"
               className={`p-1.5 rounded-[var(--r-inset)] transition-colors ${
                 inspectorOpen
@@ -874,7 +923,7 @@ export function WorkbenchShell({
             {hoverPeek ? (
               <div
                 style={{ width: `${sidebarW}px` }}
-                className="h-full border-r border-[var(--border-strong)] shadow-[var(--shadow-lg)] overflow-hidden"
+                className="ut-panel ut-panel-left h-full border-r border-[var(--border-strong)] shadow-[var(--shadow-lg)] overflow-hidden"
               >
                 {renderSidebarBody()}
               </div>
@@ -888,7 +937,7 @@ export function WorkbenchShell({
         </main>
 
         {/* Right Workbench Inspector (hidden in Settings for spacious 2-pane Cindy/Paseo layout) */}
-        {activeTab !== 'settings' && inspectorOpen && !narrowWindow ? (
+        {docked.mounted ? (
           <>
             <div
               role="separator"
@@ -898,24 +947,34 @@ export function WorkbenchShell({
               onDoubleClick={resetInspectorW}
               className="ut-resizer -ml-[2px] -mr-[3px]"
             />
-            <div style={{ width: `${inspectorW}px` }} className="h-full shrink-0 overflow-hidden">
-              <InspectorPane
-                selection={selection}
-                onClear={() => onSelect(null)}
-                onClose={() => setInspectorOpen(false)}
-                onSelect={onSelect}
-                onNavigate={onNavigate}
-                onSelectThread={onSelectThread}
-              />
+            <div ref={inspectorHostRef} style={{ width: `${inspectorW}px` }} className="h-full shrink-0 overflow-hidden">
+              <div data-closing={docked.closing || undefined} className="ut-panel h-full">
+                <InspectorPane
+                  selection={selection}
+                  onClear={() => onSelect(null)}
+                  onClose={() => setInspectorOpen(false)}
+                  onSelect={onSelect}
+                  onNavigate={onNavigate}
+                  onSelectThread={onSelectThread}
+                />
+              </div>
             </div>
           </>
         ) : null}
 
-        {activeTab !== 'settings' && inspectorOpen && narrowWindow ? (
-          <div className="absolute inset-0 z-30 flex justify-end bg-black/20 backdrop-blur-[1px]" onClick={() => setInspectorOpen(false)}>
+        {overlay.mounted ? (
+          <div
+            data-closing={overlay.closing || undefined}
+            className="ut-fade absolute inset-0 z-30 flex justify-end bg-black/20 backdrop-blur-[1px]"
+            onClick={() => setInspectorOpen(false)}
+          >
             <div
+              ref={inspectorHostRef}
+              role="dialog"
+              aria-label="检查器"
+              data-closing={overlay.closing || undefined}
               style={{ width: `min(${inspectorW}px, 86vw)` }}
-              className="h-full shadow-[var(--shadow-lg)]"
+              className="ut-panel h-full shadow-[var(--shadow-lg)]"
               onClick={(e) => e.stopPropagation()}
             >
               <InspectorPane
@@ -939,7 +998,7 @@ export function WorkbenchShell({
         onSelectThread={onSelectThread}
         onNewThread={onNewThread}
         onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
-        onToggleInspector={() => setInspectorOpen((v) => !v)}
+        onToggleInspector={toggleInspector}
         onOpenSettings={onOpenSettings}
       />
     </div>

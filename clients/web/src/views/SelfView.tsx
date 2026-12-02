@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Learned, Proposal, SelfItem } from '../../../../protocol/api/entities.ts'
 import type { LearnedRes } from '../../../../protocol/api/itself.ts'
 import { store, w5 } from '../../../app/src/conn/client.ts'
@@ -9,6 +9,7 @@ import inkDark from '../assets/ink-hero-dark.jpg'
 import inkLight from '../assets/ink-hero-light.jpg'
 import { VoiceCard } from '../components/VoiceCard.tsx'
 import { Icon } from '../lib/icons.tsx'
+import { MotionIndicator, useFlipList } from '../lib/motion.ts'
 import { fmtTime, RefusalBanner, useTarget, useViewing } from '../lib/runtime.tsx'
 import { useTheme } from '../lib/theme.ts'
 import { useHubGet, type InspectorSelection, type SettingsPane } from '../lib/workbench.ts'
@@ -70,6 +71,7 @@ function HabitLoopCard({
   return (
     <div
       data-testid={`habit-card-${item.id}`}
+      data-flip-key={item.id}
       onClick={onSelect}
       className={`ut-card ut-card-hover p-4 flex flex-col gap-3 cursor-pointer ${
         selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/30' : ''
@@ -304,6 +306,9 @@ export function SelfView({
       })
       .sort((a, b) => (b.updated_at ?? b.last_seen ?? 0) - (a.updated_at ?? a.last_seen ?? 0))
   }, [storeItems, filter])
+  // Status changes re-sort / drop cards: let the grid reflow continuously (FLIP).
+  const habitGridRef = useRef<HTMLDivElement>(null)
+  useFlipList(habitGridRef, activeItems.map((it) => it.id).join('|'))
 
   const archivedItems = useMemo(
     () => storeItems.map((r) => r.data).filter((it) => it.status === 'let_go' || it.status === 'faded'),
@@ -444,7 +449,7 @@ export function SelfView({
                 点击任意卡片可在右侧检查器查看出处证据与补充个人觉察
               </p>
             </div>
-            <div className="flex items-center gap-1 flex-wrap">
+            <div data-motion-group className="flex items-center gap-1 flex-wrap">
               {[
                 { id: 'all', label: '全部' },
                 { id: 'habit', label: '习气' },
@@ -455,13 +460,17 @@ export function SelfView({
                 <button
                   key={f.id}
                   type="button"
+                  aria-pressed={filter === f.id}
                   onClick={() => setFilter(f.id as typeof filter)}
-                  className={`px-2.5 py-1 rounded-[var(--r-inset)] text-xs border transition-colors ${
+                  className={`relative isolate px-2.5 py-1 rounded-[var(--r-inset)] text-xs border transition-colors ${
                     filter === f.id
-                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
+                      ? 'border-transparent text-[var(--accent)] font-medium'
                       : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
                   }`}
                 >
+                  {filter === f.id ? (
+                    <MotionIndicator bleed className="rounded-[var(--r-inset)] border border-[var(--accent)] bg-[var(--accent-soft)]" />
+                  ) : null}
                   {f.label}
                 </button>
               ))}
@@ -529,7 +538,7 @@ export function SelfView({
           {activeItems.length === 0 ? (
             <div className="ut-card p-6 text-center text-xs text-[var(--ink-tertiary)]">暂无进行中的习气或节律记录</div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div ref={habitGridRef} className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {activeItems.map((it) => (
                 <HabitLoopCard
                   key={it.id}

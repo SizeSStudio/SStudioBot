@@ -15,6 +15,7 @@ import { useList } from '../../../app/src/store/hooks.ts'
 import { DisagreementsSection } from '../components/DisagreementsSection.tsx'
 import { KbWorkbenchPanel } from '../components/KbWorkbenchPanel.tsx'
 import { Icon } from '../lib/icons.tsx'
+import { MotionIndicator } from '../lib/motion.ts'
 import { fmtTime, RefusalBanner, useTarget, useViewing } from '../lib/runtime.tsx'
 import { localDateStr, useHubGet, type InspectorSelection, type SettingsPane } from '../lib/workbench.ts'
 
@@ -112,8 +113,10 @@ export function ReflectView({
   const [bodyDate, setBodyDate] = useState(() => localDateStr(0))
   const [bodySummary, setBodySummary] = useState('')
 
-  const fromDate = useMemo(() => localDateStr(-(days - 1)), [days])
-  const toDate = useMemo(() => localDateStr(0), [])
+  // Recomputed every render (cheap): the desktop app stays open past midnight, and a memoized
+  // "today" would keep querying yesterday's window. The query key only changes when the date does.
+  const fromDate = localDateStr(-(days - 1))
+  const toDate = localDateStr(0)
 
   const { data: reviewsRes } = useHubGet<ReviewsRes>('/api/v1/reviews')
   const { data: bodyRes, reload: reloadBody } = useHubGet<BodyRes>('/api/v1/body', {
@@ -250,7 +253,8 @@ export function ReflectView({
   const { busy: bodyBusy, refusal: bodyRefusal } = useTarget('body')
 
   const submitAsk = async () => {
-    if (!askLens || !askQuestion.trim()) return
+    // Same guard as the button: Enter must not start a second (costly) reading run while one is in flight.
+    if (askBusy || !askLens || !askQuestion.trim()) return
     const r = await w5.askReading({ lens: askLens, question: askQuestion.trim() })
     if (r.ok) {
       setAskQuestion('')
@@ -292,29 +296,39 @@ export function ReflectView({
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            <div className="flex items-center gap-1 p-1 rounded-[var(--r-card)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
+            <div data-motion-group role="tablist" aria-label="回看分区" className="flex items-center gap-1 p-1 rounded-[var(--r-card)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
               <button
                 type="button"
+                role="tab"
+                aria-selected={reflectTab === 'overview'}
                 data-testid="reflect-tab-overview"
                 onClick={() => setReflectTab('overview')}
-                className={`px-3 py-1 rounded-[var(--r-inset)] text-xs font-medium transition-colors ${
+                className={`relative isolate px-3 py-1 rounded-[var(--r-inset)] text-xs font-medium transition-colors ${
                   reflectTab === 'overview'
-                    ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-[var(--shadow-sm)]'
+                    ? 'text-[var(--ink-primary)]'
                     : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                 }`}
               >
+                {reflectTab === 'overview' ? (
+                  <MotionIndicator className="rounded-[var(--r-inset)] bg-[var(--bg-surface)] shadow-[var(--shadow-sm)]" />
+                ) : null}
                 回看与互参
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={reflectTab === 'kb'}
                 data-testid="reflect-tab-kb"
                 onClick={() => setReflectTab('kb')}
-                className={`px-3 py-1 rounded-[var(--r-inset)] text-xs font-medium transition-colors inline-flex items-center gap-1.5 ${
+                className={`relative isolate px-3 py-1 rounded-[var(--r-inset)] text-xs font-medium transition-colors inline-flex items-center gap-1.5 ${
                   reflectTab === 'kb'
-                    ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-[var(--shadow-sm)]'
+                    ? 'text-[var(--ink-primary)]'
                     : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                 }`}
               >
+                {reflectTab === 'kb' ? (
+                  <MotionIndicator className="rounded-[var(--r-inset)] bg-[var(--bg-surface)] shadow-[var(--shadow-sm)]" />
+                ) : null}
                 <Icon name="book" size={12} />
                 <span>联邦知识库 KB</span>
               </button>
@@ -376,7 +390,7 @@ export function ReflectView({
 
         {/* Ask a Lens inline drawer */}
         {askOpen ? (
-          <div className="ut-card p-4 flex flex-col gap-3">
+          <div className="ut-reveal ut-card p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-semibold text-[var(--ink-primary)]">发起一次视角参考</div>
               <button

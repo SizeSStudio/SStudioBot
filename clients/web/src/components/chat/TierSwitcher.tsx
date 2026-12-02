@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Icon } from '../../lib/icons.tsx'
+import { usePresence } from '../../lib/motion.ts'
 
 export type ChatTier = 'chat' | 'work' | 'light' | 'expert'
 
@@ -52,7 +53,10 @@ export function TierSwitcher({
   disabled = false,
 }: TierSwitcherProps) {
   const [open, setOpen] = useState(false)
+  const { mounted, closing } = usePresence(open)
   const rootRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
 
   const resolvedTiers: TierOption[] = tiers?.length
     ? tiers
@@ -72,26 +76,64 @@ export function TierSwitcher({
     const onPointerDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false)
     }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
     document.addEventListener('mousedown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
-    }
+    // Focus the checked option so arrow keys work right away (menu button pattern).
+    const menu = menuRef.current
+    const first = menu?.querySelector<HTMLElement>('[aria-checked="true"]') ?? menu?.querySelector<HTMLElement>('[role="menuitemradio"]')
+    first?.focus({ preventScroll: true })
+    return () => document.removeEventListener('mousedown', onPointerDown)
   }, [open])
+
+  const closeToTrigger = () => {
+    setOpen(false)
+    triggerRef.current?.focus({ preventScroll: true })
+  }
+
+  const onMenuKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      // Handled here: keep the workbench's global Escape (clear inspector selection) out of it.
+      e.preventDefault()
+      e.stopPropagation()
+      closeToTrigger()
+      return
+    }
+    if (e.key === 'Tab') {
+      setOpen(false)
+      return
+    }
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"], [role="menuitem"]') ?? [])
+    if (items.length === 0) return
+    const at = items.indexOf(document.activeElement as HTMLElement)
+    let next = -1
+    if (e.key === 'ArrowDown') next = (at + 1) % items.length
+    else if (e.key === 'ArrowUp') next = (at - 1 + items.length) % items.length
+    else if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = items.length - 1
+    if (next < 0) return
+    e.preventDefault()
+    items[next]!.focus()
+  }
 
   return (
     <div ref={rootRef} className="relative inline-flex items-center gap-1">
       <button
+        ref={triggerRef}
         type="button"
         data-testid="tier-switcher-trigger"
         disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if (open && e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            setOpen(false)
+          } else if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+            e.preventDefault()
+            setOpen(true)
+          }
+        }}
         title={`当前档位：${active.label} (${active.tier})${active.model ? ` · ${active.model}` : ''}`}
         className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 hover:border-[var(--border-strong)] text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors disabled:opacity-50"
       >
@@ -100,7 +142,7 @@ export function TierSwitcher({
         <span className="font-mono text-[10.5px] text-[var(--ink-tertiary)] max-w-[140px] truncate">
           {shortModelLabel(active.model)}
         </span>
-        <Icon name="chevronDown" size={11} className={`text-[var(--ink-tertiary)] transition-transform ${open ? 'rotate-180' : ''}`} />
+        <Icon name="chevronDown" size={11} className={`ut-chevron text-[var(--ink-tertiary)] transition-transform duration-150 ease-[var(--ease-ui)] ${open ? 'rotate-180' : ''}`} />
       </button>
 
       <button
@@ -120,11 +162,15 @@ export function TierSwitcher({
         <span>思考</span>
       </button>
 
-      {open ? (
+      {mounted ? (
         <div
+          ref={menuRef}
           role="menu"
+          aria-label="对话档位"
           data-testid="tier-switcher-menu"
-          className="absolute left-0 bottom-full mb-2 z-30 w-[290px] ut-card shadow-[var(--shadow-lg)] overflow-hidden py-1"
+          data-closing={closing || undefined}
+          onKeyDown={onMenuKeyDown}
+          className="ut-pop ut-pop-up origin-bottom-left absolute left-0 bottom-full mb-2 z-30 w-[290px] ut-card shadow-[var(--shadow-lg)] overflow-hidden py-1"
         >
           <div className="px-3 py-1.5 text-[10.5px] font-medium text-[var(--ink-tertiary)] border-b border-[var(--border-subtle)] flex items-center justify-between">
             <span>本轮对话档位</span>
@@ -143,7 +189,7 @@ export function TierSwitcher({
                   data-testid={`tier-option-${opt.tier}`}
                   onClick={() => {
                     onChangeTier(opt.tier)
-                    setOpen(false)
+                    closeToTrigger()
                   }}
                   className={`w-full px-3 py-2 text-left flex items-start gap-2.5 transition-colors ${
                     selected
@@ -171,6 +217,7 @@ export function TierSwitcher({
             <div className="px-2 py-1.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40">
               <button
                 type="button"
+                role="menuitem"
                 onClick={() => {
                   setOpen(false)
                   onOpenModels()

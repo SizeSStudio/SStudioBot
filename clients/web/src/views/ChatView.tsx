@@ -642,11 +642,15 @@ export function ChatView({
     setSlashDismissed(false)
   }
 
-  // Restore saved per-thread draft whenever user switches threads
+  // Restore saved per-thread draft whenever user switches threads. Pending attachments and an open
+  // title editor belong to the thread they were started in: drop them so they can't be sent to /
+  // saved on the newly selected thread.
   useEffect(() => {
     setDraftState(draftByThread.get(draftKey) ?? '')
     setSlashDismissed(false)
     setSlashIdx(0)
+    setAttachments([])
+    setEditingTitle(false)
   }, [draftKey])
 
   const nextBefore = thread ? store.nextBefore(thread.id) : null
@@ -957,6 +961,7 @@ export function ChatView({
                     if (t) void actions.patchThread(thread.id, { title: t })
                     setEditingTitle(false)
                   } else if (e.key === 'Escape') {
+                    e.preventDefault() // consumed: keep the global Escape from clearing the inspector
                     setEditingTitle(false)
                   }
                 }}
@@ -1254,7 +1259,7 @@ export function ChatView({
           {sendErr ? (
             <div className="mb-2 px-3 py-2 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] border border-[var(--status-danger)]/25 text-xs text-[var(--status-danger)] flex items-center justify-between gap-2">
               <span>{sendErr}</span>
-              <button type="button" onClick={() => setSendErr(null)} className="opacity-70 hover:opacity-100">
+              <button type="button" aria-label="关闭错误提示" onClick={() => setSendErr(null)} className="opacity-70 hover:opacity-100">
                 <Icon name="close" size={11} />
               </button>
             </div>

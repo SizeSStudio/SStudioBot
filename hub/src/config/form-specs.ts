@@ -268,6 +268,7 @@ export const FORM_SPECS: Record<string, FormSpec> = {
       { title: "飞书", help: "只能从它已知的群里选。列表里没有的话，先把机器人拉进群，等下一次同步。", fields: [group("feishu", "飞书", "", [
         { key: "admin_chat", type: "picker", label: "管理群", help: "审批卡片、配置改动、巡检告警都发到这里。换群后这些都跟着走，选错会收不到审批。", optionsFrom: "chats", widen: { when: "change", note: "审批卡片和所有管理通知都会发到新群，群里的人都能看到。" } },
         { key: "workbench_chat", type: "picker", label: "工作台", help: "你在这个话题群里开的话题，每个都是一条独立的工作会话。", optionsFrom: "chats", widen: { when: "change", note: "工作会话的内容会发到新群，群里的人都能看到。" } },
+        bool("workbench_private", "工作台只有我", "工作台群里只有你和机器人时打开：你在工作台话题里亲手发的那一轮，跟私聊一样能看整份 self/、用全部知识库、记笔记、切省心。群里有别人时别开。默认关。", { default: false, advanced: true, widen: { when: "on", note: "工作台话题会像私聊一样看到你的个人内容；群里的人也能看到回复。" } }),
         { key: "mode", type: "segment", label: "收发", help: "live 是真的收发；shadow 不连长连接、不收卡片回调、发出去的只记日志，测试用。默认 live。", default: "live",
           options: [{ value: "live", label: "真的收发" }, { value: "shadow", label: "只记日志" }], advanced: true, widen: { when: "change", note: "飞书的收发方式变了；从 shadow 改成 live 会开始真的发消息。" } },
       ])] },
@@ -295,7 +296,8 @@ export const FORM_SPECS: Record<string, FormSpec> = {
         text("url", "地址", "wss:// 加主机名和路径，以 /v1/hub 结尾。", { placeholder: "wss://relay.example.com/v1/hub", widen: { when: "change", note: "设备改从这个中继连进来。" } }),
       ])] },
       { title: "其他", fields: [
-        bool("mcp_open", "MCP 入口", "让别的 agent 经 MCP 调它。默认关。", { default: false, widen: { when: "on", note: "别的 agent 可以经 MCP 调它。" } }),
+        bool("mcp_local", "本机 MCP 入口", "只让这台机器上的节点（本机的 Antigravity、Claude Code、Codex 经 ut-node mcp）直接调它的工具，按定时任务那一列给权限（看不到 self/，对外发照样走审批卡）。别的机器不受影响。默认关。", { default: false, widen: { when: "on", note: "本机的其他 agent 可以经 MCP 调它的工具。" } }),
+        bool("mcp_open", "MCP 入口（所有节点）", "让所有配对过的节点上的 agent 都能经 MCP 直接调它。默认关；只想给本机用就开上面那个。", { default: false, widen: { when: "on", note: "别的 agent 可以经 MCP 调它。" } }),
         group("fcm", "FCM 推送", "手机通知经 Google 的推送服务发。关着时推送走飞书。", [
           bool("enabled", "用 FCM", "默认关。", { default: false, widen: { when: "on", note: "通知会经 Google 的推送服务发到手机。" } }),
         ]),
@@ -365,8 +367,11 @@ export const FORM_SPECS: Record<string, FormSpec> = {
           text("expert", "专家 (expert)", "", { placeholder: "gemini-4-neon" }),
           text("bulk", "批量导入 (bulk)", "", { placeholder: "gemini-4-hydrogen" }),
         ], { advanced: true }),
-        bool("sandbox", "启用 agy 终端沙箱", "默认开启，给 agy acp 加上 --sandbox 限制。", { default: DEFAULTS.models.harness.sandbox, advanced: true, widen: { when: "off", note: "关闭后 agy 不再启用终端沙箱限制。" } }),
-        bool("include_default_customizations", "加载全局 agy 定制插件", "默认关闭，避免 ~/.gemini 里的编程插件污染 UnTread 陪伴人设。", { default: DEFAULTS.models.harness.include_default_customizations, advanced: true, widen: { when: "on", note: "开启后会加载本机全局 agy 插件与规则。" } }),
+        { key: "permission_mode", type: "segment", label: "原生工具权限", help: "只管用户亲手发的那一轮；他人会话、定时任务和系统事件始终最严。放手干活（默认）：任意目录读写、常规命令、本机已装 skills/MCP 与 CLI 直接执行，仅命中下方显式配置的审批规则时才弹看一眼卡。受控审批：越出工作区写入、危险命令、外部写入 MCP 弹审批卡。严格只读：仅放行只读原生工具和知识库。四条硬底线三种模式均生效。", default: DEFAULTS.models.harness.permission_mode,
+          options: [{ value: "bold", label: "放手干活" }, { value: "controlled", label: "受控审批" }, { value: "strict", label: "严格只读" }], widen: { when: "up", rank: ["strict", "controlled", "bold"], note: "放宽原生工具权限后，用户亲手发的那一轮里 agy 会直接执行更多本机操作。" } },
+        { key: "review_patterns", type: "tags", label: "需要审批的动作", help: "默认空。在「放手干活」或「受控审批」模式下，只有你想对特定高危动作（如 rm -rf、git push、某 MCP 工具名或正则）弹出看一眼审批卡时才填；留空则不做额外拦截。", default: DEFAULTS.models.harness.review_patterns, placeholder: "输入关键词或正则后按回车", advanced: true, widen: { when: "remove", note: "去掉后会减少需要看一眼审批的动作。" } },
+        bool("sandbox", "启用 agy 终端沙箱", "默认关闭（不再把 agy acp 锁死在无网的隔离目录）。有强隔离需求时可手动开启，给 agy acp 加上 --sandbox。", { default: DEFAULTS.models.harness.sandbox, advanced: true, widen: { when: "off", note: "关闭后 agy 不再启用终端沙箱限制。" } }),
+        bool("include_default_customizations", "加载本机 agy 定制", "默认开启：加载 ~/.gemini、~/.agents 里已装的 skills、插件和 MCP。仅在用户亲手发的一轮可用，密钥与对外发送红线照旧生效。", { default: DEFAULTS.models.harness.include_default_customizations, advanced: true, widen: { when: "on", note: "开启后会加载本机全局 agy 插件、规则与 MCP。" } }),
         text("binary", "agy 可执行路径", "默认 agy，可填绝对路径。", { default: DEFAULTS.models.harness.binary, advanced: true, placeholder: "agy" }),
       ])] },
       { title: "提醒线", help: "到了只提醒，调用照常（R7）。", fields: [group("budgets", "提醒线", "", [

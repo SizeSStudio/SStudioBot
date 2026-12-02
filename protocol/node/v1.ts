@@ -140,6 +140,11 @@ export const SessionOpen = z.object({
    * it). A node or agent that can't promise that answers 422 instead of running it with more (node adapters/offline.ts).
    */
   offline: z.boolean().optional(),
+  /**
+   * #94: what the worker may do without a card — strict (everything asks) or workspace-auto (work inside cwd runs;
+   * deleting, pushing, sending off the machine and writing outside cwd ask). Absent = the node's own default.
+   */
+  permission: z.enum(["strict", "workspace-auto"]).optional(),
 });
 export const SessionOpenRes = z.object({
   session_ref: ref,

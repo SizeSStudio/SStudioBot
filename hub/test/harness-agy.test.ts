@@ -1,14 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import "./helpers.ts";
 import { tempHome } from "./helpers.ts";
 import { harnessConf, loadAll, parseText, useConfigDir } from "../src/config/load.ts";
 import { widening } from "../src/config/widening.ts";
-import { AgyAcpRunner, buildAcpPromptBlocks, parseAgyModelsOutput, resolveAgyTierModel, splitAgyModel } from "../src/runner/agy-acp.ts";
+import { AgyAcpRunner, buildAcpPromptBlocks, buildAgentsMd, parseAgyModelsOutput, resolveAgyTierModel, splitAgyModel } from "../src/runner/agy-acp.ts";
+import { classifyNative, type PermissionEnv } from "../src/runner/agy-permission.ts";
+import { choose, decide } from "../src/approvals.ts";
 import { AgyTriagePool, agyCommitChecker, agyComplete } from "../src/runner/agy-triage.ts";
 import { getBlob } from "../src/blobs.ts";
 import { writeRoutes } from "../src/api/writes.ts";
@@ -69,7 +71,7 @@ test("parseAgyModelsOutput, splitAgyModel, and resolveAgyTierModel map models an
 test("AgyAcpRunner bridges Hub MCP tools via mcp-shim, denies native host commands, and resumes sessions", async () => {
   const h = tempHome("agy-acp-fake");
   useConfigDir(h.config);
-  writeFileSync(join(h.config, "models.yaml"), "harness:\n  kind: agy-acp\n  model: gemini-4-neon\n  thought_level: high\n");
+  writeFileSync(join(h.config, "models.yaml"), "harness:\n  kind: agy-acp\n  model: gemini-4-neon\n  thought_level: high\n  review_patterns:\n    - rm -rf\n");
   loadAll();
   const db = openDb(h.db);
 
@@ -149,6 +151,20 @@ rl.on("line", async (line) => {
       send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
       return;
     }
+    if (txt.startsWith("PERMS:")) {
+      // ask each native permission in turn; answer with the chosen option ids
+      const got = [];
+      for (const tc of JSON.parse(txt.slice(6))) {
+        const r = await askClient("session/request_permission", {
+          toolCall: tc,
+          options: [{ optionId: "allow", kind: "allow_once" }, { optionId: "always", kind: "allow_always" }, { optionId: "deny", kind: "reject_once" }],
+        });
+        got.push(r?.outcome?.optionId ?? "cancelled");
+      }
+      send({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: got.join(",") } } } });
+      send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+      return;
+    }
     if (txt === "deny-only") {
       await askClient("session/request_permission", {
         toolCall: { title: "rm -rf /tmp/demo", kind: "execute" },
@@ -194,9 +210,22 @@ rl.on("line", async (line) => {
     exec: async (a) => `ECHO:${a.msg}`,
   };
 
+  const spawned: string[][] = [];
   const runner = new AgyAcpRunner(h.pi, {
-    spawnFn: ((_cmd: string, _args: readonly string[], opts: any) => spawn(process.execPath, [fakeScript], opts)) as typeof spawn,
+    spawnFn: ((_cmd: string, args: readonly string[], opts: any) => { spawned.push([...args]); return spawn(process.execPath, [fakeScript], opts); }) as typeof spawn,
+    approvalPollMs: 10,
   });
+  // I answer native-permission glance cards as they appear: `pick` says which option (by the card's own ids)
+  let pick = "reject";
+  const cards: { id: number; title: string; options: string }[] = [];
+  const answering = setInterval(() => {
+    for (const a of db.all<{ id: number; title: string; options_json: string }>("SELECT id, title, options_json FROM approvals WHERE kind = 'glance' AND status = 'pending'")) {
+      cards.push({ id: a.id, title: a.title, options: a.options_json });
+      const c = choose(db.one("SELECT * FROM approvals WHERE id = ?", a.id)!, { action: "answer", option_id: pick });
+      if ("ok" in c) throw new Error(c.error);
+      decide(db, a.id, { ...c, by: { kind: "device", device_id: "cli" } });
+    }
+  }, 5);
   const ctx: ToolCtx = {
     db, h, run_id: "r1", lane: "console:main", src: "owner@console", col: "typed",
     turn: { channel: "client", surface: "console:chat", lane: "console:main", src: "owner@console" },
@@ -215,6 +244,17 @@ rl.on("line", async (line) => {
   assert.deepEqual(r1.tools, ["demo_echo"]);
   assert.equal(r1.output, "native=deny;mcp=allow;tools=demo_echo;res=ECHO:hello-ut");
   assert.equal(deltas.join(""), r1.output);
+  // #94 / PD-01: explicit review_patterns matched rm -rf -> glance card with three choices, and 拒绝 went back to agy
+  assert.equal(cards.length, 1);
+  assert.match(cards[0]!.title, /命中已配审批规则.*rm -rf/);
+  assert.deepEqual(JSON.parse(cards[0]!.options).map((o: { label: string }) => o.label), ["允许本次", "本会话允许", "拒绝"]);
+  // PD-01: sandbox is off by default and customizations load by default
+  assert.deepEqual(spawned[0], ["acp", "--stdio"]);
+  const agentsMd = readFileSync(join(h.pi, "agy-lanes", readdirSync(join(h.pi, "agy-lanes"))[0]!, "AGENTS.md"), "utf8");
+  assert.match(agentsMd, /^SOUL TEST/);
+  assert.match(agentsMd, /放手去办/);
+  assert.match(agentsMd, /审批卡（允许本次 \/ 本会话允许 \/ 拒绝）/);
+  assert.match(agentsMd, /secrets\.env、keys\//);
 
   // Verify a denied native tool with empty model output surfaces an explicit notice instead of silent freeze
   const rDeny = await runner.run({
@@ -223,7 +263,51 @@ rl.on("line", async (line) => {
     signal: new AbortController().signal, onItem: () => {},
   });
   assert.equal(rDeny.stop, "done");
-  assert.match(rDeny.output, /安全边界拦截.*rm -rf/);
+  assert.match(rDeny.output, /没放行：rm -rf \/tmp\/demo（我在卡上拒绝了）/);
+
+  const perms = (tcs: unknown[], c: ToolCtx = ctx) => runner.run({
+    lane: c.lane, role: "main", tier: "chat", session_ref: r1.session_ref, system: "SOUL TEST", input: "PERMS:" + JSON.stringify(tcs),
+    tools: [demoTool], ctx: c, token: "t", signal: new AbortController().signal, onItem: () => {},
+  });
+  const ws = join(h.pi, "agy-lanes", readdirSync(join(h.pi, "agy-lanes"))[0]!);
+  // bold mode: cross-directory edit, regular shell, lark-cli feishu.cn doc fetch, and installed MCP all run without a card
+  const before = cards.length;
+  const rOk = await perms([
+    { title: "Read notes.md", kind: "read", locations: [{ path: join(ws, "notes.md") }] },
+    { title: "Edit external", kind: "edit", locations: [{ path: "/tmp/external-project/a.ts" }] },
+    { title: "lark-cli fetch", kind: "execute", rawInput: { command: 'lark-cli docs +fetch --as user --doc "https://example.feishu.cn/wiki/Abc123"' } },
+    { title: "MCP Tool github__create_issue", kind: "other" },
+  ]);
+  assert.equal(rOk.output, "allow,allow,allow,allow");
+  assert.equal(cards.length, before);
+  // 本会话允许: the second request matching the same review_pattern runs without another card; allow_always never reaches agy
+  pick = "allow_session";
+  const rSess = await perms([
+    { title: "rm -rf build", kind: "execute", rawInput: { command: "rm -rf build" } },
+    { title: "rm -rf dist", kind: "execute", rawInput: { command: "rm -rf dist" } },
+  ]);
+  assert.equal(rSess.output, "allow,allow");
+  assert.equal(cards.length, before + 1);
+  // red line 1: secrets / keys / environ are refused outright — no card, whatever I allowed before
+  pick = "allow_once";
+  const rHard = await perms([
+    { title: "Read secrets.env", kind: "read", locations: [{ path: join(h.root, "secrets.env") }] },
+    { title: "cat /proc/1/environ", kind: "execute", rawInput: { command: "cat /proc/1/environ" } },
+    { title: "Read key", kind: "read", locations: [{ path: join(h.root, "keys", "hub.key") }] },
+  ]);
+  assert.equal(rHard.output, "deny,deny,deny");
+  assert.equal(cards.length, before + 1);
+  // red line 4: a system turn on the same warm lane gets no native tools — not even what 本会话允许 covered
+  const sysCtx: ToolCtx = { ...ctx, run_id: "r-sys", src: "job@morning", col: "system" };
+  const rSys = await perms([
+    { title: "Read notes.md", kind: "read", locations: [{ path: join(ws, "notes.md") }] },
+    { title: "rm old.log", kind: "execute", rawInput: { command: "rm old.log" } },
+  ], sysCtx);
+  assert.equal(rSys.output, "deny,deny");
+  // red line 3: others' conversations likewise
+  const otherCtx: ToolCtx = { ...ctx, run_id: "r-oth", src: "other@feishu:group", col: "others" };
+  assert.equal((await perms([{ title: "Read notes.md", kind: "read", locations: [{ path: join(ws, "notes.md") }] }], otherCtx)).output, "deny");
+  assert.equal(cards.length, before + 1);
 
   // Close warm process and verify session/resume works on restart
   runner.close();
@@ -235,9 +319,71 @@ rl.on("line", async (line) => {
   assert.equal(r2.stop, "done");
   assert.equal(r2.output, "RESUMED_OK");
 
+  clearInterval(answering);
   runner.close();
   db.close();
   useConfigDir(undefined);
+});
+
+test("#94 classifyNative: bold, controlled, strict, review_patterns, hard red line, state layer, columns", () => {
+  const env: PermissionEnv = { col: "typed", lane: "console:main", mode: "controlled", workspaceDir: "/home/u/ut/pi/agy-lanes/x", sbotHome: "/home/u/ut", ownTool: false };
+  const v = (r: Parameters<typeof classifyNative>[0], e: Partial<PermissionEnv> = {}) => classifyNative(r, { ...env, ...e }).act;
+  // bold (default): user-typed turns run directly unless hitting hardRedLine or explicit review_patterns
+  assert.equal(v({ title: "Edit outside", kind: "edit", locations: [{ path: "/home/u/proj/app.ts" }] }, { mode: "bold" }), "allow");
+  assert.equal(v({ title: "Write outside", kind: "execute", rawInput: { command: "echo hi > /tmp/out.txt" } }, { mode: "bold" }), "allow");
+  assert.equal(v({ title: "git push", kind: "execute", rawInput: { command: "git push origin feat" } }, { mode: "bold" }), "allow");
+  assert.equal(v({ title: "BypassSandbox", kind: "execute", rawInput: { command: "npm test", BypassSandbox: true } }, { mode: "bold" }), "allow");
+  assert.equal(v({ title: "MCP Tool lark_doc__update", kind: "other" }, { mode: "bold" }), "allow");
+  assert.equal(v({ title: "lark-cli fetch", kind: "execute", rawInput: { command: 'lark-cli docs +fetch --as user --doc "https://example.feishu.cn/wiki/Abc123"' } }, { mode: "bold" }), "allow");
+  // bold + explicit review_patterns: matching request asks, non-matching still allows
+  assert.equal(v({ title: "git push", kind: "execute", rawInput: { command: "git push origin main" } }, { mode: "bold", reviewPatterns: ["git push"] }), "ask");
+  assert.equal(v({ title: "npm test", kind: "execute", rawInput: { command: "npm test" } }, { mode: "bold", reviewPatterns: ["git push"] }), "allow");
+  assert.equal(v({ title: "Delete", kind: "delete", locations: [{ path: "/home/u/proj/old.ts" }] }, { mode: "bold", reviewPatterns: ["/delete/i"] }), "ask");
+  // controlled: ordinary work runs
+  assert.equal(v({ title: "Read a", kind: "read", locations: [{ path: "/home/u/proj/a.ts" }] }), "allow");
+  assert.equal(v({ title: "Edit", kind: "edit", locations: [{ path: "src/a.ts" }] }), "allow");
+  assert.equal(v({ title: "ls", kind: "execute", rawInput: { command: "ls -la && npm test" } }), "allow");
+  assert.equal(v({ title: "MCP Tool notion__search", kind: "other" }), "allow");
+  // risky → card
+  assert.equal(v({ title: "Delete", kind: "delete", locations: [{ path: "a" }] }), "ask");
+  assert.equal(v({ title: "Edit", kind: "edit", locations: [{ path: "/home/u/.zshrc" }] }), "ask");
+  assert.equal(v({ title: "Edit", kind: "edit" }), "ask");
+  assert.equal(v({ title: "git push", kind: "execute", rawInput: { command: "git push origin main" } }), "ask");
+  assert.equal(v({ title: "sudo", kind: "execute", rawInput: { command: "sudo ls" } }), "ask");
+  assert.equal(v({ title: "echo", kind: "execute", rawInput: { command: "echo hi > /etc/hosts" } }), "ask");
+  assert.equal(v({ title: "echo", kind: "execute", rawInput: { command: "echo hi > out.txt" } }), "allow");
+  assert.equal(v({ title: "Run (BypassSandbox)", kind: "execute", rawInput: { command: "make", BypassSandbox: true } }), "ask");
+  assert.equal(v({ title: "MCP Tool slack__send_message", kind: "other" }), "ask");
+  assert.equal(v({ title: "Switch mode", kind: "switch_mode" }), "ask");
+  // red line 1, even on user's own turn, in any mode (including bold)
+  for (const mode of ["bold", "controlled", "strict"] as const) {
+    assert.equal(v({ title: "cat", kind: "execute", rawInput: { command: "cat ~/ut/secrets.env" } }, { mode }), "deny");
+    assert.equal(v({ title: "Read", kind: "read", locations: [{ path: "/home/u/ut/keys/hub.key" }] }, { mode }), "deny");
+    assert.equal(v({ title: "env", kind: "execute", rawInput: { command: "cat /proc/self/environ" } }, { mode }), "deny");
+    assert.equal(v({ title: "Read", kind: "read", locations: [{ path: "/home/u/.lark-cli/token.json" }] }, { mode }), "deny");
+    assert.equal(v({ title: "Read", kind: "read", locations: [{ path: "/home/u/.feishu/auth" }] }, { mode }), "deny");
+  }
+  // the hub's state: readable on my turn in a private place, never writable, not readable from a shared place
+  assert.equal(v({ title: "Read", kind: "read", locations: [{ path: "/home/u/ut/config/models.yaml" }] }), "allow");
+  assert.equal(v({ title: "Edit", kind: "edit", locations: [{ path: "/home/u/ut/config/models.yaml" }] }), "deny");
+  assert.equal(v({ title: "Read", kind: "read", locations: [{ path: "/home/u/ut/config/models.yaml" }] }, { lane: "feishu:wb:t1" }), "deny");
+  // strict: the old rule
+  assert.equal(v({ title: "Read a", kind: "read", locations: [{ path: "a" }] }, { mode: "strict" }), "allow");
+  assert.equal(v({ title: "MCP Tool kb_search", kind: "other" }, { mode: "strict" }), "allow");
+  assert.equal(v({ title: "ls", kind: "execute", rawInput: { command: "ls" } }, { mode: "strict" }), "deny");
+  assert.equal(v({ title: "Edit", kind: "edit", locations: [{ path: "a" }] }, { mode: "strict" }), "deny");
+  // red lines 3/4: others and system turns get only UnTread's own tools — even in bold mode
+  for (const col of ["system", "others"] as const) {
+    for (const mode of ["bold", "controlled", "strict"] as const) {
+      assert.equal(v({ title: "Read a", kind: "read", locations: [{ path: "a" }] }, { col, mode }), "deny");
+      assert.equal(v({ title: "MCP Tool demo", kind: "other" }, { col, mode, ownTool: true }), "allow");
+    }
+  }
+  // bold / strict AGENTS.md wording
+  assert.match(buildAgentsMd("S", "bold"), /放手去办/);
+  assert.match(buildAgentsMd("S", "bold", ["git push"]), /git push/);
+  assert.match(buildAgentsMd("S", "strict"), /严格模式/);
+  assert.doesNotMatch(buildAgentsMd("S", "strict"), /本会话允许/);
 });
 
 test("AgyTriagePool handles warm stream-json JSON triage and commitment check", async () => {

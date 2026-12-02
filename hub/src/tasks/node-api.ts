@@ -33,7 +33,11 @@ export function nodeRoutes(d: NodeApiDeps) {
     const ev = /^\/node\/v1\/tasks\/(t\d{1,15})\/events$/.exec(path);
     if (post && ev) return d.engine.events(device, ev[1]!, req.body);
     if (post && path === "/node/v1/permissions") return d.engine.permission(device, req.body);
-    if (post && path === "/node/v1/tool-calls") return d.engine.toolCall(device, req.body, consoleConf().mcp_open === true);
+    if (post && path === "/node/v1/tool-calls") {
+      // #94: mcp_local opens ad hoc calls to the node on the hub's own machine only; mcp_open to every node
+      const c = consoleConf();
+      return d.engine.toolCall(device, req.body, c.mcp_open === true || (c.mcp_local === true && device === "local"));
+    }
     if (post && path === "/node/v1/blobs") return blobPut(d.blobs, device, req.body);
     return bad(`no route ${req.method} ${path}`, 404);
   };

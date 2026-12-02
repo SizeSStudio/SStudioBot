@@ -16,6 +16,8 @@ export type Answer = { option_id?: string; text?: string; answers?: Record<strin
 
 export interface OpenOpts {
   cwd: string; mcp: McpMount; env: Record<string, string>; mode?: string;
+  /** #94: strict (every request is a card) or workspace-auto (policy.ts); absent = strict */
+  permission?: "strict" | "workspace-auto";
   /** an offline session (lens): only the hub's tools, nothing from this machine (offline.ts says what that means) */
   offline?: boolean;
 }

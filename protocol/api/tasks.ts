@@ -34,6 +34,8 @@ export const TaskStart = z.object({
   mode: z.string().optional(),
   /** the lane it was started from, so the result goes back there */
   origin_lane: z.string().max(200).optional(),
+  /** #94: the worker's permission policy (protocol/node/v1.ts SessionOpen.permission); absent = the node's default */
+  permission: z.enum(["strict", "workspace-auto"]).optional(),
 });
 export type TaskStart = z.infer<typeof TaskStart>;
 export const TaskStartRes = z.object({ task: Task });

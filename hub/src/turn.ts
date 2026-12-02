@@ -1,6 +1,7 @@
 // Where a turn came from and where its reply goes (03 「inbox 和 run」), and the source label (R1) that decides which
 // tool column a run sees. One place computes both so the dispatcher, tools and journal never disagree.
 import type { Row } from "./db/db.ts";
+import { channelsConf } from "./config/load.ts";
 
 /** Reply target, stored as inbox.turn_ctx_json by whoever ingests. `channel` is any channel id ("client", "feishu", …). */
 export interface TurnContext {
@@ -20,9 +21,15 @@ export type Col = "typed" | "system" | "others";
  * §读5.1: where self/, body records, the timeline and personal threads may be shown whole — the client (console:*)
  * and my own Feishu DM. Every other place, even one where I type (the workbench, the admin chat), is shared: there
  * a turn I typed gets what a system turn gets (item level, no whole files) and nothing personal is listed ※.
- * (feishu:dm:owner is channels/feishu/state.ts OWNER_DM_LANE; spelled out so this file needs no imports.)
+ * Exception (#94): channels.yaml `feishu.workbench_private: true` says the workbench is a group only I am in, so its
+ * topics (feishu:wb:*) count as private too. Off by default; turning it on is a widening (config/widening.ts).
+ * (feishu:dm:owner is channels/feishu/state.ts OWNER_DM_LANE; spelled out to keep the feishu plugin out of here.)
  */
-export const seesPersonal = (lane: string): boolean => lane.startsWith("console:") || lane === "feishu:dm:owner";
+export const isPrivateWorkbench = (lane: string): boolean => {
+  if (!lane.startsWith("feishu:wb:")) return false;
+  try { return channelsConf().feishu.workbench_private === true; } catch { return false; }   // unreadable config: shared (fail closed)
+};
+export const seesPersonal = (lane: string): boolean => lane.startsWith("console:") || lane === "feishu:dm:owner" || isPrivateWorkbench(lane);
 
 /** The column the self/ guard and the prompt judge by: typed in a shared place counts as system there. */
 export const privacyCol = (col: Col, lane: string): Col => (col === "typed" && !seesPersonal(lane) ? "system" : col);

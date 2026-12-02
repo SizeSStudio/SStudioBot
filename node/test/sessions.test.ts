@@ -123,7 +123,9 @@ test("permission → card → answer: a bare `reject` is a no, allow_once a yes;
   const p = s.hub.permissions[0];
   assert.equal(p.task_id, a.task);
   assert.equal(p.detail.command, "rm -rf build");
-  assert.deepEqual(p.options.map((x: any) => x.id), ["allow_once", "reject_once"]);
+  // #94: every card offers 允许本次 / 本任务允许同类 / 拒绝
+  assert.deepEqual(p.options.map((x: any) => x.id), ["allow_once", "allow_task", "reject_once"]);
+  assert.deepEqual(p.options.map((x: any) => x.label), ["允许本次", "本任务允许同类", "拒绝"]);
   // waiting: the hub's DELETE is refused
   assert.equal((await s.hub.request("DELETE", `/node/v1/sessions/${a.ref}`)).status, 409);
   const r = await s.hub.request("POST", `/node/v1/permissions/${p.request_id}`, { task_id: a.task, attempt: 1, option_id: "reject" });
@@ -147,10 +149,45 @@ test("ACP: set_mode default after session/new, no `always` offered, a bare rejec
   await until(() => s.hub.permissions.length === 1, 10_000, "permission");
   assert.match(s.log(), /acp mode default/);
   const p = s.hub.permissions[0];
-  assert.deepEqual(p.options.map((x: any) => x.kind), ["allow_once", "reject_once"]);
+  assert.deepEqual(p.options.map((x: any) => x.kind), ["allow_once", "allow_task", "reject_once"]);
   await s.hub.request("POST", `/node/v1/permissions/${p.request_id}`, { task_id: a.task, attempt: 1, option_id: "reject" });
   await until(() => s.hub.ended(a.task), 10_000, "turn_end");
   assert.match(s.log(), /acp answer ro/);
+  await s.end();
+});
+
+test("#94 workspace-auto: ordinary work runs without a card; 本任务允许同类 covers the next one of its kind; agy's always is never picked", async () => {
+  const s = await setup();
+  // strict (the default): even `npm test` is a card
+  const strict = await s.open("acp:fake", "AUTO");
+  await until(() => s.hub.permissions.length === 1, 10_000, "strict card");
+  await s.hub.request("POST", `/node/v1/permissions/${s.hub.permissions[0].request_id}`, { task_id: strict.task, attempt: 1, option_id: "allow_once" });
+  await until(() => s.hub.ended(strict.task), 10_000, "strict turn_end");
+  // workspace-auto: no card for it
+  const auto = await s.open("acp:fake", "AUTO", { permission: "workspace-auto" });
+  await until(() => s.hub.ended(auto.task), 10_000, "auto turn_end");
+  assert.equal(s.hub.permissions.length, 1);
+  assert.match(s.hub.ev(auto.task).filter((e) => e.k === "text").map((e: any) => e.delta).join(""), /allowed/);
+  // deleting still asks; 本任务允许同类 lets the second delete through without another card
+  const del = await s.open("acp:fake", "ASK2", { permission: "workspace-auto" });
+  await until(() => s.hub.permissions.length === 2, 10_000, "delete card");
+  await s.hub.request("POST", `/node/v1/permissions/${s.hub.permissions[1].request_id}`, { task_id: del.task, attempt: 1, option_id: "allow_task" });
+  await until(() => s.hub.ended(del.task), 10_000, "delete turn_end");
+  assert.equal(s.hub.permissions.length, 2);
+  assert.match(s.hub.ev(del.task).filter((e) => e.k === "text").map((e: any) => e.delta).join(""), /allowed allowed/);
+  assert.doesNotMatch(s.log(), /acp answer aa/, "the agent's own allow_always is never chosen");
+  // another task starts from nothing: the class was remembered for that task only
+  const next = await s.open("acp:fake", "ASK", { permission: "workspace-auto" });
+  await until(() => s.hub.permissions.length === 3, 10_000, "a new task asks again");
+  await s.hub.request("POST", `/node/v1/permissions/${s.hub.permissions[2].request_id}`, { task_id: next.task, attempt: 1, option_id: "reject" });
+  await until(() => s.hub.ended(next.task), 10_000, "next turn_end");
+  // Codex: on-request under workspace-auto, untrusted under strict; the sandbox stays workspace-write
+  const cx0 = await s.open("codex", "hi");
+  await until(() => s.hub.ended(cx0.task), 10_000, "codex strict turn_end");
+  const cx = await s.open("codex", "hi", { permission: "workspace-auto" });
+  await until(() => s.hub.ended(cx.task), 10_000, "codex turn_end");
+  assert.match(s.log(), /codex policy untrusted workspace-write/);
+  assert.match(s.log(), /codex policy on-request workspace-write/);
   await s.end();
 });
 

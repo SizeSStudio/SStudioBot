@@ -144,6 +144,10 @@ export interface HarnessConf {
   triage_model: string;
   sandbox: boolean;
   include_default_customizations: boolean;
+  /** #94 / PD-01: how native agy tools are treated on user-typed turns (others / system turns are always strict) */
+  permission_mode: "bold" | "controlled" | "strict";
+  /** #94 / PD-01: explicit patterns that trigger a glance review card in bold / controlled modes (default empty) */
+  review_patterns: string[];
 }
 export interface TierConf { endpoint: string; model: string; price?: { in: number; out: number; cache_read?: number; cache_write?: number }; context?: number; max_tokens?: number; thinking_budget?: number; daily_alert?: number; fallback?: Obj }
 export interface ModelsConf { harness?: Partial<HarnessConf>; endpoints?: Record<string, EndpointSpec>; tiers?: Partial<Record<Tier, TierConf>>; budgets?: { run_output_tokens?: number; daily_cost?: number } }
@@ -176,6 +180,10 @@ export function harnessConf(): HarnessConf {
     triage_model: typeof h.triage_model === "string" && h.triage_model.trim() ? h.triage_model.trim() : d.triage_model,
     sandbox: typeof h.sandbox === "boolean" ? h.sandbox : d.sandbox,
     include_default_customizations: typeof h.include_default_customizations === "boolean" ? h.include_default_customizations : d.include_default_customizations,
+    permission_mode: h.permission_mode === "strict" ? "strict" : h.permission_mode === "controlled" ? "controlled" : h.permission_mode === "bold" ? "bold" : d.permission_mode,
+    review_patterns: Array.isArray(h.review_patterns)
+      ? h.review_patterns.filter((x): x is string => typeof x === "string").map((s) => s.trim()).filter(Boolean)
+      : [...d.review_patterns],
   };
 }
 export function tierConf(t: Tier): TierConf {
@@ -242,6 +250,7 @@ export function consoleConf() {
   return {
     relay: { enabled: c.relay?.enabled === true, url: typeof c.relay?.url === "string" ? (c.relay.url as string) : undefined },
     mcp_open: c.mcp_open === true,
+    mcp_local: c.mcp_local === true,
     fcm: { enabled: c.fcm?.enabled === true },
   };
 }
@@ -250,7 +259,11 @@ export function channelsConf() {
   const c = obj("channels.yaml"), f: Obj = isObj(c.feishu) ? c.feishu : {};
   return {
     outlets: { ...DEFAULTS.channels.outlets, ...(isObj(c.outlets) ? c.outlets : {}) } as Record<string, string[]>,
-    feishu: { admin_chat: f.admin_chat as string | undefined, workbench_chat: f.workbench_chat as string | undefined, mode: (f.mode === "shadow" ? "shadow" : "live") as "live" | "shadow" },
+    feishu: {
+      admin_chat: f.admin_chat as string | undefined, workbench_chat: f.workbench_chat as string | undefined, mode: (f.mode === "shadow" ? "shadow" : "live") as "live" | "shadow",
+      // #94: the workbench is a group only I am in → its topics see personal things like my DM (turn.ts seesPersonal)
+      workbench_private: f.workbench_private === true,
+    },
   };
 }
 

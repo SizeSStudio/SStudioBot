@@ -8,11 +8,14 @@
 //   - no in-turn steering: steer() is false, the hub sends it as the next turn and the UI says so
 //   - a request for our own sbot tool (title `sbot:` / `mcp__sbot__`) is answered by the node; the gate is on the hub
 //   - no fs/terminal client capabilities: the agent uses its own tools, which ask through session/request_permission
-import { Channel, Table, errText, isReject, toMs, type AgentAdapter, type Answer, type OpenOpts, type PermissionOption } from "./types.ts";
+//   - #94: the session's policy (policy.ts) lets workspace work run and shows me 允许本次 / 本任务允许同类 / 拒绝 for
+//     the rest; the agent's own allow_always is never chosen
+import { Channel, Table, errText, toMs, type AgentAdapter, type OpenOpts } from "./types.ts";
+import { TaskPolicy, type WorkerAsk } from "./policy.ts";
 import { JsonRpc, killTree, spawnAgent, type Spawned } from "./rpc.ts";
 import { looksLikeQuota } from "./quota.ts";
 
-type S = { ch: Channel; rpc: JsonRpc; sp: Spawned; caps: any; running: boolean; released: boolean; text: string; item: number; resetsAt?: number; bound: boolean };
+type S = { ch: Channel; pol: TaskPolicy; rpc: JsonRpc; sp: Spawned; caps: any; running: boolean; released: boolean; text: string; item: number; resetsAt?: number; bound: boolean };
 
 export interface AcpOpts { name: string; cmd: string[] }
 
@@ -70,7 +73,7 @@ export function acpAdapter(o: AcpOpts): AgentAdapter {
     if (!bin) throw new Error(`ACP agent ${o.name} 没配命令`);
     const sp = spawnAgent(bin, args, { cwd: x.cwd, env: x.env });
     const rpc = new JsonRpc(sp.proc, true);
-    const s: S = { ch: new Channel(), rpc, sp, caps: {}, running: false, released: false, text: "", item: 0, bound: false };
+    const s: S = { ch: new Channel(), pol: new TaskPolicy(x.permission, x.cwd), rpc, sp, caps: {}, running: false, released: false, text: "", item: 0, bound: false };
     rpc.onRequest = (m, p) => request(s, m, p);
     rpc.onNotify = (m, p) => { if (m === "session/update" && s.bound) update(s, p?.update ?? {}); };
     try {
@@ -143,14 +146,10 @@ export function acpAdapter(o: AcpOpts): AgentAdapter {
       const id = pick(/^allow_once$/) ?? pick(/^allow/);
       return id ? { outcome: { outcome: "selected", optionId: id } } : { outcome: { outcome: "cancelled" } };
     }
-    // "always" options would make the agent remember a wider rule; they are not offered ※
-    const options: PermissionOption[] = all.filter((x) => x && x.kind !== "allow_always").map((x) => ({ id: String(x.optionId), label: String(x.name ?? x.kind ?? x.optionId), kind: String(x.kind ?? "") }));
-    const ans: Answer = await s.ch.request("permission", { title, detail: { tool: tc.kind ?? title, args: tc.rawInput ?? null, locations: tc.locations ?? null, tool_call_id: tc.toolCallId ?? null }, options });
-    if (isReject(ans, options)) {
-      const id = (ans.option_id && options.find((x) => x.id === ans.option_id && /^reject/.test(x.kind ?? ""))?.id) ?? pick(/^reject_once$/) ?? pick(/^reject/);
-      return id ? { outcome: { outcome: "selected", optionId: id } } : { outcome: { outcome: "cancelled" } };
-    }
-    return { outcome: { outcome: "selected", optionId: ans.option_id } };
+    // "always" options would make the agent remember a wider rule; they are never picked ※ (本任务允许同类 is ours)
+    const d = await s.pol.decide(s.ch, acpAsk(tc, title), { title, detail: { tool: tc.kind ?? title, args: tc.rawInput ?? null, locations: tc.locations ?? null, tool_call_id: tc.toolCallId ?? null } });
+    const id = d.allow ? pick(/^allow_once$/) : pick(/^reject_once$/) ?? pick(/^reject/);
+    return id ? { outcome: { outcome: "selected", optionId: id } } : { outcome: { outcome: "cancelled" } };
   }
 
   function update(s: S, u: any) {
@@ -177,6 +176,23 @@ export function acpAdapter(o: AcpOpts): AgentAdapter {
   }
 
   return a;
+}
+
+/** An ACP tool call in the policy's terms (kinds: read, edit, delete, move, search, execute, think, fetch, other). */
+export function acpAsk(tc: any, title: string): WorkerAsk {
+  const ri = (tc?.rawInput ?? {}) as Record<string, unknown>;
+  const s = (v: unknown) => (typeof v === "string" && v ? [v] : []);
+  const paths = [...(Array.isArray(tc?.locations) ? tc.locations.flatMap((l: any) => s(l?.path)) : []), ...s(ri.path), ...s(ri.file_path), ...s(ri.filePath)];
+  const kind = String(tc?.kind ?? "");
+  if (kind === "read" || kind === "search" || kind === "fetch" || kind === "think") return { tool: "read", paths };
+  if (kind === "edit" || kind === "move") return { tool: "edit", paths };
+  if (kind === "execute") {
+    const c = ri.command ?? ri.cmd;
+    return { tool: "command", command: Array.isArray(c) ? c.map(String).join(" ") : typeof c === "string" ? c : title };
+  }
+  const mcp = /^mcp__[\w-]+__([\w.-]+)$|^(?:run\s+)?mcp\s+tool\s+([\w:.-]+)$/i.exec(title.trim());
+  if (mcp) return { tool: "mcp", name: mcp[1] ?? mcp[2] };
+  return { tool: "other", name: kind || title };
 }
 
 /** ACP's diff content {path, oldText, newText} as a small unified-looking text (the card shows it as text). */

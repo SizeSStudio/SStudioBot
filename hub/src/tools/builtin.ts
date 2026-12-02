@@ -9,6 +9,7 @@ import { relToAgentHome } from "./guard.ts";
 import { colAccess, isPrivatePath } from "../memory/self-guard.ts";
 import { searchWiki } from "../memory/wiki.ts";
 import { setEase } from "../push/queue.ts";
+import { isPrivateWorkbench } from "../turn.ts";
 
 // queueReply lives in reply.ts now (the others column needs the commitment check next to it)
 export { queueReply } from "../reply.ts";
@@ -90,7 +91,8 @@ export function registerBuiltinTools() {
     cols: { typed: true, system: false, others: false },
     description: "在本机节点上以节点账号跑一条 bash 命令（bash -lc），返回退出码、stdout、stderr。不给 cwd 就在节点的默认目录（节点账号的 home）跑。不设时长；我说停会杀掉整个进程组。",
     schema: z.object({ cmd: z.string().min(1), cwd: z.string().optional() }),
-    touches: ({ cmd, cwd }, ctx) => ({ cmd: `${cmd}\n${cwdOf(ctx, cwd)}` }),
+    // the guard matches cmd and cwd together; only cmd is judged for being read-only (guard.ts)
+    touches: ({ cmd, cwd }, ctx) => ({ cmd, cwd: cwdOf(ctx, cwd) }),
     async exec({ cmd, cwd }, ctx) {
       const r = await needNode(ctx).exec({ cmd, cwd: cwdOf(ctx, cwd) }, ctx.signal);
       return [`exit ${r.code ?? `signal ${r.signal}`}`, r.stdout && `stdout:\n${r.stdout}`, r.stderr && `stderr:\n${r.stderr}`].filter(Boolean).join("\n");
@@ -144,7 +146,7 @@ export function registerBuiltinTools() {
     description: "切省心（on=true）或回常态（on=false）。只在我这一轮亲口说了（比如「这几天省心点」「回常态」）时用；省心只收窄推送，别的都不变。",
     schema: z.object({ on: z.boolean() }),
     async exec({ on }, ctx) {
-      if (ctx.lane !== "console:main" && ctx.lane !== "feishu:dm:owner") return "error: 省心只在我的私聊或主对话里切";
+      if (ctx.lane !== "console:main" && ctx.lane !== "feishu:dm:owner" && !isPrivateWorkbench(ctx.lane)) return "error: 省心只在我的私聊、主对话或只有我的工作台里切";
       const e = setEase(ctx.db, on, { actor: `run:${ctx.run_id}`, source: "chat" });
       return e.on ? `省心开了（第 ${e.day} 天）。只收窄推送；等我回的、审批、任务里程碑、我设的提醒、告警照推。` : "回常态了。";
     },

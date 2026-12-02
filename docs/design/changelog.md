@@ -2,6 +2,9 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### agy 权限改为能力优先、放手干活默认（#94 / PD-01 / PD-02 / US-20，2026-12-02）
+§底3.8 风险表加两行：`commandGuard` 分硬红线和状态层（用户在私聊或客户端亲手发的那一轮可只读排查主的非密钥目录，写照旧拒；凭证目录正则收窄为仅匹配本地隐藏目录 `~/.lark-cli/`、`~/.feishu/`、`~/.config/lark`，不再误杀 `*.feishu.cn` 网址或运行 `lark-cli docs +fetch`）；主对话 Antigravity 原生工具按 `harness.permission_mode` 分为 `bold`（默认）/ `controlled` / `strict`，`sandbox` 默认改为 `false`，`include_default_customizations` 默认 `true`，新增可选 `review_patterns`（默认 `[]`）。`bold` 下用户亲手轮次过硬红线后默认放手干活，仅命中用户显式配置的 `review_patterns` 时弹看一眼卡（允许本次 / 本会话允许 / 拒绝）并原地继续；他人会话与系统/定时轮次始终拒用原生工具。§办3.3 加任务权限策略 `strict` / `workspace-auto`（默认仍 `strict`），卡上三选项多了「本任务允许同类」，只记在节点这次 session、不转给 agent。§办3.2 反向开放加 `mcp_local`（只开本机节点，默认关）。§读5.1 加 `feishu.workbench_private`（默认关）。四条红线不变：只放开用户亲手轮次；以用户名义对外发消息一律审批卡；密钥与凭证文件只写不读不打印；`self/` 与生辰不进群和他人会话、支付/转账/删他人内容硬禁。
+
 ### 称谓统一（#101，2026-12-02）
 只改措辞，不动行为：除冻结的 `core/` 外，界面、提示词、测试、工作流 skill 和文档里对 owner 的旧称谓一律改为「用户」，对本人说话处改「你/我」（§0 平等的用词）。旧条目里的这个称谓也一并换了，其余口吻和编号不变。`people.yaml` 自动补的 `owner.name` 默认值改为「用户」。
 

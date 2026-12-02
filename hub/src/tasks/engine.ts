@@ -182,6 +182,8 @@ export class TaskEngine {
         id, o.origin_lane ?? null, redact(o.goal), o.context != null ? redact(o.context) : null, o.repo ?? null, node, agent,
         o.cwd ?? o.repo ?? null, o.mode ?? null, now);
       if (o.profile) db.kvSet(`task.profile:${id}`, o.profile);
+      // #94: no column for it (like the profile); every attempt opens with the same policy
+      if (o.permission) db.kvSet(`task.permission:${id}`, o.permission);
       touchThread(db, lane(id), now);
       // 限1 (§办3.3): work on a machine other than the hub's own → tell me once, don't wait for me
       if (node !== "local") pushNotice(db, `task:${id}:dispatched`, lane(id), `任务 ${id} 派到了「${nodes.name(node)}」：${redact(o.goal).slice(0, 80)}`);
@@ -509,7 +511,9 @@ export class TaskEngine {
     const c = b.data;
     if (!c.task_id) {
       // an agent I started myself (05 反向开放): off unless console.yaml mcp_open (turning it on is a widening)
-      if (!mcpOpen) return { status: 403, body: { error: "MCP 入口没开（console.yaml mcp_open）" } };
+      if (!mcpOpen) return { status: 403, body: { error: device === "local"
+        ? "本机 MCP 入口没开：到 设置 › 外部入口 打开「本机 MCP 入口」（console.yaml mcp_local: true），本机的 agent 就能调"
+        : "MCP 入口没开（console.yaml mcp_open）" } };
       return { status: 200, body: await callNodeTool(this.#d.db, this.#d.h, { device, call: c }) };
     }
     const t = this.#task(c.task_id);
@@ -626,6 +630,7 @@ export class TaskEngine {
     });
     const req: SessionOpen = {
       task_id: id, attempt, agent, cwd, prompt: redact(prompt), ...(t.mode ? { mode: String(t.mode) } : {}),
+      ...(permissionOf(db, id) ? { permission: permissionOf(db, id) } : {}),
       ...(prof ? { tools: prof.tools(), ...(prof.offline ? { offline: true } : {}) } : {}),
       ...(busy ? { worktree: { repo: String(t.repo), branch: `sbot/${id}` } } : {}),
       ...(o.resume ? { resume_ref: o.resume } : {}),
@@ -916,6 +921,12 @@ export class TaskEngine {
  * else the agent's first reject option, else `reject`; approved → the chosen option unless it is a reject kind, else
  * the first allow option. An ask carries my text / answers.
  */
+/** #94: the task's worker policy, when it was started with one (kv `task.permission:<id>`). */
+export function permissionOf(db: Db, id: string): "strict" | "workspace-auto" | undefined {
+  const v = db.kvGet(`task.permission:${id}`);
+  return v === "strict" || v === "workspace-auto" ? v : undefined;
+}
+
 export function answerFor(a: Row): { option_id?: string; text?: string; answers?: Record<string, string> } {
   const opts = (() => { try { return JSON.parse(String(a.options_json ?? "[]")) as { id: string; kind?: string }[]; } catch { return []; } })();
   const ans = json(a.answer_json) as { option_id?: string; text?: string; answers?: Record<string, string> };

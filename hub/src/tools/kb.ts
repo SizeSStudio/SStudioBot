@@ -4,7 +4,8 @@
 // 1. Scope is ALWAYS computed on the hub via self-guard.ts (`colAccess`) + thread domain — never widened by model args:
 //    - access === "none" (others / unknown) → HARD DENY at hub (0 node requests).
 //    - access === "summary" (workbench, admin group, job@ / system@ timers, tasks, approvals) → forced `work_only`.
-//    - access === "whole" (owner-typed in client or owner Feishu DM):
+//    - access === "whole" (owner-typed in client, owner Feishu DM, or a workbench declared private —
+//      channels.yaml feishu.workbench_private, #94; turn.ts seesPersonal is the one place that decides):
 //        personal thread / console:main / feishu:dm:owner → `owner`
 //        work thread → `non_sensitive`
 // 2. Output is wrapped in `<kb_context ... untrusted="external_corpus">` so nightly `dream` never misattributes
@@ -37,7 +38,7 @@ export function kbScopeFor(col: Col, lane: string, db: Db): KbScope | null {
   const access = colAccess(col, lane);
   if (access === "none") return null;
   if (access === "summary") return "work_only";
-  // access === "whole": owner-typed in client (`console:*`) or owner Feishu DM (`feishu:dm:owner`)
+  // access === "whole": owner-typed in client (`console:*`), owner Feishu DM (`feishu:dm:owner`) or a private workbench topic
   const row = db.one<{ domain: string | null }>("SELECT domain FROM threads WHERE lane = ?", lane);
   const domain = row?.domain ?? threadSpec(lane)?.domain ?? "work";
   return domain === "personal" ? "owner" : "non_sensitive";

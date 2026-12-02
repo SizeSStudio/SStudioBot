@@ -574,3 +574,54 @@ describe("untread-ledger plugin (§读5.1 redline)", () => {
     assert.ok(!res.stdout.includes("Personal matter approval"), "approvals tied to personal matters must never be exported");
   });
 });
+
+describe("structured rows for the hub's matter timeline (#107)", () => {
+  // fictional entities and rows only
+  function seed() {
+    const db = openDb(":memory:");
+    const ent = db.prepare("INSERT INTO entities(id, kind, domain, name, aliases_json) VALUES (?, ?, ?, ?, ?)");
+    ent.run("ent:repo:alpha", "repo", "work:main", "alpha-app", JSON.stringify(["阿尔法"]));
+    ent.run("ent:repo:beta", "repo", "work:main", "beta-svc", "[]");
+    ent.run("ent:person:zed", "person", "work:main", "Zed Fictional", "[]");
+    ent.run("ent:proj:diary", "project", "study:personal", "私人日记", "[]");
+    const art = db.prepare("INSERT INTO artifacts(id, kind, category, domain, entity_id, mount_id, uri, title, summary, mtime) VALUES (?, 'markdown', 'repo_doc', 'work:main', ?, 'm1', ?, ?, '', ?)");
+    art.run("a:alpha:readme", "ent:repo:alpha", "https://example.invalid/alpha/README.md", "Alpha README", Date.now() - 3_600_000);
+    art.run("a:beta:readme", "ent:repo:beta", "/tmp/beta/README.md", "Beta README", Date.now() - 3_600_000);
+    const ev = db.prepare("INSERT INTO events(kind, domain, entity_id, ts, agent, summary) VALUES (?, 'work:main', ?, ?, ?, ?)");
+    ev.run("git_commit", "ent:repo:alpha", "2026-11-20T10:00:00Z", "git", "feat: alpha login");
+    ev.run("decision", "ent:repo:alpha", "2026-11-21T10:00:00Z", "human", "选 SQLite 不选 Postgres");
+    ev.run("git_commit", "ent:repo:beta", "2026-11-22T10:00:00Z", "git", "fix: beta crash");
+    const cl = db.prepare("INSERT INTO claims(domain, entity_id, topic, text, status, doc_date) VALUES ('work:main', ?, ?, ?, ?, ?)");
+    cl.run("ent:repo:alpha", "存储", "用 SQLite", "active", "2026-11-21");
+    cl.run("ent:repo:alpha", "存储", "用 Postgres", "rejected", "2026-11-10");
+    cl.run("ent:repo:beta", "部署", "上 k8s", "active", "2026-11-15");
+    return db;
+  }
+
+  it("kb_timeline / kb_recent / kb_claims filter by entity_id and return rows only when asked", () => {
+    const db = seed();
+    const tl = dispatchKbTool(db, "kb_timeline", { entity_id: "ent:repo:alpha", rows: true }, { scope: "owner" });
+    assert.equal(tl.ok, true);
+    assert.deepEqual(tl.rows?.map((r) => r.summary).sort(), ["feat: alpha login", "选 SQLite 不选 Postgres"]);
+    assert.equal(dispatchKbTool(db, "kb_timeline", { entity_id: "ent:repo:alpha" }, { scope: "owner" }).rows, undefined);
+    // the hub's kb_timeline tool sends `q`
+    assert.equal(dispatchKbTool(db, "kb_timeline", { q: "crash", rows: true }, { scope: "owner" }).rows?.length, 1);
+
+    const docs = dispatchKbTool(db, "kb_recent", { entity_id: "ent:repo:beta", days: 30, rows: true }, { scope: "owner" });
+    assert.deepEqual(docs.rows?.map((r) => r.id), ["a:beta:readme"]);
+
+    const cs = dispatchKbTool(db, "kb_claims", { entity_id: "ent:repo:alpha", include_rejected: true, rows: true }, { scope: "owner" });
+    assert.deepEqual(cs.rows?.map((r) => `${r.status}:${r.text}`).sort(), ["active:用 SQLite", "rejected:用 Postgres"]);
+    db.close();
+  });
+
+  it("kb_overview rows list bindable entities (no people), inside the scope ceiling", () => {
+    const db = seed();
+    const all = dispatchKbTool(db, "kb_overview", { rows: true }, { scope: "owner" });
+    assert.deepEqual(all.rows?.map((r) => r.id).sort(), ["ent:proj:diary", "ent:repo:alpha", "ent:repo:beta"]);
+    assert.deepEqual(all.rows?.find((r) => r.id === "ent:repo:alpha")?.aliases, ["阿尔法"]);
+    const work = dispatchKbTool(db, "kb_overview", { rows: true }, { scope: "work_only" });
+    assert.deepEqual(work.rows?.map((r) => r.id).sort(), ["ent:repo:alpha", "ent:repo:beta"]);
+    db.close();
+  });
+});

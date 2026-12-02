@@ -213,6 +213,34 @@ export function getOverview(
   return { markdown, estTokens, flatIndexEstTokens, savingsPct, domains: doms };
 }
 
+export interface EntityListRow {
+  id: string;
+  kind: string;
+  domain: string;
+  name: string;
+  aliases: string[];
+}
+
+/** Bindable entities (repos, projects, orgs, topics) for a hub-side picker; people and bare domains are left out. */
+export function listEntities(db: DatabaseSync, scope: AccessScope = "owner", limit = 300): EntityListRow[] {
+  const rows = db
+    .prepare(`
+      SELECT id, kind, domain, name, aliases_json FROM entities e
+      WHERE e.kind NOT IN ('person', 'domain') AND ${entityScopeClause("e", scope)}
+      ORDER BY CASE WHEN e.domain LIKE 'work:%' THEN 0 ELSE 1 END, e.name
+      LIMIT ?
+    `)
+    .all(Math.max(1, Math.min(limit, 500))) as unknown as { id: string; kind: string; domain: string; name: string; aliases_json: string | null }[];
+  return rows.map((r) => {
+    let aliases: string[] = [];
+    try {
+      const v = JSON.parse(r.aliases_json || "[]") as unknown;
+      if (Array.isArray(v)) aliases = v.filter((x): x is string => typeof x === "string").slice(0, 12);
+    } catch { /* bad aliases_json: no aliases */ }
+    return { id: r.id, kind: r.kind, domain: r.domain, name: r.name, aliases };
+  });
+}
+
 interface EntityRecord {
   id: string;
   kind: string;
@@ -348,7 +376,7 @@ export interface RecentDocRow {
 
 export function getRecentDocs(
   db: DatabaseSync,
-  opts: { days?: number; category?: string; domain?: string; limit?: number; scope?: AccessScope } = {},
+  opts: { days?: number; category?: string; domain?: string; entityId?: string; limit?: number; scope?: AccessScope } = {},
 ) {
   const days = Math.max(1, Math.min(opts.days ?? 7, 365));
   const limit = Math.max(1, Math.min(opts.limit ?? 25, 100));
@@ -362,6 +390,10 @@ export function getRecentDocs(
   if (opts.domain) {
     where.push("a.domain = ?");
     args.push(opts.domain);
+  }
+  if (opts.entityId) {
+    where.push("a.entity_id = ?");
+    args.push(opts.entityId);
   }
   const rows = db
     .prepare(`
@@ -826,10 +858,14 @@ export function queryClaims(
   db: DatabaseSync,
   topic: string,
   includeRejected = true,
-  opts: { status?: string; domain?: string; scope?: AccessScope; limit?: number } = {},
+  opts: { status?: string; domain?: string; entityId?: string; scope?: AccessScope; limit?: number } = {},
 ): ClaimQueryRow[] {
   const where = [scopeClause("c", opts.scope ?? "owner")];
   const args: SQLInputValue[] = [];
+  if (opts.entityId) {
+    where.push("c.entity_id = ?");
+    args.push(opts.entityId);
+  }
   if (topic.trim()) {
     const like = `%${topic.trim()}%`;
     where.push("(c.topic LIKE ? OR c.text LIKE ? OR IFNULL(e.name,'') LIKE ?)");

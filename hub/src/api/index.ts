@@ -32,6 +32,8 @@ import { pushRoutes } from "./push-routes.ts";
 import { itselfStatusRoutes, type StatusDeps } from "./itself-status.ts";
 import { itselfWriteRoutes, type ItselfWriteDeps } from "./itself-writes.ts";
 import { ledgerRoutes } from "./ledger-routes.ts";
+import { matterTimelineRoutes } from "./matter-timeline.ts";
+import type { KbNodeTransport } from "../tools/registry.ts";
 import { Push } from "../push/queue.ts";
 
 export type { Caller, Conn, Out };
@@ -64,6 +66,8 @@ export interface ApiDeps {
   push?: Push;
   /** 它自己 (W5b): status reads always; the writes only when `writes` says where secrets.env and agent-home are */
   itself?: { status?: Omit<StatusDeps, "db" | "blobs">; writes?: Omit<ItselfWriteDeps, "db" | "blobs"> };
+  /** the KB node (#107 matter timeline); missing: the timeline has the hub's own strands only */
+  kbNodes?: KbNodeTransport;
 }
 
 const TIMELINE_BOOT = 20, PAGE = 50, PAGE_MAX = 200, LIST_MAX = 200;
@@ -108,10 +112,12 @@ export class Api {
       r("GET", "/api/v1/tasks/(t\\d{1,15})", (_q, _c, m) => this.#task(m[1]!)),
       r("GET", "/api/v1/nodes", () => this.#nodes()),
       ...pushRoutes(d.db, this.push).map((w) => r(w.method, w.path, w.fn)),
-      ...itselfStatusRoutes({ db: d.db, blobs: d.blobs, ...d.itself?.status }).map((w) => r(w.method, w.path, w.fn)),
+      ...itselfStatusRoutes({ db: d.db, blobs: d.blobs, kbNodes: d.kbNodes, ...d.itself?.status }).map((w) => r(w.method, w.path, w.fn)),
       ...(d.itself?.writes ? itselfWriteRoutes({ db: d.db, blobs: d.blobs, ...d.itself.writes }) : []).map((w) => r(w.method, w.path, w.fn)),
       // 读参觉改 (W5a)
       ...ledgerRoutes({ db: d.db, blobs: d.blobs }).map((w) => r(w.method, w.path, w.fn)),
+      // 单事全貌 (#107): matter ↔ KB entity bindings, one timeline per matter / project
+      ...matterTimelineRoutes({ db: d.db, kbNodes: d.kbNodes }).map((w) => r(w.method, w.path, w.fn)),
     ];
   }
 

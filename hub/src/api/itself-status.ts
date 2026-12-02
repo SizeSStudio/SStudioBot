@@ -610,7 +610,8 @@ export function itselfStatusRoutes(d: StatusDeps): { method: Req["method"]; path
     { method: "GET", path: "/api/v1/memory/kb-status", fn: () => ok(memoryKbStatus(db)) },
     { method: "GET", path: "/api/v1/memory/kb-query", fn: async (req) => {
       const q = parse(MemoryKbQueryQuery, req.query);
-      if (!q) return bad("tool must be one of kb_overview|kb_search|kb_claims|kb_recent|kb_browse|kb_people");
+      if (!q) return bad("tool must be one of kb_overview|kb_search|kb_claims|kb_recent|kb_browse|kb_people|kb_read_chunk");
+      if (q.tool === "kb_read_chunk" && !q.artifact_id?.trim()) return bad("kb_read_chunk 要 artifact_id");
       const target = d.kbNodes?.kbNode();
       if (!d.kbNodes || !target) {
         return ok({ ok: false, connected: false, nodeId: null, error: "本机知识库节点暂未连接" });
@@ -623,6 +624,7 @@ export function itselfStatusRoutes(d: StatusDeps): { method: Req["method"]; path
       if (q.status && q.status !== "all") args.status = q.status;
       if (q.domain?.trim()) args.domain = q.domain.trim();
       if (q.limit !== undefined) args.limit = q.limit;
+      if (q.tool === "kb_read_chunk") args.artifact_id = q.artifact_id!.trim();
       const kbReq: KbQueryReq = { tool: q.tool, args, scope: "owner", client: "untread-client" };
       try {
         const res = await d.kbNodes.request(target.deviceId, "POST", "/node/v1/kb/query", kbReq, 12_000);

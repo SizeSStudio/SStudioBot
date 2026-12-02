@@ -122,6 +122,7 @@ export function registerKbTools(): void {
       days: z.number().int().min(1).max(365).optional(),
       category: z.string().max(64).optional(),
       domain: z.string().max(64).optional(),
+      entity_id: z.string().max(120).optional(),
       limit: z.number().int().min(1).max(100).optional(),
     }),
   );
@@ -178,6 +179,7 @@ export function registerKbTools(): void {
       include_rejected: z.boolean().optional(),
       status: z.enum(["active", "rejected", "superseded", "disputed", "hypothesis"]).optional(),
       domain: z.string().max(64).optional(),
+      entity_id: z.string().max(120).optional(),
       limit: z.number().int().min(1).max(120).optional(),
     }),
   );

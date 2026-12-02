@@ -7,6 +7,7 @@ const sql = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8
 
 export const MIGRATIONS: { version: number; file: string }[] = [
   { version: 1, file: "v1.sql" },
+  { version: 2, file: "v2.sql" },
 ];
 export const LATEST = MIGRATIONS[MIGRATIONS.length - 1]!.version;
 

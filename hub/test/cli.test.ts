@@ -8,6 +8,7 @@ import { Usage, parseArgs, run } from "../src/cli.ts";
 import { FRAME_MAX, FrameReader, adminRequest, adminSocketPath, encodeLen, startAdminSocket } from "../src/admin-socket.ts";
 import { boot } from "../src/main.ts";
 import { StatusRes } from "../../protocol/api/status.ts";
+import { LATEST } from "../src/db/migrate.ts";
 
 test("parseArgs: the commands 03 lists", () => {
   assert.deepEqual(parseArgs(["status"]), { cmd: "status" });
@@ -55,11 +56,11 @@ test("hub boots and answers status over hub-admin.sock; socket 0600, run dir 070
     assert.match(s.hub_pk ?? "", /^[A-Za-z0-9_-]{43}$/);
     assert.equal(statSync(join(h.keys, "hub.key")).mode & 0o777, 0o600);
     assert.deepEqual(s.relay, { enabled: false, connected: false });
-    assert.equal(s.db_version, 1);
+    assert.equal(s.db_version, LATEST);
     assert.equal((await adminRequest(h.run, "GET", "/api/v1/nope")).status, 404);
     const out: string[] = [];
     assert.equal(await run(["status"], (x) => out.push(x), () => {}), 0);
-    assert.match(out.join("\n"), /数据库\s+v1/);
+    assert.match(out.join("\n"), new RegExp(`数据库\\s+v${LATEST}`));
     assert.equal(await run(["restore", "x.age", "--identity", "k"], () => {}, () => {}), 1, "refuses while a hub runs");
     // a second hub on the same home is refused
     await assert.rejects(startAdminSocket(h.run, async () => ({ status: 200 })), /already listening/);

@@ -736,6 +736,22 @@ CREATE TABLE matter_ops(
 ) STRICT;
 ```
 
+**matter_kb**　新（v2，#107）· 保留 · 无（按需拉，不进流）· 按事的 domain · 随事删
+```sql
+CREATE TABLE matter_kb(
+  matter_id INTEGER NOT NULL,
+  entity_id TEXT NOT NULL,           -- KB 实体 id（ent:repo:app 这类）
+  entity_name TEXT,
+  by TEXT NOT NULL,                  -- owner@client | owner@cli
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(matter_id, entity_id)
+) STRICT;
+CREATE INDEX matter_kb_entity ON matter_kb(entity_id);
+```
+- 事 ↔ 知识库实体（项目、仓库）。实体在节点的 kb.sqlite 里，这里只记 id 和绑定时的名字，节点离线也能显示。
+- `GET /api/v1/matters/:id/timeline` 按它把 KB 那边的提交、原件、主张和本地的事件、对话、任务、审批串成一条线；主线算上子事的绑定。
+- 只由我在客户端绑或解绑；自动匹配只给建议（标题、话头对实体名和别名），不自己写。
+
 **matter_reviews**　旧 matter_reviews · 清零（每日整理重新出）· 显式（tidy）· 按事的 domain · 不删
 ```sql
 CREATE TABLE matter_reviews(

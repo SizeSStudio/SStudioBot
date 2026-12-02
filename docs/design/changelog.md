@@ -2,6 +2,9 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 单事全貌：事 × 知识库 × 统一时间线（#107，2026-12-02）
+§读3.1 加「单事全貌」一条。新表 `matter_kb`（v2 迁移，`tech/04-schema.md`）记事和知识库实体的关联，只由用户在客户端手绑或解绑，自动只给建议（拿名字、别名和标题、keys 比，确定性，不调模型）。新的只读接口 `GET /api/v1/matters/:id/kb|timeline`、`GET /api/v1/kb/entities/:id/timeline`，新的写入接口 `POST /api/v1/matters/:id/kb`、`…/kb/unbind`（`confirmed`），协议只做加法。节点的 `KbQueryRes` 多一个可选字段 `rows`（结构化行，主要了才给）；`kb_recent`、`kb_timeline`、`kb_claims` 多一个 `entity_id` 过滤；`memory/kb-query` 多一个 `kb_read_chunk`，客户端拿它预览文档。客户端在事的详情里加时间线（按来源筛、决策概览、点进对话、任务或文档）。权限没放宽：知识库照旧按 `owner` 作用域，只在用户自己的客户端调；他人会话和节点都够不着。
+
 ### agy 权限改为能力优先、放手干活默认（#94 / PD-01 / PD-02 / US-20，2026-12-02）
 §底3.8 风险表加两行：`commandGuard` 分硬红线和状态层（用户在私聊或客户端亲手发的那一轮可只读排查主的非密钥目录，写照旧拒；凭证目录正则收窄为仅匹配本地隐藏目录 `~/.lark-cli/`、`~/.feishu/`、`~/.config/lark`，不再误杀 `*.feishu.cn` 网址或运行 `lark-cli docs +fetch`）；主对话 Antigravity 原生工具按 `harness.permission_mode` 分为 `bold`（默认）/ `controlled` / `strict`，`sandbox` 默认改为 `false`，`include_default_customizations` 默认 `true`，新增可选 `review_patterns`（默认 `[]`）。`bold` 下用户亲手轮次过硬红线后默认放手干活，仅命中用户显式配置的 `review_patterns` 时弹看一眼卡（允许本次 / 本会话允许 / 拒绝）并原地继续；他人会话与系统/定时轮次始终拒用原生工具。§办3.3 加任务权限策略 `strict` / `workspace-auto`（默认仍 `strict`），卡上三选项多了「本任务允许同类」，只记在节点这次 session、不转给 agent。§办3.2 反向开放加 `mcp_local`（只开本机节点，默认关）。§读5.1 加 `feishu.workbench_private`（默认关）。四条红线不变：只放开用户亲手轮次；以用户名义对外发消息一律审批卡；密钥与凭证文件只写不读不打印；`self/` 与生辰不进群和他人会话、支付/转账/删他人内容硬禁。
 

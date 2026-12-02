@@ -38,13 +38,11 @@ description: Pin 3 Issue 调度与合入官规范：分诊 GitHub Issues，过�
    若存在断裂映射或门禁未绿，直接 `agentapi send-message <worker_id>` 打回整改，不新开会话。
 3. **串行合入与自动刷新活工作台**：
    - 非 D 级且全绿：`gh pr merge <PR> --squash --delete-branch`。
-   - 刷新本地基线分支，重跑两份生成器并提交至孤儿分支 `ut-living`：
+   - 用单条原子脚本同步 `main`、同时重跑 `arch-scan` + `stories-check`、提交至孤儿分支 `ut-living`，并按需唤醒 Pin 1 / Pin 2：
      ```bash
-     node scripts/arch-scan.ts --code-dir . --living-dir .ut-work/living
-     node scripts/stories-check.ts --code-dir . --living-dir .ut-work/living
-     git -C .ut-work/living add arch-reality.json arch.html stories-report.json stories.html
-     git -C .ut-work/living commit -m "refresh: after PR #<PR> (issue #<N>)"
+     node scripts/living-refresh.ts --sync-main --notify
      ```
+     （本机启用 `npm run living:install-auto` 后，即使 PR 通过 GitHub / 飞书 `ut-issue-ops` 合入，也会经由 LaunchAgent 与 `post-merge` hook 自动兜底刷新。）
 4. **清理与归档**：
    - 删除临时 worktree：`git worktree remove .ut-work/issue-<N>`（确认无未提交残留）。
    - 若 PR 未自动关单，执行 `gh issue close <N> --comment "Merged via #<PR>"`。

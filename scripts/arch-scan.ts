@@ -447,8 +447,14 @@ function loadNotes(codeDir: string, livingDir: string): ArchNoteChecked[] {
   }));
 }
 
-export function scanArchitecture(codeDir: string, livingDir: string): ArchSnapshot {
+export type ScanArchOptions = {
+  branch?: string;
+  codeDirLabel?: string;
+};
+
+export function scanArchitecture(codeDir: string, livingDir: string, opts?: ScanArchOptions): ArchSnapshot {
   const root = resolve(codeDir);
+  const codeDirLabel = opts?.codeDirLabel ? resolve(opts.codeDirLabel) : root;
   const unitMap = new Map<UnitName, UnitSummary>();
   for (const u of UNITS) {
     unitMap.set(u.name, {
@@ -547,7 +553,7 @@ export function scanArchitecture(codeDir: string, livingDir: string): ArchSnapsh
   const activeUnits = units.filter((u) => u.status === "active");
   const frozenUnit = unitMap.get("core")!;
 
-  const branch = runGit(root, ["rev-parse", "--abbrev-ref", "HEAD"]) || "unknown";
+  const branch = opts?.branch || runGit(root, ["rev-parse", "--abbrev-ref", "HEAD"]) || "unknown";
   const sha = runGit(root, ["rev-parse", "HEAD"]) || "unknown";
   const shortSha = sha.slice(0, 7);
   const commitDate = runGit(root, ["show", "-s", "--format=%ci", "HEAD"]) || "";
@@ -559,7 +565,7 @@ export function scanArchitecture(codeDir: string, livingDir: string): ArchSnapsh
 
   return {
     generatedAt: new Date().toISOString(),
-    codeDir: root,
+    codeDir: codeDirLabel,
     git: { branch, sha, shortSha, commitDate, commitSubject, dirtyCount, aheadOfMain },
     totals: {
       activeSrcFiles: activeUnits.reduce((s, u) => s + u.srcFiles, 0),

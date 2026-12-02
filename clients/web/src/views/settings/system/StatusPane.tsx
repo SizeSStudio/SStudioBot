@@ -1,0 +1,157 @@
+import { useMemo } from 'react'
+import type { z } from 'zod'
+import type { HealthRes, OverviewRes, UsageRes } from '../../../../../../protocol/api/itself.ts'
+import { useHubMeta } from '../../../../../app/src/conn/client.ts'
+import { EmptyCard, SettingsPageHeader, SettingsRow, SettingsSection, StatusPill } from '../../../components/ui.tsx'
+import { Icon } from '../../../lib/icons.tsx'
+import { fmtTime } from '../../../lib/runtime.tsx'
+import { useHubGet } from '../../../lib/workbench.ts'
+
+type OverviewData = z.infer<typeof OverviewRes>
+type HealthData = z.infer<typeof HealthRes>
+
+// ── 3. Status & Weekly Health Pane ───────────────────────────────────────────────────────────────────────
+
+export function StatusPane() {
+  const hubMeta = useHubMeta()
+  const { data: ov, loading: ovLoading, reload: reloadOv } = useHubGet<OverviewData>('/api/v1/overview')
+  const { data: usage, reload: reloadUsage } = useHubGet<UsageRes>('/api/v1/usage', { days: '14' })
+  const { data: health, reload: reloadHealth } = useHubGet<HealthData>('/api/v1/health', { weeks: '6' })
+
+  const topModels = useMemo(() => {
+    if (!usage?.by_model) return []
+    const entries = Object.entries(usage.by_model).sort((a, b) => b[1].cost - a[1].cost).slice(0, 8)
+    const maxCost = Math.max(0.0001, ...entries.map(([, s]) => s.cost))
+    return entries.map(([model, sum]) => ({ model, sum, pct: Math.max(4, Math.round((sum.cost / maxCost) * 100)) }))
+  }, [usage])
+
+  return (
+    <div className="flex flex-col gap-6">
+      <SettingsPageHeader
+        title="运行状态与周体检"
+        description="实时监控主节点健康探针、近 14 天模型费用分布与自我改进周体检指标。"
+        actions={
+          <div className="flex items-center gap-2">
+            {hubMeta ? (
+              <StatusPill tone="neutral" dot>
+                <span className="font-mono">Hub {hubMeta.hub_sha.slice(0, 7)}</span>
+              </StatusPill>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => { reloadOv(); reloadUsage(); reloadHealth() }}
+              className="ut-btn-ghost px-2.5 py-1.5 text-xs inline-flex items-center gap-1"
+            >
+              <Icon name="refresh" size={12} />
+              <span>刷新</span>
+            </button>
+          </div>
+        }
+      />
+
+      {ovLoading && !ov ? (
+        <div className="text-xs text-[var(--ink-tertiary)]">加载主节点状态…</div>
+      ) : !ov ? (
+        <EmptyCard icon="server" title="尚未连上主节点" description="完成配对并建立 Noise NK 通道后，这里会实时展示主节点健康与用量。" />
+      ) : (
+        <>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="ut-card p-3.5">
+              <div className="text-[11px] text-[var(--ink-tertiary)]">今日花费</div>
+              <div className="text-[20px] font-semibold ut-num mt-0.5">${ov.today.cost.toFixed(3)}</div>
+              <div className="text-[11px] text-[var(--ink-tertiary)] ut-num mt-0.5">
+                {ov.today.budget != null ? `预算 $${ov.today.budget.toFixed(2)}` : '未设上限'} · {ov.today.calls} 次
+              </div>
+            </div>
+            <div className="ut-card p-3.5">
+              <div className="text-[11px] text-[var(--ink-tertiary)]">实时运行</div>
+              <div className="text-[20px] font-semibold ut-num mt-0.5">{ov.running.runs + ov.running.tasks}</div>
+              <div className="text-[11px] text-[var(--ink-tertiary)] mt-0.5">
+                对话 {ov.running.runs} · 节点任务 {ov.running.tasks}
+              </div>
+            </div>
+            <div className="ut-card p-3.5">
+              <div className="text-[11px] text-[var(--ink-tertiary)]">待审批 & 主动消息</div>
+              <div className="text-[20px] font-semibold ut-num mt-0.5">{ov.today.approvals_pending}</div>
+              <div className="text-[11px] text-[var(--ink-tertiary)] mt-0.5">
+                主动 {ov.today.proactive}{ov.today.proactive_cap != null ? ` / ${ov.today.proactive_cap}` : ''}
+              </div>
+            </div>
+            <div className="ut-card p-3.5">
+              <div className="text-[11px] text-[var(--ink-tertiary)]">记忆库</div>
+              <div className="text-[20px] font-semibold ut-num mt-0.5">{ov.memory.pages} 页</div>
+              <div className="text-[11px] text-[var(--ink-tertiary)] truncate mt-0.5">
+                {ov.memory.last_commit ? ov.memory.last_commit.subject : '暂无提交'}
+              </div>
+            </div>
+          </div>
+
+          <SettingsSection title="服务与通道健康探针">
+            {ov.health.length === 0 ? (
+              <div className="p-4 text-xs text-[var(--ink-tertiary)]">无健康检查条目</div>
+            ) : (
+              ov.health.map((h) => (
+                <SettingsRow
+                  key={h.name}
+                  title={<span className="font-mono text-[13px]">{h.name}</span>}
+                  badge={<StatusPill tone={h.ok ? 'ok' : 'danger'} dot>{h.ok ? '正常' : '异常'}</StatusPill>}
+                  description={h.detail || undefined}
+                  control={<span className="text-[11px] text-[var(--ink-tertiary)] ut-num">{fmtTime(h.at)}</span>}
+                />
+              ))
+            )}
+          </SettingsSection>
+
+          {topModels.length > 0 ? (
+            <SettingsSection title="近 14 天模型用量分布">
+              {topModels.map(({ model, sum, pct }) => (
+                <div key={model} className="px-4 py-3 flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-3 text-xs">
+                    <span className="font-mono font-medium text-[var(--ink-primary)] truncate">{model}</span>
+                    <div className="flex items-center gap-3 ut-num text-[var(--ink-secondary)] shrink-0">
+                      <span>{sum.calls} 次</span>
+                      <span>{Math.round((sum.input_tokens + sum.output_tokens) / 1000)}k tok</span>
+                      <span className="font-semibold text-[var(--ink-primary)]">${sum.cost.toFixed(3)}</span>
+                    </div>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-[var(--bg-track)] overflow-hidden">
+                    <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              ))}
+            </SettingsSection>
+          ) : null}
+
+          {health && health.metrics.length > 0 && health.weeks.length > 0 ? (
+            <SettingsSection title="周体检趋势" description="供自我改进机制对照的真实周度指标。">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead className="bg-[var(--bg-subtle)]/70 border-b border-[var(--border-subtle)] text-[var(--ink-secondary)]">
+                    <tr>
+                      <th className="px-4 py-2 font-medium">指标</th>
+                      {health.weeks.slice(-5).map((w) => (
+                        <th key={w.week} className="px-3 py-2 font-mono font-medium text-right">{w.week}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                    {health.metrics.map((m) => (
+                      <tr key={m.key}>
+                        <td className="px-4 py-2 text-[var(--ink-primary)]">{m.label}</td>
+                        {health.weeks.slice(-5).map((w) => (
+                          <td key={w.week} className="px-3 py-2 text-right font-mono ut-num text-[var(--ink-secondary)]">
+                            {w.values[m.key] ?? '—'}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </SettingsSection>
+          ) : null}
+        </>
+      )}
+    </div>
+  )
+}

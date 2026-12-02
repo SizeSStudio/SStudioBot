@@ -1,0 +1,250 @@
+// Config-driven routing: owner identity, personal/tradition/session/wiki rules, and alias + session resolvers.
+import type { DatabaseSync } from "node:sqlite";
+import type { KbConfig } from "../types.ts";
+import type { Route } from "./types.ts";
+import {
+  ASCII_ALIAS_RE,
+  compileOptionalRegex,
+  DEFAULT_PERSONAL_TOOLING_RE,
+  escapeRegExp,
+  GENERIC_ALIAS_STOP,
+  matchesAlias,
+} from "./util.ts";
+
+export type Routing = ReturnType<typeof compileRouting>;
+
+export function compileRouting(cfg: KbConfig) {
+  const excludeRes = cfg.excludePatterns.map((p) => new RegExp(p, "i"));
+  const isExcluded = (s: string) => excludeRes.some((re) => re.test(s.replace(/\\/g, "/")));
+
+  const defaultWorkDomain = cfg.routingRules?.defaultWorkDomain || cfg.owner?.defaultWorkDomain || "work:main";
+  const defaultWorkEntityId = cfg.routingRules?.defaultWorkEntityId || null;
+
+  // Owner identity configuration (100% config-driven)
+  const ownerEntityId = cfg.owner?.entityId || "ent:person:owner";
+  const ownerDisplayName = cfg.owner?.name?.trim() || "";
+  const ownerAliases = [...new Set([ownerDisplayName, ...(cfg.owner?.aliases ?? [])].filter(Boolean))];
+  const ownerAliasesLower = new Set(ownerAliases.map((a) => a.toLowerCase()));
+  const ownerEmails = (cfg.owner?.emails ?? []).map((e) => e.toLowerCase()).filter(Boolean);
+  const workEmailDomains = (cfg.owner?.workEmailDomains ?? []).map((d) => d.toLowerCase()).filter(Boolean);
+  const ownerDomain = cfg.owner?.defaultWorkDomain || defaultWorkDomain;
+  const ownerLegacyIds = new Set<string>(cfg.owner?.legacyIds ?? []);
+  for (const al of ownerAliases) {
+    const slug = al.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, "-").replace(/^-|-$/g, "");
+    if (slug && `ent:person:${slug}` !== ownerEntityId) ownerLegacyIds.add(`ent:person:${slug}`);
+  }
+  const isOwnerIdentity = (cleanName: string, rawEmail = ""): boolean => {
+    if (!ownerDisplayName) return false;
+    const nl = cleanName.trim().toLowerCase();
+    if (ownerAliasesLower.has(nl)) return true;
+    const el = rawEmail.trim().toLowerCase();
+    if (el && ownerEmails.some((p) => el.includes(p))) return true;
+    return false;
+  };
+  const isWorkColleagueEmail = (rawEmail: string): boolean => {
+    if (!rawEmail || !workEmailDomains.length) return false;
+    const el = rawEmail.toLowerCase();
+    return workEmailDomains.some((d) => el.includes(`@${d}`) || el.includes(`.${d}`));
+  };
+
+  // Config-driven remote ownership & routing patterns
+  const ownedRemoteRes = (cfg.ownedRemotePatterns ?? []).map((p) => compileOptionalRegex(p)).filter((r): r is RegExp => r !== null);
+  const nonWorkBrandGuardRe = compileOptionalRegex(cfg.routingRules?.nonWorkBrandGuardPattern);
+  const extraPersonalToolingRe = compileOptionalRegex(cfg.routingRules?.personalToolingPattern);
+  const isPersonalTooling = (text: string): boolean => {
+    if (nonWorkBrandGuardRe?.test(text)) return false;
+    return DEFAULT_PERSONAL_TOOLING_RE.test(text) || Boolean(extraPersonalToolingRe?.test(text));
+  };
+  const traditionHintRe = compileOptionalRegex(cfg.routingRules?.traditionHintPattern);
+  const traditionRules = (cfg.routingRules?.traditionRules ?? [])
+    .map((r) => ({ re: compileOptionalRegex(r.pattern), domain: r.domain, entityId: r.entityId ?? null }))
+    .filter((r): r is { re: RegExp; domain: string; entityId: string | null } => r.re !== null);
+  const sessionRules = (cfg.routingRules?.sessionRules ?? [])
+    .map((r) => ({
+      re: compileOptionalRegex(r.pattern),
+      domain: r.domain,
+      entityId: r.entityId ?? null,
+      matchWorkspace: Boolean(r.matchWorkspace),
+      resolveByAlias: Boolean(r.resolveByAlias),
+    }))
+    .filter(
+      (
+        r,
+      ): r is {
+        re: RegExp;
+        domain: string;
+        entityId: string | null;
+        matchWorkspace: boolean;
+        resolveByAlias: boolean;
+      } => r.re !== null,
+    );
+  const wikiSubdirRules = (cfg.routingRules?.wikiSubdirRules ?? [])
+    .map((r) => ({
+      re: compileOptionalRegex(r.pattern),
+      domain: r.domain,
+      entityId: r.entityId ?? null,
+      mountIds: r.mountIds ? new Set(r.mountIds) : null,
+    }))
+    .filter(
+      (r): r is { re: RegExp; domain: string; entityId: string | null; mountIds: Set<string> | null } => r.re !== null,
+    );
+
+  return {
+    excludeRes,
+    isExcluded,
+    defaultWorkDomain,
+    defaultWorkEntityId,
+    ownerEntityId,
+    ownerDisplayName,
+    ownerAliases,
+    ownerDomain,
+    ownerLegacyIds,
+    isOwnerIdentity,
+    isWorkColleagueEmail,
+    ownedRemoteRes,
+    isPersonalTooling,
+    traditionHintRe,
+    traditionRules,
+    sessionRules,
+    wikiSubdirRules,
+  };
+}
+
+export interface AliasMatcher {
+  id: string;
+  domain: string;
+  alias: string;
+  asciiRe: RegExp | null;
+}
+
+export function loadAliasMatchers(db: DatabaseSync): AliasMatcher[] {
+  const out: { id: string; domain: string; alias: string; asciiRe: RegExp | null }[] = [];
+  for (const r of db
+    .prepare(
+      "SELECT id, domain, name, aliases_json FROM entities WHERE kind != 'person' AND domain NOT IN ('archive:legacy', 'ref:external')",
+    )
+    .all() as unknown as { id: string; domain: string; name: string; aliases_json: string }[]) {
+    const aliases = JSON.parse(r.aliases_json || "[]") as string[];
+    const seen = new Set<string>();
+    for (const al of [r.name, ...aliases]) {
+      const clean = String(al || "").trim().toLowerCase();
+      if (clean.length < 2 || GENERIC_ALIAS_STOP.has(clean) || seen.has(clean)) continue;
+      seen.add(clean);
+      const asciiRe = ASCII_ALIAS_RE.test(clean)
+        ? new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(clean)}(?:$|[^a-z0-9])`, "i")
+        : null;
+      out.push({ id: r.id, domain: r.domain, alias: clean, asciiRe });
+    }
+  }
+  return out.sort((a, b) => b.alias.length - a.alias.length);
+}
+
+export interface AliasResolver {
+  matchTraditionRule: (text: string) => Route | null;
+  resolveByAliases: (hintText: string, defaultDomain: string, defaultEnt: string | null) => Route;
+}
+
+export function makeAliasResolver(r: Routing, aliasMatchers: AliasMatcher[]): AliasResolver {
+  const { traditionRules, traditionHintRe, isPersonalTooling } = r;
+  const matchTraditionRule = (text: string): { domain: string; entityId: string | null } | null => {
+    for (const tr of traditionRules) {
+      if (tr.re.test(text)) return { domain: tr.domain, entityId: tr.entityId };
+    }
+    if (traditionHintRe?.test(text)) return { domain: "study:tradition", entityId: null };
+    return null;
+  };
+
+  const resolveByAliases = (
+    hintText: string,
+    defaultDomain: string,
+    defaultEnt: string | null,
+  ): { domain: string; entityId: string | null } => {
+    if (defaultDomain === "archive:legacy") return { domain: "archive:legacy", entityId: defaultEnt };
+    const isLockedNonWork = defaultDomain === "study:tradition" || defaultDomain === "study:personal";
+    const low = hintText.toLowerCase();
+    for (const m of aliasMatchers) {
+      if (isLockedNonWork && m.domain.startsWith("work:")) continue;
+      if (matchesAlias(hintText, low, m.alias, m.asciiRe)) return { domain: m.domain, entityId: m.id };
+    }
+    if (!isLockedNonWork && isPersonalTooling(hintText)) return { domain: "study:personal", entityId: null };
+    const trad = matchTraditionRule(hintText);
+    if (trad) return trad;
+    return { domain: defaultDomain, entityId: defaultEnt };
+  };
+  return { matchTraditionRule, resolveByAliases };
+}
+
+export type SessionRouter = (wsOrCwd: string, titleOrIntent: string) => Route & { isWorktree: boolean };
+
+export function makeSessionRouter(
+  r: Routing,
+  repoCanonicalByName: Map<string, { entityId: string; domain: string }>,
+  { matchTraditionRule, resolveByAliases }: AliasResolver,
+): SessionRouter {
+  const { sessionRules, isPersonalTooling } = r;
+  const repoMatchersSorted = [...repoCanonicalByName.entries()]
+    .sort((a, b) => b[0].length - a[0].length)
+    .map(([name, info]) => ({
+      name,
+      info,
+      pathRe: new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(name)}(?:$|[^a-z0-9])`, "i"),
+      strictPathSegRe: new RegExp(`(?:^|[/\\\\])${escapeRegExp(name)}(?:$|[/\\\\"'\\]])`, "i"),
+    }));
+
+  const matchSessionRoute = (
+    wsOrCwd: string,
+    titleOrIntent: string,
+  ): { domain: string; entityId: string | null; isWorktree: boolean } => {
+    const wsLow = wsOrCwd.toLowerCase();
+    const isWorktree = wsLow.includes("worktree");
+
+    // 1) Explicit workspace-matching rules + discovered repos
+    for (const rule of sessionRules) {
+      if (rule.matchWorkspace && rule.re.test(wsOrCwd)) {
+        return { domain: rule.domain, entityId: rule.entityId, isWorktree };
+      }
+    }
+    for (const m of repoMatchersSorted) {
+      const isShortOrExternal =
+        m.name.length <= 5 || m.info.domain === "ref:external" || m.info.domain === "archive:legacy";
+      const matched = isShortOrExternal ? m.strictPathSegRe.test(wsOrCwd) : m.pathRe.test(wsOrCwd);
+      if (matched) return { domain: m.info.domain, entityId: m.info.entityId, isWorktree };
+    }
+
+    // 2) Inspect title / intent when workspace is unattached or generic
+    const combined = `${wsOrCwd} ${titleOrIntent}`;
+    if (isPersonalTooling(titleOrIntent)) {
+      for (const rule of sessionRules) {
+        if (!rule.matchWorkspace && rule.domain === "study:personal" && rule.re.test(titleOrIntent)) {
+          return { domain: rule.domain, entityId: rule.entityId, isWorktree };
+        }
+      }
+      return { domain: "study:personal", entityId: null, isWorktree };
+    }
+    const trad = matchTraditionRule(titleOrIntent);
+    if (trad) return { ...trad, isWorktree };
+
+    for (const rule of sessionRules) {
+      if (rule.matchWorkspace) continue;
+      const target = rule.resolveByAlias ? combined : titleOrIntent;
+      if (rule.re.test(target)) {
+        if (rule.resolveByAlias) {
+          const byAlias = resolveByAliases(titleOrIntent, rule.domain, rule.entityId);
+          return {
+            domain: byAlias.domain.startsWith("work:") ? byAlias.domain : rule.domain,
+            entityId: byAlias.entityId ?? rule.entityId,
+            isWorktree,
+          };
+        }
+        return { domain: rule.domain, entityId: rule.entityId, isWorktree };
+      }
+    }
+    for (const m of repoMatchersSorted) {
+      if (m.info.domain === "ref:external" || m.info.domain === "archive:legacy" || m.name.length <= 5) continue;
+      if (m.pathRe.test(titleOrIntent)) return { domain: m.info.domain, entityId: m.info.entityId, isWorktree };
+    }
+    // Default fallback for unattached general/personal/tooling sessions: NEVER public_work
+    return { domain: "study:personal", entityId: null, isWorktree };
+  };
+  return matchSessionRoute;
+}

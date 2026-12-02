@@ -14,6 +14,7 @@ import { disputeOf, sideLabel } from '../../../app/src/w5/disagree.ts'
 import { proposalStatus } from '../../../app/src/w5/labels.ts'
 import { ApprovalCard } from '../components/ApprovalCard.tsx'
 import { refToInspectorSelection } from '../components/DisagreementsSection.tsx'
+import { MatterTimeline } from '../components/MatterTimeline.tsx'
 import { Icon } from '../lib/icons.tsx'
 import { fmtTime, RefusalBanner, useTarget } from '../lib/runtime.tsx'
 import { useHubGet, type InspectorSelection, type NavTab } from '../lib/workbench.ts'
@@ -310,7 +311,7 @@ function TaskInspector({ id, onSelect }: { id: string; onSelect: (sel: Inspector
   )
 }
 
-function MatterInspector({ id, onSelectThread }: { id: string; onSelectThread: (tid: string) => void }) {
+function MatterInspector({ id, onSelect, onSelectThread }: { id: string; onSelect: (sel: InspectorSelection) => void; onSelectThread: (tid: string) => void }) {
   const storeRec = useEntity(store, 'matter', id)
   const { data, loading, reload } = useHubGet<MatterRes>(`/api/v1/matters/${encodeURIComponent(id)}`)
   const matter = data?.matter ?? storeRec?.data
@@ -359,6 +360,11 @@ function MatterInspector({ id, onSelectThread }: { id: string; onSelectThread: (
         ) : null}
       </div>
       <RefusalBanner op={refusal} />
+
+      <div>
+        <SectionLabel>全貌时间线</SectionLabel>
+        <MatterTimeline matterId={String(matter.id)} onSelect={onSelect} onSelectThread={onSelectThread} />
+      </div>
 
       {data?.thread_ids?.length ? (
         <div>
@@ -1084,7 +1090,7 @@ export function InspectorPane({
         ) : selection.kind === 'task' ? (
           <TaskInspector id={selection.id} onSelect={onSelect} />
         ) : selection.kind === 'matter' ? (
-          <MatterInspector id={selection.id} onSelectThread={(tid) => { onSelectThread(tid); onNavigate('chat') }} />
+          <MatterInspector id={selection.id} onSelect={onSelect} onSelectThread={(tid) => { onSelectThread(tid); onNavigate('chat') }} />
         ) : selection.kind === 'self_item' ? (
           <SelfItemInspector id={selection.id} onDeleted={onClear} />
         ) : selection.kind === 'proposal' ? (

@@ -41,6 +41,7 @@ export const PRIVACY: Readonly<Record<string, Privacy>> = {
   // read views that aren't entities
   timeline: "personal", person: "row", graph: "row", self_page: "owner", chart: "owner", profile: "owner",
   practice: "owner", disagreement: "owner", morning: "owner", dismissal: "row", import: "personal",
+  matter_timeline: "row",
 };
 
 // ── 今天: the morning brief and what goes with it (§触1.1, §觉2, §寸6) ────────────────────────────────────────────
@@ -106,6 +107,111 @@ export const MatterOpRes = z.object({ matter: Matter.nullable(), op: MatterOp.nu
 export type MatterOpRes = z.infer<typeof MatterOpRes>;
 /** POST /api/v1/matter-ops/:id/undo — 409 when already undone. */
 export const MatterOpUndoRes = z.object({ op: MatterOp });
+
+// ── 单事全貌 (#107): a matter and its bound KB entities on one timeline ─────────────────────────────────────────────
+
+/** matter_kb (04): one matter ↔ one KB entity (project / repo) on the node's knowledge base. */
+export const KbBinding = z.object({
+  matter_id: z.string(),
+  entity_id: z.string(),
+  /** the name when it was bound, so it still shows while the KB node is offline */
+  entity_name: text.nullable(),
+  by: z.string(),
+  created_at: ms,
+});
+export type KbBinding = z.infer<typeof KbBinding>;
+/** A KB entity one could bind; `score` > 0 when the matter's title or keys match its name or aliases (a suggestion). */
+export const KbEntityCandidate = z.object({
+  id: z.string(), kind: z.string(), domain: z.string(), name: text, aliases: z.array(text), score: z.number(),
+});
+export type KbEntityCandidate = z.infer<typeof KbEntityCandidate>;
+/** GET /api/v1/matters/:id/kb — its bindings (the family's), and when the KB node answers, entities to bind. */
+export const MatterKbRes = z.object({
+  bindings: z.array(KbBinding),
+  candidates: z.array(KbEntityCandidate),
+  kb: z.object({ connected: z.boolean(), error: text.nullable() }),
+});
+export type MatterKbRes = z.infer<typeof MatterKbRes>;
+/** POST /api/v1/matters/:id/kb — bind; POST /api/v1/matters/:id/kb/unbind — unbind (entity_name ignored). */
+export const MatterKbBindReq = z.object({
+  entity_id: z.string().trim().min(1).max(200),
+  entity_name: z.string().trim().max(200).optional(),
+});
+export type MatterKbBindReq = z.infer<typeof MatterKbBindReq>;
+export const MatterKbBindRes = z.object({ bindings: z.array(KbBinding) });
+
+/**
+ * The five strands on one line: comms (飞书/邮件/SDLC events), chat (threads), code (KB commits, PRs, documents),
+ * decision (KB claims and decision events), task (tasks, approvals, matter_ops).
+ */
+export const TIMELINE_KINDS = ["comms", "chat", "code", "decision", "task"] as const;
+export const TimelineItem = z.object({
+  /** unique on the line: event:12, thread:th_…, kb_event:7, kb_doc:<artifact>, claim:3, task:t4, approval:9, matter_op:5 */
+  id: z.string(),
+  ts: ms,
+  /** comms | chat | code | decision | task */
+  kind: z.string(),
+  /** where it came from: feishu | mail | sdlc | … (events.source), thread, kb:git_commit, kb:doc, kb:claim, task, approval, matter_op */
+  source: z.string(),
+  title: text,
+  summary: text.nullable(),
+  /** where to open it: thread:<id> | task:<id> | approval:<id> | event:<id> | matter:<id> | kb:<artifact_id> | a http(s) link */
+  ref: z.string().nullable(),
+  /** small extras: status, level, state, agent, entity, claim status, superseded_by … */
+  meta: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])),
+});
+export type TimelineItem = z.infer<typeof TimelineItem>;
+/** A KB claim as the overview shows it (active / disputed first; superseded / rejected stay, so dropped routes aren't re-argued). */
+export const KbClaim = z.object({
+  id: z.string(), status: z.string(), topic: text, text, doc_date: z.string().nullable(), superseded_by: text.nullable(),
+  entity_id: z.string().nullable(),
+});
+export type KbClaim = z.infer<typeof KbClaim>;
+/**
+ * GET /api/v1/matters/:id/timeline?kinds=&limit=&before_ts= — kinds: comma list of TIMELINE_KINDS (default all);
+ * limit default 80, at most 200; before_ts pages back. The KB part is fetched from the KB node when one is online and
+ * the matter (or a child) is bound; otherwise only the hub's own strands come back, `kb.connected` says which.
+ */
+export const MatterTimelineQuery = z.object({
+  kinds: z.string().max(100).optional(), limit: uint.optional(), before_ts: uint.optional(),
+});
+export const MatterTimelineRes = z.object({
+  seq,
+  matter: Matter,
+  bindings: z.array(KbBinding),
+  overview: z.object({
+    status: z.string(),
+    /** active / disputed claims of the bound entities, newest first, at most 8 */
+    decisions: z.array(KbClaim),
+    /** superseded / rejected ones (most recent few), so a dropped route isn't proposed again */
+    settled: z.array(KbClaim),
+    /** what is still open: events waiting at reply / decide, tasks not ended, approvals pending */
+    waiting: z.array(TimelineItem),
+  }),
+  items: z.array(TimelineItem),
+  /** items per kind before the kinds filter (the chips) */
+  counts: z.record(z.string(), int.nonnegative()),
+  /** pass as before_ts for the next page; null when this was the last */
+  next_before_ts: ms.nullable(),
+  kb: z.object({ connected: z.boolean(), error: text.nullable() }),
+});
+export type MatterTimelineRes = z.infer<typeof MatterTimelineRes>;
+/**
+ * GET /api/v1/kb/entities/:id/timeline?kinds=&limit=&before_ts= — the same line from the project's side: the
+ * entity's KB strands plus everything on the matters bound to it. `:id` goes in raw (ent:repo:app), not %-encoded:
+ * the hub refuses `%` in paths.
+ */
+export const KbEntityTimelineRes = z.object({
+  seq,
+  entity_id: z.string(),
+  matters: z.array(Matter),
+  decisions: z.array(KbClaim),
+  items: z.array(TimelineItem),
+  counts: z.record(z.string(), int.nonnegative()),
+  next_before_ts: ms.nullable(),
+  kb: z.object({ connected: z.boolean(), error: text.nullable() }),
+});
+export type KbEntityTimelineRes = z.infer<typeof KbEntityTimelineRes>;
 
 /** GET /api/v1/events?state=&level=&matter_id=&topic=&before= — newest first, at most 200. */
 export const EventsQuery = z.object({

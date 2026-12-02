@@ -235,6 +235,8 @@ export interface KbToolResult {
   scope: AccessScope;
   latencyMs: number;
   error?: string;
+  /** structured rows, only when the call asked for them with `rows: true` */
+  rows?: Record<string, unknown>[];
 }
 
 export interface KbStatus {

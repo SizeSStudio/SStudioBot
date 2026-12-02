@@ -8,6 +8,7 @@ import {
   getPeople,
   getRecentDocs,
   getTimeline,
+  listEntities,
   queryClaims,
   queryViews,
   readChunk,
@@ -45,6 +46,7 @@ export const KB_TOOL_DEFINITIONS: KbToolDefinition[] = [
           description: "可选：ai_output | repo_doc | office_doc | wiki_note | research_writing | online_source",
         },
         domain: { type: "string", description: "可选：限定域" },
+        entity_id: { type: "string", description: "可选：限定实体 ID" },
         scope: { type: "string", description: "可选权限域收窄：owner | non_sensitive | work_only" },
         limit: { type: "number", description: "条数，默认 20" },
       },
@@ -60,6 +62,7 @@ export const KB_TOOL_DEFINITIONS: KbToolDefinition[] = [
         kind: { type: "string", description: "可选：decision | agent_session | git_commit | handoff" },
         agent: { type: "string", description: "可选：claude | codex | pi | antigravity | git | human" },
         domain: { type: "string", description: "可选：限定域" },
+        entity_id: { type: "string", description: "可选：限定实体 ID" },
         decisions_only: { type: "boolean", description: "是否仅看决策事件" },
         query: { type: "string", description: "关键词筛选" },
         limit: { type: "number", description: "条数，默认 40" },
@@ -122,6 +125,7 @@ export const KB_TOOL_DEFINITIONS: KbToolDefinition[] = [
         topic: { type: "string" },
         status: { type: "string", description: "可选：active | disputed | superseded | rejected | hypothesis" },
         include_rejected: { type: "boolean" },
+        entity_id: { type: "string", description: "可选：限定实体 ID" },
       },
       required: ["topic"],
     },
@@ -232,6 +236,9 @@ export function dispatchKbTool(
   let routedDomains: string[] = [];
   let topTitles: string[] = [];
   let isZeroHit = false;
+  // Structured rows only when asked (`rows: true`): the hub's matter timeline needs them, LLM tool calls don't (#107)
+  const wantRows = args.rows === true;
+  let rows: Record<string, unknown>[] | undefined;
 
   try {
     if (tool === "kb_overview") {
@@ -240,14 +247,17 @@ export function dispatchKbTool(
       hitCount = ov.domains.length;
       returnedTokens = ov.estTokens;
       fullDocsTokens = ov.flatIndexEstTokens;
+      if (wantRows) rows = listEntities(db, scope) as unknown as Record<string, unknown>[];
     } else if (tool === "kb_recent") {
       const rec = getRecentDocs(db, {
         days: numArg(args, "days") ?? 7,
         category: strArg(args, "category"),
         domain: strArg(args, "domain"),
+        entityId: strArg(args, "entity_id"),
         limit: numArg(args, "limit") ?? 20,
         scope,
       });
+      if (wantRows) rows = rec.rows as unknown as Record<string, unknown>[];
       text = `${rec.markdown}\n\n---\n权限域: \`${scope}\` · 约 ${rec.estTokens} tokens`;
       hitCount = rec.rows.length;
       returnedTokens = rec.estTokens;
@@ -259,11 +269,14 @@ export function dispatchKbTool(
         kind: strArg(args, "kind"),
         agent: strArg(args, "agent"),
         domain: strArg(args, "domain"),
+        entityId: strArg(args, "entity_id"),
         decisionsOnly: Boolean(args.decisions_only),
-        q: strArg(args, "query"),
+        // the hub's kb_timeline tool sends `q`, MCP clients send `query`
+        q: strArg(args, "query") ?? strArg(args, "q"),
         limit: numArg(args, "limit") ?? 40,
         scope,
       });
+      if (wantRows) rows = tl.items as unknown as Record<string, unknown>[];
       text = `${tl.markdown}\n\n---\n权限域: \`${scope}\` · 约 ${tl.estTokens} tokens`;
       hitCount = tl.items.length;
       returnedTokens = tl.estTokens;
@@ -325,8 +338,12 @@ export function dispatchKbTool(
     } else if (tool === "kb_claims") {
       const cs = queryClaims(db, String(args.topic ?? ""), args.include_rejected !== false, {
         status: strArg(args, "status"),
+        domain: strArg(args, "domain"),
+        entityId: strArg(args, "entity_id"),
+        limit: numArg(args, "limit"),
         scope,
       });
+      if (wantRows) rows = cs as unknown as Record<string, unknown>[];
       text = cs.length
         ? cs
             .map(
@@ -391,7 +408,7 @@ export function dispatchKbTool(
       topTitles,
       isZeroHit,
     });
-    return { ok: true, text, hitCount, returnedTokens, fullDocsTokens, scope, latencyMs };
+    return { ok: true, text, hitCount, returnedTokens, fullDocsTokens, scope, latencyMs, ...(rows ? { rows } : {}) };
   } catch (err) {
     const latencyMs = Math.round((performance.now() - t0) * 10) / 10;
     const message = err instanceof Error ? err.message : String(err);

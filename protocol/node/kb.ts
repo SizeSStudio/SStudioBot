@@ -53,5 +53,7 @@ export const KbQueryRes = z.object({
   scope: KbScope,
   latencyMs: z.number().nonnegative(),
   error: z.string().optional(),
+  /** structured rows when the request's args carried `rows: true` (kb_overview / kb_recent / kb_timeline / kb_claims; #107) */
+  rows: z.array(z.record(z.string(), z.unknown())).max(500).optional(),
 });
 export type KbQueryRes = z.infer<typeof KbQueryRes>;

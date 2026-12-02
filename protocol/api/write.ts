@@ -184,6 +184,8 @@ export const WRITES: Readonly<Record<string, { kind: WriteKind; locked?: true }>
   "PATCH /api/v1/events/:id": { kind: "optimistic" },
   "POST /api/v1/matters/:id/regroup": { kind: "confirmed" },
   "POST /api/v1/matter-ops/:id/undo": { kind: "confirmed" },
+  "POST /api/v1/matters/:id/kb": { kind: "confirmed" },
+  "POST /api/v1/matters/:id/kb/unbind": { kind: "confirmed" },
   "POST /api/v1/topics/link": { kind: "confirmed" },
   "POST /api/v1/tidy/:id": { kind: "confirmed" },
   "POST /api/v1/tidy/:id/undo": { kind: "confirmed" },

@@ -61,6 +61,7 @@ export function deleteMatter(id: number) {
   const m = one("SELECT file_path FROM matters WHERE id=?", id);
   try { unlinkSync(join(home().agentHome, m?.file_path ?? `matters/${id}.md`)); } catch { /* already gone */ }
   run("DELETE FROM matters WHERE id=?", id);
+  run("DELETE FROM matter_kb WHERE matter_id=?", id);
 }
 /** take the lines one writer added back out of a matter's page */
 export function stripMatterLines(id: number, tag: string) {

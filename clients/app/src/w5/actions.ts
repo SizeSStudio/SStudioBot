@@ -6,7 +6,7 @@
 // `config:<file>`, `profile`, `body-sync`, `body-upload:<upload_id>`, `group:<id>`, `job:<name>`, `source:<id>`.
 import type { Body, Event, Note, Outlook, Reading, Crosscheck, SelfItem, Suggestion } from "../../../../protocol/api/entities.ts";
 import type {
-  BodyConfirmReq, BodyNoteReq, BodySyncDaysReq, BodyUploadReq, CrosscheckRevisitReq, EventPatchReq, MatterRegroupReq, NoteReq,
+  BodyConfirmReq, BodyNoteReq, BodySyncDaysReq, BodyUploadReq, CrosscheckRevisitReq, EventPatchReq, MatterKbBindReq, MatterRegroupReq, NoteReq,
   PersonMergeReq, PersonPatchReq, PersonSplitReq, ReadingAskReq, RelationReq, RevisitReq, SelfItemCreateReq, SelfItemPatchReq,
   SelfMarkReq, SuggestionActReq,
 } from "../../../../protocol/api/ledgers.ts";
@@ -36,6 +36,13 @@ export function makeW5Actions(w: Writes, _store: Store, now: () => number = Date
     },
     undoMatterOp(id: string): Promise<WriteResult> {
       return w.write({ method: "POST", path: `/api/v1/matter-ops/${enc(id)}/undo`, body: {}, target: `matter_op:${id}` });
+    },
+    /** #107: bind / unbind a KB entity (project, repo) to the matter; the timeline is re-read after */
+    bindKb(matterId: string, req: In<typeof MatterKbBindReq>): Promise<WriteResult> {
+      return w.write({ method: "POST", path: `/api/v1/matters/${enc(matterId)}/kb`, body: req, target: `matter_kb:${matterId}` });
+    },
+    unbindKb(matterId: string, entity_id: string): Promise<WriteResult> {
+      return w.write({ method: "POST", path: `/api/v1/matters/${enc(matterId)}/kb/unbind`, body: { entity_id }, target: `matter_kb:${matterId}` });
     },
     linkTopic(topic: string, matter_id: number): Promise<WriteResult> {
       return w.write({ method: "POST", path: "/api/v1/topics/link", body: { topic, matter_id }, target: `topic:${topic}` });

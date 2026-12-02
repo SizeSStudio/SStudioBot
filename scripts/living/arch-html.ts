@@ -1,14 +1,44 @@
 // Self-contained single-file HTML renderer for UnTread Reality Architecture Workbench.
-// Visual tokens match docs/brand/VISUAL-SPEC.md (P3 素瓷靛水 / 深色 B 寒山银墨).
+// Organized around 4 Architecture Review questions:
+//   Tab 1: Overall System Architecture & Trust Boundaries + 6-Subsystem Capability Map
+//   Tab 2: Subsystem Internal Architecture & Module Capabilities (interactive drill-down)
+//   Tab 3: End-to-End Core Data Flows (interactive swimlane/step diagrams + gates)
+//   Tab 4: Live Code Inventory (API routes, SQLite tables, import edges, hotspots)
+//   Tab 5: Curated Architecture Debt & Optimization Notes (arch-notes.json)
 
 import type { ArchSnapshot } from "../arch-scan.ts";
+import { renderDataFlowSvg, renderSubsystemInternalSvg, renderSystemOverviewSvg } from "./arch-diagrams.ts";
+import { ARCH_STYLES } from "./arch-styles.ts";
 
 function serializeForScript(data: unknown): string {
   return JSON.stringify(data).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
 }
 
+function esc(s: string): string {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export function renderArchHtml(snapshot: ArchSnapshot): string {
-  const embedded = serializeForScript(snapshot);
+  const overviewSvg = renderSystemOverviewSvg(snapshot);
+  const subSvgs: Record<string, string> = {};
+  for (const sub of snapshot.architecture.subsystems) {
+    subSvgs[sub.id] = renderSubsystemInternalSvg(sub);
+  }
+  const flowSvgs: Record<string, string> = {};
+  for (const flow of snapshot.architecture.dataFlows) {
+    flowSvgs[flow.id] = renderDataFlowSvg(flow);
+  }
+
+  const embedded = serializeForScript({ snapshot, subSvgs, flowSvgs });
+  const v = snapshot.architecture.verification;
+  const anchorOk = v.missingAnchors.length === 0;
+  const openDebtCount = snapshot.notes.filter((n) => n.status === "open" || n.status === "in_progress").length;
+
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -21,471 +51,8 @@ export function renderArchHtml(snapshot: ArchSnapshot): string {
       document.querySelector('meta[name="color-scheme"]').content = (s === "light" || s === "dark") ? s : "light dark";
     } catch (_) {}
   </script>
-  <title>UnTread 现实架构工作台 · ${snapshot.git.branch}@${snapshot.git.shortSha}</title>
-  <style>
-    :root {
-      color-scheme: light dark;
-      --bg-page: light-dark(#f4f6f8, #0e1115);
-      --bg-surface: light-dark(#ffffff, #151a20);
-      --bg-subtle: light-dark(#eef2f5, #1b222a);
-      --bg-track: light-dark(#e6ecf0, #12171d);
-      --ink-primary: light-dark(#111e28, #eef2f6);
-      --ink-secondary: light-dark(#526474, #8b99a7);
-      --ink-tertiary: light-dark(#7c8d9c, #5f6e7d);
-      --border: light-dark(rgba(20, 36, 48, 0.10), rgba(255, 255, 255, 0.09));
-      --border-strong: light-dark(rgba(20, 36, 48, 0.20), rgba(255, 255, 255, 0.18));
-      --accent: light-dark(#1b4b6b, #63ace0);
-      --accent-soft: light-dark(rgba(27, 75, 107, 0.09), rgba(99, 172, 224, 0.14));
-      --accent-ink: light-dark(#f7fafc, #0b1218);
-      --ok: light-dark(#2e7d63, #4da88a);
-      --ok-soft: light-dark(rgba(46, 125, 99, 0.11), rgba(77, 168, 138, 0.15));
-      --warn: light-dark(#c27a38, #dfa05a);
-      --warn-soft: light-dark(rgba(194, 122, 56, 0.12), rgba(223, 160, 90, 0.15));
-      --danger: light-dark(#b94a48, #d96b68);
-      --danger-soft: light-dark(rgba(185, 74, 72, 0.11), rgba(217, 107, 104, 0.16));
-      --r-shell: 15px;
-      --r-card: 12px;
-      --r-inset: 8px;
-      --r-badge: 6px;
-      --shadow: light-dark(0 1px 2px rgba(17, 30, 40, 0.05), 0 1px 3px rgba(0, 0, 0, 0.35));
-      --specular: light-dark(inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.05));
-      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "PingFang SC", "Noto Sans SC", sans-serif;
-      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-
-      &:has(> head > meta[name="color-scheme"][content="dark"]) { color-scheme: dark; }
-      &:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
-    }
-
-    * { box-sizing: border-box; }
-    html, body {
-      margin: 0;
-      padding: 0;
-      background: var(--bg-page);
-      color: var(--ink-primary);
-      font-family: var(--font-sans);
-      font-size: 14px;
-      line-height: 1.55;
-      -webkit-font-smoothing: antialiased;
-    }
-
-    .shell {
-      max-width: 1380px;
-      margin: 0 auto;
-      padding: 20px 24px 64px;
-    }
-
-    /* Topbar */
-    .topbar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding-bottom: 16px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 16px;
-    }
-    .brand { display: flex; align-items: center; gap: 12px; }
-    .brand-mark {
-      width: 36px; height: 36px; border-radius: 10px;
-      background: var(--accent); color: var(--accent-ink);
-      display: grid; place-items: center;
-      font-weight: 700; font-size: 13px; letter-spacing: -0.02em;
-      flex-shrink: 0;
-    }
-    .brand h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; }
-    .brand .sub { font-size: 12px; color: var(--ink-secondary); margin-top: 2px; }
-    .topbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-
-    button, input, select, textarea { font: inherit; color: inherit; }
-    .btn {
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 6px 12px; border-radius: var(--r-inset);
-      border: 1px solid var(--border); background: var(--bg-surface);
-      font-size: 12.5px; font-weight: 500; cursor: pointer;
-      transition: background 0.12s, border-color 0.12s;
-    }
-    .btn:hover { background: var(--bg-subtle); border-color: var(--border-strong); }
-    .btn-primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-    .btn-primary:hover { opacity: 0.92; background: var(--accent); }
-    .btn-sm { padding: 4px 9px; font-size: 12px; border-radius: var(--r-badge); }
-
-    .storage-banner {
-      display: none;
-      margin-bottom: 14px;
-      padding: 10px 14px;
-      border-radius: var(--r-inset);
-      border: 1px solid var(--danger);
-      background: var(--danger-soft);
-      color: var(--danger);
-      font-size: 13px;
-      font-weight: 500;
-    }
-    .storage-banner.visible { display: block; }
-
-    /* Provenance strip */
-    .provenance {
-      display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-      padding: 10px 14px;
-      background: var(--bg-surface);
-      border: 1px solid var(--border);
-      border-radius: var(--r-card);
-      box-shadow: var(--shadow), var(--specular);
-      margin-bottom: 18px;
-      font-size: 12px;
-      color: var(--ink-secondary);
-    }
-    .chip {
-      display: inline-flex; align-items: center; gap: 5px;
-      padding: 2px 8px; border-radius: var(--r-badge);
-      background: var(--bg-subtle); color: var(--ink-primary);
-      font-family: var(--font-mono); font-size: 11.5px;
-      font-variant-numeric: tabular-nums;
-    }
-    .chip.ok { background: var(--ok-soft); color: var(--ok); }
-    .chip.warn { background: var(--warn-soft); color: var(--warn); }
-    .chip.danger { background: var(--danger-soft); color: var(--danger); }
-    .chip.accent { background: var(--accent-soft); color: var(--accent); }
-
-    /* Hero section: KPIs + Live Topology SVG */
-    .hero-grid {
-      display: grid;
-      grid-template-columns: 320px 1fr;
-      gap: 16px;
-      margin-bottom: 20px;
-    }
-    @media (max-width: 1040px) {
-      .hero-grid { grid-template-columns: 1fr; }
-    }
-    .kpi-stack { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-content: start; }
-    .kpi {
-      background: var(--bg-surface);
-      border: 1px solid var(--border);
-      border-radius: var(--r-card);
-      padding: 13px 14px;
-      box-shadow: var(--shadow), var(--specular);
-    }
-    .kpi .k-label { font-size: 11.5px; color: var(--ink-secondary); }
-    .kpi .k-val {
-      font-size: 23px; font-weight: 700; letter-spacing: -0.02em;
-      font-variant-numeric: tabular-nums; margin: 3px 0 2px;
-    }
-    .kpi .k-meta { font-size: 11.5px; color: var(--ink-tertiary); font-variant-numeric: tabular-nums; }
-    .kpi.span2 { grid-column: span 2; }
-
-    .topo-card {
-      background: var(--bg-surface);
-      border: 1px solid var(--border);
-      border-radius: var(--r-shell);
-      padding: 16px 18px 14px;
-      box-shadow: var(--shadow), var(--specular);
-      display: flex; flex-direction: column; gap: 10px;
-    }
-    .topo-head {
-      display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px;
-    }
-    .topo-head h2 { margin: 0; font-size: 14.5px; font-weight: 650; }
-    .topo-head .hint { font-size: 12px; color: var(--ink-secondary); }
-    .topo-svg { width: 100%; height: auto; display: block; }
-    .svg-node { cursor: pointer; transition: opacity 0.15s; }
-    .svg-node:hover { opacity: 0.88; }
-
-    /* Tabs (modern-web-guidance: focusgroup + shape underline + inner wrapper) */
-    .tablist-wrap {
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 16px;
-    }
-    .tablist {
-      display: flex;
-      overflow-x: auto;
-      gap: 4px;
-      scrollbar-width: none;
-    }
-    .tablist::-webkit-scrollbar { display: none; }
-    .tablist [role="tab"] {
-      position: relative;
-      flex: none;
-      border: none;
-      background: transparent;
-      padding: 10px 14px 11px;
-      font-size: 13.5px;
-      font-weight: 500;
-      color: var(--ink-secondary);
-      cursor: pointer;
-      white-space: nowrap;
-    }
-    .tablist [role="tab"]:hover { color: var(--ink-primary); }
-    .tablist [role="tab"][aria-selected="true"] {
-      color: var(--accent);
-    }
-    .tablist [role="tab"][aria-selected="true"]::after {
-      content: "";
-      position: absolute;
-      inset: auto 8px 0;
-      border-block-end: 3px solid var(--accent);
-      border-radius: 3px 3px 0 0;
-    }
-    .tab-count {
-      display: inline-block;
-      margin-left: 5px;
-      padding: 0 6px;
-      border-radius: 99px;
-      background: var(--bg-subtle);
-      color: var(--ink-secondary);
-      font-size: 11px;
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
-    }
-    /* No padding/margin/border on panel itself (hidden=until-found gotcha) */
-    [role="tabpanel"] { margin: 0; padding: 0; border: none; }
-    .panel-inner { display: flex; flex-direction: column; gap: 16px; }
-
-    /* Cards & Grids */
-    .card {
-      background: var(--bg-surface);
-      border: 1px solid var(--border);
-      border-radius: var(--r-card);
-      padding: 16px 18px;
-      box-shadow: var(--shadow), var(--specular);
-    }
-    .card h3 { margin: 0 0 4px; font-size: 14.5px; font-weight: 650; }
-    .card .desc { margin: 0 0 12px; font-size: 12.5px; color: var(--ink-secondary); }
-    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-    @media (max-width: 960px) {
-      .grid-2, .grid-3 { grid-template-columns: 1fr; }
-    }
-
-    /* Responsive Table (modern-web-guidance: container query + sticky headers) */
-    .table-wrapper {
-      overflow: auto;
-      max-inline-size: 100%;
-      max-block-size: min(520px, 72vh);
-      container-type: inline-size;
-      border: 1px solid var(--border);
-      border-radius: var(--r-inset);
-    }
-    table {
-      width: 100%;
-      border-collapse: separate;
-      border-spacing: 0;
-      font-size: 13px;
-    }
-    thead {
-      position: sticky;
-      inset-block-start: 0;
-      z-index: 2;
-    }
-    th {
-      text-align: left;
-      padding: 9px 12px;
-      background: var(--bg-subtle);
-      color: var(--ink-secondary);
-      font-weight: 600;
-      font-size: 12px;
-      border-bottom: 1px solid var(--border);
-      white-space: nowrap;
-    }
-    td {
-      padding: 8px 12px;
-      border-bottom: 1px solid var(--border);
-      vertical-align: top;
-    }
-    tbody tr:last-child td, tbody tr:last-child th { border-bottom: none; }
-    tbody th {
-      position: sticky;
-      inset-inline-start: 0;
-      z-index: 1;
-      background: var(--bg-surface);
-      color: var(--ink-primary);
-      font-weight: 600;
-    }
-    .num { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .mono { font-family: var(--font-mono); font-size: 12px; }
-
-    @container (width < 580px) {
-      table, thead, tbody, tr, th, td { display: block; }
-      thead { display: none; }
-      tr { border-bottom: 1px solid var(--border-strong); padding: 8px 0; }
-      tbody th { position: static; background: var(--bg-subtle); border-bottom: none; }
-      td { border-bottom: none; padding: 4px 12px; text-align: left !important; }
-      td[data-label]::before {
-        content: attr(data-label) "：";
-        color: var(--ink-secondary);
-        font-weight: 500;
-      }
-    }
-
-    /* Hotspot bars */
-    .bar-row {
-      display: grid;
-      grid-template-columns: minmax(0, 1.55fr) 1fr 72px;
-      align-items: center;
-      gap: 10px;
-      padding: 5px 0;
-      border-bottom: 1px dashed var(--border);
-      font-size: 12.5px;
-    }
-    .bar-row > .mono {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      min-width: 0;
-    }
-    .hot-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      min-width: 0;
-    }
-    .hot-item .mono {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      min-width: 0;
-    }
-    .hot-item strong { flex-shrink: 0; }
-    .bar-row:last-child { border-bottom: none; }
-    .bar-track { height: 8px; background: var(--bg-track); border-radius: 99px; overflow: hidden; }
-    .bar-fill { height: 100%; border-radius: 99px; background: var(--accent); }
-    .bar-fill.hot { background: var(--warn); }
-    .bar-fill.frozen { background: var(--ink-tertiary); }
-
-    /* Module cards */
-    .mod-card {
-      background: var(--bg-subtle);
-      border: 1px solid var(--border);
-      border-radius: var(--r-inset);
-      padding: 11px 12px;
-      display: flex; flex-direction: column; gap: 6px;
-    }
-    .mod-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .mod-name { font-family: var(--font-mono); font-weight: 650; font-size: 13px; color: var(--accent); }
-    .mod-files { font-size: 11.5px; color: var(--ink-secondary); font-family: var(--font-mono); }
-
-    /* Filters */
-    .filter-bar {
-      display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px;
-    }
-    .input {
-      padding: 6px 10px;
-      border-radius: var(--r-inset);
-      border: 1px solid var(--border);
-      background: var(--bg-page);
-      font-size: 13px;
-      min-width: 220px;
-    }
-    .input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-    .method {
-      display: inline-block; padding: 1px 6px; border-radius: 5px;
-      font-family: var(--font-mono); font-size: 11px; font-weight: 700;
-    }
-    .m-GET { background: var(--ok-soft); color: var(--ok); }
-    .m-POST { background: var(--accent-soft); color: var(--accent); }
-    .m-PUT, .m-PATCH { background: var(--warn-soft); color: var(--warn); }
-    .m-DELETE { background: var(--danger-soft); color: var(--danger); }
-
-    /* Accordion (<details>, modern-web-guidance: no headings in summary) */
-    .acc-group { display: flex; flex-direction: column; gap: 8px; }
-    details.acc {
-      border: 1px solid var(--border);
-      border-radius: var(--r-inset);
-      background: var(--bg-surface);
-      overflow: hidden;
-    }
-    details.acc > summary {
-      list-style: none;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 10px 14px;
-      cursor: pointer;
-      font-weight: 600;
-      font-size: 13.5px;
-      background: var(--bg-subtle);
-    }
-    details.acc > summary::-webkit-details-marker { display: none; }
-    details.acc > summary::before {
-      content: "";
-      inline-size: 0.75em;
-      block-size: 0.75em;
-      flex-shrink: 0;
-      border-right: 2px solid currentColor;
-      border-bottom: 2px solid currentColor;
-      transform: rotate(-45deg);
-      margin-right: 2px;
-      transition: transform 0.18s;
-    }
-    details.acc[open] > summary::before { transform: rotate(45deg); }
-    details.acc::details-content {
-      interpolate-size: allow-keywords;
-      overflow: clip;
-      contain: layout;
-    }
-    details.acc:not([open])::details-content { block-size: 0; }
-    @media (prefers-reduced-motion: no-preference) {
-      details.acc::details-content {
-        transition: block-size 0.24s ease, content-visibility 0.24s ease;
-        transition-behavior: allow-discrete;
-      }
-    }
-    .acc-body { padding: 12px 14px; }
-
-    /* Debt note cards */
-    .note-card {
-      background: var(--bg-surface);
-      border: 1px solid var(--border);
-      border-left: 3px solid var(--accent);
-      border-radius: var(--r-card);
-      padding: 14px 16px;
-      display: flex; flex-direction: column; gap: 8px;
-    }
-    .note-card.sev-P0 { border-left-color: var(--danger); }
-    .note-card.sev-P1 { border-left-color: var(--warn); }
-    .note-card.sev-P2 { border-left-color: var(--accent); }
-    .note-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-    .note-title { font-weight: 650; font-size: 14px; }
-    .note-files { display: flex; flex-wrap: wrap; gap: 6px; }
-    .note-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 4px; }
-
-    /* Native Modal Dialog (modern-web-guidance: no role/aria-modal, overscroll contain) */
-    dialog {
-      border: 1px solid var(--border-strong);
-      border-radius: var(--r-shell);
-      background: var(--bg-surface);
-      color: var(--ink-primary);
-      padding: 20px 22px;
-      max-width: 560px;
-      width: calc(100vw - 32px);
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
-    }
-    dialog:modal { overscroll-behavior: contain; }
-    dialog::backdrop {
-      background: rgba(10, 16, 22, 0.45);
-      backdrop-filter: blur(2px);
-      overflow: hidden;
-      overscroll-behavior: contain;
-    }
-    dialog h1 { margin: 0 0 12px; font-size: 16px; }
-    .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
-    .field label { font-size: 12px; font-weight: 600; color: var(--ink-secondary); }
-    .field input, .field select, .field textarea {
-      padding: 7px 10px; border-radius: var(--r-inset);
-      border: 1px solid var(--border-strong); background: var(--bg-page);
-    }
-    .dialog-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-
-    .toast {
-      position: fixed; right: 20px; bottom: 20px;
-      padding: 9px 14px; border-radius: var(--r-inset);
-      background: var(--ink-primary); color: var(--bg-page);
-      font-size: 12.5px; font-weight: 500;
-      opacity: 0; pointer-events: none; transition: opacity 0.18s;
-      z-index: 99;
-    }
-    .toast.show { opacity: 1; }
-  </style>
+  <title>UnTread 现实架构工作台 · ${esc(snapshot.git.branch)}@${esc(snapshot.git.shortSha)}</title>
+  <style>${ARCH_STYLES}</style>
 </head>
 <body>
   <div class="shell">
@@ -493,56 +60,82 @@ export function renderArchHtml(snapshot: ArchSnapshot): string {
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">UT</div>
         <div>
-          <h1>UnTread 现实架构工作台</h1>
-          <div class="sub">Pin 1 · 代码即事实，零梦想蓝图 · 由 <code>scripts/arch-scan.ts</code> 确定性扫描</div>
+          <div class="brand-text">
+            <h1>UnTread 现实架构工作台</h1>
+            <div class="topbar-meta">
+              <span class="chip accent">${esc(snapshot.git.branch)}@${esc(snapshot.git.shortSha)}</span>
+              <span class="chip ${snapshot.totals.importViolations === 0 ? "ok" : "danger"}">${snapshot.totals.importViolations} 依赖违规</span>
+              <span class="chip ${anchorOk ? "ok" : "danger"}">代码锚点 ${v.verifiedAnchors}/${v.totalAnchors}</span>
+              <span class="chip">${snapshot.totals.activeSrcFiles} 文件 · ${snapshot.totals.apiRoutes} 路由 · ${snapshot.totals.sqlTables} 表</span>
+            </div>
+          </div>
         </div>
       </div>
       <div class="topbar-actions">
-        <button type="button" class="btn" id="btn-theme">切换深/浅色</button>
-        <button type="button" class="btn" id="btn-export-notes">导出 arch-notes.json</button>
-        <button type="button" class="btn btn-primary" id="btn-add-note">+ 记录架构债 / 优化</button>
+        <button type="button" class="btn" id="btn-theme">切换主题</button>
+        <button type="button" class="btn" popovertarget="more-actions">溯源与导出 ⋯</button>
+        <button type="button" class="btn btn-primary" id="btn-add-note">+ 记架构债</button>
       </div>
     </header>
 
-    <div id="storage-banner" class="storage-banner" role="alert">
-      本地存储（localStorage）写入失败，你在页面里做的架构债新增或状态变更仅在当前会话有效；请点右上角「导出 arch-notes.json」手动保存。
+    <div id="more-actions" class="more-popover" popover>
+      <h3>扫描溯源（代码即事实）</h3>
+      <div class="popover-meta">
+        <span>提交：<code>${esc(snapshot.git.shortSha)}</code>（${esc(snapshot.git.commitDate.slice(0, 16))}）</span>
+        <span>${esc(snapshot.git.commitSubject)}</span>
+        <span>扫描时间：${esc(snapshot.generatedAt.replace("T", " ").slice(0, 19))} UTC</span>
+        <span>活跃源码 ${snapshot.totals.activeSrcLines.toLocaleString("zh-CN")} 行 · 测试 ${snapshot.totals.testFiles} 文件 · 冻结 core/ ${snapshot.totals.frozenLines.toLocaleString("zh-CN")} 行</span>
+      </div>
+      <div class="popover-actions">
+        <button type="button" class="btn btn-sm" id="btn-export-notes">导出 arch-notes.json</button>
+      </div>
     </div>
 
-    <div class="provenance" id="provenance"></div>
-
-    <section class="hero-grid" aria-label="实时总览与拓扑">
-      <div class="kpi-stack" id="kpi-stack"></div>
-      <div class="topo-card">
-        <div class="topo-head">
-          <h2>真实代码分层拓扑（点击任意模块跳转明细）</h2>
-          <span class="hint">仅渲染扫描到的活跃单元、依赖边与实盘体量；顶部事实层与 Tab 5 人工债务层严格隔离</span>
-        </div>
-        <div id="topo-mount"></div>
-      </div>
-    </section>
+    <div id="storage-banner" class="storage-banner" role="alert">
+      本地存储（localStorage）写入失败，页面里新增或修改的架构债仅在当前会话有效；请点右上角「溯源与导出 → 导出 arch-notes.json」手动保存。
+    </div>
 
     <div class="tablist-wrap">
-      <div class="tablist" focusgroup="tablist nomemory" role="tablist" aria-label="现实架构分面" id="arch-tablist">
-        <button type="button" role="tab" id="tab-topo" aria-selected="true" focusgroupstart>单元、依赖与巨石热点</button>
-        <button type="button" role="tab" id="tab-hub">Hub 子系统与运行引擎</button>
-        <button type="button" role="tab" id="tab-api">实盘 API 与数据表</button>
-        <button type="button" role="tab" id="tab-clients">客户端 4 分区实况</button>
-        <button type="button" role="tab" id="tab-debt">人工研判：债务与优化</button>
+      <div class="tablist" focusgroup="tablist nomemory" role="tablist" aria-label="架构检视视图" id="arch-tablist">
+        <button type="button" role="tab" id="tab-overview" aria-selected="true" focusgroupstart>整体架构全景<span class="tab-count">${snapshot.architecture.subsystems.length}</span></button>
+        <button type="button" role="tab" id="tab-subsystems">子模块架构与能力<span class="tab-count">${snapshot.architecture.subsystems.reduce((a, s) => a + s.modules.length, 0)}</span></button>
+        <button type="button" role="tab" id="tab-flows">核心数据流转<span class="tab-count">${snapshot.architecture.dataFlows.length}</span></button>
+        <button type="button" role="tab" id="tab-inventory">路由、数据表与热点<span class="tab-count">${snapshot.totals.apiRoutes + snapshot.totals.sqlTables}</span></button>
+        <button type="button" role="tab" id="tab-debt">人工研判：架构债<span class="tab-count" id="debt-tab-count">${openDebtCount}</span></button>
       </div>
     </div>
 
-    <div role="tabpanel" aria-labelledby="tab-topo" id="panel-topo" tabindex="0">
-      <div class="panel-inner" id="mount-topo"></div>
+    <div role="tabpanel" aria-labelledby="tab-overview" id="panel-overview" tabindex="0">
+      <div class="panel-inner">
+        <section class="card">
+          <div class="card-head">
+            <h2>系统整体架构与信任边界</h2>
+            <span class="hint">点击任意子系统直接下钻查看其内部架构与能力清单 · 所有数字与代码锚点均由本次扫描实时核验</span>
+          </div>
+          <div class="diagram-frame" id="overview-svg-host">${overviewSvg}</div>
+        </section>
+        <section class="sub-grid-wrap" aria-label="6 大活跃子系统能力总览">
+          <div class="sub-grid" id="mount-overview-cards"></div>
+        </section>
+        <details class="acc">
+          <summary><span>辅助与遗产目录（scripts/ 工具链 &amp; 已冻结待退役 core/）</span><span class="chip">不参与核心运行拓扑</span></summary>
+          <div class="acc-body" id="mount-aux-units"></div>
+        </details>
+      </div>
     </div>
-    <div role="tabpanel" aria-labelledby="tab-hub" id="panel-hub" hidden="until-found">
-      <div class="panel-inner" id="mount-hub"></div>
+
+    <div role="tabpanel" aria-labelledby="tab-subsystems" id="panel-subsystems" hidden="until-found">
+      <div class="panel-inner" id="mount-subsystems"></div>
     </div>
-    <div role="tabpanel" aria-labelledby="tab-api" id="panel-api" hidden="until-found">
-      <div class="panel-inner" id="mount-api"></div>
+
+    <div role="tabpanel" aria-labelledby="tab-flows" id="panel-flows" hidden="until-found">
+      <div class="panel-inner" id="mount-flows"></div>
     </div>
-    <div role="tabpanel" aria-labelledby="tab-clients" id="panel-clients" hidden="until-found">
-      <div class="panel-inner" id="mount-clients"></div>
+
+    <div role="tabpanel" aria-labelledby="tab-inventory" id="panel-inventory" hidden="until-found">
+      <div class="panel-inner" id="mount-inventory"></div>
     </div>
+
     <div role="tabpanel" aria-labelledby="tab-debt" id="panel-debt" hidden="until-found">
       <div class="panel-inner" id="mount-debt"></div>
     </div>
@@ -553,7 +146,7 @@ export function renderArchHtml(snapshot: ArchSnapshot): string {
     <form method="dialog" id="note-form">
       <div class="field">
         <label for="f-title">标题（一句话说清架构问题）</label>
-        <input id="f-title" required placeholder="例如：拆解 kb/src/ingest.ts 解析管道">
+        <input id="f-title" required placeholder="例如：拆解 ModelsPane.tsx 表单与探测逻辑">
       </div>
       <div class="grid-2">
         <div class="field">
@@ -571,7 +164,7 @@ export function renderArchHtml(snapshot: ArchSnapshot): string {
       </div>
       <div class="field">
         <label for="f-files">关联真实文件路径（逗号分隔）</label>
-        <input id="f-files" placeholder="hub/src/tasks/engine.ts, kb/src/ingest.ts">
+        <input id="f-files" placeholder="clients/web/src/views/settings/ModelsPane.tsx">
       </div>
       <div class="field">
         <label for="f-summary">现状与问题依据</label>
@@ -591,7 +184,10 @@ export function renderArchHtml(snapshot: ArchSnapshot): string {
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script>
-    const DATA = ${embedded};
+    const PAYLOAD = ${embedded};
+    const DATA = PAYLOAD.snapshot;
+    const SUB_SVGS = PAYLOAD.subSvgs;
+    const FLOW_SVGS = PAYLOAD.flowSvgs;
     const STORAGE_KEY = "ut-living-arch-notes-v1";
     const THEME_KEY = "ut-living-color-scheme";
 
@@ -610,631 +206,593 @@ export function renderArchHtml(snapshot: ArchSnapshot): string {
       document.getElementById("storage-banner").classList.add("visible");
     }
 
-    // Two-state color-scheme toggle (modern-web-guidance: dark-mode-toggle)
     function initTheme() {
       const meta = document.querySelector('meta[name="color-scheme"]');
       const btn = document.getElementById("btn-theme");
       const sysDark = () => window.matchMedia("(prefers-color-scheme: dark)").matches;
-      const currentRendered = () => {
+      const curMode = () => {
         let saved = null;
         try { saved = localStorage.getItem(THEME_KEY); } catch (_) {}
         if (saved === "light" || saved === "dark") return saved;
         return sysDark() ? "dark" : "light";
       };
-      const syncLabel = () => {
-        const cur = currentRendered();
-        btn.textContent = cur === "dark" ? "切至日间 · 素瓷靛水" : "切至夜间 · 寒山银墨";
-      };
+      const sync = () => { btn.textContent = curMode() === "dark" ? "切至日间" : "切至夜间"; };
       btn.addEventListener("click", () => {
-        const target = currentRendered() === "dark" ? "light" : "dark";
-        const matchesSys = (target === "dark") === sysDark();
+        const next = curMode() === "dark" ? "light" : "dark";
+        const matchesSys = (next === "dark") === sysDark();
         try {
           if (matchesSys) localStorage.removeItem(THEME_KEY);
-          else localStorage.setItem(THEME_KEY, target);
-        } catch (_) {
-          markStorageError();
-        }
-        meta.content = matchesSys ? "light dark" : target;
-        syncLabel();
+          else localStorage.setItem(THEME_KEY, next);
+        } catch (_) { markStorageError(); }
+        meta.content = matchesSys ? "light dark" : next;
+        sync();
       });
-      window.addEventListener("storage", (e) => {
-        if (e.key !== THEME_KEY) return;
-        meta.content = (e.newValue === "light" || e.newValue === "dark") ? e.newValue : "light dark";
-        syncLabel();
-      });
-      syncLabel();
+      sync();
     }
 
-    // Tabs controller (modern-web-guidance: tabs + beforematch)
+    /* Tabs controller (modern-web-guidance: focusgroup + hidden="until-found" + beforematch) */
     const tabs = [...document.querySelectorAll('#arch-tablist [role="tab"]')];
     const panels = tabs.map((t) => document.getElementById(t.id.replace("tab-", "panel-")));
-    function selectTab(index, focus = false) {
-      tabs.forEach((t, i) => {
-        const on = i === index;
-        t.setAttribute("aria-selected", String(on));
-        t.toggleAttribute("focusgroupstart", on);
-        if (on) {
-          panels[i].hidden = false;
-          panels[i].setAttribute("tabindex", "0");
+
+    function selectTab(tabId, focusTab = false) {
+      tabs.forEach((t, idx) => {
+        const active = t.id === tabId;
+        t.setAttribute("aria-selected", active ? "true" : "false");
+        t.toggleAttribute("focusgroupstart", active);
+        const p = panels[idx];
+        if (active) {
+          p.removeAttribute("hidden");
+          p.setAttribute("tabindex", "0");
         } else {
-          panels[i].hidden = "until-found";
-          panels[i].removeAttribute("tabindex");
+          p.setAttribute("hidden", "until-found");
+          p.removeAttribute("tabindex");
+        }
+        if (active) {
+          try { t.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" }); }
+          catch (_) { t.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+          if (focusTab) t.focus();
         }
       });
-      if (focus) tabs[index].focus();
-      tabs[index].scrollIntoView({ block: "nearest", inline: "nearest" });
     }
-    tabs.forEach((t, i) => {
-      t.addEventListener("click", () => selectTab(i));
+
+    tabs.forEach((t, idx) => {
+      t.addEventListener("click", () => selectTab(t.id));
       t.addEventListener("keydown", (e) => {
-        if (e.key === "ArrowRight") { e.preventDefault(); selectTab((i + 1) % tabs.length, true); }
-        else if (e.key === "ArrowLeft") { e.preventDefault(); selectTab((i - 1 + tabs.length) % tabs.length, true); }
-        else if (e.key === "Home") { e.preventDefault(); selectTab(0, true); }
-        else if (e.key === "End") { e.preventDefault(); selectTab(tabs.length - 1, true); }
+        if (e.key === "ArrowRight") { e.preventDefault(); selectTab(tabs[(idx + 1) % tabs.length].id, true); }
+        else if (e.key === "ArrowLeft") { e.preventDefault(); selectTab(tabs[(idx - 1 + tabs.length) % tabs.length].id, true); }
+        else if (e.key === "Home") { e.preventDefault(); selectTab(tabs[0].id, true); }
+        else if (e.key === "End") { e.preventDefault(); selectTab(tabs[tabs.length - 1].id, true); }
       });
-    });
-    panels.forEach((p, i) => {
-      p.addEventListener("beforematch", () => selectTab(i));
+      panels[idx].addEventListener("beforematch", () => selectTab(t.id));
     });
 
-    // Local notes state merged with snapshot notes
-    function loadNotes() {
-      const base = Array.isArray(DATA.notes) ? DATA.notes : [];
+    /* Tab 1: Overview Cards & Aux units */
+    let activeSubId = DATA.architecture.subsystems[0]?.id || "hub";
+    let activeModId = null;
+    let activeFlowId = DATA.architecture.dataFlows[0]?.id || "chat-roundtrip";
+    let activeStepIdx = 0;
+
+    function jumpToSubsystem(subId) {
+      activeSubId = subId;
+      activeModId = null;
+      renderSubsystemsPanel();
+      selectTab("tab-subsystems");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function renderOverview() {
+      const host = document.getElementById("mount-overview-cards");
+      host.innerHTML = DATA.architecture.subsystems.map((sub) => {
+        const statText = sub.apiRoutes || sub.sqlTables
+          ? [sub.srcFiles + " 文件", sub.apiRoutes ? sub.apiRoutes + " 路由" : "", sub.sqlTables ? sub.sqlTables + " 表" : ""].filter(Boolean).join(" · ")
+          : sub.srcFiles + " 文件 · " + fmt(sub.srcLines) + " 行";
+        return \`<article class="sub-overview-card">
+          <div class="sub-ov-head">
+            <div>
+              <h3 class="sub-ov-title">\${esc(sub.title)}</h3>
+              <div class="sub-ov-sub">\${esc(sub.subtitle)}</div>
+            </div>
+            <span class="chip accent">\${sub.modules.length} 子模块</span>
+          </div>
+          <p class="sub-ov-summary">\${esc(sub.summary)}</p>
+          <ul class="cap-list">\${sub.keyCapabilities.map((c) => "<li>" + esc(c) + "</li>").join("")}</ul>
+          <div class="sub-ov-foot">
+            <span class="chip">\${statText}</span>
+            <button type="button" class="btn btn-sm" data-jump-sub="\${esc(sub.id)}">看内部架构 →</button>
+          </div>
+        </article>\`;
+      }).join("");
+
+      const aux = DATA.units.filter((u) => u.status !== "active");
+      document.getElementById("mount-aux-units").innerHTML = aux.map((u) => \`
+        <div class="edge-row" style="margin-bottom:6px">
+          <span><strong>\${esc(u.name)}/</strong> · \${esc(u.role)}</span>
+          <span class="chip \${u.status === "frozen" ? "warn" : ""}">\${u.srcFiles} 源码 + \${u.testFiles} 测试 · \${fmt(u.srcLines + u.testLines)} 行</span>
+        </div>\`).join("");
+
+      document.querySelectorAll("[data-jump-sub]").forEach((el) => {
+        const go = () => jumpToSubsystem(el.getAttribute("data-jump-sub"));
+        el.addEventListener("click", go);
+        if (el.getAttribute("role") === "button") {
+          el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+        }
+      });
+    }
+
+    /* Tab 2: Subsystem Internal Architecture & Capability Cards */
+    function highlightSubModule(modId, scrollCard = false) {
+      activeModId = modId;
+      const mount = document.getElementById("mount-subsystems");
+      mount.querySelectorAll(".sub-node").forEach((n) => {
+        n.classList.toggle("is-active", n.getAttribute("data-mod-id") === modId);
+      });
+      mount.querySelectorAll(".sub-edge").forEach((e) => {
+        const hit = !modId || e.getAttribute("data-from") === modId || e.getAttribute("data-to") === modId;
+        e.classList.toggle("is-active", Boolean(modId) && hit);
+        e.classList.toggle("is-dim", Boolean(modId) && !hit);
+      });
+      mount.querySelectorAll(".mod-card").forEach((c) => {
+        const match = c.getAttribute("data-mod-card") === modId;
+        c.classList.toggle("is-highlighted", match);
+        if (match && scrollCard) c.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+    }
+
+    function renderSubsystemsPanel() {
+      const mount = document.getElementById("mount-subsystems");
+      const sub = DATA.architecture.subsystems.find((s) => s.id === activeSubId) || DATA.architecture.subsystems[0];
+      if (!sub) return;
+
+      const pills = DATA.architecture.subsystems.map((s) => \`
+        <button type="button" class="pill-btn" data-select-sub="\${esc(s.id)}" aria-pressed="\${s.id === sub.id ? "true" : "false"}">
+          <span>\${esc(s.title)}</span>
+          <span class="pill-sub">\${s.modules.length} 模块 · \${s.srcFiles} 文件</span>
+        </button>\`).join("");
+
+      const modCards = sub.modules.map((m) => \`
+        <article class="mod-card\${m.id === activeModId ? " is-highlighted" : ""}" data-mod-card="\${esc(m.id)}">
+          <div class="mod-head">
+            <h3 class="mod-title">\${esc(m.name)}</h3>
+            <span class="chip">\${esc(sub.layerNames[m.layer] || "")}</span>
+            <span class="chip accent">\${m.srcFiles} 文件 · \${fmt(m.srcLines)} 行</span>
+          </div>
+          <p class="mod-role">\${esc(m.role)}</p>
+          <ul class="cap-list">\${m.capabilities.map((c) => "<li>" + esc(c) + "</li>").join("")}</ul>
+          <div class="mod-io">
+            <div><div class="io-label">数据输入</div><div>\${esc(m.dataIn)}</div></div>
+            <div><div class="io-label">数据输出</div><div>\${esc(m.dataOut)}</div></div>
+          </div>
+          \${m.stores && m.stores.length ? '<div class="anchor-list"><span class="io-label" style="align-self:center">存储/表：</span>' + m.stores.map((t) => '<span class="chip ok">' + esc(t) + '</span>').join("") + '</div>' : ""}
+          \${m.gate ? '<div class="mod-gate">安全/信任闸门：' + esc(m.gate) + '</div>' : ""}
+          <div class="anchor-list">
+            \${m.anchors.map((a) => {
+              const miss = m.missingAnchors.includes(a);
+              return '<span class="chip ' + (miss ? "danger" : "") + '">' + esc(a) + (miss ? " (缺失)" : "") + '</span>';
+            }).join("")}
+          </div>
+        </article>\`).join("");
+
+      mount.innerHTML = \`
+        <div class="pill-bar" role="group" aria-label="选择子系统">\${pills}</div>
+        <section class="sub-banner">
+          <div>
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:6px">
+              <h2 style="margin:0;font-size:16px">\${esc(sub.title)}</h2>
+              <span class="chip accent">\${sub.srcFiles} 源码 · \${fmt(sub.srcLines)} 行 · \${sub.testFiles} 测试</span>
+              \${sub.apiRoutes ? '<span class="chip">' + sub.apiRoutes + ' 路由</span>' : ""}
+              \${sub.sqlTables ? '<span class="chip ok">' + sub.sqlTables + ' 数据表</span>' : ""}
+            </div>
+            <p style="margin:0 0 8px;font-size:13px;color:var(--ink-secondary)">\${esc(sub.summary)}</p>
+            <div class="mod-gate" style="display:inline-block">信任边界：\${esc(sub.trustBoundary)}</div>
+          </div>
+          <div class="io-box">
+            <div class="io-row">
+              <div class="io-label">外部输入 / 接入协议</div>
+              <div class="io-pills">\${sub.protocolsIn.map((p) => '<span class="chip">' + esc(p) + '</span>').join("")}</div>
+            </div>
+            <div class="io-row">
+              <div class="io-label">对外输出 / 下游调用</div>
+              <div class="io-pills">\${sub.protocolsOut.map((p) => '<span class="chip accent">' + esc(p) + '</span>').join("")}</div>
+            </div>
+          </div>
+        </section>
+        <section class="card">
+          <div class="card-head">
+            <h2>\${esc(sub.title)} 内部架构分层图</h2>
+            <span class="hint">点击图中任意模块高亮其连线并定位下方能力卡（实线为常规调用，橙色虚线为安全/权限闸门）</span>
+          </div>
+          <div class="diagram-frame">\${SUB_SVGS[sub.id] || ""}</div>
+        </section>
+        <section class="mod-grid-wrap" aria-label="子模块能力清单">
+          <div class="mod-grid">\${modCards}</div>
+        </section>
+      \`;
+
+      mount.querySelectorAll("[data-select-sub]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeSubId = btn.getAttribute("data-select-sub");
+          activeModId = null;
+          renderSubsystemsPanel();
+        });
+      });
+
+      mount.querySelectorAll(".sub-node").forEach((node) => {
+        const hit = () => {
+          const id = node.getAttribute("data-mod-id");
+          highlightSubModule(activeModId === id ? null : id, true);
+        };
+        node.addEventListener("click", hit);
+        node.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); hit(); } });
+      });
+
+      mount.querySelectorAll(".mod-card").forEach((card) => {
+        card.addEventListener("click", () => highlightSubModule(card.getAttribute("data-mod-card"), false));
+      });
+    }
+
+    /* Tab 3: End-to-End Core Dataflows */
+    function selectFlowStep(idx) {
+      activeStepIdx = idx;
+      const mount = document.getElementById("mount-flows");
+      mount.querySelectorAll(".flow-step-node").forEach((n) => {
+        n.classList.toggle("is-selected", Number(n.getAttribute("data-step-idx")) === idx);
+      });
+      mount.querySelectorAll(".flow-step-card").forEach((c) => {
+        c.classList.toggle("is-selected", Number(c.getAttribute("data-step-card")) === idx);
+      });
+    }
+
+    function renderFlowsPanel() {
+      const mount = document.getElementById("mount-flows");
+      const flow = DATA.architecture.dataFlows.find((f) => f.id === activeFlowId) || DATA.architecture.dataFlows[0];
+      if (!flow) return;
+
+      const pills = DATA.architecture.dataFlows.map((f, i) => \`
+        <button type="button" class="pill-btn" data-select-flow="\${esc(f.id)}" aria-pressed="\${f.id === flow.id ? "true" : "false"}">
+          <span>\${i + 1}. \${esc(f.title)}</span>
+          <span class="pill-sub">\${f.steps.length} 步</span>
+        </button>\`).join("");
+
+      const stepCards = flow.steps.map((s, idx) => \`
+        <article class="flow-step-card\${idx === activeStepIdx ? " is-selected" : ""}" data-step-card="\${idx}">
+          <div class="step-head">
+            <span class="step-num">\${String(idx + 1).padStart(2, "0")}</span>
+            <span class="chip accent">\${esc(s.zone)}</span>
+            <span class="step-title">\${esc(s.title)}</span>
+          </div>
+          <div class="mono" style="color:var(--ink-secondary)">执行者：\${esc(s.actor)}</div>
+          <p class="step-action">\${esc(s.action)}</p>
+          <div class="step-payload">流转数据：\${esc(s.payload)}</div>
+          \${s.stores && s.stores.length ? '<div class="anchor-list"><span class="io-label" style="align-self:center">落盘/表：</span>' + s.stores.map((t) => '<span class="chip ok">' + esc(t) + '</span>').join("") + '</div>' : ""}
+          \${s.gate ? '<div class="mod-gate">闸门守卫：' + esc(s.gate) + '</div>' : ""}
+          <div class="anchor-list">
+            \${s.anchors.map((a) => {
+              const miss = s.missingAnchors.includes(a);
+              return '<span class="chip ' + (miss ? "danger" : "") + '">' + esc(a) + (miss ? " (缺失)" : "") + '</span>';
+            }).join("")}
+          </div>
+        </article>\`).join("");
+
+      mount.innerHTML = \`
+        <div class="pill-bar" role="group" aria-label="选择数据链路">\${pills}</div>
+        <section class="card">
+          <div class="card-head">
+            <h2>\${esc(flow.title)}</h2>
+            <span class="hint">\${esc(flow.subtitle)}</span>
+          </div>
+          <div class="flow-meta-grid" style="margin-bottom:12px">
+            <div class="flow-meta-box"><div class="fm-k">触发入口</div><div>\${esc(flow.trigger)}</div></div>
+            <div class="flow-meta-box"><div class="fm-k">最终结果</div><div>\${esc(flow.outcome)}</div></div>
+            <div class="flow-meta-box" style="background:var(--warn-soft)"><div class="fm-k" style="color:var(--warn)">信任与安全关键点</div><div>\${esc(flow.trustHighlight)}</div></div>
+          </div>
+          <div class="diagram-frame">\${FLOW_SVGS[flow.id] || ""}</div>
+        </section>
+        <section class="flow-step-list" aria-label="链路逐步解剖">\${stepCards}</section>
+      \`;
+
+      mount.querySelectorAll("[data-select-flow]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeFlowId = btn.getAttribute("data-select-flow");
+          activeStepIdx = 0;
+          renderFlowsPanel();
+        });
+      });
+
+      mount.querySelectorAll(".flow-step-node").forEach((n) => {
+        const hit = () => {
+          const idx = Number(n.getAttribute("data-step-idx"));
+          selectFlowStep(idx);
+          const card = mount.querySelector('[data-step-card="' + idx + '"]');
+          if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        };
+        n.addEventListener("click", hit);
+        n.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); hit(); } });
+      });
+
+      mount.querySelectorAll(".flow-step-card").forEach((c) => {
+        c.addEventListener("click", () => selectFlowStep(Number(c.getAttribute("data-step-card"))));
+      });
+    }
+
+    /* Tab 4: Live Code Inventory (API Routes, SQLite Tables, Hotspots, Import Edges) */
+    function renderInventoryPanel() {
+      const mount = document.getElementById("mount-inventory");
+      const maxLoc = Math.max(1, ...(DATA.hotspots.map((h) => h.lines)));
+      const routeDomains = [...new Set(DATA.routes.map((r) => r.domain))];
+      const tableDomains = [...new Set(DATA.tables.map((t) => t.domain))];
+
+      const hotspotRows = DATA.hotspots.map((h) => {
+        const idx = h.path.lastIndexOf("/");
+        const name = idx >= 0 ? h.path.slice(idx + 1) : h.path;
+        const dir = idx >= 0 ? h.path.slice(0, idx + 1) : "";
+        const pct = Math.round((h.lines / maxLoc) * 100);
+        const cls = h.lines >= 1400 ? "danger" : h.lines >= 900 ? "warn" : "";
+        return \`<div class="hotspot-row">
+          <div class="hs-path-box" title="\${esc(h.path)}">
+            <span class="hs-name">\${esc(name)}</span>
+            <span class="hs-dir">\${esc(dir)}</span>
+          </div>
+          <div class="bar-track"><div class="bar-fill \${cls}" style="width:\${pct}%"></div></div>
+          <div class="bar-num">\${fmt(h.lines)} 行</div>
+        </div>\`;
+      }).join("");
+
+      const edgeRows = DATA.edges.map((e) => \`
+        <div class="edge-row">
+          <span><strong>\${esc(e.from)}/</strong> → \${esc(e.to)}/</span>
+          <span class="chip accent">\${e.count} 次 import</span>
+        </div>\`).join("");
+
+      mount.innerHTML = \`
+        <div class="grid-2">
+          <section class="card">
+            <div class="card-head">
+              <h2>单文件体量热点 Top \${DATA.hotspots.length}</h2>
+              <span class="hint">文件名完整显示，&ge;1400 行标红，&ge;900 行标橙</span>
+            </div>
+            \${hotspotRows}
+          </section>
+          <section class="card">
+            <div class="card-head">
+              <h2>跨单元真实依赖边（import-check）</h2>
+              <span class="chip \${DATA.totals.importViolations === 0 ? "ok" : "danger"}">\${DATA.totals.importViolations} 违规</span>
+            </div>
+            <div class="edge-list">\${edgeRows}</div>
+            <p style="margin:12px 0 0;font-size:12px;color:var(--ink-secondary)">
+              依赖方向铁律：hub / clients / kb 只依赖 protocol；node 依赖 protocol 与 kb；relay 只依赖 protocol/envelope.ts；core 与新目录完全隔离。
+            </p>
+          </section>
+        </div>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>实盘 API 路由索引（\${DATA.routes.length} 条）</h2>
+            <span class="hint">由 hub/src/api、hub/src/tasks/node-api.ts、node/src 直接扫描提取</span>
+          </div>
+          <div class="filter-bar">
+            <input id="q-route" type="search" placeholder="搜索路由路径、方法或文件…">
+            <select id="d-route"><option value="">全部领域（\${DATA.routes.length}）</option>\${routeDomains.map((d) => '<option value="' + esc(d) + '">' + esc(d) + '</option>').join("")}</select>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead><tr><th>方法</th><th>路径</th><th>所属领域</th><th>定义位置</th></tr></thead>
+              <tbody id="tb-routes"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>实盘 SQLite 数据表（\${DATA.tables.length} 张）</h2>
+            <span class="hint">扫描自 hub/src/db/v1.sql 与 kb/src/db.ts</span>
+          </div>
+          <div class="filter-bar">
+            <input id="q-table" type="search" placeholder="搜索表名或领域…">
+            <select id="d-table"><option value="">全部领域（\${DATA.tables.length}）</option>\${tableDomains.map((d) => '<option value="' + esc(d) + '">' + esc(d) + '</option>').join("")}</select>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead><tr><th>表名</th><th>库</th><th>领域</th><th>字段数</th><th>定义位置</th></tr></thead>
+              <tbody id="tb-tables"></tbody>
+            </table>
+          </div>
+        </section>
+      \`;
+
+      const paintRoutes = () => {
+        const q = document.getElementById("q-route").value.trim().toLowerCase();
+        const dom = document.getElementById("d-route").value;
+        const rows = DATA.routes.filter((r) => (!dom || r.domain === dom) && (!q || (r.method + " " + r.path + " " + r.file).toLowerCase().includes(q)));
+        document.getElementById("tb-routes").innerHTML = rows.map((r) => \`
+          <tr>
+            <td><span class="method \${esc(r.method)}">\${esc(r.method)}</span></td>
+            <td class="mono">\${esc(r.path)}</td>
+            <td>\${esc(r.domain)}</td>
+            <td class="mono" style="color:var(--ink-secondary)">\${esc(r.file)}:\${r.line}</td>
+          </tr>\`).join("");
+      };
+
+      const paintTables = () => {
+        const q = document.getElementById("q-table").value.trim().toLowerCase();
+        const dom = document.getElementById("d-table").value;
+        const rows = DATA.tables.filter((t) => (!dom || t.domain === dom) && (!q || (t.name + " " + t.domain + " " + t.db).toLowerCase().includes(q)));
+        document.getElementById("tb-tables").innerHTML = rows.map((t) => \`
+          <tr>
+            <td class="mono"><strong>\${esc(t.name)}</strong></td>
+            <td><span class="chip \${t.db === "kb" ? "ok" : "accent"}">\${esc(t.db)}</span></td>
+            <td>\${esc(t.domain)}</td>
+            <td class="mono">\${t.columns}</td>
+            <td class="mono" style="color:var(--ink-secondary)">\${esc(t.file)}:\${t.line}</td>
+          </tr>\`).join("");
+      };
+
+      document.getElementById("q-route").addEventListener("input", paintRoutes);
+      document.getElementById("d-route").addEventListener("change", paintRoutes);
+      document.getElementById("q-table").addEventListener("input", paintTables);
+      document.getElementById("d-table").addEventListener("change", paintTables);
+      paintRoutes();
+      paintTables();
+    }
+
+    /* Tab 5: Curated Debt Notes (arch-notes.json + localStorage persistence) */
+    function loadNotesState() {
+      const base = DATA.notes || [];
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (!raw) return base;
         const parsed = JSON.parse(raw);
         if (!Array.isArray(parsed)) return base;
-        // Merge by id: keep local overrides & additions, preserve scanner missingFiles
         const byId = new Map(base.map((n) => [n.id, n]));
-        const merged = parsed.map((n) => ({ ...n, missingFiles: byId.get(n.id)?.missingFiles ?? [] }));
-        for (const b of base) {
-          if (!merged.some((m) => m.id === b.id)) merged.push(b);
+        for (const item of parsed) {
+          if (item && item.id) byId.set(item.id, { ...(byId.get(item.id) || {}), ...item });
         }
-        return merged;
+        return [...byId.values()];
       } catch (_) {
         markStorageError();
         return base;
       }
     }
-    let notes = loadNotes();
-    function saveNotes() {
+
+    let notesState = loadNotesState();
+
+    function saveNotesState() {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(notesState));
       } catch (_) {
         markStorageError();
       }
     }
 
-    function renderProvenance() {
-      const g = DATA.git;
-      const t = DATA.totals;
-      const el = document.getElementById("provenance");
-      const impCls = t.importViolations === 0 ? "ok" : "danger";
-      const dirtyChip = g.dirtyCount > 0 ? \`<span class="chip warn">工作树未提交 \${g.dirtyCount} 项</span>\` : \`<span class="chip ok">工作树干净</span>\`;
-      const aheadChip = g.aheadOfMain !== null ? \`<span class="chip \${g.aheadOfMain > 0 ? "warn" : "ok"}">领先 origin/main +\${g.aheadOfMain}</span>\` : "";
-      el.innerHTML = \`
-        <span class="chip accent">分支 \${esc(g.branch)}</span>
-        <span class="chip">HEAD \${esc(g.shortSha)}</span>
-        \${dirtyChip}
-        \${aheadChip}
-        <span class="chip \${impCls}">依赖边界 \${t.importViolations === 0 ? "0 违规" : t.importViolations + " 违规"}</span>
-        <span>最近提交：\${esc(g.commitSubject)}（\${esc(g.commitDate.slice(0, 16))}）</span>
-        <span style="margin-left:auto">扫描时间：\${esc(DATA.generatedAt.replace("T", " ").slice(0, 19))} UTC</span>
-      \`;
-    }
-
-    function renderKpis() {
-      const t = DATA.totals;
-      const openNotes = notes.filter((n) => n.status === "open" || n.status === "in_progress").length;
-      document.getElementById("kpi-stack").innerHTML = \`
-        <div class="kpi">
-          <div class="k-label">活跃源码体量（不含冻结 core）</div>
-          <div class="k-val">\${fmt(t.activeSrcLines)}</div>
-          <div class="k-meta">\${fmt(t.activeSrcFiles)} 个文件 · 冻结 core \${fmt(t.frozenLines)} 行</div>
-        </div>
-        <div class="kpi">
-          <div class="k-label">自动化测试资产</div>
-          <div class="k-val">\${fmt(t.testFiles)}</div>
-          <div class="k-meta">共 \${fmt(t.testLines)} 行测试代码</div>
-        </div>
-        <div class="kpi">
-          <div class="k-label">实盘接口 / SQLite 表</div>
-          <div class="k-val">\${fmt(t.apiRoutes)} / \${fmt(t.sqlTables)}</div>
-          <div class="k-meta">Hub \${DATA.tables.filter((x) => x.db === "hub").length} 表 + KB \${DATA.tables.filter((x) => x.db === "kb").length} 表</div>
-        </div>
-        <div class="kpi">
-          <div class="k-label">依赖违规 / 待治架构债</div>
-          <div class="k-val" style="color:\${t.importViolations ? "var(--danger)" : "var(--ok)"}">\${t.importViolations} <span style="color:var(--ink-tertiary);font-weight:400">/</span> <span style="color:var(--warn)">\${openNotes}</span></div>
-          <div class="k-meta">import-check 实测结果</div>
-        </div>
-        <div class="kpi span2">
-          <div class="k-label">当前最大 3 个单文件热点</div>
-          <div class="k-meta" style="margin-top:6px;display:flex;flex-direction:column;gap:4px;color:var(--ink-primary)">
-            \${DATA.hotspots.slice(0, 3).map((h) => \`<div class="hot-item"><span class="mono" title="\${esc(h.path)}">\${esc(h.path)}</span><strong>\${fmt(h.lines)} 行</strong></div>\`).join("")}
-          </div>
-        </div>
-      \`;
-    }
-
-    function renderTopologySvg() {
-      const u = Object.fromEntries(DATA.units.map((x) => [x.name, x]));
-      const edge = (a, b) => DATA.edges.find((e) => e.from === a && e.to === b)?.count ?? 0;
-      const clientsWeb = DATA.clientSurfaces.filter((c) => c.area.startsWith("web-")).length;
-      const clientsDesk = DATA.clientSurfaces.filter((c) => c.area === "desktop").length;
-      const runners = DATA.runtime.filter((r) => r.kind === "runner").length;
-      const adapters = DATA.runtime.filter((r) => r.kind === "adapter").length;
-      const launchds = DATA.runtime.filter((r) => r.kind === "launchd").length;
-
-      document.getElementById("topo-mount").innerHTML = \`
-        <svg class="topo-svg" viewBox="0 0 920 310" role="img" aria-label="UnTread 真实代码分层拓扑图">
-          <defs>
-            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 8 5 L 0 9 z" fill="currentColor" opacity="0.55"/>
-            </marker>
-          </defs>
-
-          <!-- Connectors -->
-          <g stroke="currentColor" stroke-width="1.4" opacity="0.45" fill="none">
-            <path d="M 248 92 L 308 92" marker-end="url(#arr)"/>
-            <path d="M 488 92 L 548 92" marker-end="url(#arr)"/>
-            <path d="M 548 168 L 488 168" stroke-dasharray="4 3" marker-end="url(#arr)"/>
-            <path d="M 732 146 L 732 178" marker-end="url(#arr)"/>
-            <path d="M 775 178 L 775 146" marker-end="url(#arr)"/>
-            <path d="M 400 132 L 400 180" stroke-dasharray="3 3" marker-end="url(#arr)"/>
-          </g>
-
-          <!-- Clients -->
-          <g class="svg-node" data-jump="3">
-            <rect x="14" y="20" width="234" height="148" rx="12" fill="var(--bg-subtle)" stroke="var(--accent)" stroke-width="1.4"/>
-            <text x="28" y="44" font-size="13" font-weight="700" fill="var(--accent)">clients/ 触点与桌面端</text>
-            <text x="28" y="64" font-size="11.5" fill="var(--ink-secondary)">\${fmt(u.clients?.srcFiles)} 文件 · \${fmt(u.clients?.srcLines)} 行 · 测试 \${fmt(u.clients?.testFiles)}</text>
-            <text x="28" y="88" font-size="11.5" fill="var(--ink-primary)">• Web 4 分区：对话/办事/回看/自己 (\${clientsWeb})</text>
-            <text x="28" y="108" font-size="11.5" fill="var(--ink-primary)">• Electron 桌面端 + 本地 Hub (\${clientsDesk})</text>
-            <text x="28" y="128" font-size="11.5" fill="var(--ink-primary)">• Expo 移动端 clients/app/</text>
-            <text x="28" y="150" font-size="11" fill="var(--ink-tertiary)">依赖 protocol/ (\${edge("clients", "protocol")} 处 import)</text>
-          </g>
-
-          <!-- Protocol & Relay -->
-          <g class="svg-node" data-jump="0">
-            <rect x="308" y="20" width="180" height="112" rx="12" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1.2"/>
-            <text x="322" y="44" font-size="13" font-weight="700" fill="var(--ink-primary)">protocol/ 线协议</text>
-            <text x="322" y="64" font-size="11.5" fill="var(--ink-secondary)">\${fmt(u.protocol?.srcFiles)} 文件 · \${fmt(u.protocol?.srcLines)} 行</text>
-            <text x="322" y="86" font-size="11.5" fill="var(--ink-primary)">Noise 加密 · 帧 · API Schema</text>
-            <text x="322" y="106" font-size="11" fill="var(--ok)">零运行态 · 被所有活跃单元引用</text>
-          </g>
-          <g class="svg-node" data-jump="1">
-            <rect x="308" y="180" width="180" height="66" rx="10" fill="var(--bg-subtle)" stroke="var(--border)" stroke-width="1.2"/>
-            <text x="322" y="202" font-size="12.5" font-weight="650" fill="var(--ink-primary)">relay/ + launchd</text>
-            <text x="322" y="220" font-size="11" fill="var(--ink-secondary)">密文中继 \${fmt(u.relay?.srcLines)} 行 · \${launchds} 个 macOS plist</text>
-            <text x="322" y="236" font-size="10.5" fill="var(--ink-tertiary)">仅引用 protocol/envelope.ts</text>
-          </g>
-
-          <!-- Hub -->
-          <g class="svg-node" data-jump="1">
-            <rect x="548" y="20" width="358" height="126" rx="12" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.5"/>
-            <text x="564" y="44" font-size="13.5" font-weight="700" fill="var(--accent)">hub/ 单用户控制面</text>
-            <text x="564" y="64" font-size="11.5" fill="var(--ink-secondary)">\${fmt(u.hub?.srcFiles)} 文件 · \${fmt(u.hub?.srcLines)} 行 · 测试 \${fmt(u.hub?.testFiles)} · 依赖 protocol (\${edge("hub", "protocol")})</text>
-            <text x="564" y="88" font-size="11.5" fill="var(--ink-primary)">• \${DATA.hubModules.length} 个子系统 · \${runners} 个 Runner 文件（agy acp + pi）</text>
-            <text x="564" y="108" font-size="11.5" fill="var(--ink-primary)">• \${fmt(DATA.totals.apiRoutes)} 条实盘 API 路由 · SQLite \${DATA.tables.filter((x) => x.db === "hub").length} 张账本表</text>
-            <text x="564" y="128" font-size="11.5" fill="var(--ink-primary)">• 飞书渠道 + L2 审批闸门 + Dream / Reflect / RSI</text>
-          </g>
-
-          <!-- Node + KB -->
-          <g class="svg-node" data-jump="1">
-            <rect x="548" y="178" width="194" height="72" rx="10" fill="var(--bg-subtle)" stroke="var(--ok)" stroke-width="1.2"/>
-            <text x="560" y="200" font-size="12.5" font-weight="700" fill="var(--ok)">node/ 执行节点</text>
-            <text x="560" y="218" font-size="11" fill="var(--ink-secondary)">\${fmt(u.node?.srcFiles)} 文件 · \${fmt(u.node?.srcLines)} 行</text>
-            <text x="560" y="236" font-size="10.2" fill="var(--ink-primary)">\${adapters} 模块 · claude/codex/pi/acp</text>
-          </g>
-          <g class="svg-node" data-jump="2">
-            <rect x="752" y="178" width="154" height="72" rx="10" fill="var(--bg-subtle)" stroke="var(--ok)" stroke-width="1.2"/>
-            <text x="764" y="200" font-size="12.5" font-weight="700" fill="var(--ok)">kb/ 联邦知识库</text>
-            <text x="764" y="218" font-size="11" fill="var(--ink-secondary)">\${fmt(u.kb?.srcFiles)} 文件 · \${fmt(u.kb?.srcLines)} 行</text>
-            <text x="764" y="236" font-size="10.5" fill="var(--ink-primary)">5 原语 · \${DATA.tables.filter((x) => x.db === "kb").length} 表 · MCP</text>
-          </g>
-
-          <!-- Frozen core -->
-          <g class="svg-node" data-jump="4">
-            <rect x="14" y="264" width="892" height="34" rx="8" fill="var(--bg-track)" stroke="var(--border)" stroke-dasharray="5 4"/>
-            <text x="28" y="285" font-size="11.5" fill="var(--ink-secondary)">
-              FROZEN 历史内核 core/：\${fmt(u.core?.srcFiles)} 源码文件 + \${fmt(u.core?.testFiles)} 测试文件（共 \${fmt(DATA.totals.frozenLines)} 行）· 与新目录零互相引用 · 待 W7 切换后整目录清退
-            </text>
-          </g>
-        </svg>
-      \`;
-      document.querySelectorAll(".svg-node[data-jump]").forEach((el) => {
-        el.addEventListener("click", () => selectTab(Number(el.dataset.jump), true));
-      });
-    }
-
-    function renderTopoTab() {
-      const maxHot = Math.max(1, ...DATA.hotspots.map((h) => h.lines));
-      const unitRows = DATA.units.map((u) => {
-        const st = u.status === "active" ? '<span class="chip ok">活跃</span>' : u.status === "frozen" ? '<span class="chip warn">冻结待退</span>' : '<span class="chip">工具</span>';
-        return \`<tr>
-          <th class="mono">\${esc(u.name)}/</th>
-          <td data-label="状态">\${st}</td>
-          <td data-label="职责">\${esc(u.role)}</td>
-          <td data-label="源码文件" class="num">\${fmt(u.srcFiles)}</td>
-          <td data-label="源码行数" class="num">\${fmt(u.srcLines)}</td>
-          <td data-label="测试文件" class="num">\${fmt(u.testFiles)}</td>
-          <td data-label="测试行数" class="num">\${fmt(u.testLines)}</td>
-        </tr>\`;
-      }).join("");
-
-      const edgeRows = DATA.edges.map((e) => \`<tr>
-        <th class="mono">\${esc(e.from)}/</th>
-        <td data-label="依赖目标" class="mono">→ \${esc(e.to)}/</td>
-        <td data-label="引用边数" class="num">\${fmt(e.count)}</td>
-      </tr>\`).join("");
-
-      const hotRows = DATA.hotspots.map((h) => {
-        const pct = Math.round((h.lines / maxHot) * 100);
-        const cls = h.unit === "core" ? "frozen" : h.lines >= 900 ? "hot" : "";
-        return \`<div class="bar-row">
-          <div class="mono" title="\${esc(h.path)}">\${esc(h.path)}</div>
-          <div class="bar-track"><div class="bar-fill \${cls}" style="width:\${pct}%"></div></div>
-          <div class="num">\${fmt(h.lines)} 行</div>
-        </div>\`;
-      }).join("");
-
-      const violations = DATA.importProblems.length === 0
-        ? '<p class="desc" style="color:var(--ok);margin:0">import-check 实测通过：0 条越界依赖。</p>'
-        : \`<ul>\${DATA.importProblems.map((p) => \`<li class="mono" style="color:var(--danger)">\${esc(p.file)} → \${esc(p.spec)} (\${esc(p.why)})</li>\`).join("")}</ul>\`;
-
-      document.getElementById("mount-topo").innerHTML = \`
-        <div class="card">
-          <h3>工作区单元实况</h3>
-          <p class="desc">基于真实文件树统计（已剔除 node_modules / dist / stage / 构建产物）。</p>
-          <div tabindex="0" role="region" aria-labelledby="cap-units" class="table-wrapper">
-            <table>
-              <caption id="cap-units" style="position:absolute;clip:rect(0,0,0,0)">工作区单元统计</caption>
-              <thead><tr><th>单元</th><th>状态</th><th>真实职责</th><th class="num">源码文件</th><th class="num">源码行数</th><th class="num">测试文件</th><th class="num">测试行数</th></tr></thead>
-              <tbody>\${unitRows}</tbody>
-            </table>
-          </div>
-        </div>
-        <div class="grid-2">
-          <div class="card">
-            <h3>跨单元真实依赖边</h3>
-            <p class="desc">按源码 import 语句实扫，验证“只依赖 protocol/、互不耦合”原则。</p>
-            <div style="margin-bottom:10px">\${violations}</div>
-            <div tabindex="0" role="region" aria-labelledby="cap-edges" class="table-wrapper">
-              <table>
-                <caption id="cap-edges" style="position:absolute;clip:rect(0,0,0,0)">跨单元依赖边</caption>
-                <thead><tr><th>源单元</th><th>目标单元</th><th class="num">import 数</th></tr></thead>
-                <tbody>\${edgeRows}</tbody>
-              </table>
-            </div>
-          </div>
-          <div class="card">
-            <h3>巨石文件热点 Top 18（按源码行数）</h3>
-            <p class="desc">琥珀色表示超过 900 行的重点拆分候选；灰色为已冻结 core/。</p>
-            <div>\${hotRows}</div>
-          </div>
-        </div>
-      \`;
-    }
-
-    function renderHubTab() {
-      const mods = DATA.hubModules.map((m) => \`
-        <div class="mod-card">
-          <div class="mod-head">
-            <span class="mod-name">hub/src/\${esc(m.name)}</span>
-            <span class="chip">\${fmt(m.files)} 文件 · \${fmt(m.lines)} 行</span>
-          </div>
-          <div class="mod-files">\${m.topFiles.map(esc).join(" · ")}</div>
-        </div>
-      \`).join("");
-
-      const groupLabels = {
-        runner: "主 Agent Runner (hub/src/runner/)",
-        adapter: "Node 执行适配器 (node/src/adapters/)",
-        channel: "外部渠道 (hub/src/channels/)",
-        launchd: "macOS 常驻服务 (deploy/macos/)",
-        deploy: "其余部署模板 (deploy/)",
-      };
-      const runtimeHtml = Object.entries(groupLabels).map(([kind, label]) => {
-        const items = DATA.runtime.filter((r) => r.kind === kind);
-        return \`<div class="card">
-          <h3>\${esc(label)} <span class="tab-count">\${items.length}</span></h3>
-          <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
-            \${items.map((r) => \`<div class="mod-card">
-              <div class="mod-head">
-                <span class="mono" style="font-weight:600">\${esc(r.name)}</span>
-                <span class="chip">\${r.lines ? fmt(r.lines) + " 行" : "模板目录"}</span>
-              </div>
-              <div class="mod-files">\${esc(r.path)}\${r.exports.length ? " · 导出: " + r.exports.map(esc).join(", ") : ""}</div>
-            </div>\`).join("")}
-          </div>
-        </div>\`;
-      }).join("");
-
-      document.getElementById("mount-hub").innerHTML = \`
-        <div class="card">
-          <h3>Hub 子系统分布（\${DATA.hubModules.length} 组）</h3>
-          <p class="desc">直接扫描 hub/src/ 子目录真实体量与核心文件。</p>
-          <div class="grid-3">\${mods}</div>
-        </div>
-        <div class="grid-2">\${runtimeHtml}</div>
-      \`;
-    }
-
-    function renderApiTab() {
-      const domains = ["全部", ...new Set(DATA.routes.map((r) => r.domain))];
-      const tableDomains = new Map();
-      for (const tb of DATA.tables) {
-        if (!tableDomains.has(tb.domain)) tableDomains.set(tb.domain, []);
-        tableDomains.get(tb.domain).push(tb);
-      }
-
-      document.getElementById("mount-api").innerHTML = \`
-        <div class="card">
-          <h3>实盘 API 路由清单（共 \${fmt(DATA.routes.length)} 条）</h3>
-          <p class="desc">直接解析 hub/src/api/、hub/src/tasks/node-api.ts 与 node/src/ 中的真实路由注册表。</p>
-          <div class="filter-bar">
-            <input type="search" class="input" id="api-search" placeholder="搜索路径或文件名，如 /kb-query /approvals ...">
-            <select class="btn" id="api-domain">\${domains.map((d) => \`<option value="\${esc(d)}">\${esc(d)}</option>\`).join("")}</select>
-            <select class="btn" id="api-method">
-              <option value="ALL">全部方法</option>
-              <option value="GET">GET</option>
-              <option value="POST">POST</option>
-              <option value="PUT">PUT</option>
-              <option value="PATCH">PATCH</option>
-              <option value="DELETE">DELETE</option>
-            </select>
-            <span class="chip" id="api-count"></span>
-          </div>
-          <div tabindex="0" role="region" aria-labelledby="cap-routes" class="table-wrapper">
-            <table>
-              <caption id="cap-routes" style="position:absolute;clip:rect(0,0,0,0)">实盘 API 路由</caption>
-              <thead><tr><th>方法</th><th>路径</th><th>归属域</th><th>真实源码位置</th></tr></thead>
-              <tbody id="api-tbody"></tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="card">
-          <h3>SQLite 真实数据表（共 \${fmt(DATA.tables.length)} 张）</h3>
-          <p class="desc">直接解析 hub/src/db/v1.sql 与 kb/src/db.ts 中的 CREATE TABLE 语句。</p>
-          <div class="acc-group">
-            \${[...tableDomains.entries()].map(([dom, list], idx) => \`
-              <details class="acc"\${idx === 0 ? " open" : ""}>
-                <summary>\${esc(dom)} <span class="tab-count">\${list.length} 张表</span></summary>
-                <div class="acc-body">
-                  <div class="grid-3">
-                    \${list.map((t) => \`<div class="mod-card">
-                      <div class="mod-head">
-                        <span class="mono" style="font-weight:650">\${esc(t.name)}</span>
-                        <span class="chip">\${t.columns} 列</span>
-                      </div>
-                      <div class="mod-files">\${esc(t.file)}:\${t.line} · \${t.db === "kb" ? "KB DB" : "Hub DB"}</div>
-                    </div>\`).join("")}
-                  </div>
-                </div>
-              </details>
-            \`).join("")}
-          </div>
-        </div>
-      \`;
-
-      const qEl = document.getElementById("api-search");
-      const dEl = document.getElementById("api-domain");
-      const mEl = document.getElementById("api-method");
-      const tbEl = document.getElementById("api-tbody");
-      const cntEl = document.getElementById("api-count");
-      const updateRoutes = () => {
-        const q = qEl.value.trim().toLowerCase();
-        const dom = dEl.value;
-        const met = mEl.value;
-        const filtered = DATA.routes.filter((r) => {
-          if (dom !== "全部" && r.domain !== dom) return false;
-          if (met !== "ALL" && r.method !== met) return false;
-          if (q && !r.path.toLowerCase().includes(q) && !r.file.toLowerCase().includes(q) && !r.domain.toLowerCase().includes(q)) return false;
-          return true;
-        });
-        cntEl.textContent = \`显示 \${filtered.length} / \${DATA.routes.length}\`;
-        tbEl.innerHTML = filtered.map((r) => \`<tr>
-          <th><span class="method m-\${esc(r.method)}">\${esc(r.method)}</span></th>
-          <td data-label="路径" class="mono" title="\${esc(r.rawPath)}">\${esc(r.path)}</td>
-          <td data-label="归属域">\${esc(r.domain)}</td>
-          <td data-label="源码" class="mono">\${esc(r.file)}:\${r.line}</td>
-        </tr>\`).join("");
-      };
-      qEl.addEventListener("input", updateRoutes);
-      dEl.addEventListener("change", updateRoutes);
-      mEl.addEventListener("change", updateRoutes);
-      updateRoutes();
-    }
-
-    function renderClientsTab() {
-      const areas = [
-        ["web-view", "桌面/Web 视图与设置页 (clients/web/src/views/)"],
-        ["web-shell", "工作台骨架 (clients/web/src/shell/)"],
-        ["web-component", "核心交互组件 (clients/web/src/components/)"],
-        ["desktop", "Electron 壳与本地 Hub 托管 (clients/desktop/)"],
-        ["app", "移动端核心模块 ≥80 行 (clients/app/src/)"],
-      ];
-      document.getElementById("mount-clients").innerHTML = areas.map(([key, title]) => {
-        const list = DATA.clientSurfaces.filter((c) => c.area === key);
-        return \`<div class="card">
-          <h3>\${esc(title)} <span class="tab-count">\${list.length}</span></h3>
-          <div tabindex="0" role="region" aria-labelledby="cap-\${key}" class="table-wrapper" style="margin-top:10px">
-            <table>
-              <caption id="cap-\${key}" style="position:absolute;clip:rect(0,0,0,0)">\${esc(title)}</caption>
-              <thead><tr><th>模块</th><th>真实路径</th><th class="num">行数</th><th>主要导出符号</th></tr></thead>
-              <tbody>
-                \${list.map((c) => \`<tr>
-                  <th class="mono">\${esc(c.name)}</th>
-                  <td data-label="路径" class="mono">\${esc(c.path)}</td>
-                  <td data-label="行数" class="num">\${fmt(c.lines)}</td>
-                  <td data-label="导出" class="mono">\${c.exports.length ? c.exports.map(esc).join(", ") : "—"}</td>
-                </tr>\`).join("")}
-              </tbody>
-            </table>
-          </div>
-        </div>\`;
-      }).join("");
-    }
-
-    function buildIssueCommand(n) {
-      const title = \`[arch] \${n.id}: \${n.title}\`;
+    function buildIssueCmd(n) {
       const body = [
-        \`## 背景与实盘依据（\${DATA.git.branch}@\${DATA.git.shortSha}）\`,
+        "## 实盘基线",
+        "- 分支与提交：\`" + DATA.git.branch + "@" + DATA.git.shortSha + "\`",
+        "- 优先级 / 分类：" + n.severity + " / " + n.category,
+        "",
+        "## 现状与问题依据",
         n.summary,
         "",
-        "## 涉及文件",
-        ...(n.files || []).map((f) => \`- \\\`\${f}\\\`\`),
+        "## 涉及真实文件",
+        ...(n.files || []).map((f) => "- \`" + f + "\`"),
         "",
-        "## 优化方向",
+        "## 拆分/优化方向",
         n.direction,
         "",
-        "## 验收标准",
-        "- [ ] 独立 worktree 实现，不破环 protocol/import-check/leak-guard",
-        "- [ ] 合并后重跑 scripts/arch-scan.ts 与 scripts/stories-check.ts",
+        "## 必须通过门禁",
+        "- \`npm run typecheck\` / \`npm test\` / \`npm run import-check\` / \`npm run protocol-check\` / \`bash scripts/leak-guard.sh\`",
       ].join("\\n");
-      const sq = (s) => "'" + s.replace(/'/g, "'\\\\''") + "'";
-      return \`gh issue create --title \${sq(title)} --label arch-debt --body \${sq(body)}\`;
+      return "gh issue create --label arch-debt --title " + JSON.stringify("[arch] " + n.id + ": " + n.title) + " --body " + JSON.stringify(body);
     }
 
-    function renderDebtTab() {
-      const tabBtn = document.getElementById("tab-debt");
-      const openCount = notes.filter((n) => n.status === "open" || n.status === "in_progress").length;
-      tabBtn.innerHTML = \`人工研判：债务与优化 <span class="tab-count">\${openCount}</span>\`;
+    function renderDebtPanel() {
+      const mount = document.getElementById("mount-debt");
+      const openCnt = notesState.filter((n) => n.status === "open" || n.status === "in_progress").length;
+      const badge = document.getElementById("debt-tab-count");
+      if (badge) badge.textContent = String(openCnt);
 
-      const cards = notes.map((n, idx) => {
-        const missing = (n.missingFiles || []).length
-          ? \`<span class="chip danger">路径失效：\${n.missingFiles.map(esc).join(", ")}</span>\`
-          : "";
-        return \`<article class="note-card sev-\${esc(n.severity)}">
-          <div class="note-head">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-              <span class="chip \${n.severity === "P0" ? "danger" : n.severity === "P1" ? "warn" : "accent"}">\${esc(n.severity)}</span>
-              <span class="mono" style="color:var(--ink-secondary)">\${esc(n.id)}</span>
-              <span class="note-title">\${esc(n.title)}</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:6px">
-              <span class="chip">\${esc(n.category)}</span>
-              <select class="btn btn-sm note-status" data-idx="\${idx}" aria-label="状态">
-                <option value="open"\${n.status === "open" ? " selected" : ""}>待治理</option>
-                <option value="in_progress"\${n.status === "in_progress" ? " selected" : ""}>处理中</option>
-                <option value="done"\${n.status === "done" ? " selected" : ""}>已解决</option>
-                <option value="wontfix"\${n.status === "wontfix" ? " selected" : ""}>暂不做</option>
-              </select>
-            </div>
+      const statusLabels = { open: "待治理", in_progress: "处理中", done: "已解决", wontfix: "暂不做" };
+      mount.innerHTML = \`
+        <section class="card">
+          <div class="card-head">
+            <h2>人工研判台账（与客观代码扫描严格隔离）</h2>
+            <span class="hint">改动自动存 localStorage；点右上角「溯源与导出」可导出覆盖 .ut-work/living/arch-notes.json</span>
           </div>
-          <div style="font-size:13px;color:var(--ink-primary)">\${esc(n.summary)}</div>
-          <div style="font-size:12.5px;color:var(--ink-secondary)"><strong>优化方向：</strong>\${esc(n.direction)}</div>
-          <div class="note-files">
-            \${(n.files || []).map((f) => \`<span class="chip">\${esc(f)}</span>\`).join("")}
-            \${missing}
+          <div style="display:flex;flex-direction:column;gap:11px">
+            \${notesState.map((n) => \`
+              <article class="note-card sev-\${esc(n.severity)}">
+                <div class="note-head">
+                  <div style="display:flex;flex-wrap:wrap;align-items:center;gap:7px">
+                    <span class="chip \${n.severity === "P0" ? "danger" : n.severity === "P1" ? "warn" : "accent"}">\${esc(n.severity)}</span>
+                    <span class="mono" style="color:var(--ink-secondary)">\${esc(n.id)}</span>
+                    <span class="note-title">\${esc(n.title)}</span>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:7px">
+                    <span class="chip">\${esc(n.category)}</span>
+                    <select class="btn btn-sm" data-note-status="\${esc(n.id)}" aria-label="切换 \${esc(n.id)} 状态">
+                      \${Object.entries(statusLabels).map(([k, v]) => '<option value="' + k + '"' + (n.status === k ? " selected" : "") + '>' + v + '</option>').join("")}
+                    </select>
+                  </div>
+                </div>
+                <div style="font-size:13px">\${esc(n.summary)}</div>
+                <div style="font-size:12.5px;color:var(--ink-secondary)"><strong>优化方向：</strong>\${esc(n.direction)}</div>
+                <div class="note-files">
+                  \${(n.files || []).map((f) => {
+                    const miss = (n.missingFiles || []).includes(f);
+                    return '<span class="chip ' + (miss ? "danger" : "") + '">' + esc(f) + (miss ? " (缺失)" : "") + '</span>';
+                  }).join("")}
+                </div>
+                <div class="note-actions">
+                  <button type="button" class="btn btn-sm" data-copy-issue="\${esc(n.id)}">复制 gh issue create 命令</button>
+                  \${n.issue ? '<span class="chip accent">关联 ' + esc(n.issue) + '</span>' : ""}
+                </div>
+              </article>\`).join("")}
           </div>
-          <div class="note-actions">
-            <button type="button" class="btn btn-sm copy-issue" data-idx="\${idx}">复制 gh issue create 命令</button>
-          </div>
-        </article>\`;
-      }).join("");
-
-      document.getElementById("mount-debt").innerHTML = \`
-        <div class="card">
-          <h3>人工研判台账（与客观代码扫描严格隔离）</h3>
-          <p class="desc">改动自动保存在浏览器 localStorage；随时点右上角「导出 arch-notes.json」回写到 <code>.ut-work/living/arch-notes.json</code>。</p>
-          <div style="display:flex;flex-direction:column;gap:12px">\${cards || '<p class="desc">暂无记录。</p>'}</div>
-        </div>
+        </section>
       \`;
 
-      document.querySelectorAll(".note-status").forEach((sel) => {
+      mount.querySelectorAll("[data-note-status]").forEach((sel) => {
         sel.addEventListener("change", () => {
-          const i = Number(sel.dataset.idx);
-          notes[i].status = sel.value;
-          saveNotes();
-          renderKpis();
-          renderDebtTab();
-          showToast(\`已更新 \${notes[i].id} 状态\`);
+          const id = sel.getAttribute("data-note-status");
+          const item = notesState.find((x) => x.id === id);
+          if (item) { item.status = sel.value; saveNotesState(); renderDebtPanel(); showToast(id + " 状态已更新"); }
         });
       });
-      document.querySelectorAll(".copy-issue").forEach((btn) => {
+      mount.querySelectorAll("[data-copy-issue]").forEach((btn) => {
         btn.addEventListener("click", async () => {
-          const cmd = buildIssueCommand(notes[Number(btn.dataset.idx)]);
-          try {
-            await navigator.clipboard.writeText(cmd);
-            showToast("已复制 gh issue create 命令");
-          } catch (_) {
-            prompt("请复制以下命令：", cmd);
-          }
+          const item = notesState.find((x) => x.id === btn.getAttribute("data-copy-issue"));
+          if (!item) return;
+          try { await navigator.clipboard.writeText(buildIssueCmd(item)); showToast("已复制 gh issue create 命令"); }
+          catch (_) { showToast("复制失败，请检查剪贴板权限"); }
         });
       });
     }
 
-    // Native <dialog> + Safari closedby="any" fallback (modern-web-guidance: dialog)
-    function initDialog() {
+    function initNoteDialog() {
       const dlg = document.getElementById("note-dialog");
       const form = document.getElementById("note-form");
-      document.getElementById("btn-add-note").addEventListener("click", () => {
-        form.reset();
-        dlg.showModal();
-      });
+      document.getElementById("btn-add-note").addEventListener("click", () => { form.reset(); dlg.showModal(); });
       dlg.addEventListener("close", () => {
-        const val = dlg.returnValue;
-        dlg.returnValue = "";
-        if (val !== "save") return;
-        const nextNum = String(notes.length + 1).padStart(2, "0");
+        if (dlg.returnValue !== "save") return;
+        const nextNum = notesState.length + 1;
+        const id = "ARCH-" + String(nextNum).padStart(2, "0");
         const files = document.getElementById("f-files").value.split(",").map((s) => s.trim()).filter(Boolean);
-        notes.unshift({
-          id: \`ARCH-\${nextNum}\`,
+        notesState.unshift({
+          id,
           severity: document.getElementById("f-sev").value,
           category: document.getElementById("f-cat").value.trim() || "架构优化",
           status: "open",
           title: document.getElementById("f-title").value.trim(),
           summary: document.getElementById("f-summary").value.trim(),
           files,
+          missingFiles: [],
           direction: document.getElementById("f-dir").value.trim(),
           issue: "",
-          missingFiles: [],
         });
-        saveNotes();
-        renderKpis();
-        renderDebtTab();
-        selectTab(4);
-        showToast("已新增架构债并保存至 localStorage");
+        saveNotesState();
+        renderDebtPanel();
+        selectTab("tab-debt");
+        showToast("已保存 " + id);
       });
-      if (!("closedBy" in HTMLDialogElement.prototype)) {
-        const outside = (e) => {
-          const r = dlg.getBoundingClientRect();
-          return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-        };
-        let downOut = false;
-        dlg.addEventListener("pointerdown", (e) => { downOut = outside(e); });
-        dlg.addEventListener("pointerup", (e) => { if (downOut && outside(e)) dlg.close(); });
-      }
+
+      document.getElementById("btn-export-notes").addEventListener("click", () => {
+        const clean = notesState.map(({ missingFiles, ...rest }) => rest);
+        const blob = new Blob([JSON.stringify({ version: 1, updatedAt: new Date().toISOString().slice(0, 10), notes: clean }, null, 2) + "\\n"], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "arch-notes.json";
+        a.click();
+        URL.revokeObjectURL(a.href);
+        showToast("已导出 arch-notes.json");
+      });
     }
 
-    document.getElementById("btn-export-notes").addEventListener("click", () => {
-      const payload = {
-        version: 1,
-        updatedAt: new Date().toISOString().slice(0, 10),
-        notes: notes.map(({ missingFiles, ...rest }) => rest),
-      };
-      const blob = new Blob([JSON.stringify(payload, null, 2) + "\\n"], { type: "application/json" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = "arch-notes.json";
-      a.click();
-      URL.revokeObjectURL(a.href);
-      showToast("已导出 arch-notes.json");
-    });
-
     initTheme();
-    initDialog();
-    renderProvenance();
-    renderKpis();
-    renderTopologySvg();
-    renderTopoTab();
-    renderHubTab();
-    renderApiTab();
-    renderClientsTab();
-    renderDebtTab();
+    renderOverview();
+    renderSubsystemsPanel();
+    renderFlowsPanel();
+    renderInventoryPanel();
+    renderDebtPanel();
+    initNoteDialog();
   </script>
 </body>
 </html>

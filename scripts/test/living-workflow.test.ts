@@ -48,9 +48,18 @@ test("arch-scan produces real codebase metrics and clean self-contained HTML", (
     assert.ok(snap.totals.sqlTables >= 50, "expected real SQLite tables");
     assert.equal(snap.totals.importViolations, 0, "expected clean import-check");
     assert.deepEqual(snap.notes[0]?.missingFiles, ["does/not/exist.ts"]);
+    assert.equal(snap.architecture.subsystems.length, 6, "expected 6 active subsystems");
+    assert.equal(snap.architecture.dataFlows.length, 6, "expected 6 core dataflows");
+    assert.deepEqual(
+      snap.architecture.verification.missingAnchors,
+      [],
+      "all architecture model file anchors must exist in the real codebase",
+    );
 
     const html = renderArchHtml(snap);
     assert.ok(html.includes("UnTread 现实架构工作台"));
+    assert.ok(html.includes("系统整体架构与信任边界"));
+    assert.ok(html.includes("核心数据流转"));
     assert.ok(html.includes("storage-banner"));
     assert.ok(html.includes('closedby="any"'));
   } finally {

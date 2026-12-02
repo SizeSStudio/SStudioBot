@@ -1,10 +1,12 @@
-// How a native Antigravity permission request (ACP `session/request_permission`) is answered (#94, PD-01, §底3.8).
-// 能力优先：在默认 bold 模式下，用户亲手发起的轮次（col === "typed"）过完硬红线后默认放手干活，
-// 仅当用户显式配置了 review_patterns 且命中时才发看一眼卡；controlled / strict 作为可选保守档保留。
+// How a native Antigravity permission request (ACP `session/request_permission`) is answered (#94, #112, PD-01, §底3.8).
+// 能力优先：在默认 bold 模式下，用户亲手发起的轮次（col === "typed"）过完硬红线后默认放手干活；
+// 若仅命中 Hub 内部状态目录（db/、config/、agent-home/、blobs/、backup-staging/）写操作，发看一眼审批卡由用户决定，
+// 其余动作仅当用户显式配置了 review_patterns 且命中时才发看一眼卡；controlled / strict 作为可选保守档保留。
 // 他人会话（others）与定时/系统轮次（system）始终拒绝原生工具，只走 UnTread 自己的工具与闸门。
-import { isAbsolute, resolve } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
 import { privacyCol, type Col } from "../turn.ts";
-import { commandGuard, hardRedLine } from "../tools/guard.ts";
+import { guardCheck, hardRedLine, selfGuard, type GuardVerdict } from "../tools/guard.ts";
 
 export type PermissionMode = "bold" | "controlled" | "strict";
 export type Verdict =
@@ -22,18 +24,48 @@ export interface PermissionEnv {
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
-const commandOf = (r: NativeRequest): string => {
+const rawCommandOf = (r: NativeRequest): string => {
   const ri = (r.rawInput ?? {}) as Record<string, unknown>;
   const c = ri.command ?? ri.cmd ?? ri.CommandLine ?? ri.commandLine;
-  return Array.isArray(c) ? c.map(String).join(" ") : str(c) || r.title.replace(/^(?:run|execute)\s*:?\s*/i, "");
+  return Array.isArray(c) ? c.map(String).join(" ") : str(c);
 };
+const commandOf = (r: NativeRequest): string => rawCommandOf(r) || r.title.replace(/^(?:run|execute)\s*:?\s*/i, "");
+
+const resolveTargetPath = (raw: string, ws: string): string => {
+  const p = raw.trim();
+  if (!p) return "";
+  if (p.startsWith("~/")) return join(homedir(), p.slice(2));
+  if (p === "~") return homedir();
+  if (p.startsWith("$")) return p;
+  return isAbsolute(p) ? p : resolve(ws, p);
+};
+
+const PATH_KEYS = [
+  "path", "file_path", "filePath", "TargetFile", "AbsolutePath",
+  "destination", "target", "source", "src", "dest",
+  "cwd", "directory", "dir", "DirectoryPath", "SearchPath",
+] as const;
+
 const pathsOf = (r: NativeRequest, ws: string): string[] => {
   const ri = (r.rawInput ?? {}) as Record<string, unknown>;
-  const raw = [...(r.locations ?? []).map((l) => str(l?.path)), str(ri.path), str(ri.file_path), str(ri.filePath),
-    str(ri.TargetFile), str(ri.AbsolutePath), str(ri.destination), str(ri.target)].filter(Boolean);
-  return [...new Set(raw.map((p) => (isAbsolute(p) ? p : resolve(ws, p))))];
+  const raw = [
+    ...(r.locations ?? []).map((l) => str(l?.path)),
+    ...PATH_KEYS.map((k) => str(ri[k])),
+  ].filter(Boolean);
+  return [...new Set(raw.map((p) => resolveTargetPath(p, ws)).filter(Boolean))];
 };
-const inside = (p: string, ws: string) => p === ws || p.startsWith(ws.replace(/\/$/, "") + "/");
+
+const cwdOf = (r: NativeRequest, ws: string): string | undefined => {
+  const ri = (r.rawInput ?? {}) as Record<string, unknown>;
+  const raw = str(ri.cwd ?? ri.Cwd ?? ri.working_directory ?? ri.workdir);
+  return raw ? resolveTargetPath(raw, ws) : undefined;
+};
+
+const inside = (p: string, base: string) => {
+  const nb = base.replace(/\\/g, "/").replace(/\/+$/, "");
+  const np = p.replace(/\\/g, "/");
+  return np === nb || np.startsWith(nb + "/");
+};
 
 // Commands that delete, escalate, publish or reach past the machine: one card each (本会话允许 remembers the class)
 const DANGER: [RegExp, string][] = [
@@ -66,23 +98,64 @@ function writesOutside(cmd: string, ws: string): boolean {
 }
 
 /**
- * The guards UnTread's own tools pass (tools/guard.ts), applied to what a native request names. The lane workspace
- * lives under the home (pi/agy-lanes/…), so it is masked before the state layer looks; the hard red line sees it all.
+ * The guards UnTread's own tools pass (tools/guard.ts), applied strictly to target paths or commands — NEVER to file
+ * content fields (`content`, `new_string`, `old_string`, `replacement`, `text`). The lane workspace lives under the
+ * home (pi/agy-lanes/…), so it is masked before the state layer looks; the hard red line sees real paths first.
  */
-function guardNative(r: NativeRequest, env: PermissionEnv, paths: string[]): string | undefined {
-  const all = [r.title, JSON.stringify(r.rawInput ?? ""), ...paths].join("\n");
-  const hard = hardRedLine(all, { sbotHome: env.sbotHome });
-  if (hard) return hard;
+function guardNative(r: NativeRequest, env: PermissionEnv, paths: string[]): GuardVerdict | undefined {
   const mask = (s: string) => s.split(env.workspaceDir).join("<workspace>");
-  const ownerRead = privacyCol(env.col, env.lane) === "typed";
+  const pc = privacyCol(env.col, env.lane);
+  const shared = pc !== env.col;
+  const ownerRead = pc === "typed";
+  const agentHome = join(env.sbotHome, "agent-home");
   const g = { sbotHome: env.sbotHome, ownerRead };
-  const reading = ["read", "search", "fetch", "think"].includes(r.kind);
-  if (r.kind === "execute") return commandGuard(mask(commandOf(r)), { ...g, access: "cmd" });
-  for (const p of paths) {
-    const why = commandGuard(mask(p), { ...g, access: reading ? "read" : "write" });
-    if (why) return why;
+
+  const checkPath = (p: string, access: "read" | "write"): GuardVerdict | undefined => {
+    const hard = hardRedLine(p, { sbotHome: env.sbotHome, access });
+    if (hard) return { layer: "hard", name: p, reason: hard, access, writeAttempt: access === "write" };
+    // Enforce §读5.1 self/ & birth-info isolation for paths inside $UT_HOME (never downgraded to an approval card)
+    if (inside(p, env.sbotHome)) {
+      const priv = selfGuard(p, pc, agentHome, shared);
+      if (priv) return { layer: "hard", name: "self/", reason: priv, access, writeAttempt: access === "write" };
+    }
+    return guardCheck(mask(p), { ...g, access });
+  };
+
+  const checkCommand = (cmd: string, cwd?: string): GuardVerdict | undefined => {
+    const hard = hardRedLine(cmd, { sbotHome: env.sbotHome, access: "cmd", ...(cwd ? { cwd } : {}) });
+    if (hard) return { layer: "hard", name: "硬红线", reason: hard, access: "cmd", writeAttempt: false };
+    const maskedCwd = cwd ? mask(cwd) : undefined;
+    const hit = guardCheck(mask(cmd), { ...g, access: "cmd", ...(maskedCwd ? { cwd: maskedCwd } : {}) });
+    // In shared places (non-private workbench / admin group), never let a command touching self/ or self.yaml become ask
+    if (hit && hit.layer === "state" && !ownerRead && /(?:^|[\s"'`/])(?:self\/|self\.ya?ml\b|private\/body(?:\/|$))/.test(cmd)) {
+      return { ...hit, layer: "hard" };
+    }
+    return hit;
+  };
+
+  if (r.kind === "execute") {
+    return checkCommand(commandOf(r), cwdOf(r, env.workspaceDir));
   }
-  return commandGuard(mask(r.title), { ...g, access: reading ? "read" : "write" });
+
+  const reading = r.kind === "read" || r.kind === "search" || r.kind === "fetch" || r.kind === "think";
+  const access: "read" | "write" = reading ? "read" : "write";
+
+  if (paths.length > 0) {
+    for (const p of paths) {
+      const hit = checkPath(p, access);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+
+  // Some custom / other tools pass an explicit command without locations/paths
+  const rawCmd = rawCommandOf(r);
+  if (rawCmd) return checkCommand(rawCmd, cwdOf(r, env.workspaceDir));
+
+  // Only fall back to r.title when no target paths or command were provided
+  const hard = hardRedLine(r.title, { sbotHome: env.sbotHome, access });
+  if (hard) return { layer: "hard", name: r.title, reason: hard, access, writeAttempt: access === "write" };
+  return guardCheck(mask(r.title), { ...g, access });
 }
 
 function matchReviewPattern(r: NativeRequest, paths: string[], patterns: readonly string[] | undefined): string | undefined {
@@ -113,7 +186,14 @@ export function classifyNative(r: NativeRequest, env: PermissionEnv): Verdict {
   const ws = env.workspaceDir;
   const paths = pathsOf(r, ws);
   const guard = guardNative(r, env, paths);
-  if (guard) return { act: "deny", why: guard };
+  if (guard) {
+    // #112 / PD-01: hard red lines, self/ isolation, and directory sweeps stay hard-denied;
+    // in bold mode on a user-typed turn, writing to Hub core state subdirs prompts a glance card instead of aborting.
+    if (env.mode === "bold" && guard.layer === "state" && !guard.sweep && guard.writeAttempt) {
+      return { act: "ask", why: `修改 Hub 内部状态目录（${guard.name}）`, cls: "hub_state:write" };
+    }
+    return { act: "deny", why: guard.reason };
+  }
   const kind = r.kind;
   const mcp = MCP_TITLE.exec(r.title.trim());
   const mcpName = mcp ? (mcp[1] ?? mcp[2] ?? "") : "";

@@ -203,13 +203,60 @@ export function resolveAgyTierModel(cfg: HarnessConf, tier: Tier, thinking?: boo
   return { model: parsed.model, thought };
 }
 
+export interface DeniedEntry {
+  /** "hard" = refused directly by hard red line / guard (no card was sent); "card" = user rejected or timed out on a card */
+  source: "hard" | "card";
+  action: string;
+  why: string;
+}
+
+/** Collapse multiline titles/commands into a clean single-line summary without mangling surrounding punctuation. */
+export function summarizeAction(title: string, kind: string, maxLen = 80): string {
+  const single = title.replace(/\s+/g, " ").trim();
+  const base = single || kind || "unknown";
+  if (base.length <= maxLen) return base;
+  return `${base.slice(0, maxLen).trimEnd()}…`;
+}
+
+function deduplicateDenied(denied: readonly DeniedEntry[]): DeniedEntry[] {
+  const seen = new Set<string>();
+  const unique: DeniedEntry[] = [];
+  for (const d of denied) {
+    const key = `${d.source}\0${d.action}\0${d.why}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(d);
+    if (unique.length >= 3) break;
+  }
+  return unique;
+}
+
+function formatDeniedItems(denied: readonly DeniedEntry[]): string {
+  return deduplicateDenied(denied).map((d) => `${d.action}${d.why ? `（${d.why}）` : ""}`).join("；");
+}
+
+/** Format the empty-turn fallback notice cleanly without truncating reasons or falsely mentioning approval cards (#112). */
+export function formatDeniedTurnNotice(denied: readonly DeniedEntry[]): string {
+  const unique = deduplicateDenied(denied);
+  const items = unique.map((d) => `${d.action}${d.why ? `（${d.why}）` : ""}`).join("；");
+  const hasCard = unique.some((d) => d.source === "card");
+  const hasHard = unique.some((d) => d.source === "hard");
+  if (hasCard && hasHard) {
+    return `这一轮有操作没放行：${items}。模型没再接着说。触发安全边界的操作请换个做法；需要确认的，在审批卡上选「允许本次」或「本会话允许」后再说一次。`;
+  }
+  if (hasCard) {
+    return `这一轮有操作没放行：${items}。模型没再接着说。想继续的话，换个做法跟我说一声；要放行的，在审批卡上选「允许本次」或「本会话允许」后再说一次。`;
+  }
+  return `这一轮有操作没放行：${items}。模型没再接着说。这些操作触发了安全边界限制，想继续的话，换个做法跟我说一声。`;
+}
+
 interface ActiveTurn {
   tools: ToolDef[];
   ctx: ToolCtx;
   signal: AbortSignal;
   called: string[];
   /** native requests not let through this turn (refused by the boundary or by the user on the card), for the empty-turn notice */
-  denied: string[];
+  denied: DeniedEntry[];
   mode: PermissionMode;
   reviewPatterns: readonly string[];
   onItem: RunOpts["onItem"];
@@ -294,7 +341,9 @@ export function buildAgentsMd(systemPrompt: string, mode: PermissionMode = "bold
     "- 不读、不写、不打印 secrets.env、keys/、/proc/*/environ、本地渠道凭证目录（~/.lark-cli/、~/.feishu/、~/.config/lark）和任何密钥；运行已登录 CLI 替用户只读拉取资料不受此限。",
     "- 以用户名义或 bot 对外发消息，只能用 `untread` 的 `send`，永远先过审批卡；只读拉取文档不算对外发消息。",
     "- `self/` 与生辰不进群和他人会话；支付/转账、删除他人内容、修改权限保持硬禁。",
-    "- UnTread 自己的数据目录（config/、db/、日志）只能在用户的私聊或客户端里只读排查，不改。",
+    mode === "bold"
+      ? "- Hub 内部状态目录（config/、db/、agent-home/、blobs/、backup-staging/）的修改会先发看一眼审批卡由用户确认；外围目录（如 logs/、ut-issue-ops/）可正常读写。"
+      : "- Hub 内部状态目录（config/、db/、agent-home/、blobs/、backup-staging/）只能在用户的私聊或客户端里只读排查，不直接修改。",
   ].join("\n");
 }
 
@@ -431,17 +480,16 @@ export class AgyAcpRunner implements Runner {
       // surface a clear message or error so the chat UI never looks frozen.
       if (!aborted && !error && !turn.fullText.trim()) {
         if (turn.denied.length > 0) {
-          const what = [...new Set(turn.denied)].slice(0, 3).join("；");
           if (o.ctx.col === "typed") {
-            // #94: not an error on a user-typed turn — say what didn't go through and how to go on
-            const notice = `这一轮有操作没放行：${what}。模型没再接着说。想继续的话，换个做法跟我说一声；要放行的，在审批卡上选「允许本次」或「本会话允许」后再说一次。`;
+            // #94 / #112: not an error on a user-typed turn — say what didn't go through without truncating reasons or misstating cards
+            const notice = formatDeniedTurnNotice(turn.denied);
             turn.fullText = notice;
             turn.lastMessage = notice;
             emit({ k: "message", text: notice });
           } else {
             // a draft, a group or a timer turn: its output may be sent to people or filed as a draft in the user's
             // name, so a blocked turn is a failed run, never body text (#105)
-            error = `这一轮有操作没放行：${what}，本轮没有产出`;
+            error = `这一轮有操作没放行：${formatDeniedItems(turn.denied)}，本轮没有产出`;
           }
         } else {
           error = "Antigravity 本轮未返回文本内容，请重试";
@@ -745,47 +793,48 @@ export class AgyAcpRunner implements Runner {
     const kind = String(tc.kind ?? "");
     const turn = lane.turn;
     const options = msg.params?.options;
-    const answer = (allow: boolean, why?: string) => {
+    const answer = (allow: boolean, why?: string, source: "hard" | "card" = "hard") => {
       if (!allow) {
-        turn?.denied.push(`${title.slice(0, 80) || kind || "unknown"}${why ? `（${why.slice(0, 60)}）` : ""}`);
-        log("agy-acp", "native permission not granted", { lane: lane.lane, kind, title: title.slice(0, 120) });
+        turn?.denied.push({ source, action: summarizeAction(title, kind), why: (why ?? "").trim() });
+        log("agy-acp", "native permission not granted", { lane: lane.lane, kind, source, title: summarizeAction(title, kind, 120) });
       }
       this.#reply(lane, msg.id, selectPermissionOption(options, allow));
     };
-    if (!turn) return answer(false, "没有进行中的一轮");
+    if (!turn) return answer(false, "没有进行中的一轮", "hard");
     const v = classifyNative({ title, kind, rawInput: tc.rawInput, locations: Array.isArray(tc.locations) ? tc.locations : [] }, {
       col: turn.ctx.col, lane: turn.ctx.lane, mode: turn.mode, workspaceDir: lane.workspaceDir, sbotHome: turn.ctx.h.root,
       ownTool: isOwnHubToolTitle(title, turn), reviewPatterns: turn.reviewPatterns,
     });
     if (v.act === "allow") return answer(true);
-    if (v.act === "deny") return answer(false, v.why);
+    if (v.act === "deny") return answer(false, v.why, "hard");
     if (lane.sessionAllow.has(v.cls)) return answer(true);
     let id: number;
     try {
       id = submitApproval(turn.ctx.db, {
-        kind: "glance", title: `Antigravity 想${v.why}：${title.slice(0, 80) || kind}`, origin_lane: turn.ctx.lane, run_id: turn.ctx.run_id,
+        kind: "glance", title: `Antigravity 想${v.why}：${summarizeAction(title, kind)}`, origin_lane: turn.ctx.lane, run_id: turn.ctx.run_id,
         requester: turn.ctx.src, options: NATIVE_OPTIONS,
         request: { kind, ...(kind === "execute" ? { command: title } : {}), ...(tc.rawInput !== undefined ? { input: tc.rawInput } : {}) },
       });
     } catch (e) {
       log("agy-acp", "native approval card failed", { lane: lane.lane, err: String((e as Error)?.message ?? e).slice(0, 160) });
-      return answer(false, "审批卡没发出去");
+      return answer(false, "审批卡没发出去", "hard");
     }
     const until = Date.now() + this.#waitMs;
     while (!turn.signal.aborted && !lane.closed && lane.turn === turn && Date.now() < until) {
       const a = turn.ctx.db.one("SELECT status, answer_json FROM approvals WHERE id = ?", id);
       if (a && a.status !== "pending") {
-        if (a.status !== "approved") return answer(false, "我在卡上拒绝了");
+        if (a.status !== "approved") return answer(false, "我在卡上拒绝了", "card");
         let opt = "";
         try { opt = String(JSON.parse(String(a.answer_json ?? "{}")).option_id ?? ""); } catch { /* fail closed below */ }
         if (opt === "allow_session") lane.sessionAllow.add(v.cls);
-        return answer(opt === "allow_once" || opt === "allow_session");
+        const allowed = opt === "allow_once" || opt === "allow_session";
+        return answer(allowed, allowed ? undefined : "我在卡上拒绝了", "card");
       }
       await new Promise((r) => setTimeout(r, this.#pollMs));
     }
     // the turn ended or nobody answered in time: the card is moot, the request is refused
     voidCard(turn.ctx.db, id, { status: Date.now() >= until ? "expired" : "invalidated", by: "code:agy_turn_over" });
-    return answer(false, "审批卡没等到回复");
+    return answer(false, "审批卡没等到回复", "card");
   }
 
   #rpc(lane: AcpLane, method: string, params: unknown, timeoutMs: number): Promise<any> {

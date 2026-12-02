@@ -264,6 +264,34 @@ rl.on("line", async (line) => {
   });
   assert.equal(rDeny.stop, "done");
   assert.match(rDeny.output, /没放行：rm -rf \/tmp\/demo（我在卡上拒绝了）/);
+  assert.equal(rDeny.output, rDeny.fullText);
+
+  // A draft / others / system turn: the same denial is an error, never body text that could become a draft (#105)
+  const cardsBeforeNonTyped = cards.length;
+  const draftItems: string[] = [];
+  const rDraft = await runner.run({
+    lane: "draft:oc_fakechat01", role: "draft", tier: "work", system: "SOUL TEST", input: "deny-only", tools: [demoTool],
+    ctx: { ...ctx, run_id: "r1d", lane: "draft:oc_fakechat01", src: "group:oc_fakechat01", col: "others" }, token: "t",
+    signal: new AbortController().signal, onItem: (e) => { if (e.k === "message" || e.k === "delta") draftItems.push(e.text); },
+  });
+  assert.equal(rDraft.stop, "error");
+  assert.match(rDraft.error ?? "", /没放行：rm -rf \/tmp\/demo（只有用户亲手发的一轮能用原生工具）/);
+  assert.equal(rDraft.output, "");
+  assert.equal(rDraft.fullText, "");
+  assert.deepEqual(draftItems, []);
+
+  const sysItems: string[] = [];
+  const rSysDeny = await runner.run({
+    lane: "job:morning", role: "main", tier: "chat", system: "SOUL TEST", input: "deny-only", tools: [demoTool],
+    ctx: { ...ctx, run_id: "r1s", lane: "job:morning", src: "job@morning", col: "system" }, token: "t",
+    signal: new AbortController().signal, onItem: (e) => { if (e.k === "message" || e.k === "delta") sysItems.push(e.text); },
+  });
+  assert.equal(rSysDeny.stop, "error");
+  assert.match(rSysDeny.error ?? "", /没放行：rm -rf \/tmp\/demo（只有用户亲手发的一轮能用原生工具）/);
+  assert.equal(rSysDeny.output, "");
+  assert.equal(rSysDeny.fullText, "");
+  assert.deepEqual(sysItems, []);
+  assert.equal(cards.length, cardsBeforeNonTyped, "non-typed denials never create approval cards");
 
   const perms = (tcs: unknown[], c: ToolCtx = ctx) => runner.run({
     lane: c.lane, role: "main", tier: "chat", session_ref: r1.session_ref, system: "SOUL TEST", input: "PERMS:" + JSON.stringify(tcs),

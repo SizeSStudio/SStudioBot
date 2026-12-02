@@ -431,11 +431,18 @@ export class AgyAcpRunner implements Runner {
       // surface a clear message or error so the chat UI never looks frozen.
       if (!aborted && !error && !turn.fullText.trim()) {
         if (turn.denied.length > 0) {
-          // #94: not an error — say what didn't go through and how to go on
-          const notice = `这一轮有操作没放行：${[...new Set(turn.denied)].slice(0, 3).join("；")}。模型没再接着说。想继续的话，换个做法跟我说一声；要放行的，在审批卡上选「允许本次」或「本会话允许」后再说一次。`;
-          turn.fullText = notice;
-          turn.lastMessage = notice;
-          emit({ k: "message", text: notice });
+          const what = [...new Set(turn.denied)].slice(0, 3).join("；");
+          if (o.ctx.col === "typed") {
+            // #94: not an error on a user-typed turn — say what didn't go through and how to go on
+            const notice = `这一轮有操作没放行：${what}。模型没再接着说。想继续的话，换个做法跟我说一声；要放行的，在审批卡上选「允许本次」或「本会话允许」后再说一次。`;
+            turn.fullText = notice;
+            turn.lastMessage = notice;
+            emit({ k: "message", text: notice });
+          } else {
+            // a draft, a group or a timer turn: its output may be sent to people or filed as a draft in the user's
+            // name, so a blocked turn is a failed run, never body text (#105)
+            error = `这一轮有操作没放行：${what}，本轮没有产出`;
+          }
         } else {
           error = "Antigravity 本轮未返回文本内容，请重试";
         }

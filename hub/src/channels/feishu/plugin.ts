@@ -57,7 +57,8 @@ export function targetOf(t: Record<string, unknown>): { chat?: string; replyTo?:
   const to = str(t.to);
   if (!chat && to) {
     const f = channelsConf().feishu;
-    chat = to === "dm" ? ownerDmChat() : to === "chat:admin" ? f.admin_chat : to === "chat:workbench" ? f.workbench_chat
+    // no admin chat bound yet: admin cards and notices go to my DM instead of failing silently (#105; observer.ts does the same)
+    chat = to === "dm" ? ownerDmChat() : to === "chat:admin" ? f.admin_chat || ownerDmChat() : to === "chat:workbench" ? f.workbench_chat
       : to.startsWith("chat:oc_") ? to.slice(5) : undefined;
   }
   return { chat, replyTo: str(t.msg_id) ?? str(t.message_id), inThread: !!(t.in_thread ?? str(t.thread_id) ?? str(t.thread)), replace: str(t.replace) };

@@ -6,7 +6,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ambientHome } from "./helpers.ts";
 import { channelHost } from "../src/channels/host.ts";
-import { FeishuChannel, OWNER_DM_LANE, CARD_LANE } from "../src/channels/feishu/plugin.ts";
+import { FeishuChannel, OWNER_DM_KEY, OWNER_DM_LANE, CARD_LANE, targetOf } from "../src/channels/feishu/plugin.ts";
 import type { Backend, Handler, Incoming } from "../src/channels/feishu/backend.ts";
 import { larkCli, type Lark } from "../src/channels/feishu/user.ts";
 import type { OutboxRow, SendResult } from "../src/channels/types.ts";
@@ -99,6 +99,17 @@ test("shadow mode: no long connection, sends only logged, no stream", async () =
   assert.equal(b.calls.length, 0);
   assert.equal(p.stream({ runId: "r", lane: "l", turn: { channel: "feishu", lane: "l", surface: "feishu:dm", src: "x" } }).failed, true);
   await assert.rejects(p.api("GET", "/x"), /shadow/);
+});
+
+test("admin outlet: no admin_chat yet → my DM, never a silent 'no chat for target' (#105)", async () => {
+  const { db, b, p } = await plugin({ ...CONF, "channels.yaml": "feishu:\n  mode: live\n" }, SECRETS);
+  db.kvSet(OWNER_DM_KEY, DM);
+  assert.equal(targetOf({ to: "chat:admin" }).chat, DM);
+  const r = await p.send(row({ kind: "card", target: { outlet: "admin", to: "chat:admin" }, payload: JSON.stringify({ title: "t", lines: ["x"], options: [] }) }));
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(b.calls.at(-1)?.data?.receive_id, DM);
+  await plugin(live(), SECRETS);
+  assert.equal(targetOf({ to: "chat:admin" }).chat, ADMIN, "a bound admin chat still wins");
 });
 
 test("no credentials: bot identity stays off", async () => {

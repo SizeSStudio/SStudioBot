@@ -8,6 +8,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { checkTree, specifiers } from "./import-check.ts";
 import { renderArchHtml } from "./living/arch-html.ts";
+import { verifyArchModel } from "./living/arch-model.ts";
+import type { VerifiedArchModel } from "./living/arch-model.ts";
 
 export type UnitName = "protocol" | "hub" | "node" | "relay" | "kb" | "clients" | "core" | "scripts";
 
@@ -114,6 +116,7 @@ export type ArchSnapshot = {
   routes: ApiRoute[];
   tables: SqlTable[];
   clientSurfaces: ClientSurface[];
+  architecture: VerifiedArchModel;
   notes: ArchNoteChecked[];
 };
 
@@ -552,6 +555,8 @@ export function scanArchitecture(codeDir: string, livingDir: string, opts?: Scan
   const units = UNITS.map((u) => unitMap.get(u.name)!);
   const activeUnits = units.filter((u) => u.status === "active");
   const frozenUnit = unitMap.get("core")!;
+  const unitTests = new Map<UnitName, number>(units.map((u) => [u.name, u.testFiles]));
+  const architecture = verifyArchModel(root, allSrcFiles, unitTests, routes, tables);
 
   const branch = opts?.branch || runGit(root, ["rev-parse", "--abbrev-ref", "HEAD"]) || "unknown";
   const sha = runGit(root, ["rev-parse", "HEAD"]) || "unknown";
@@ -586,6 +591,7 @@ export function scanArchitecture(codeDir: string, livingDir: string, opts?: Scan
     routes,
     tables,
     clientSurfaces,
+    architecture,
     notes,
   };
 }

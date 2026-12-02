@@ -111,10 +111,34 @@ test("stories-check resolves real symbols and flags broken references", () => {
         ],
       }),
     );
+    writeFileSync(
+      join(tmp, "decisions.md"),
+      [
+        "# 决策测试",
+        "## 一、迭代工作流已拍板决定",
+        "| 编号 | 拍板日期 | 决定内容 | 解决的根问题 |",
+        "|---|---|---|---|",
+        "| **WF-01** | 2026-12-01 | 测试工作流 | 防止失真 |",
+        "## 一点五、产品与执行策略拍板清单",
+        "| 编号 | 拍板日期 | 决定内容 | 解决的根问题与边界 |",
+        "|---|---|---|---|",
+        "| **PD-01** | 2026-12-02 | 测试产品策略 | 放手干活 |",
+        "## 二、产品愿景与不可突破红线",
+        "1. **第一性原理**：办事是基本功。",
+      ].join("\n"),
+    );
     const report = checkStories(REPO, tmp);
     assert.equal(report.summary.total, 2);
     assert.equal(report.summary.fresh, 1);
     assert.equal(report.summary.broken, 1);
+    assert.equal(report.model.surfaces.length, 5, "expected 5 product surfaces");
+    assert.equal(report.model.rings.length, 7, "expected 7 ring/crosscut dimensions");
+    assert.equal(report.model.matrix.length, 35, "expected 5x7 surface-by-ring matrix");
+    assert.equal(report.model.journeys.length, 5, "expected 5 core user journeys");
+    assert.equal(report.model.decisions.sourceExists, true);
+    assert.equal(report.model.decisions.productDecisions[0]?.id, "PD-01");
+    assert.equal(report.model.decisions.workflowDecisions[0]?.id, "WF-01");
+    assert.equal(report.model.decisions.redLines.length, 1);
     const okStory = report.stories.find((s) => s.id === "US-OK")!;
     assert.equal(okStory.checkedCodeRefs[0]?.symbolFound, true);
     assert.ok((okStory.checkedCodeRefs[0]?.line ?? 0) > 1);
@@ -123,8 +147,14 @@ test("stories-check resolves real symbols and flags broken references", () => {
 
     const html = renderStoriesHtml(report);
     assert.ok(html.includes("UnTread 用户故事与调性工作台"));
+    assert.ok(html.includes("五环闭环 × 四分区体验全景"));
+    assert.ok(html.includes("分区 × 五环矩阵"));
+    assert.ok(html.includes("核心用户旅程"));
+    assert.ok(html.includes("愿景、红线与拍板决策"));
     assert.ok(html.includes("US-OK"));
+    assert.ok(html.includes("PD-01"));
     assert.ok(html.includes("storage-banner"));
+    assert.ok(html.includes('closedby="any"'));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

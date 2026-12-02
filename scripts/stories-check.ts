@@ -133,8 +133,14 @@ function checkRef(codeDir: string, ref: CodeRef, verifiedSha: string, validSha: 
   };
 }
 
-export function checkStories(codeDir: string, livingDir: string): StoriesReport {
+export type CheckStoriesOptions = {
+  branch?: string;
+  codeDirLabel?: string;
+};
+
+export function checkStories(codeDir: string, livingDir: string, opts?: CheckStoriesOptions): StoriesReport {
   const root = resolve(codeDir);
+  const codeDirLabel = opts?.codeDirLabel ? resolve(opts.codeDirLabel) : root;
   const storiesPath = join(livingDir, "stories.json");
   const raw = JSON.parse(readFileSync(storiesPath, "utf8")) as {
     visionAnchors?: VisionAnchor[];
@@ -143,7 +149,7 @@ export function checkStories(codeDir: string, livingDir: string): StoriesReport 
   const visionAnchors = Array.isArray(raw.visionAnchors) ? raw.visionAnchors : [];
   const entries = Array.isArray(raw.stories) ? raw.stories : [];
 
-  const branch = runGit(root, ["rev-parse", "--abbrev-ref", "HEAD"]) || "unknown";
+  const branch = opts?.branch || runGit(root, ["rev-parse", "--abbrev-ref", "HEAD"]) || "unknown";
   const sha = runGit(root, ["rev-parse", "HEAD"]) || "unknown";
   const shortSha = sha.slice(0, 7);
   const commitDate = runGit(root, ["show", "-s", "--format=%ci", "HEAD"]) || "";
@@ -190,7 +196,7 @@ export function checkStories(codeDir: string, livingDir: string): StoriesReport 
   const count = (fn: (s: CheckedStory) => boolean) => checked.filter(fn).length;
   return {
     generatedAt: new Date().toISOString(),
-    codeDir: root,
+    codeDir: codeDirLabel,
     git: { branch, sha, shortSha, commitDate },
     visionAnchors,
     summary: {

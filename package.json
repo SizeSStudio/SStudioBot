@@ -16,6 +16,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "import-check": "node scripts/import-check.ts",
     "protocol-check": "node scripts/protocol-check.ts",
+    "living:refresh": "node scripts/living-refresh.ts --sync-main",
+    "living:install-auto": "node scripts/living-refresh.ts --install-local",
     "kb": "node kb/src/cli.ts"
   },
   "devDependencies": {

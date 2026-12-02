@@ -1,11 +1,21 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { scanArchitecture } from "../arch-scan.ts";
 import { renderArchHtml } from "../living/arch-html.ts";
 import { renderStoriesHtml } from "../living/stories-html.ts";
+import {
+  installLocalTriggers,
+  mergeHookScript,
+  refreshLiving,
+  renderLaunchAgentPlist,
+  renderPostMergeBlock,
+  stripHookBlock,
+  uninstallLocalTriggers,
+} from "../living-refresh.ts";
 import { checkStories } from "../stories-check.ts";
 
 const REPO = resolve(import.meta.dirname, "../..");
@@ -106,6 +116,176 @@ test("stories-check resolves real symbols and flags broken references", () => {
     assert.ok(html.includes("UnTread 用户故事与调性工作台"));
     assert.ok(html.includes("US-OK"));
     assert.ok(html.includes("storage-banner"));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("living-refresh hook merge/strip and plist rendering are idempotent", () => {
+  const block = renderPostMergeBlock("/tmp/demo-repo", "/usr/local/bin/node");
+  const initial = "#!/bin/sh\necho custom\n";
+  const once = mergeHookScript(initial, block);
+  const twice = mergeHookScript(once, block);
+  assert.equal(once, twice, "merging hook block twice must be idempotent");
+  assert.ok(once.includes("echo custom"));
+  assert.ok(once.includes("scripts/living-refresh.ts"));
+
+  const stripped = stripHookBlock(once);
+  assert.ok(stripped.includes("echo custom"));
+  assert.ok(!stripped.includes("ut-living-refresh"));
+
+  const plist = renderLaunchAgentPlist({
+    label: "com.untread.living-refresh",
+    nodeBin: "/opt/node/bin/node",
+    scriptPath: "/tmp/demo-repo/scripts/living-refresh.ts",
+    repoRoot: "/tmp/demo-repo",
+    intervalSec: 300,
+    homeDir: "/tmp/demo-home",
+  });
+  assert.ok(plist.includes("<string>com.untread.living-refresh</string>"));
+  assert.ok(plist.includes("<integer>300</integer>"));
+  assert.ok(plist.includes("--sync-main"));
+});
+
+test("living-refresh scans main via ephemeral worktree when repo is on another branch and skips up-to-date runs", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "ut-living-refresh-test-"));
+  const git = (cwd: string, args: string[]) =>
+    execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+  try {
+    const repoDir = join(tmp, "repo");
+    const livingDir = join(repoDir, ".ut-work", "living");
+    mkdirSync(join(repoDir, "hub", "src"), { recursive: true });
+    mkdirSync(join(repoDir, "protocol"), { recursive: true });
+
+    git(repoDir, ["init", "-b", "main"]);
+    git(repoDir, ["config", "user.name", "UT Test"]);
+    git(repoDir, ["config", "user.email", "ut@localhost"]);
+
+    writeFileSync(join(repoDir, "protocol", "index.ts"), "export const PROTO_V = 1;\n");
+    writeFileSync(
+      join(repoDir, "hub", "src", "server.ts"),
+      'import { PROTO_V } from "../../protocol/index.ts";\nexport function startServer() { return PROTO_V; }\n',
+    );
+    git(repoDir, ["add", "."]);
+    git(repoDir, ["commit", "-m", "init main"]);
+    const sha1 = git(repoDir, ["rev-parse", "HEAD"]);
+
+    // Create orphan ut-living branch mounted at .ut-work/living
+    git(repoDir, ["worktree", "add", "--orphan", "-b", "ut-living", livingDir]);
+    writeFileSync(
+      join(livingDir, "arch-notes.json"),
+      JSON.stringify({
+        version: 1,
+        notes: [
+          {
+            id: "ARCH-T1",
+            severity: "P1",
+            category: "测试",
+            status: "open",
+            title: "追踪 server.ts",
+            summary: "测试变更感知",
+            files: ["hub/src/server.ts"],
+            direction: "保持清晰",
+            issue: "",
+          },
+        ],
+      }),
+    );
+    writeFileSync(
+      join(livingDir, "stories.json"),
+      JSON.stringify({
+        version: 1,
+        visionAnchors: [{ id: "V1", title: "锚点", rule: "测试" }],
+        stories: [
+          {
+            id: "US-T1",
+            surface: "系统与渠道",
+            ring: "底座",
+            title: "服务启动",
+            scenario: "启动服务",
+            expectedResponse: "正常返回",
+            toneAndMeasure: "克制",
+            status: "verified",
+            platforms: ["desktop"],
+            verifiedSha: sha1,
+            codeRefs: [{ file: "hub/src/server.ts", symbol: "startServer", note: "入口" }],
+            testRefs: [],
+            feedback: "",
+            issue: "",
+          },
+        ],
+      }),
+    );
+    git(livingDir, ["add", "arch-notes.json", "stories.json"]);
+    git(livingDir, ["commit", "-m", "init living"]);
+
+    // First refresh on main
+    const first = refreshLiving({ repoDir, livingDir, ref: "main", noFetch: true });
+    assert.equal(first.status, "updated");
+    assert.equal(first.committed, true);
+    assert.equal(first.usedEphemeralWorktree, false);
+    assert.equal(first.targetSha, sha1);
+    assert.ok(existsSync(join(livingDir, "arch.html")));
+    assert.ok(existsSync(join(livingDir, "stories.html")));
+
+    // Second refresh without changes must be a no-op
+    const second = refreshLiving({ repoDir, livingDir, ref: "main", noFetch: true });
+    assert.equal(second.status, "up_to_date");
+    assert.equal(second.committed, false);
+
+    // Advance main with a commit touching hub/src/server.ts, then switch repo to a dirty feature branch
+    writeFileSync(
+      join(repoDir, "hub", "src", "server.ts"),
+      'import { PROTO_V } from "../../protocol/index.ts";\nexport function startServer() { return PROTO_V + 1; }\n',
+    );
+    git(repoDir, ["add", "hub/src/server.ts"]);
+    git(repoDir, ["commit", "-m", "feat: update server"]);
+    const sha2 = git(repoDir, ["rev-parse", "HEAD"]);
+
+    git(repoDir, ["checkout", "-b", "feat/wip", sha1]);
+    writeFileSync(join(repoDir, "hub", "src", "server.ts"), "// dirty uncommitted edit on feature branch\n");
+
+    // Refresh against main while working tree is on dirty feat/wip
+    const third = refreshLiving({ repoDir, livingDir, ref: "main", noFetch: true });
+    assert.equal(third.status, "updated");
+    assert.equal(third.usedEphemeralWorktree, true);
+    assert.equal(third.targetSha, sha2);
+    assert.equal(third.branch, "main");
+    assert.equal(third.committed, true);
+    assert.equal(third.touchedNotes.length, 1);
+    assert.equal(third.driftedStories.length, 1);
+
+    // Verify dirty feature branch was completely untouched and temp worktree cleaned up
+    assert.equal(git(repoDir, ["rev-parse", "--abbrev-ref", "HEAD"]), "feat/wip");
+    assert.ok(readFileSync(join(repoDir, "hub", "src", "server.ts"), "utf8").includes("dirty uncommitted edit"));
+    const wtList = git(repoDir, ["worktree", "list"]);
+    assert.ok(!wtList.includes("ut-living-scan-"), "ephemeral worktree must be removed");
+
+    // Verify recorded arch-reality.json points to real repoDir and branch main
+    const archJson = JSON.parse(readFileSync(join(livingDir, "arch-reality.json"), "utf8")) as {
+      codeDir: string;
+      git: { branch: string; sha: string };
+    };
+    assert.equal(archJson.codeDir, resolve(repoDir));
+    assert.equal(archJson.git.branch, "main");
+    assert.equal(archJson.git.sha, sha2);
+
+    // Verify install/uninstall local triggers in isolated temp home (skip launchctl)
+    const fakeHome = join(tmp, "home");
+    const installed = installLocalTriggers({
+      repoDir,
+      homeDir: fakeHome,
+      installLaunchd: true,
+      skipLaunchctl: true,
+    });
+    assert.ok(existsSync(installed.hookPath));
+    assert.ok(installed.plistPath && existsSync(installed.plistPath));
+
+    const uninstalled = uninstallLocalTriggers({ repoDir, homeDir: fakeHome, skipLaunchctl: true });
+    assert.equal(uninstalled.hookUpdated, true);
+    assert.equal(uninstalled.plistRemoved, true);
+    assert.ok(!existsSync(installed.plistPath));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

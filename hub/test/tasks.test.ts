@@ -748,3 +748,83 @@ test("#126: base taskView, GET /api/v1/tasks, and stream view include prs and di
   assert.ok(Array.isArray(detailed.sessions) && detailed.sessions.length >= 1);
   assert.ok(Array.isArray(detailed.worktrees));
 });
+
+test("#150 facade exports stay 100% compatible with sibling modules and preserve #145 MCP assembly", async () => {
+  const facade = await import("../src/tasks/engine.ts");
+  const typesMod = await import("../src/tasks/engine-types.ts");
+  const sessionMod = await import("../src/tasks/engine-session.ts");
+  const eventsMod = await import("../src/tasks/engine-events.ts");
+
+  // All runtime named exports are identical references through the facade
+  assert.equal(facade.TIMES, typesMod.TIMES);
+  assert.equal(facade.CI_RED_NOTIFY, typesMod.CI_RED_NOTIFY);
+  assert.equal(facade.TaskError, typesMod.TaskError);
+  assert.equal(facade.resolveWorkerAgent, sessionMod.resolveWorkerAgent);
+  assert.equal(facade.permissionOf, eventsMod.permissionOf);
+  assert.equal(facade.answerFor, eventsMod.answerFor);
+  assert.equal(facade.pushNotice, eventsMod.pushNotice);
+  assert.equal(typeof facade.TaskEngine, "function");
+
+  // Compile-time type compatibility check for EngineDeps and TaskProfile
+  const _typeCheck = (deps: import("../src/tasks/engine.ts").EngineDeps, profile: import("../src/tasks/engine.ts").TaskProfile) => ({ deps, profile });
+  assert.equal(typeof _typeCheck, "function");
+
+  const s = await setup({
+    "models.yaml": "harness:\n  kind: agy-acp\n  review_patterns:\n    - 'git push --force'\n",
+    "mcp.yaml": [
+      "inject_untread: true",
+      "conflict_policy: untread",
+      "servers:",
+      "  - id: demo-docs",
+      "    transport: stdio",
+      "    command: npx",
+      "    args: ['-y', '@demo/mcp-docs']",
+      "    host_env_refs: ['DEMO_HOST_KEY']",
+      "    engines: ['claude']",
+      "    enabled: true",
+    ].join("\n") + "\n",
+  });
+
+  // permissionOf & pushNotice boundary checks
+  assert.equal(facade.permissionOf(s.db, "t-none"), undefined);
+  s.db.kvSet("task.permission:t-bad", "invalid-mode");
+  assert.equal(facade.permissionOf(s.db, "t-bad"), undefined);
+  s.db.kvSet("task.permission:t-strict", "strict");
+  assert.equal(facade.permissionOf(s.db, "t-strict"), "strict");
+  s.db.kvSet("task.permission:t-auto", "workspace-auto");
+  assert.equal(facade.permissionOf(s.db, "t-auto"), "workspace-auto");
+
+  facade.pushNotice(s.db, "task:test:notice", "task:test", `推送脱敏检查 ${SECRET}`);
+  const pushed = s.db.one<any>("SELECT * FROM push_queue WHERE ref = 'task:test:notice'")!;
+  assert.ok(pushed && !String(pushed.text).includes(SECRET), "pushNotice redacts secrets");
+
+  // #145 buildNodeExternalMcps: offline returns empty wire; online carries mcp_servers & review_patterns
+  const offlineRes = sessionMod.buildNodeExternalMcps({ agent: "claude", offline: true, ownToolCount: 3 });
+  assert.deepEqual(offlineRes.wire, {});
+  assert.equal(offlineRes.bundle, undefined);
+
+  const onlineRes = sessionMod.buildNodeExternalMcps({ agent: "claude", offline: false, ownToolCount: 12 });
+  assert.equal(onlineRes.wire.inject_untread_mcp, true);
+  assert.equal(onlineRes.wire.mcp_conflict_policy, "untread");
+  assert.deepEqual(onlineRes.wire.review_patterns, ["git push --force"]);
+  assert.equal(onlineRes.wire.mcp_servers?.length, 1);
+  assert.equal(onlineRes.wire.mcp_servers?.[0]?.id, "demo-docs");
+
+  // End-to-end SessionOpen and /turns carry #145 external MCP payload
+  await s.fake.hello();
+  const id = await s.started("验证 SessionOpen 与 turn 携带外部 MCP");
+  const openBody = s.fake.sent(/POST \/node\/v1\/sessions$/)[0]!.body;
+  assert.equal(openBody.mcp_servers?.[0]?.id, "demo-docs");
+  assert.deepEqual(openBody.mcp_servers?.[0]?.host_env_refs, ["DEMO_HOST_KEY"]);
+  assert.equal(openBody.mcp_conflict_policy, "untread");
+  assert.equal(openBody.inject_untread_mcp, true);
+  assert.deepEqual(openBody.review_patterns, ["git push --force"]);
+
+  await s.fake.events(id, 1, [{ k: "turn_end", stop: "done" }]);
+  await s.engine.steer(id, "第二轮继续");
+  await s.engine.idle();
+  await until(() => s.fake.sent(/\/turns$/).length === 1);
+  const turnBody = s.fake.sent(/\/turns$/)[0]!.body;
+  assert.equal(turnBody.mcp_servers?.[0]?.id, "demo-docs");
+  assert.deepEqual(turnBody.review_patterns, ["git push --force"]);
+});

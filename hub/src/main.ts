@@ -350,6 +350,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
       db, blobs: h.blobs, hubSha: () => revision().sha, status: () => statusOf({ db, startedAt, hubKey, link }), authorize,
       runs: { activeRun: (l) => late.d?.activeRun(l), stopLane: (l) => late.d?.stopLane(l) ?? false },
       devices: link, redraftTriage, tasks, kbNodes: kbTransport,
+      localImage: { hubHome: h.root, secretsFile: h.secrets, extraDeny: larkHomeEnv() ? [larkHomeEnv()!] : [] },
       node: nodeRoutes({ blobs: h.blobs, nodes, engine: tasks }),
       itself: {
         status: {

@@ -14,8 +14,21 @@ test('web render layer never uses dangerouslySetInnerHTML, innerHTML, raw <a>, o
     const src = readFileSync(path.join(renderDir, f), 'utf8')
     assert.equal(/dangerouslySetInnerHTML|\.innerHTML\b/.test(src), false, `${f} must not inject raw HTML`)
     assert.equal(/<a[\s>]/.test(src), false, `${f} must route links through LinkGate, not <a>`)
-    assert.equal(/<img[\s>]/.test(src), false, `${f} must not render untrusted <img>`)
+    // #143: the one <img> is LocalImage's, fed only by the data: URL built from the hub's bytes
+    if (f !== 'LocalImage.tsx') assert.equal(/<img[\s>]/.test(src), false, `${f} must not render untrusted <img>`)
   }
+})
+
+test('LocalImage: exactly one <img>, its src is the pulled data: URL, never the markdown address', () => {
+  const src = readFileSync(path.join(renderDir, 'LocalImage.tsx'), 'utf8')
+  assert.equal(src.match(/<img[\s>]/g)?.length, 1)
+  const srcAttrs = [...src.matchAll(/\bsrc=\{([^}]+)\}/g)].map((m) => m[1]!.trim())
+  assert.deepEqual(srcAttrs, ['state.url'])
+  assert.match(src, /setState\(r\.ok \? \{ s: 'ok', url: r\.url \}/)
+  assert.match(src, /pullLocalImage\(/)
+  assert.equal(/srcSet|srcset|fetch\(|new Image\(/.test(src), false)
+  const md = readFileSync(path.join(renderDir, 'Markdown.tsx'), 'utf8')
+  assert.match(md, /localImagePath\(n\.src\)/, 'Markdown only hands LocalImage what localImagePath accepted')
 })
 
 test('DisagreementsSection and ReflectView wire /api/v1/disagreements safely without raw HTML or remote assets', () => {

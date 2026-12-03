@@ -20,6 +20,9 @@ export type MdNode =
 type Container = Extract<MdNode, { c: MdNode[] }>
 
 const md = new MarkdownIt({ html: false, linkify: true, typographer: false }).use(cjkFriendly)
+// file:// 也进树（#143：本机图片经主代拉）；classifyLink 仍判它不可点，只有图片会用到这个地址
+const defaultValidate = md.validateLink.bind(md)
+md.validateLink = (url: string) => /^file:/i.test(url.trim()) || defaultValidate(url)
 
 const OPEN: Record<string, string> = {
   paragraph_open: 'p', blockquote_open: 'quote', bullet_list_open: 'ul', list_item_open: 'li',

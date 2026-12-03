@@ -35,6 +35,7 @@ import { itselfStatusRoutes, type StatusDeps } from "./itself-status.ts";
 import { itselfWriteRoutes, type ItselfWriteDeps } from "./itself-writes.ts";
 import { ledgerRoutes } from "./ledger-routes.ts";
 import { matterTimelineRoutes } from "./matter-timeline.ts";
+import { localImageRoutes, type LocalImageOpts } from "./local-image.ts";
 import type { KbNodeTransport } from "../tools/registry.ts";
 import { Push } from "../push/queue.ts";
 
@@ -72,6 +73,8 @@ export interface ApiDeps {
   kbNodes?: KbNodeTransport;
   /** low-frequency route hit telemetry (ARCH-05); flushed to kv on interval, threshold, or stop() */
   routeHits?: { flushEveryMs?: number; flushThreshold?: number };
+  /** GET /api/v1/local-image (#143): which hub home's private dirs to refuse; missing: home/tmp roots, default deny list */
+  localImage?: LocalImageOpts;
 }
 
 export const ROUTE_HITS_KV_KEY = "api.route_hits";
@@ -150,6 +153,7 @@ export class Api {
       r("GET", "/api/v1/approvals", (q) => this.#approvals(q)),
       r("GET", "/api/v1/devices", (q) => this.#devices(q)),
       r("GET", "/api/v1/blobs/([^/]{1,80})", (q, _c, m) => this.#blob(q, m[1]!)),
+      ...localImageRoutes(d.localImage).map((w) => r(w.method, w.path, w.fn)),
       ...writeRoutes({ db: d.db, blobs: d.blobs, runs: d.runs, devices: d.devices, redraftTriage: d.redraftTriage }).map((w) => r(w.method, w.path, w.fn)),
       ...(d.tasks ? taskWriteRoutes({ db: d.db, blobs: d.blobs, engine: d.tasks }) : []).map((w) => r(w.method, w.path, w.fn)),
       r("GET", "/api/v1/tasks", (q) => this.#tasks(q)),

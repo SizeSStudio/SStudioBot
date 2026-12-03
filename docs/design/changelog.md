@@ -2,6 +2,11 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### Markdown 里的本机图片经主代读显示（#143，2026-12-03）
+更新 §触6.8（同步更新 `tech/02-protocol.md`、`tech/07-clients.md`）：
+- **主的只读接口（协议纯加法）**：`protocol/api/local-image.ts` 新增 `LocalImageQuery`/`LocalImageRes`，登记 `GET /api/v1/local-image`。`hub/src/api/local-image.ts` 只给 `client` 角色；只认 png/jpg/jpeg/webp/gif/svg，路径和 realpath 的扩展名都要是；realpath 须在主用户家目录或系统临时目录下；拒 `~/.ssh`、`~/.gnupg`、`~/.aws`、`~/.lark-cli`、`~/.feishu`、`~/.config/lark`、`~/.config/sbot` 等凭据目录，主 home 的 `keys/`、`config/`、`db/`、`run/`、`node/`、`raw/`、`blobs/`、`logs/`、`secrets.env` 和 `UT_LARK_HOME`；文件头魔数要对上；>10 MB 413；按 `BLOB_CHUNK` 分片，不记路径日志。
+- **客户端**：`clients/app/src/render/md.ts` 让 `file:` 地址进树（仍判不可点）；`clients/web` 把本机绝对路径 / `file://` 图片经通道拉字节、拼 `data:` 地址显示，CSP 不改、不落盘、流式半截不读；失败显示原因、原路径和重试。远程图片、`data:` 图片照旧只显示占位框。
+
 ### 需要跟进事项的自动整理重构与「等你 / 等对方」活状态追踪（#136，2026-12-03）
 更新 §读2.5、§读3.2（同步更新 `tech/02-protocol.md`）：
 - **打破 0 事项冷启动死锁与两层协同自动整理**：拆除 `hub/src/ledgers/tidy.ts` `if (!matters.size) return 0` 短路并升级签名版本前缀 `v2:auto_tidy`，落地「Layer 1 确定性轻量规则 + Layer 2 模型语义聚类」两层协同引擎与模块级单飞防重入锁。支持 1 次高信号待办或 2 次同话头讨论自动成事、精确/高相似自动归入已有事项及绑定独立桌面话题线程（`console:t:*`，绝不触碰 `console:main` / `feishu:dm:owner` / `task:*`）；自动建事严守只写客观标题、`## 关键人`、`## 事实盘点`，`close_condition` 保持 `null`、`## 发心` 与 `## 方向` 100% 留空；跨已有主线合并与归属歧义仍留 `matter_reviews` 轻问。接入 Hub 启动 6s 存量补跑、Triage 高信号防抖/冷却触发、定时 `matter_review` 与客户端 `POST /api/v1/tidy/run` 四路触发，全链路写入 `action_traces`（`category='triage'`，模型失败降级时终态为 `done` 不误亮红灯）。

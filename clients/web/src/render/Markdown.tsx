@@ -2,7 +2,9 @@ import { memo, type ReactNode } from 'react'
 import type { LinkVerdict } from '../../../app/src/render/links.ts'
 import type { MdNode } from '../../../app/src/render/md.ts'
 import { useLinkGate } from '../shell/LinkGate.tsx'
+import { localImagePath } from '../lib/local-image.ts'
 import { CodeBlock } from './CodeBlock.tsx'
+import { LocalImage } from './LocalImage.tsx'
 
 type AskLink = (v: LinkVerdict, text?: string) => void
 
@@ -47,7 +49,10 @@ function renderInline(nodes: MdNode[], ask: AskLink): ReactNode[] {
           </button>
         )
       }
-      case 'image':
+      case 'image': {
+        // 本机路径的图片经主代读（#143）；流式里的半截地址不读，等这段写完
+        const local = n.verdict.reason === 'streaming' ? null : localImagePath(n.src)
+        if (local) return <LocalImage key={i} path={local} alt={n.alt} />
         return (
           <button
             key={i}
@@ -58,6 +63,7 @@ function renderInline(nodes: MdNode[], ask: AskLink): ReactNode[] {
             <span>[图片: {n.alt || '未命名'}]</span>
           </button>
         )
+      }
       default:
         return null
     }

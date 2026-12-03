@@ -159,7 +159,9 @@ test("§11 cleanup: old logs and derived rows go, recent ones stay", () => {
   insertRow(db, "push_queue", { state: "waiting", closed_at: now - 31 * DAY });
   insertRow(db, "device_invites", { expires: now - 31 * DAY });
   insertRow(db, "device_invites", { expires: now + DAY });
-  assert.deepEqual(cleanupDaily(db, now), { run_inputs: 1, client_ops: 1, push_queue: 1, device_invites: 1 });
+  insertRow(db, "action_traces", { ts: now - 31 * DAY });
+  insertRow(db, "action_traces", { ts: now });
+  assert.deepEqual(cleanupDaily(db, now), { run_inputs: 1, client_ops: 1, push_queue: 1, device_invites: 1, action_traces: 1 });
   db.close();
 });
 

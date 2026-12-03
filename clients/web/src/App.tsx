@@ -3,7 +3,7 @@ import type { Thread } from '../../../protocol/api/entities.ts'
 import { actions, store } from '../../app/src/conn/client.ts'
 import { useList } from '../../app/src/store/hooks.ts'
 import { useAppRuntime, useDesktopNotifications } from './lib/runtime.tsx'
-import type { InspectorSelection, NavTab, SettingsPane } from './lib/workbench.ts'
+import type { InspectorSelection, NavTab, OpenSettingsOpts, SettingsPane } from './lib/workbench.ts'
 import { LinkGateProvider } from './shell/LinkGate.tsx'
 import { WorkbenchShell } from './shell/WorkbenchShell.tsx'
 import { ChatView } from './views/ChatView.tsx'
@@ -22,6 +22,7 @@ function isSelftestPath(): boolean {
 function WorkbenchApp() {
   const [activeTab, setActiveTab] = useState<NavTab>('chat')
   const [settingsPane, setSettingsPane] = useState<SettingsPane>('profile')
+  const [settingsConfigFile, setSettingsConfigFile] = useState<string | null>(null)
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null)
   const [selection, setSelection] = useState<InspectorSelection>(null)
   const [incomingPairLink, setIncomingPairLink] = useState<string | null>(null)
@@ -79,7 +80,8 @@ function WorkbenchApp() {
     })
   }, [])
 
-  const handleOpenSettings = useCallback((pane: SettingsPane) => {
+  const handleOpenSettings = useCallback((pane: SettingsPane, opts?: OpenSettingsOpts) => {
+    setSettingsConfigFile(opts?.configFile ?? null)
     setSettingsPane(pane)
     setActiveTab('settings')
   }, [])
@@ -103,13 +105,19 @@ function WorkbenchApp() {
           onOpenSettings={handleOpenSettings}
         />
       ) : activeTab === 'work' ? (
-        <WorkView selection={selection} onSelect={setSelection} />
+        <WorkView selection={selection} onSelect={setSelection} onOpenSettings={handleOpenSettings} />
       ) : activeTab === 'reflect' ? (
         <ReflectView selection={selection} onSelect={setSelection} onOpenSettings={handleOpenSettings} />
       ) : activeTab === 'self' ? (
         <SelfView selection={selection} onSelect={setSelection} onOpenSettings={handleOpenSettings} />
       ) : (
-        <SettingsView activePane={settingsPane} onSelectPane={setSettingsPane} />
+        <SettingsView
+          activePane={settingsPane}
+          onSelectPane={setSettingsPane}
+          selection={selection}
+          onSelect={setSelection}
+          initialConfigFile={settingsConfigFile}
+        />
       )}
     </WorkbenchShell>
   )

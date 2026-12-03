@@ -12,8 +12,18 @@
 //     are refused by default; a turn typed in a private place (`ownerRead`) may READ them to troubleshoot.
 import { homedir } from "node:os";
 import { posix } from "node:path";
+import { recordTrace } from "../audit/traces.ts";
+import type { Db } from "../db/db.ts";
 
 export { relToAgentHome, selfGuard } from "../memory/self-guard.ts";
+
+export interface GuardTraceCtx {
+  db: Db;
+  traceId: string;
+  tool?: string;
+  runId?: string;
+  col?: string;
+}
 
 export interface GuardEnv {
   sbotHome: string;
@@ -24,6 +34,8 @@ export interface GuardEnv {
   access?: "read" | "write" | "cmd";
   /** the directory a command runs in; matched like the command, never judged as a program */
   cwd?: string;
+  /** optional audit trace target; when provided, guardCheck() records rule hit/pass without raw command or private text */
+  trace?: GuardTraceCtx;
 }
 
 export interface HardRedLineEnv {
@@ -571,7 +583,56 @@ function hasSweep(cmdText: string): boolean {
  * Structured two-layer guard check used by both `commandGuard` (returns `reason`) and `agy-permission.ts`
  * (distinguishes hard red lines from Hub core state writes so `bold` mode can offer a glance approval card).
  */
-export function guardCheck(text: string, env: GuardEnv): GuardVerdict | undefined {
+/**
+ * Record a sanitized guard audit step without persisting raw command arguments, secrets, or self/ private body text.
+ */
+export function recordGuardTrace(
+  db: Db | undefined | null,
+  o: {
+    traceId: string;
+    actor: "commandGuard" | "selfGuard" | "tool-column";
+    tool?: string;
+    runId?: string;
+    col?: string;
+    blocked: boolean;
+    layer?: string;
+    rule?: string;
+    access?: "read" | "write" | "cmd";
+    writeAttempt?: boolean;
+    sweep?: boolean;
+    reason?: string;
+    actionHint?: string;
+  },
+) {
+  if (!db) return;
+  const label = o.tool ? `工具 ${o.tool}` : "操作";
+  const ruleTag = [o.layer, o.rule].filter(Boolean).join(":");
+  recordTrace(db, {
+    trace_id: o.traceId,
+    category: "guard",
+    actor: o.actor,
+    stage: "check",
+    status: o.blocked ? "blocked" : "done",
+    summary: o.blocked
+      ? `守卫拦截${label}${ruleTag ? `（${ruleTag}）` : ""}`
+      : `守卫放行${label}`,
+    reason: o.reason ?? (o.blocked ? `命中守卫规则 ${ruleTag || o.actor}` : "通过安全边界与私密隔离检查"),
+    ...(o.blocked ? { blocker_reason: o.reason ?? `命中守卫规则（${ruleTag || o.actor}）` } : {}),
+    ...(o.blocked && o.actionHint ? { action_hint: o.actionHint } : {}),
+    refs: o.runId ? [`run:${o.runId}`] : [],
+    detail: {
+      tool: o.tool ?? null,
+      layer: o.layer ?? null,
+      rule: o.rule ?? null,
+      access: o.access ?? null,
+      write_attempt: o.writeAttempt ?? null,
+      sweep: o.sweep ?? null,
+      col: o.col ?? null,
+    },
+  });
+}
+
+function guardCheckCore(text: string, env: GuardEnv): GuardVerdict | undefined {
   const access = env.access ?? "cmd";
   const hard = matchHardRedLine(text, { sbotHome: env.sbotHome, cwd: env.cwd, access });
   if (hard) {
@@ -727,6 +788,32 @@ export function guardCheck(text: string, env: GuardEnv): GuardVerdict | undefine
   }
 
   return undefined;
+}
+
+/**
+ * Structured two-layer guard check used by both `commandGuard` (returns `reason`) and `agy-permission.ts`
+ * (distinguishes hard red lines from Hub core state writes so `bold` mode can offer a glance approval card).
+ */
+export function guardCheck(text: string, env: GuardEnv): GuardVerdict | undefined {
+  const verdict = guardCheckCore(text, env);
+  if (env.trace) {
+    recordGuardTrace(env.trace.db, {
+      traceId: env.trace.traceId,
+      actor: "commandGuard",
+      tool: env.trace.tool,
+      runId: env.trace.runId,
+      col: env.trace.col,
+      blocked: !!verdict,
+      layer: verdict?.layer,
+      rule: verdict?.name,
+      access: verdict?.access ?? env.access ?? "cmd",
+      writeAttempt: verdict?.writeAttempt,
+      sweep: verdict?.sweep,
+      reason: verdict?.reason,
+      ...(verdict?.layer === "extra" ? { actionHint: "settings:config:gate.yaml" } : {}),
+    });
+  }
+  return verdict;
 }
 
 /**

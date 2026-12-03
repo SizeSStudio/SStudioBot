@@ -7,6 +7,7 @@ import { channelsConf, gateConf, groupsConf, parseText, sourcesConf, type Activa
 import { widening } from "../../config/widening.ts";
 import { readConfigFile, saveConfigText } from "../../config/write.ts";
 import { all, db as ambientDb, kvGet, kvSet, one, run } from "../../db/ambient.ts";
+import { recordTrace, recordTraceAmbient } from "../../audit/traces.ts";
 import type { Db } from "../../db/db.ts";
 import { markReplied, markRepliedByReaction, openFeishuEventMessages } from "../../ledgers/events.ts";
 import { log } from "../../log.ts";
@@ -105,6 +106,16 @@ export async function confirmGroupsReview(
     });
   }
   d.kvSet("observer.cursor", String(Date.now()));
+  recordTrace(d, {
+    trace_id: "triage:observer:review_gate",
+    category: "triage",
+    actor,
+    stage: "observe",
+    status: "done",
+    summary: `已确认飞书群观察规则（默认 ${mode}）`,
+    reason: "用户确认开启飞书群与私聊自动观察",
+    detail: { mode },
+  });
   const ch = channel("feishu") as (FeishuChannel & { kickObserver?: () => Promise<void> }) | undefined;
   if (ch?.kickObserver) void ch.kickObserver();
   return groupsReviewSummary(d);
@@ -253,6 +264,8 @@ export class Observer {
   #busy = false;
   #warned = false;
   #reactionScopeWarned = false;
+  #reviewTraceLogged = false;
+  #tracedDisabled = new Set<string>();
   #lark: Lark;
   #plugin: FeishuChannel;
 
@@ -266,12 +279,52 @@ export class Observer {
     this.#busy = true;
     try {
       if (!(await userIdentityReady(this.#lark))) {
-        if (!this.#warned) log("observer", "user identity not authorized on this host: observer idle");
+        if (!this.#warned) {
+          log("observer", "user identity not authorized on this host: observer idle");
+          recordTraceAmbient({
+            trace_id: "triage:observer:auth",
+            category: "triage",
+            actor: "feishu-observer",
+            stage: "observe",
+            status: "blocked",
+            summary: "飞书观察器暂停：用户身份未授权",
+            blocker_reason: "本机 lark-cli 飞书用户身份未登录或授权失效，无法拉取群与私聊消息",
+            action_hint: "settings:connectors",
+          });
+        }
         this.#warned = true;
         return;
       }
-      if (this.#warned) { log("observer", "user identity back: polling again"); this.#warned = false; }
-      if (!groupsConf().reviewed) { await this.#postReview(); return; }
+      if (this.#warned) {
+        log("observer", "user identity back: polling again");
+        this.#warned = false;
+        recordTraceAmbient({
+          trace_id: "triage:observer:auth",
+          category: "triage",
+          actor: "feishu-observer",
+          stage: "observe",
+          status: "done",
+          summary: "飞书用户身份已恢复，观察器恢复轮询",
+        });
+      }
+      if (!groupsConf().reviewed) {
+        if (!this.#reviewTraceLogged) {
+          this.#reviewTraceLogged = true;
+          recordTraceAmbient({
+            trace_id: "triage:observer:review_gate",
+            category: "triage",
+            actor: "feishu-observer",
+            stage: "observe",
+            status: "blocked",
+            summary: "飞书群观察等待确认",
+            blocker_reason: "groups.yaml 尚未确认群观察规则（reviewed=false），新消息暂不进入分拣",
+            action_hint: "settings:connectors",
+          });
+        }
+        await this.#postReview();
+        return;
+      }
+      this.#reviewTraceLogged = false;
       if (Date.now() - Number(kvGet("observer.chats_at") ?? 0) > 24 * 3600_000) await this.#newGroups(await refreshChats(this.#lark));
       await this.poll();
     } catch (e) {
@@ -309,6 +362,17 @@ export class Observer {
         observerHooks.ownerMessage(chatId, ts, mId, { triggerOnly: true });
       }
     }
+    recordTraceAmbient({
+      trace_id: `triage:reaction:${msgId}`,
+      category: "triage",
+      actor: "feishu-observer",
+      stage: "reaction_close",
+      status: "done",
+      summary: `飞书表情回应「${emoji}」自动关闭 ${closed.length} 条待回事件`,
+      reason: `检测到用户本人添加确认表情 ${emoji}，自动结案并作废关联待审批草稿`,
+      refs: closed.map((r) => `event:${r.eventId}`),
+      detail: { emoji, closed: closed.length },
+    });
     return closed.length;
   }
 
@@ -357,8 +421,25 @@ export class Observer {
           name=CASE WHEN excluded.name<>'' THEN excluded.name ELSE chats.name END, seen_at=excluded.seen_at`, m.chat_id, isOwner || isBot ? "" : s.name ?? "", Date.now());
       else if (!one("SELECT 1 FROM chats WHERE chat_id=?", m.chat_id)) unknownChat = true;
       const chatName = p2p ? one("SELECT name FROM chats WHERE chat_id=?", m.chat_id)?.name || m.chat_name || "私聊" : m.chat_name;
-      const { act } = activationOf(m.chat_id, chatName);
-      if (act === "disabled") continue;
+      const { act, why } = activationOf(m.chat_id, chatName);
+      if (act === "disabled") {
+        if (!this.#tracedDisabled.has(m.message_id)) {
+          if (this.#tracedDisabled.size >= 500) this.#tracedDisabled.clear();
+          this.#tracedDisabled.add(m.message_id);
+          recordTraceAmbient({
+            trace_id: `triage:skip:${m.message_id}`,
+            category: "triage",
+            actor: "feishu-observer",
+            stage: "skip",
+            status: "done",
+            summary: `飞书观察器跳过已关闭群消息（${why}）`,
+            reason: `群规则为关闭：${why}`,
+            refs: [`chat:${m.chat_id}`],
+            detail: { why },
+          });
+        }
+        continue;
+      }
       const ours = !!one("SELECT 1 FROM outbox WHERE sent_msg_id=?", m.message_id);
       const status = isOwner ? "done" : isBot || ours ? "skipped" : act === "digest" ? "digest" : "pending";
       const ts = searchTime(m.create_time);
@@ -443,6 +524,14 @@ export class Observer {
       if (this.#reactionScopeWarned) {
         this.#reactionScopeWarned = false;
         log("observer", "reaction polling recovered");
+        recordTraceAmbient({
+          trace_id: "triage:observer:reactions_scope",
+          category: "triage",
+          actor: "feishu-observer",
+          stage: "reaction_poll",
+          status: "done",
+          summary: "飞书表情回应轮询已恢复正常",
+        });
       }
       if (totalClosed) log("observer", "reactions closed events", { checked: targets.length, closed: totalClosed });
       return totalClosed;
@@ -452,6 +541,16 @@ export class Observer {
         if (!this.#reactionScopeWarned) {
           this.#reactionScopeWarned = true;
           log("observer", "reaction polling skipped (missing permission; core message polling unaffected)", { err: msg });
+          recordTraceAmbient({
+            trace_id: "triage:observer:reactions_scope",
+            category: "triage",
+            actor: "feishu-observer",
+            stage: "reaction_poll",
+            status: "blocked",
+            summary: "飞书表情回应轮询跳过：缺少读取权限",
+            blocker_reason: "飞书用户授权缺少 im:message.reactions:read 权限，表情自动关闭已降级跳过（不影响核心消息拉取）",
+            action_hint: "settings:connectors",
+          });
         }
       } else {
         log("observer", "reaction polling failed (core message polling unaffected)", { err: msg });

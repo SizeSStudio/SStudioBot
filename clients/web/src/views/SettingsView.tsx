@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Icon, type IconName } from '../lib/icons.tsx'
 import { useViewing } from '../lib/runtime.tsx'
-import type { SettingsPane } from '../lib/workbench.ts'
+import type { InspectorSelection, OpenSettingsHandler, SettingsPane } from '../lib/workbench.ts'
 import { ConnectorsPane } from './settings/ConnectorsPane.tsx'
 import { JobsPane, MemoryPane } from './settings/JobsMemoryPane.tsx'
 import { ModelsPane } from './settings/ModelsPane.tsx'
@@ -42,14 +42,29 @@ const GROUPS: PaneDef['group'][] = ['客户端偏好', '接入与能力', '安�
 export function SettingsView({
   activePane,
   onSelectPane,
+  selection = null,
+  onSelect,
+  initialConfigFile = null,
 }: {
   activePane: SettingsPane
   onSelectPane: (p: SettingsPane) => void
+  selection?: InspectorSelection
+  onSelect?: (sel: InspectorSelection) => void
+  initialConfigFile?: string | null
 }) {
   useViewing(`settings:${activePane}`)
   const [search, setSearch] = useState('')
   const [highlightSecret, setHighlightSecret] = useState<string | null>(null)
-  const [targetConfigFile, setTargetConfigFile] = useState<string | null>(null)
+  const [targetConfigFile, setTargetConfigFile] = useState<string | null>(initialConfigFile)
+
+  useEffect(() => {
+    if (initialConfigFile) setTargetConfigFile(initialConfigFile)
+  }, [initialConfigFile])
+
+  const openSettings: OpenSettingsHandler = (pane, opts) => {
+    if (opts?.configFile) setTargetConfigFile(opts.configFile)
+    onSelectPane(pane)
+  }
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -160,7 +175,9 @@ export function SettingsView({
           {activePane === 'memory' ? <MemoryPane /> : null}
           {activePane === 'secrets' ? <SecretsPane highlightSecret={highlightSecret} /> : null}
           {activePane === 'devices' ? <DevicesPane /> : null}
-          {activePane === 'status' ? <StatusPane /> : null}
+          {activePane === 'status' ? (
+            <StatusPane selection={selection} onSelect={onSelect} onOpenSettings={openSettings} />
+          ) : null}
           {activePane === 'config' ? <ConfigPane initialFile={targetConfigFile} /> : null}
         </div>
       </div>

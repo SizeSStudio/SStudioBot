@@ -12,6 +12,7 @@ import { localStamp, wallTime } from "./time.ts";
 import { redact, redactDeep } from "./tools/redact.ts";
 import { log } from "./log.ts";
 import { assertLoud } from "./import/quiet.ts";
+import { recordTrace } from "./audit/traces.ts";
 
 export type ApprovalKind = "send" | "plan" | "glance" | "ask" | "proposal" | "rollback";
 
@@ -196,11 +197,13 @@ export function submitApproval(db: Db, spec: ApprovalSpec): number {
   assertLoud("approval", spec.run_id, spec.requester, spec.origin_lane);   // no cards from `sbot import` (import/quiet.ts)
   const now = Date.now();
   let s = spec;
+  let downgradeReason: string | undefined;
   if (s.kind === "send") {
     // an empty draft or a system / error text is never a send card: a reminder with the context instead (#105)
     const bad = draftProblem(s.draft);
     if (bad) {
       log("approvals", "unusable draft, filed as a reminder", { run: s.run_id, why: bad });
+      downgradeReason = bad;
       s = asReminder(s, bad);
     }
     const matter = s.context && !s.context.matter ? matterOfTrigger(db, s.trigger?.msg_id) : undefined;
@@ -217,12 +220,46 @@ export function submitApproval(db: Db, spec: ApprovalSpec): number {
       s.context ? JSON.stringify(s.context) : null, s.checks ? JSON.stringify(s.checks) : null, s.trigger?.chat ?? null, s.trigger?.msg_id ?? null, s.trigger?.ts ?? null, expiresAt(s.kind, now), now,
     ).lastInsertRowid);
     const a = db.one("SELECT * FROM approvals WHERE id = ?", id)!;
-    toOutlet(db, s.outlet ?? "admin", JSON.stringify(cardOf(a)), { kind: "card", lane: s.origin_lane, run_id: s.run_id, idem: `approval:${id}:card`, cardsOnly: true, noClient: true });
+    const cardOutboxIds = toOutlet(db, s.outlet ?? "admin", JSON.stringify(cardOf(a)), { kind: "card", lane: s.origin_lane, run_id: s.run_id, idem: `approval:${id}:card`, cardsOnly: true, noClient: true });
     // the card goes to the admin outlet above; push tells me where I am (DM, phone) by the route table (§触1.1)
     pushEnqueue(db, {
       cat: s.kind === "ask" ? "ask" : "approval", ref: `approval:${id}`, lane: s.origin_lane ?? null, domain: approvalDomain(db, a),
       text: pushText(a), expires_at: a.expires_at != null ? Number(a.expires_at) : null,
     }, now);
+    const traceRefs = [
+      `approval:${id}`,
+      ...(s.run_id ? [`run:${s.run_id}`] : []),
+      ...(s.task_id ? [`task:${s.task_id}`] : []),
+      ...cardOutboxIds.map((oid) => `outbox:${oid}`),
+    ];
+    if (downgradeReason) {
+      recordTrace(db, {
+        trace_id: `approval:${id}`,
+        category: "approval",
+        actor: s.requester ?? "approvals",
+        stage: "validate",
+        status: "blocked",
+        summary: `审批 #${id} 草稿校验未通过，已降级为提醒卡`,
+        blocker_reason: downgradeReason,
+        refs: traceRefs,
+        ts: now,
+      });
+    }
+    recordTrace(db, {
+      trace_id: `approval:${id}`,
+      category: "approval",
+      actor: s.requester ?? "approvals",
+      stage: "draft",
+      status: "queued",
+      summary: `已提交审批 #${id}（${s.kind}）：${clip(s.title, 80)}`,
+      blocker_reason: cardOutboxIds.length
+        ? `审批 #${id} 已排入外部卡片队列并同步客户端，等待用户确认`
+        : `审批 #${id} 等待用户在客户端确认（当前无外部卡片渠道在线）`,
+      ...(cardOutboxIds.length === 0 ? { action_hint: "settings:connectors" } : {}),
+      refs: traceRefs,
+      detail: { kind: s.kind, channel: s.channel ?? null, outlet: s.outlet ?? "admin", card_outbox_count: cardOutboxIds.length },
+      ts: now,
+    });
     // 改稿 (requestRedraft): the new draft from the same place replaces the card that asked for it ※ — same lane,
     // kind and trigger message, so a triage card for another chat never replaces it
     if (s.origin_lane) {
@@ -330,6 +367,16 @@ export function choose(a: Row, x: { action?: "approve" | "reject" | "answer"; op
 export function decide(db: Db, id: number, d: Decision): DecideResult {
   if (!isMe(db, d.by)) {
     log("approvals", "decision refused: not the owner", { id, by: d.by.kind });
+    recordTrace(db, {
+      trace_id: `approval:${id}`,
+      category: "approval",
+      actor: byText(d.by),
+      stage: "decide",
+      status: "blocked",
+      summary: `审批 #${id} 决定被拒绝：非本人身份`,
+      blocker_reason: "安全红线：只有本人已配对客户端设备或渠道身份可决定审批卡",
+      refs: [`approval:${id}`],
+    });
     return no("not_me", "只有本人能决定这张卡");
   }
   const res = db.tx((): DecideResult => {
@@ -370,6 +417,26 @@ export function decide(db: Db, id: number, d: Decision): DecideResult {
     const after = db.one("SELECT * FROM approvals WHERE id = ?", id)!;
     closed(db, after, status);
     refreshCards(db, after, status);
+    const waitingDeliver = a.kind === "send" && status === "approved" && outbox_id != null;
+    recordTrace(db, {
+      trace_id: `approval:${id}`,
+      category: "approval",
+      actor: byText(d.by),
+      stage: "decide",
+      status: waitingDeliver ? "running" : "done",
+      summary: waitingDeliver
+        ? `审批 #${id} 已批准，已入发件箱 #${outbox_id} 等待发出`
+        : `审批 #${id} 已${status === "approved" ? "批准" : "拒绝"}`,
+      reason: note ?? (status === "approved" ? "用户批准执行" : "用户拒绝执行"),
+      duration_ms: Math.max(0, now - Number(a.ts)),
+      refs: [
+        `approval:${id}`,
+        ...(outbox_id != null ? [`outbox:${outbox_id}`] : []),
+        ...(a.task_id ? [`task:${String(a.task_id)}`] : []),
+      ],
+      detail: { kind: String(a.kind), decision: status, by: byText(d.by) },
+      ts: now,
+    });
     return { ok: true, status, ...(outbox_id ? { outbox_id } : {}) };
   });
   if (res.ok) log("approvals", "decided", { id, status: res.status });
@@ -538,6 +605,18 @@ function expire(db: Db, a: Row, now: number) {
   closePush(db, Number(a.id), "void", now);
   closed(db, a, "expired");
   refreshCards(db, a, "expired");
+  recordTrace(db, {
+    trace_id: `approval:${Number(a.id)}`,
+    category: "approval",
+    actor: "code:expired",
+    stage: "close",
+    status: "failed",
+    summary: `审批 #${Number(a.id)} 已超时过期`,
+    blocker_reason: "审批卡超过有效期未处理，已自动过期作废",
+    duration_ms: Math.max(0, now - Number(a.ts ?? now)),
+    refs: [`approval:${Number(a.id)}`],
+    ts: now,
+  });
   const ctx = a.context_json ? (JSON.parse(String(a.context_json)) as { hold?: boolean }) : {};
   if (a.kind === "send" && ctx.hold && a.channel) {
     enqueue(db, {
@@ -567,6 +646,17 @@ export function supersede(db: Db, oldId: number, newId: number) {
     closePush(db, oldId, "void", now);
     closed(db, a, "superseded");
     refreshCards(db, a, "superseded");
+    recordTrace(db, {
+      trace_id: `approval:${oldId}`,
+      category: "approval",
+      actor: "code:superseded",
+      stage: "close",
+      status: "done",
+      summary: `审批 #${oldId} 已被新稿 #${newId} 替代`,
+      reason: `改稿生成新审批 #${newId}，旧卡自动作废`,
+      refs: [`approval:${oldId}`, `approval:${newId}`],
+      ts: now,
+    });
   });
 }
 
@@ -584,6 +674,17 @@ export function invalidateForOwnerMessage(db: Db, o: { chat?: string; after_ts?:
       db.run("UPDATE approvals SET status = 'invalidated', decided_by = 'owner_message', decided_at = ? WHERE id = ?", now, Number(a.id));
       closePush(db, Number(a.id), "void", now);
       refreshCards(db, a, "invalidated");
+      recordTrace(db, {
+        trace_id: `approval:${Number(a.id)}`,
+        category: "approval",
+        actor: "owner_message",
+        stage: "close",
+        status: "done",
+        summary: `审批 #${Number(a.id)} 已作废：用户已在原处回应`,
+        reason: "检测到用户本人已在触发会话回复或确认",
+        refs: [`approval:${Number(a.id)}`],
+        ts: now,
+      });
     }
     return rows.length;
   });
@@ -597,6 +698,17 @@ export function voidCard(db: Db, id: number, o: { status: "invalidated" | "expir
     if (!n) return false;
     closePush(db, id, "void", now);
     refreshCards(db, db.one("SELECT * FROM approvals WHERE id = ?", id)!, o.status);
+    recordTrace(db, {
+      trace_id: `approval:${id}`,
+      category: "approval",
+      actor: o.by,
+      stage: "close",
+      status: o.status === "expired" ? "failed" : "done",
+      summary: `审批 #${id} 已${o.status === "expired" ? "超时过期" : "作废"}`,
+      ...(o.status === "expired" ? { blocker_reason: `审批 #${id} 等待超时未获回复（${o.by}）` } : { reason: `等待方已结束（${o.by}）` }),
+      refs: [`approval:${id}`],
+      ts: now,
+    });
     return true;
   });
 }
@@ -613,9 +725,21 @@ export function voidTaskCards(db: Db, task_id: string, o: { attempt?: number; st
       : db.all("SELECT * FROM approvals WHERE task_id = ? AND attempt = ? AND status = 'pending' AND kind IN ('glance','ask')", task_id, o.attempt);
     for (const a of rows) {
       const now = Date.now();
-      db.run("UPDATE approvals SET status = ?, decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'", o.status, o.by, now, Number(a.id));
-      closePush(db, Number(a.id), "void", now);
-      refreshCards(db, db.one("SELECT * FROM approvals WHERE id = ?", Number(a.id))!, o.status);
+      const aid = Number(a.id);
+      db.run("UPDATE approvals SET status = ?, decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'", o.status, o.by, now, aid);
+      closePush(db, aid, "void", now);
+      refreshCards(db, db.one("SELECT * FROM approvals WHERE id = ?", aid)!, o.status);
+      recordTrace(db, {
+        trace_id: `approval:${aid}`,
+        category: "approval",
+        actor: o.by,
+        stage: "close",
+        status: "done",
+        summary: `任务审批 #${aid} 已${o.status === "rejected" ? "自动拒绝" : "作废"}（${o.by}）`,
+        reason: `任务 ${task_id} 状态变更（${o.by}）`,
+        refs: [`approval:${aid}`, `task:${task_id}`],
+        ts: now,
+      });
     }
     return rows;
   });

@@ -15,6 +15,9 @@ export type SettingsPane =
   | 'status'
   | 'config'
 
+export type OpenSettingsOpts = { configFile?: string }
+export type OpenSettingsHandler = (pane: SettingsPane, opts?: OpenSettingsOpts) => void
+
 export type InspectorSelection =
   | { kind: 'approval'; id: string }
   | { kind: 'matter'; id: string }
@@ -26,6 +29,7 @@ export type InspectorSelection =
   | { kind: 'review'; id: string }
   | { kind: 'self_item'; id: string }
   | { kind: 'proposal'; id: string }
+  | { kind: 'trace'; id: string }
   | null
 
 /** Read a persisted number from localStorage, clamped to [min, max]. */

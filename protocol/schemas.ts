@@ -18,6 +18,7 @@ import * as kb from "./node/kb.ts";
 import * as tasks from "./api/tasks.ts";
 import * as ledgers from "./api/ledgers.ts";
 import * as itself from "./api/itself.ts";
+import * as traces from "./api/traces.ts";
 
 /** Every exported zod schema of a W5+ route file, as `<prefix>.<ExportName>`: renaming an export counts as removing it. */
 function exported(prefix: string, mod: Record<string, unknown>): Record<string, z.ZodType> {
@@ -79,6 +80,7 @@ export const SCHEMAS: Record<string, z.ZodType> = {
   "entity.revisit": ent.Revisit,
   ...exported("api.ledgers", ledgers),
   ...exported("api.itself", itself),
+  ...exported("api.traces", traces),
 };
 
 /** Routes implemented so far ("METHOD path"). 02's table is the plan; this is what exists. */
@@ -129,6 +131,7 @@ export const ROUTES: readonly string[] = [
   "GET /api/v1/dismissals", "POST /api/v1/dismissals", "POST /api/v1/dismissals/:id/lift",
   // W5b: 它自己 (status, models + probe, config, secrets, learned, proposals)
   "GET /api/v1/usage", "GET /api/v1/runs", "GET /api/v1/runs/:id", "GET /api/v1/runs/:id/requests", "GET /api/v1/overview",
+  "GET /api/v1/traces", "GET /api/v1/traces/:traceId",
   "GET /api/v1/sources", "POST /api/v1/sources/:id/run",
   "GET /api/v1/jobs", "POST /api/v1/jobs/:name/run",
   "GET /api/v1/dream", "GET /api/v1/health",

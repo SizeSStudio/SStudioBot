@@ -18,6 +18,7 @@ import { executorsConf, harnessConf, type ExecutorChoice, type HarnessKind } fro
 import { log } from "../log.ts";
 import { chartFiles, pluginDir, skillFiles } from "./chart.ts";
 import type { LensAnswer, LensJob, LensRunner } from "./lens.ts";
+import { recordTrace } from "../audit/traces.ts";
 
 export const LENS_NODE = "local";
 /** Built-in adapters that guarantee restricted offline mode (for backwards compatibility with older nodes omitting `AgentInfo.offline`). */
@@ -196,8 +197,26 @@ export function nodeLensRunner(d: LensRunnerDeps): {
   const ready = (): string | null => status().reason;
 
   const run: LensRunner = async (job: LensJob) => {
+    const t0 = Date.now();
     const st = status();
-    if (!st.ready || !st.active) throw new Error(st.reason ?? "镜头执行器未就绪");
+    const readingId = job.reading.id;
+    const traceId = `lens:${readingId}`;
+    if (!st.ready || !st.active) {
+      const reason = st.reason ?? "镜头执行器未就绪";
+      recordTrace(d.db, {
+        trace_id: traceId,
+        category: "lens",
+        actor: `lens:${st.configured}`,
+        stage: "ready_check",
+        status: "blocked",
+        summary: `镜头解读 #${readingId} 阻塞：${reason.slice(0, 80)}`,
+        blocker_reason: reason,
+        action_hint: "settings:models",
+        refs: [`reading:${readingId}`],
+        detail: { configured: st.configured, active: st.active },
+      });
+      throw new Error(reason);
+    }
     const chosen = st.active;
     const made = await charts(job, { plugin: d.plugin ?? pluginDir() });
     const files: Record<string, string> = {
@@ -210,6 +229,17 @@ export function nodeLensRunner(d: LensRunnerDeps): {
       node: LENS_NODE, agent: chosen, profile: "lens",
     });
     const id = String(t.id);
+    recordTrace(d.db, {
+      trace_id: traceId,
+      category: "lens",
+      actor: chosen,
+      stage: "dispatch",
+      status: "running",
+      summary: `镜头解读 #${readingId} 已派发至断网执行器 ${chosen}（任务 ${id}）`,
+      duration_ms: Date.now() - t0,
+      refs: [`reading:${readingId}`, `task:${id}`],
+      detail: { configured: st.configured, active: chosen, task_id: id, offline: true },
+    });
     log("lens", "session", { reading: job.reading.id, task: id, agent: chosen, configured: st.configured });
     return await new Promise<LensAnswer>((ok, bad) => {
       const timer = setTimeout(() => {

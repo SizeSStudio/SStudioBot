@@ -15,7 +15,8 @@ import { log } from "../log.ts";
 import { StreamRedactor } from "../tools/redact.ts";
 import { callTool, type ToolCtx, type ToolDef } from "../tools/registry.ts";
 import { submitApproval, voidCard } from "../approvals.ts";
-import { classifyNative, NATIVE_OPTIONS, type PermissionMode } from "./agy-permission.ts";
+import { classifyNative, NATIVE_OPTIONS, recordNativePermissionTrace, type PermissionMode } from "./agy-permission.ts";
+import { recordTrace } from "../audit/traces.ts";
 import type { RunAttachment, RunOpts, RunResult, Runner } from "./types.ts";
 
 const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
@@ -801,13 +802,23 @@ export class AgyAcpRunner implements Runner {
       this.#reply(lane, msg.id, selectPermissionOption(options, allow));
     };
     if (!turn) return answer(false, "没有进行中的一轮", "hard");
+    const traceId = `guard:${turn.ctx.run_id}:${String(tc.toolCallId ?? msg.id ?? Date.now())}`;
     const v = classifyNative({ title, kind, rawInput: tc.rawInput, locations: Array.isArray(tc.locations) ? tc.locations : [] }, {
       col: turn.ctx.col, lane: turn.ctx.lane, mode: turn.mode, workspaceDir: lane.workspaceDir, sbotHome: turn.ctx.h.root,
       ownTool: isOwnHubToolTitle(title, turn), reviewPatterns: turn.reviewPatterns,
     });
-    if (v.act === "allow") return answer(true);
-    if (v.act === "deny") return answer(false, v.why, "hard");
-    if (lane.sessionAllow.has(v.cls)) return answer(true);
+    if (v.act === "allow") {
+      recordNativePermissionTrace(turn.ctx.db, { traceId, runId: turn.ctx.run_id, kind, mode: turn.mode, col: turn.ctx.col, verdict: v });
+      return answer(true);
+    }
+    if (v.act === "deny") {
+      recordNativePermissionTrace(turn.ctx.db, { traceId, runId: turn.ctx.run_id, kind, mode: turn.mode, col: turn.ctx.col, verdict: v });
+      return answer(false, v.why, "hard");
+    }
+    if (lane.sessionAllow.has(v.cls)) {
+      recordNativePermissionTrace(turn.ctx.db, { traceId, runId: turn.ctx.run_id, kind, mode: turn.mode, col: turn.ctx.col, verdict: v, sessionAllowHit: true });
+      return answer(true);
+    }
     let id: number;
     try {
       id = submitApproval(turn.ctx.db, {
@@ -817,23 +828,44 @@ export class AgyAcpRunner implements Runner {
       });
     } catch (e) {
       log("agy-acp", "native approval card failed", { lane: lane.lane, err: String((e as Error)?.message ?? e).slice(0, 160) });
+      recordNativePermissionTrace(turn.ctx.db, { traceId, runId: turn.ctx.run_id, kind, mode: turn.mode, col: turn.ctx.col, verdict: { act: "deny", why: "审批卡没发出去" } });
       return answer(false, "审批卡没发出去", "hard");
     }
+    recordNativePermissionTrace(turn.ctx.db, { traceId, runId: turn.ctx.run_id, kind, mode: turn.mode, col: turn.ctx.col, verdict: v, approvalId: id });
     const until = Date.now() + this.#waitMs;
     while (!turn.signal.aborted && !lane.closed && lane.turn === turn && Date.now() < until) {
       const a = turn.ctx.db.one("SELECT status, answer_json FROM approvals WHERE id = ?", id);
       if (a && a.status !== "pending") {
-        if (a.status !== "approved") return answer(false, "我在卡上拒绝了", "card");
+        if (a.status !== "approved") {
+          recordTrace(turn.ctx.db, {
+            trace_id: traceId, category: "guard", actor: "agy-permission", stage: "card_result", status: "blocked",
+            summary: `原生权限审批卡 #${id} 被拒绝`, blocker_reason: "用户在看一眼审批卡上拒绝了本次原生操作",
+            refs: [`run:${turn.ctx.run_id}`, `approval:${id}`],
+          });
+          return answer(false, "我在卡上拒绝了", "card");
+        }
         let opt = "";
         try { opt = String(JSON.parse(String(a.answer_json ?? "{}")).option_id ?? ""); } catch { /* fail closed below */ }
         if (opt === "allow_session") lane.sessionAllow.add(v.cls);
         const allowed = opt === "allow_once" || opt === "allow_session";
+        recordTrace(turn.ctx.db, {
+          trace_id: traceId, category: "guard", actor: "agy-permission", stage: "card_result",
+          status: allowed ? "done" : "blocked",
+          summary: allowed ? `原生权限审批卡 #${id} 已放行（${opt}）` : `原生权限审批卡 #${id} 被拒绝`,
+          ...(allowed ? { reason: `用户在审批卡上选择 ${opt}` } : { blocker_reason: "用户在审批卡上拒绝了本次操作" }),
+          refs: [`run:${turn.ctx.run_id}`, `approval:${id}`],
+        });
         return answer(allowed, allowed ? undefined : "我在卡上拒绝了", "card");
       }
       await new Promise((r) => setTimeout(r, this.#pollMs));
     }
     // the turn ended or nobody answered in time: the card is moot, the request is refused
     voidCard(turn.ctx.db, id, { status: Date.now() >= until ? "expired" : "invalidated", by: "code:agy_turn_over" });
+    recordTrace(turn.ctx.db, {
+      trace_id: traceId, category: "guard", actor: "agy-permission", stage: "card_result", status: "blocked",
+      summary: `原生权限审批卡 #${id} 未等到回复`, blocker_reason: "审批卡超时或本轮结束，操作未放行",
+      refs: [`run:${turn.ctx.run_id}`, `approval:${id}`],
+    });
     return answer(false, "审批卡没等到回复", "card");
   }
 

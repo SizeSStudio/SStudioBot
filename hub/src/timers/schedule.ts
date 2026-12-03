@@ -19,6 +19,7 @@ import type { TurnContext } from "../turn.ts";
 import { OWNER_DM_KEY, OWNER_DM_LANE } from "../channels/feishu/state.ts";
 import { classifyUpstream, failureText, nextAttempt, retryDeadline } from "../retry.ts";
 import { redact } from "../tools/redact.ts";
+import { recordTraceAmbient } from "../audit/traces.ts";
 
 const TICK_MS = 30_000;
 const MIN = 60_000;
@@ -322,6 +323,19 @@ export class Scheduler {
           { orig_due: origDue, deferred_count: deferred.count, reason },
           { lane, orig_due: localStamp(origDue), deferred_count: deferred.count, reason },
         );
+        recordTraceAmbient({
+          trace_id: `push:schedule:${name}:${origDue}`,
+          category: "push",
+          actor: "scheduler",
+          stage: "quiet_defer",
+          status: "blocked",
+          summary: `定时任务「${name}」顺延后跨入夜间静默，本轮跳过`,
+          blocker_reason: reason,
+          action_hint: "settings:jobs",
+          refs: [`job:${name}`],
+          detail: { job: name, lane, deferred_count: deferred.count },
+          ts: now,
+        });
         this.#notRun(name, j, origDue, reason);
         return false;
       }
@@ -360,6 +374,20 @@ export class Scheduler {
             deferred_count: count,
             reason,
           });
+          recordTraceAmbient({
+            trace_id: `push:schedule:${name}:${origDue}`,
+            category: "push",
+            actor: "scheduler",
+            stage: "quiet_defer",
+            status: "queued",
+            summary: `定时任务「${name}」静默窗顺延（第 ${count} 次）`,
+            reason,
+            blocker_reason: reason,
+            action_hint: "settings:jobs",
+            refs: [`job:${name}`],
+            detail: { job: name, lane, busy, deferred_count: count, deferred_until: deferredUntil },
+            ts: now,
+          });
           log("timer", "job deferred", {
             job: name,
             lane,
@@ -381,6 +409,19 @@ export class Scheduler {
             { orig_due: origDue, deferred_count: deferred?.count ?? 0, max_delay_reached: true, reason },
             { lane, orig_due: localStamp(origDue), deferred_count: deferred?.count ?? 0, reason },
           );
+          recordTraceAmbient({
+            trace_id: `push:schedule:${name}:${origDue}`,
+            category: "push",
+            actor: "scheduler",
+            stage: "quiet_defer",
+            status: "blocked",
+            summary: `定时任务「${name}」达最大推迟上限仍活跃，本轮跳过`,
+            blocker_reason: reason,
+            action_hint: "settings:jobs",
+            refs: [`job:${name}`],
+            detail: { job: name, lane, deferred_count: deferred?.count ?? 0 },
+            ts: now,
+          });
           this.#notRun(name, j, origDue, reason);
           return false;
         }
@@ -415,6 +456,22 @@ export class Scheduler {
     }
     const { outcome, ...more } = this.#tryEvent(name, j, `${name}:${origDue}`, now, j.quota ?? (j.do === "event"), eventExtra, topicHint);
     advance(outcome, { ...auditMore, ...more }, deferred ? { orig_due: localStamp(origDue), deferred_count: deferred.count } : {});
+    if (deferred) {
+      recordTraceAmbient({
+        trace_id: `push:schedule:${name}:${origDue}`,
+        category: "push",
+        actor: "scheduler",
+        stage: "deliver",
+        status: outcome === "fired" ? "done" : "failed",
+        summary: outcome === "fired"
+          ? `定时任务「${name}」静默窗结束后已补发投递`
+          : `定时任务「${name}」静默窗结束后未能触发（${outcome}）`,
+        ...(outcome !== "fired" ? { blocker_reason: whyNot(outcome), action_hint: "settings:jobs" } : { reason: String(auditMore.reason ?? "静默窗口已满，已按话题边界补发") }),
+        duration_ms: Math.max(0, now - origDue),
+        refs: [`job:${name}`],
+        ts: now,
+      });
+    }
     if (outcome !== "fired") this.#notRun(name, j, origDue, whyNot(outcome));
     return outcome === "fired";
   }

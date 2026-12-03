@@ -11,7 +11,7 @@ import type { KbCapability } from "../../../protocol/node/kb.ts";
 import type { CommitChecker } from "../commit-check.ts";
 import { submitApproval, type ApprovalSpec } from "../approvals.ts";
 import { itemEnd, itemStart } from "../items.ts";
-import { commandGuard, selfGuard } from "./guard.ts";
+import { guardCheck, recordGuardTrace, selfGuard } from "./guard.ts";
 import { redact } from "./redact.ts";
 import { log } from "../log.ts";
 
@@ -79,8 +79,17 @@ export async function callTool(def: ToolDef, rawArgs: unknown, ctx: ToolCtx): Pr
     itemStart(db, h.blobs, { lane: ctx.lane, run_id: ctx.run_id, kind: "tool", name: def.name, call_id: ctx.call_id, body: { args: rawArgs, ...(result !== undefined ? { result } : {}) }, status });
   const refuse = (why: string) => { const out = `error: ${why}`; item("error", out); return out; };
 
+  const traceId = `guard:${ctx.run_id}:${ctx.call_id ?? `${def.name}_${Date.now().toString(36)}`}`;
+
   // 1 column
-  if (!def.cols[ctx.col]) return refuse(`${def.name} 在这一轮不可用（来源 ${ctx.src}）`);
+  if (!def.cols[ctx.col]) {
+    const why = `${def.name} 在这一轮不可用（来源 ${ctx.src}）`;
+    recordGuardTrace(db, {
+      traceId, actor: "tool-column", tool: def.name, runId: ctx.run_id, col: ctx.col,
+      blocked: true, layer: "column", rule: ctx.col, reason: why,
+    });
+    return refuse(why);
+  }
   // 2 schema
   const parsed = def.schema.safeParse(rawArgs);
   if (!parsed.success) return refuse(`参数不对：${parsed.error.issues.slice(0, 4).map((i) => `${i.path.join(".") || "(根)"} ${i.message}`).join("；")}`);
@@ -93,15 +102,62 @@ export async function callTool(def: ToolDef, rawArgs: unknown, ctx: ToolCtx): Pr
   // #94: only a turn I typed in a private place may read the hub's own state (config/, db/, logs) to troubleshoot;
   // the hard red line (secrets, keys, credentials) holds for it too
   const ownerRead = pc === "typed";
+  let checkedTouch = false;
   for (const p of t.read ?? []) {
-    const why = selfGuard(p, pc, h.agentHome, shared) ?? commandGuard(p, { sbotHome: h.root, ownerRead, access: "read" });
-    if (why) return refuse(why);
+    checkedTouch = true;
+    const priv = selfGuard(p, pc, h.agentHome, shared);
+    if (priv) {
+      recordGuardTrace(db, {
+        traceId, actor: "selfGuard", tool: def.name, runId: ctx.run_id, col: pc,
+        blocked: true, layer: "self", rule: "self_isolation", access: "read", reason: priv,
+      });
+      return refuse(priv);
+    }
+    const hit = guardCheck(p, { sbotHome: h.root, ownerRead, access: "read" });
+    if (hit) {
+      recordGuardTrace(db, {
+        traceId, actor: "commandGuard", tool: def.name, runId: ctx.run_id, col: pc,
+        blocked: true, layer: hit.layer, rule: hit.name, access: hit.access, writeAttempt: hit.writeAttempt, sweep: hit.sweep, reason: hit.reason,
+      });
+      return refuse(hit.reason);
+    }
   }
   for (const p of t.write ?? []) {
-    const why = selfGuard(p, pc, h.agentHome, shared) ?? commandGuard(p, { sbotHome: h.root, ownerRead, access: "write" });
-    if (why) return refuse(why);
+    checkedTouch = true;
+    const priv = selfGuard(p, pc, h.agentHome, shared);
+    if (priv) {
+      recordGuardTrace(db, {
+        traceId, actor: "selfGuard", tool: def.name, runId: ctx.run_id, col: pc,
+        blocked: true, layer: "self", rule: "self_isolation", access: "write", writeAttempt: true, reason: priv,
+      });
+      return refuse(priv);
+    }
+    const hit = guardCheck(p, { sbotHome: h.root, ownerRead, access: "write" });
+    if (hit) {
+      recordGuardTrace(db, {
+        traceId, actor: "commandGuard", tool: def.name, runId: ctx.run_id, col: pc,
+        blocked: true, layer: hit.layer, rule: hit.name, access: hit.access, writeAttempt: hit.writeAttempt, sweep: hit.sweep, reason: hit.reason,
+      });
+      return refuse(hit.reason);
+    }
   }
-  if (t.cmd) { const why = commandGuard(t.cmd, { sbotHome: h.root, ownerRead, access: "cmd", ...(t.cwd ? { cwd: t.cwd } : {}) }); if (why) return refuse(why); }
+  if (t.cmd) {
+    checkedTouch = true;
+    const hit = guardCheck(t.cmd, { sbotHome: h.root, ownerRead, access: "cmd", ...(t.cwd ? { cwd: t.cwd } : {}) });
+    if (hit) {
+      recordGuardTrace(db, {
+        traceId, actor: "commandGuard", tool: def.name, runId: ctx.run_id, col: pc,
+        blocked: true, layer: hit.layer, rule: hit.name, access: hit.access, writeAttempt: hit.writeAttempt, sweep: hit.sweep, reason: hit.reason,
+      });
+      return refuse(hit.reason);
+    }
+  }
+  if (checkedTouch) {
+    recordGuardTrace(db, {
+      traceId, actor: "commandGuard", tool: def.name, runId: ctx.run_id, col: pc,
+      blocked: false, access: t.cmd ? "cmd" : (t.write?.length ? "write" : "read"),
+    });
+  }
   // 4 gate
   if (def.level === "L2") {
     try {

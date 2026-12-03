@@ -1,6 +1,6 @@
 // Unit & static render-safety tests for #117 glue-layer action traces UI.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -86,12 +86,22 @@ test('formatDurationMs, labels, statusMeta, and partitionTraces classify traces 
   assert.deepEqual(parts.done.map((x) => x.trace_id), ['e'])
 })
 
+function readTree(entry: string, subdir?: string): string {
+  const parts = [readFileSync(entry, 'utf8')]
+  if (subdir && existsSync(subdir)) {
+    for (const f of readdirSync(subdir).sort()) {
+      if (f.endsWith('.ts') || f.endsWith('.tsx')) parts.push(readFileSync(path.join(subdir, f), 'utf8'))
+    }
+  }
+  return parts.join('\n')
+}
+
 test('ActionTracePanel, InspectorPane, WorkView, and StatusPane wire required testids safely without raw HTML or remote URLs', () => {
   const panelSrc = readFileSync(path.join(webSrc, 'components/ActionTracePanel.tsx'), 'utf8')
-  const inspectorSrc = readFileSync(path.join(webSrc, 'shell/InspectorPane.tsx'), 'utf8')
-  const workSrc = readFileSync(path.join(webSrc, 'views/WorkView.tsx'), 'utf8')
+  const inspectorSrc = readTree(path.join(webSrc, 'shell/InspectorPane.tsx'), path.join(webSrc, 'shell/inspector'))
+  const workSrc = readTree(path.join(webSrc, 'views/WorkView.tsx'), path.join(webSrc, 'views/work'))
   const statusSrc = readFileSync(path.join(webSrc, 'views/settings/system/StatusPane.tsx'), 'utf8')
-  const shellSrc = readFileSync(path.join(webSrc, 'shell/WorkbenchShell.tsx'), 'utf8')
+  const shellSrc = readTree(path.join(webSrc, 'shell/WorkbenchShell.tsx'), path.join(webSrc, 'shell/workbench'))
   const libSrc = readFileSync(path.join(webSrc, 'lib/traces.ts'), 'utf8')
 
   // Required data-testid hooks for visual verification

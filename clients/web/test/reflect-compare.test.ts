@@ -1,6 +1,6 @@
 // Unit & static safety/tone tests for Issue #127 (US-26 daily compare in ReflectView).
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -274,15 +274,25 @@ test('openReflectCompare and consumeReflectCompareDate bridge navigation cleanly
   assert.equal(stripPlainExcerpt('<script>alert(1)</script> 纯文本'), '<script>alert(1)</script> 纯文本')
 })
 
+function readTree(entry: string, subdir?: string): string {
+  const parts = [readFileSync(entry, 'utf8')]
+  if (subdir && existsSync(subdir)) {
+    for (const f of readdirSync(subdir).sort()) {
+      if (f.endsWith('.ts') || f.endsWith('.tsx')) parts.push(readFileSync(path.join(subdir, f), 'utf8'))
+    }
+  }
+  return parts.join('\n')
+}
+
 test('static guardrails: KPI wall removed, all #127 data-testids present, zero banned terms or unsafe HTML', () => {
-  const files = [
+  const files: readonly (readonly [string, string, string?])[] = [
     ['reflect-compare.ts', path.join(webSrc, 'lib/reflect-compare.ts')],
     ['DailyCompareCard.tsx', path.join(webSrc, 'components/DailyCompareCard.tsx')],
-    ['ReflectView.tsx', path.join(webSrc, 'views/ReflectView.tsx')],
+    ['ReflectView.tsx', path.join(webSrc, 'views/ReflectView.tsx'), path.join(webSrc, 'views/reflect')],
     ['MorningNoticeCard.tsx', path.join(webSrc, 'components/chat/MorningNoticeCard.tsx')],
-  ] as const
+  ]
 
-  const sources = new Map<string, string>(files.map(([name, file]) => [name, readFileSync(file, 'utf8')]))
+  const sources = new Map<string, string>(files.map(([name, file, subdir]) => [name, readTree(file, subdir)]))
 
   // 1. Original 4-card BI KPI wall must be removed from ReflectView.tsx
   const reflectSrc = sources.get('ReflectView.tsx')!

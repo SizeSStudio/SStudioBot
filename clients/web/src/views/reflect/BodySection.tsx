@@ -50,11 +50,11 @@ export function BodySection({
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
           <h2 className="text-[14px] font-semibold text-[var(--ink-primary)]">身体与精力概况</h2>
-          <p className="text-[11.5px] text-[var(--ink-tertiary)]">
+          <p className="text-xs text-[var(--ink-tertiary)]">
             结构化记录睡眠、步数、精力与身体信号，仅本人客户端与私聊可见（§读5.2）
           </p>
         </div>
-        <span className="text-[11px] px-2 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)]">
+        <span className="text-xs px-2 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)]">
           Health Connect：{sync?.on ? `已开启${sync.last_date ? ` · 至 ${sync.last_date}` : ''}` : '仅手动记录'}
         </span>
       </div>
@@ -62,25 +62,25 @@ export function BodySection({
       {/* Structured Body Metrics Summary */}
       <div className="grid grid-cols-3 gap-3">
         <div className="ut-card p-3.5">
-          <div className="text-[11px] text-[var(--ink-tertiary)]">最近睡眠</div>
+          <div className="text-xs text-[var(--ink-tertiary)]">最近睡眠</div>
           <div className="text-[18px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">
             {formatSleepDuration(bodyStats.sleepMin) ?? '—'}
           </div>
-          <div className="text-[11px] text-[var(--ink-tertiary)]">来自近期身体指标</div>
+          <div className="text-xs text-[var(--ink-tertiary)]">来自近期身体指标</div>
         </div>
         <div className="ut-card p-3.5">
-          <div className="text-[11px] text-[var(--ink-tertiary)]">最近步数</div>
+          <div className="text-xs text-[var(--ink-tertiary)]">最近步数</div>
           <div className="text-[18px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">
             {bodyStats.steps !== null ? Math.round(bodyStats.steps).toLocaleString() : '—'}
           </div>
-          <div className="text-[11px] text-[var(--ink-tertiary)]">每日活动量</div>
+          <div className="text-xs text-[var(--ink-tertiary)]">每日活动量</div>
         </div>
         <div className="ut-card p-3.5">
-          <div className="text-[11px] text-[var(--ink-tertiary)]">静息心率</div>
+          <div className="text-xs text-[var(--ink-tertiary)]">静息心率</div>
           <div className="text-[18px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">
             {bodyStats.hrRest !== null ? `${Math.round(bodyStats.hrRest)} bpm` : '—'}
           </div>
-          <div className="text-[11px] text-[var(--ink-tertiary)]">近 {days} 天 {bodyEntries.length} 条记录</div>
+          <div className="text-xs text-[var(--ink-tertiary)]">近 {days} 天 {bodyEntries.length} 条记录</div>
         </div>
       </div>
 
@@ -136,7 +136,7 @@ export function BodySection({
             return (
               <div key={entry.id} className="px-4 py-2.5 flex items-start gap-3 text-xs">
                 <span
-                  className={`px-2 py-0.5 rounded-[var(--r-micro)] text-[10.5px] font-medium shrink-0 mt-0.5 ${
+                  className={`px-2 py-0.5 rounded-[var(--r-micro)] text-xs font-medium shrink-0 mt-0.5 ${
                     entry.kind === 'symptom'
                       ? 'bg-[var(--status-warn)]/12 text-[var(--status-warn)]'
                       : 'bg-[var(--accent-soft)] text-[var(--accent)]'
@@ -151,7 +151,7 @@ export function BodySection({
                       {metricChips.map((chip) => (
                         <span
                           key={chip}
-                          className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-[10.5px] font-mono text-[var(--ink-secondary)]"
+                          className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-xs font-mono text-[var(--ink-secondary)]"
                         >
                           {chip}
                         </span>
@@ -159,7 +159,7 @@ export function BodySection({
                     </div>
                   ) : null}
                 </div>
-                <span className="text-[11px] font-mono text-[var(--ink-tertiary)] shrink-0">{entry.date}</span>
+                <span className="text-xs font-mono text-[var(--ink-tertiary)] shrink-0">{entry.date}</span>
               </div>
             )
           })}

@@ -157,7 +157,7 @@ export function VoiceSetup({
             placeholder="用你自己的话说一两句，一行一条（可不填）。比如：我烦躁的时候别跟我讲道理。"
             className="w-full p-2.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 text-xs leading-relaxed text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent)] resize-y"
           />
-          <div className="text-[11px] text-[var(--ink-tertiary)]">
+          <div className="text-xs text-[var(--ink-tertiary)]">
             你的原话分量高于镜头，会原样写进草案。
             {birthReady
               ? '已填出生信息：也可以在对话里说「按镜头帮我看看我受用哪种说法，拟一版口吻」，它看完紫微 / 八字后拟一版，你点头才写。'
@@ -172,11 +172,11 @@ export function VoiceSetup({
               <div key={s.ask} data-testid="voice-sample" className="ut-card p-3 flex flex-col gap-2">
                 <div className="text-[var(--ink-secondary)]">你：{s.ask}</div>
                 <div className="flex flex-col gap-0.5">
-                  <div className="text-[10.5px] text-[var(--ink-tertiary)]">默认口吻</div>
+                  <div className="text-xs text-[var(--ink-tertiary)]">默认口吻</div>
                   <div className="whitespace-pre-wrap text-[var(--ink-secondary)]">{s.before}</div>
                 </div>
                 <div className="flex flex-col gap-0.5">
-                  <div className="text-[10.5px] text-[var(--accent)]">按你的调整</div>
+                  <div className="text-xs text-[var(--accent)]">按你的调整</div>
                   <div className="whitespace-pre-wrap text-[var(--ink-primary)]">{prefs.length ? s.after : '（还没选调整，和默认一样）'}</div>
                 </div>
               </div>
@@ -191,7 +191,7 @@ export function VoiceSetup({
               <button
                 type="button"
                 onClick={() => { setHandEdited(false); setDraft(composed) }}
-                className="ut-btn-ghost px-2 py-0.5 text-[11px] inline-flex items-center gap-1"
+                className="ut-btn-ghost px-2 py-0.5 text-xs inline-flex items-center gap-1"
               >
                 <Icon name="refresh" size={11} />
                 <span>按上面重新生成</span>
@@ -205,7 +205,7 @@ export function VoiceSetup({
             rows={12}
             className="w-full p-3 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 font-mono text-xs leading-relaxed text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent)] resize-y"
           />
-          <div className={`text-[11px] ${tooLong ? 'text-[var(--status-danger)]' : 'text-[var(--ink-tertiary)]'}`}>
+          <div className={`text-xs ${tooLong ? 'text-[var(--status-danger)]' : 'text-[var(--ink-tertiary)]'}`}>
             {length} / {VOICE_MAX} 字。只写怎么说话；不要写盘面原文。
           </div>
         </div>
@@ -216,7 +216,7 @@ export function VoiceSetup({
         <RefusalBanner op={refusal} />
 
         <div className="flex items-center justify-end gap-2 pt-1 border-t border-[var(--border-subtle)]">
-          <span className="mr-auto text-[11px] text-[var(--ink-tertiary)]">
+          <span className="mr-auto text-xs text-[var(--ink-tertiary)]">
             {voice.confirmed ? '你之前已经确认过一版；这次确认会换成新的一版，旧版能在「自己」页回滚。' : '现在用的是默认口吻，还没和你一起定过。'}
           </span>
           <button type="button" onClick={onClose} className="ut-btn-ghost px-3 py-1.5 text-xs">先不定</button>

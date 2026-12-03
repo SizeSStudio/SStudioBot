@@ -31,7 +31,7 @@ export function TiersAndBudgetsSection({
               badge={
                 <div className="flex items-center gap-1.5">
                   {t.endpoint ? <StatusPill tone="accent">{t.endpoint}</StatusPill> : null}
-                  <span className="text-[11px] font-mono ut-num text-[var(--ink-tertiary)]">
+                  <span className="text-xs font-mono ut-num text-[var(--ink-tertiary)]">
                     今日 ${t.today.toFixed(3)}
                   </span>
                 </div>
@@ -79,7 +79,7 @@ export function TiersAndBudgetsSection({
             <SettingsRow
               key={k}
               title={BUDGET_LABEL[k] ?? k}
-              badge={BUDGET_LABEL[k] ? <span className="font-mono text-[11px] text-[var(--ink-tertiary)]">{k}</span> : null}
+              badge={BUDGET_LABEL[k] ? <span className="font-mono text-xs text-[var(--ink-tertiary)]">{k}</span> : null}
               control={<span className="font-mono text-xs font-semibold ut-num text-[var(--ink-primary)]">{formatBudgetVal(v)}</span>}
             />
           ))

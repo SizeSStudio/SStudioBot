@@ -113,7 +113,7 @@ export function SetupBanner({
               data-testid="setup-banner-restore-models"
               disabled={restoringModels}
               onClick={onRestoreModels}
-              className="ut-btn-primary px-3 py-1 text-[11.5px] font-medium shrink-0"
+              className="ut-btn-primary px-3 py-1 text-xs font-medium shrink-0"
             >
               {restoringModels ? '正在恢复…' : '一键恢复上次模型配置'}
             </button>
@@ -125,8 +125,8 @@ export function SetupBanner({
               onClick={active.onAction}
               className={
                 showRestore
-                  ? 'ut-btn-sec px-2.5 py-1 text-[11.5px] shrink-0'
-                  : 'ut-btn-primary px-3 py-1 text-[11.5px] font-medium shrink-0'
+                  ? 'ut-btn-sec px-2.5 py-1 text-xs shrink-0'
+                  : 'ut-btn-primary px-3 py-1 text-xs font-medium shrink-0'
               }
             >
               {active.ctaLabel}
@@ -146,7 +146,7 @@ export function SetupBanner({
       </div>
 
       {active.kind === 'missing_models' && restoreError ? (
-        <div className="text-[11px] text-[var(--status-danger)]">{restoreError}</div>
+        <div className="text-xs text-[var(--status-danger)]">{restoreError}</div>
       ) : null}
     </div>
   )

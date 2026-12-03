@@ -20,7 +20,7 @@ export function CopyButton({ text, label = '复制' }: { text: string; label?: s
           window.setTimeout(() => setCopied(false), 1600)
         })
       }}
-      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--r-micro)] text-[11px] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
+      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--r-micro)] text-xs text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
     >
       <Icon name={copied ? 'check' : 'copy'} size={12} className={copied ? 'text-[var(--status-ok)]' : ''} />
       <span className={copied ? 'text-[var(--status-ok)]' : ''}>{copied ? '已复制' : label}</span>
@@ -52,11 +52,11 @@ export function HtmlArtifactBar({ item }: { item: Item }) {
           <Icon name="external" size={13} className="text-[var(--accent)]" />
           <span className="truncate font-medium text-[var(--ink-primary)]">{htmlRef.name}</span>
         </div>
-        <button type="button" disabled={busy} onClick={() => void openHtml()} className="ut-btn-primary px-2.5 py-1 text-[11px] shrink-0">
+        <button type="button" disabled={busy} onClick={() => void openHtml()} className="ut-btn-primary px-2.5 py-1 text-xs shrink-0">
           {busy ? '校验中…' : '在浏览器打开'}
         </button>
       </div>
-      {err ? <div className="px-3 pb-1.5 text-[11px] text-[var(--status-danger)]">{err}</div> : null}
+      {err ? <div className="px-3 pb-1.5 text-xs text-[var(--status-danger)]">{err}</div> : null}
     </div>
   )
 }
@@ -77,7 +77,7 @@ export function AssistantMessage({ item }: { item: Item }) {
       </div>
       <div className="mt-1.5 flex items-center gap-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
         <CopyButton text={rawText} />
-        <span className="text-[11px] text-[var(--ink-tertiary)] ut-num">{fmtTime(item.ts)}</span>
+        <span className="text-xs text-[var(--ink-tertiary)] ut-num">{fmtTime(item.ts)}</span>
       </div>
     </article>
   )
@@ -93,7 +93,7 @@ export function LiveStreamBubble({ text }: { text: string }) {
       <div className="min-w-0 leading-[1.7]">
         <Markdown tree={tree} />
       </div>
-      <div className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-[var(--ink-tertiary)]">
+      <div className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-[var(--ink-tertiary)]">
         <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse" />
         <span>生成中…</span>
       </div>
@@ -114,11 +114,11 @@ export function UserMessage({ input }: { input: Input }) {
           {attachments.map((att, idx) => (
             <span
               key={`${att.name}-${idx}`}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11.5px] text-[var(--ink-secondary)] shadow-[var(--shadow-sm)]"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--ink-secondary)] shadow-[var(--shadow-sm)]"
             >
               <Icon name={att.mime.startsWith('image/') ? 'image' : 'file'} size={12} className="text-[var(--accent)]" />
               <span className="truncate max-w-[180px] text-[var(--ink-primary)]">{att.name}</span>
-              <span className="text-[10.5px] text-[var(--ink-tertiary)] ut-num">{fmtBytes(att.size)}</span>
+              <span className="text-xs text-[var(--ink-tertiary)] ut-num">{fmtBytes(att.size)}</span>
             </span>
           ))}
         </div>
@@ -138,13 +138,13 @@ export function UserMessage({ input }: { input: Input }) {
           <button
             type="button"
             onClick={() => void actions.withdrawInput(input.id)}
-            className="text-[11px] text-[var(--ink-tertiary)] hover:text-[var(--status-danger)]"
+            className="text-xs text-[var(--ink-tertiary)] hover:text-[var(--status-danger)]"
           >
             撤回排队
           </button>
         ) : null}
         <CopyButton text={text} />
-        <span className="text-[11px] text-[var(--ink-tertiary)] ut-num">
+        <span className="text-xs text-[var(--ink-tertiary)] ut-num">
           {isOptimistic ? '发送中…' : fmtTime(input.ts)}
         </span>
       </div>

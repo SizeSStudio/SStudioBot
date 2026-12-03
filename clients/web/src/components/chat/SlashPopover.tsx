@@ -141,7 +141,7 @@ export function SlashPopover({
       aria-hidden={closing || undefined}
       className="ut-pop ut-pop-up origin-bottom-left absolute left-0 bottom-full mb-2 z-30 w-[min(360px,100%)] ut-card shadow-[var(--shadow-lg)] overflow-hidden"
     >
-      <div className="px-3 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 flex items-center justify-between text-[11px] text-[var(--ink-tertiary)]">
+      <div className="px-3 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 flex items-center justify-between text-xs text-[var(--ink-tertiary)]">
         <span>斜杠命令</span>
         <span className="font-mono">↑↓ 选择 · ↵ 执行 · ESC 关闭</span>
       </div>
@@ -158,7 +158,7 @@ export function SlashPopover({
             return (
               <div key={cmd.name}>
                 {showGroup ? (
-                  <div className="px-3 pt-1.5 pb-0.5 text-[10.5px] font-medium text-[var(--ink-tertiary)]">
+                  <div className="px-3 pt-1.5 pb-0.5 text-xs font-medium text-[var(--ink-tertiary)]">
                     {cmd.group}
                   </div>
                 ) : null}
@@ -183,7 +183,7 @@ export function SlashPopover({
                     className={active ? 'text-[var(--accent)] shrink-0' : 'text-[var(--ink-tertiary)] shrink-0'}
                   />
                   <span className="font-mono text-xs font-medium shrink-0">{cmd.label}</span>
-                  <span className="text-[11.5px] text-[var(--ink-secondary)] truncate flex-1">
+                  <span className="text-xs text-[var(--ink-secondary)] truncate flex-1">
                     {cmd.description}
                   </span>
                 </button>

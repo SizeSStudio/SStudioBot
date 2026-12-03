@@ -70,7 +70,7 @@ function RhythmCard({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="text-[13px] font-semibold text-[var(--ink-primary)]">{spec.title}</div>
-          <div className="text-[11px] font-mono text-[var(--ink-tertiary)] mt-0.5">
+          <div className="text-xs font-mono text-[var(--ink-tertiary)] mt-0.5">
             {job?.when || spec.defaultTime}
           </div>
         </div>
@@ -78,8 +78,8 @@ function RhythmCard({
           {!job ? '未配置' : enabled ? (job.failing ? '异常' : '已开启') : '已停用'}
         </StatusPill>
       </div>
-      <div className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed flex-1">{spec.desc}</div>
-      <div className="pt-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px]">
+      <div className="text-xs text-[var(--ink-secondary)] leading-relaxed flex-1">{spec.desc}</div>
+      <div className="pt-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
         <span className="text-[var(--ink-tertiary)] truncate">
           {job?.last ? `上次 ${fmtTime(job.last.at)}` : '尚未执行'}
         </span>
@@ -89,7 +89,7 @@ function RhythmCard({
             data-testid={`rhythm-run-${spec.name}`}
             disabled={Boolean(busy)}
             onClick={() => void runNow()}
-            className="ut-btn-sec px-2 py-0.5 text-[11px] inline-flex items-center gap-1 shrink-0"
+            className="ut-btn-sec px-2 py-0.5 text-xs inline-flex items-center gap-1 shrink-0"
           >
             <Icon name="play" size={10} />
             <span>{busy ? '触发中…' : '立即运行'}</span>
@@ -212,15 +212,15 @@ export function JobsPane({ onJumpConfig }: { onJumpConfig: (file: string) => voi
         >
           <div className="p-4 grid grid-cols-3 gap-3">
             <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/70">
-              <div className="text-[11px] text-[var(--ink-tertiary)]">单页最大删除比例</div>
+              <div className="text-xs text-[var(--ink-tertiary)]">单页最大删除比例</div>
               <div className="text-[16px] font-semibold ut-num mt-0.5">{Math.round(dreamRes.limits.max_delete * 100)}%</div>
             </div>
             <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/70">
-              <div className="text-[11px] text-[var(--ink-tertiary)]">单晚净增上限</div>
+              <div className="text-xs text-[var(--ink-tertiary)]">单晚净增上限</div>
               <div className="text-[16px] font-semibold ut-num mt-0.5">{dreamRes.limits.max_add} 行</div>
             </div>
             <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/70">
-              <div className="text-[11px] text-[var(--ink-tertiary)]">归档保留天数</div>
+              <div className="text-xs text-[var(--ink-tertiary)]">归档保留天数</div>
               <div className="text-[16px] font-semibold ut-num mt-0.5">{dreamRes.limits.archive_days} 天</div>
             </div>
           </div>
@@ -487,15 +487,15 @@ export function MemoryPane() {
             {kbRes?.kb ? (
               <div className="grid grid-cols-3 gap-3 mt-1">
                 <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/70">
-                  <div className="text-[11px] text-[var(--ink-tertiary)]">已索引原件</div>
+                  <div className="text-xs text-[var(--ink-tertiary)]">已索引原件</div>
                   <div className="text-[16px] font-semibold ut-num mt-0.5">{kbRes.kb.artifacts.toLocaleString()}</div>
                 </div>
                 <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/70">
-                  <div className="text-[11px] text-[var(--ink-tertiary)]">本体实体</div>
+                  <div className="text-xs text-[var(--ink-tertiary)]">本体实体</div>
                   <div className="text-[16px] font-semibold ut-num mt-0.5">{kbRes.kb.entities.toLocaleString()}</div>
                 </div>
                 <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/70">
-                  <div className="text-[11px] text-[var(--ink-tertiary)]">结构化主张</div>
+                  <div className="text-xs text-[var(--ink-tertiary)]">结构化主张</div>
                   <div className="text-[16px] font-semibold ut-num mt-0.5">{kbRes.kb.claims.toLocaleString()}</div>
                 </div>
               </div>
@@ -559,7 +559,7 @@ export function MemoryPane() {
 
                 {/* Mounted Local Directories */}
                 <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-[11px] text-[var(--ink-tertiary)]">
+                  <div className="flex items-center justify-between text-xs text-[var(--ink-tertiary)]">
                     <span>已挂载本地目录（{kbInfo?.mounts.length ?? 0}）</span>
                     {kbInfo?.configPath ? (
                       <span className="font-mono truncate max-w-[360px]" title={kbInfo.configPath}>
@@ -582,18 +582,18 @@ export function MemoryPane() {
                             <StatusPill tone={m.domain === 'personal' ? 'accent' : 'neutral'}>
                               {m.domain === 'personal' ? '私人域' : m.domain || 'work'}
                             </StatusPill>
-                            <span className="font-mono text-[11.5px] text-[var(--ink-primary)] truncate" title={m.path}>
+                            <span className="font-mono text-xs text-[var(--ink-primary)] truncate" title={m.path}>
                               {m.path}
                             </span>
                             {m.category ? (
-                              <span className="text-[11px] text-[var(--ink-tertiary)] shrink-0">· {m.category}</span>
+                              <span className="text-xs text-[var(--ink-tertiary)] shrink-0">· {m.category}</span>
                             ) : null}
                           </div>
                           <button
                             type="button"
                             disabled={kbBusy !== null}
                             onClick={() => void handleRemoveKbMount(m.path)}
-                            className="ut-btn-ghost px-2 py-0.5 text-[11px] text-[var(--status-danger)] shrink-0"
+                            className="ut-btn-ghost px-2 py-0.5 text-xs text-[var(--status-danger)] shrink-0"
                           >
                             移除
                           </button>
@@ -623,7 +623,7 @@ export function MemoryPane() {
                 className="flex-1 bg-transparent text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none"
               />
               {query ? (
-                <button type="button" onClick={() => { setQuery(''); setSearchHits(null) }} className="text-[11px] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]">
+                <button type="button" onClick={() => { setQuery(''); setSearchHits(null) }} className="text-xs text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]">
                   清空
                 </button>
               ) : null}
@@ -643,7 +643,7 @@ export function MemoryPane() {
                     key={h.path}
                     icon="book"
                     title={h.title || h.path}
-                    badge={<span className="font-mono text-[11px] text-[var(--ink-tertiary)]">{h.path}</span>}
+                    badge={<span className="font-mono text-xs text-[var(--ink-tertiary)]">{h.path}</span>}
                     description={h.snippet}
                     control={
                       <button type="button" onClick={() => void inspectPage(h.path)} className="ut-btn-sec px-2.5 py-1 text-xs">
@@ -673,7 +673,7 @@ export function MemoryPane() {
                             {p.visibility}
                           </StatusPill>
                         ) : null}
-                        <span className="font-mono text-[11px] text-[var(--ink-tertiary)]">{fmtBytes(p.bytes ?? undefined)}</span>
+                        <span className="font-mono text-xs text-[var(--ink-tertiary)]">{fmtBytes(p.bytes ?? undefined)}</span>
                       </div>
                     }
                     description={p.summary || p.path}
@@ -700,7 +700,7 @@ export function MemoryPane() {
                 key={c.sha}
                 icon="git"
                 title={c.subject}
-                badge={<span className="font-mono text-[11px] text-[var(--ink-tertiary)]">{c.sha.slice(0, 7)}</span>}
+                badge={<span className="font-mono text-xs text-[var(--ink-tertiary)]">{c.sha.slice(0, 7)}</span>}
                 description={
                   <span>
                     {fmtTime(c.at)}

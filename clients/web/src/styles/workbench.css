@@ -33,8 +33,8 @@
   --bg-track: light-dark(#e5ebf0, #12171d);
 
   --ink-primary: light-dark(#111e28, #eef2f6);
-  --ink-secondary: light-dark(#526474, #8b99a7);
-  --ink-tertiary: light-dark(#7c8d9c, #5f6e7d);
+  --ink-secondary: light-dark(#445566, #a0aebc);
+  --ink-tertiary: light-dark(#5b6c7d, #8494a5);
 
   --accent: light-dark(#1b4b6b, #63ace0);
   --accent-ink: light-dark(#f7fafc, #0b1218);
@@ -93,10 +93,12 @@
 
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
-:root { --text-body-size: 14.5px; --msg-gap: 0.5rem; }
-:root[data-font-size="compact"] { --text-body-size: 13px; }
-:root[data-font-size="default"] { --text-body-size: 14.5px; }
-:root[data-font-size="comfortable"] { --text-body-size: 15.5px; }
+/* Keep root html at standard 16px so Tailwind rem utilities (text-xs=12px, text-sm=14px) and 4px spacing scale render accurately,
+   and scale the whole interface smoothly with the user's font-size preference. */
+:root { font-size: 16px; --text-body-size: 15px; --msg-gap: 0.5rem; }
+:root[data-font-size="compact"] { font-size: 15px; --text-body-size: 14px; }
+:root[data-font-size="default"] { font-size: 16px; --text-body-size: 15px; }
+:root[data-font-size="comfortable"] { font-size: 17px; --text-body-size: 16.5px; }
 :root[data-density="compact"] { --msg-gap: 0.25rem; }
 :root[data-density="comfortable"] { --msg-gap: 0.625rem; }
 
@@ -107,12 +109,15 @@
     background: var(--bg-canvas);
     color: var(--ink-primary);
     font-family: var(--font-sans);
-    font-size: 14px;
     line-height: 1.6;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     overflow: hidden;
+  }
+
+  body, #root {
+    font-size: 0.875rem;
   }
 
   ::selection { background: var(--selection-bg); }
@@ -199,9 +204,9 @@
   align-items: center;
   justify-content: center;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11.5px;
   line-height: 1;
-  padding: 2px 5px;
+  padding: 3px 6px;
   border-radius: 5px;
   background: var(--bg-subtle);
   border: 1px solid var(--border-subtle);

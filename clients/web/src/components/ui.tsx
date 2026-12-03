@@ -15,9 +15,9 @@ export function SettingsPageHeader({
   return (
     <div className="flex items-start justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
       <div className="min-w-0">
-        <h1 className="text-[18px] font-semibold tracking-tight text-[var(--ink-primary)]">{title}</h1>
+        <h1 className="text-[20px] font-semibold tracking-tight text-[var(--ink-primary)]">{title}</h1>
         {description ? (
-          <p className="text-xs text-[var(--ink-secondary)] mt-1 leading-relaxed">{description}</p>
+          <p className="text-[13.5px] text-[var(--ink-secondary)] mt-1.5 leading-relaxed">{description}</p>
         ) : null}
       </div>
       {actions ? <div className="flex items-center gap-2 shrink-0">{actions}</div> : null}
@@ -38,12 +38,12 @@ export function SettingsSection({
   children: ReactNode
 }) {
   return (
-    <section className="flex flex-col gap-2.5">
+    <section className="flex flex-col gap-3">
       <div className="flex items-end justify-between gap-3 px-0.5">
         <div className="min-w-0">
-          <h2 className="text-[13px] font-semibold text-[var(--ink-primary)] tracking-tight">{title}</h2>
+          <h2 className="text-[15px] font-semibold text-[var(--ink-primary)]">{title}</h2>
           {description ? (
-            <p className="text-[11.5px] text-[var(--ink-tertiary)] mt-0.5 leading-snug">{description}</p>
+            <p className="text-[13px] text-[var(--ink-secondary)] mt-0.5 leading-relaxed">{description}</p>
           ) : null}
         </div>
         {actions ? <div className="shrink-0">{actions}</div> : null}
@@ -68,7 +68,7 @@ export function SettingsCard({
   )
 }
 
-/** Standard Cindy-grade horizontal setting row: left title/meta/description, right-aligned control. */
+/** Standard horizontal setting row: left title/meta/description, right-aligned control. */
 export function SettingsRow({
   title,
   description,
@@ -91,17 +91,17 @@ export function SettingsRow({
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-start gap-3 min-w-0 flex-1">
           {icon ? (
-            <div className="w-7 h-7 rounded-[var(--r-inset)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)] flex items-center justify-center shrink-0 mt-0.5">
-              <Icon name={icon} size={14} />
+            <div className="w-8 h-8 rounded-[var(--r-inset)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)] flex items-center justify-center shrink-0 mt-0.5">
+              <Icon name={icon} size={16} />
             </div>
           ) : null}
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[13.5px] font-medium text-[var(--ink-primary)] leading-snug">{title}</span>
+              <span className="text-sm font-medium text-[var(--ink-primary)] leading-snug">{title}</span>
               {badge}
             </div>
             {description ? (
-              <div className="text-[12px] text-[var(--ink-tertiary)] mt-0.5 leading-relaxed">{description}</div>
+              <div className="text-[13px] text-[var(--ink-secondary)] mt-0.5 leading-relaxed">{description}</div>
             ) : null}
           </div>
         </div>
@@ -164,7 +164,7 @@ export function SegmentedControl<T extends string>({
   disabled?: boolean
   size?: 'xs' | 'sm'
 }) {
-  const pad = size === 'xs' ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1 text-xs'
+  const pad = size === 'xs' ? 'px-2.5 py-1 text-xs' : 'px-3 py-1.5 text-[13px]'
   return (
     <div
       data-motion-group
@@ -179,7 +179,7 @@ export function SegmentedControl<T extends string>({
             aria-pressed={active}
             disabled={disabled}
             onClick={() => onChange(opt.value)}
-            className={`${pad} relative isolate rounded-[6px] font-medium transition-colors inline-flex items-center gap-1 ${
+            className={`${pad} relative isolate rounded-[6px] font-medium transition-colors inline-flex items-center gap-1.5 ${
               active
                 ? 'text-[var(--ink-primary)]'
                 : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
@@ -190,7 +190,7 @@ export function SegmentedControl<T extends string>({
             ) : null}
             <span>{opt.label}</span>
             {opt.badge !== undefined && opt.badge > 0 ? (
-              <span className="px-1 rounded-full text-[10px] ut-num bg-[var(--accent-soft)] text-[var(--accent)]">
+              <span className="px-1.5 rounded-full text-xs ut-num bg-[var(--accent-soft)] text-[var(--accent)]">
                 {opt.badge}
               </span>
             ) : null}
@@ -224,14 +224,14 @@ export function SelectField({
         disabled={disabled}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full appearance-none pl-2.5 pr-7 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none text-xs text-[var(--ink-primary)] transition-colors cursor-pointer disabled:opacity-50"
+        className="w-full appearance-none pl-3 pr-8 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none text-[13px] text-[var(--ink-primary)] transition-colors cursor-pointer disabled:opacity-50"
       >
         {children}
       </select>
       <Icon
         name="chevronDown"
-        size={12}
-        className="pointer-events-none absolute right-2 text-[var(--ink-tertiary)]"
+        size={14}
+        className="pointer-events-none absolute right-2.5 text-[var(--ink-tertiary)]"
       />
     </div>
   )
@@ -273,7 +273,7 @@ export function StatusPill({
 }) {
   const c = PILL_CLS[tone]
   return (
-    <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-medium ${c.wrap}`}>
+    <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-xs font-medium ${c.wrap}`}>
       {dot ? <span className={`w-1.5 h-1.5 rounded-full ${c.dot}`} /> : null}
       <span>{children}</span>
     </span>
@@ -297,8 +297,8 @@ export function EmptyCard({
       <div className="w-10 h-10 rounded-[var(--r-card)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-tertiary)] flex items-center justify-center mb-3">
         <Icon name={icon} size={18} />
       </div>
-      <div className="text-[13.5px] font-semibold text-[var(--ink-primary)]">{title}</div>
-      <div className="text-xs text-[var(--ink-tertiary)] mt-1 max-w-[380px] leading-relaxed">{description}</div>
+      <div className="text-[15px] font-semibold text-[var(--ink-primary)]">{title}</div>
+      <div className="text-[13px] text-[var(--ink-secondary)] mt-1 max-w-[400px] leading-relaxed">{description}</div>
       {action ? <div className="mt-4">{action}</div> : null}
     </div>
   )
@@ -349,8 +349,8 @@ export function ModalSheet({
         <div className="ut-card flex flex-col max-h-[84vh] overflow-hidden">
           <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
             <div className="min-w-0">
-              <h3 className="text-[15px] font-semibold text-[var(--ink-primary)] truncate">{title}</h3>
-              {subtitle ? <div className="text-xs text-[var(--ink-tertiary)] truncate mt-0.5">{subtitle}</div> : null}
+              <h3 className="text-base font-semibold text-[var(--ink-primary)] truncate">{title}</h3>
+              {subtitle ? <div className="text-[13px] text-[var(--ink-secondary)] truncate mt-0.5">{subtitle}</div> : null}
             </div>
             <button
               type="button"

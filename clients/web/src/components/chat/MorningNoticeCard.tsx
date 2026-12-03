@@ -42,7 +42,7 @@ export function MorningNoticeCard({ data, onSelect }: MorningNoticeCardProps) {
             <Icon name="sun" size={13} className="text-[var(--accent)] shrink-0" />
             <span className="text-xs font-medium text-[var(--ink-primary)] shrink-0">今日留意</span>
             {model.date ? (
-              <span className="font-mono text-[11px] text-[var(--ink-tertiary)] ut-num shrink-0">
+              <span className="font-mono text-xs text-[var(--ink-tertiary)] ut-num shrink-0">
                 {model.date}
               </span>
             ) : null}
@@ -51,12 +51,12 @@ export function MorningNoticeCard({ data, onSelect }: MorningNoticeCardProps) {
             </span>
             <span
               data-testid="morning-notice-summary"
-              className="text-[11.5px] text-[var(--ink-secondary)] truncate min-w-0"
+              className="text-xs text-[var(--ink-secondary)] truncate min-w-0"
             >
               {model.summaryText}
             </span>
           </div>
-          <div className="flex items-center gap-1 text-[11px] text-[var(--ink-tertiary)] shrink-0">
+          <div className="flex items-center gap-1 text-xs text-[var(--ink-tertiary)] shrink-0">
             <span>{open ? '收起' : '展开'}</span>
             <Icon
               name="chevronDown"
@@ -77,7 +77,7 @@ export function MorningNoticeCard({ data, onSelect }: MorningNoticeCardProps) {
             {/* 当日提醒 */}
             {model.timers.length > 0 ? (
               <div data-testid="morning-timers" className="flex flex-col gap-1.5">
-                <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--ink-tertiary)]">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--ink-tertiary)]">
                   <Icon name="clock" size={11} />
                   <span>当日提醒（{model.timers.length}）</span>
                 </div>
@@ -87,7 +87,7 @@ export function MorningNoticeCard({ data, onSelect }: MorningNoticeCardProps) {
                       key={timer.id}
                       className="flex items-baseline gap-2.5 px-2.5 py-1.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/55 text-xs"
                     >
-                      <span className="font-mono text-[11px] text-[var(--accent)] ut-num shrink-0">
+                      <span className="font-mono text-xs text-[var(--accent)] ut-num shrink-0">
                         {timer.timeLabel}
                       </span>
                       <span className="text-[var(--ink-primary)] leading-relaxed break-words min-w-0">
@@ -102,13 +102,13 @@ export function MorningNoticeCard({ data, onSelect }: MorningNoticeCardProps) {
             {/* 核心观察 / 前瞻（严格最多 1 条） */}
             {model.outlook ? (
               <div data-testid="morning-outlook" className="flex flex-col gap-1.5">
-                <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--ink-tertiary)]">
+                <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-tertiary)]">
                   <span className="font-medium">关联观察</span>
                   {onSelect ? (
                     <button
                       type="button"
                       onClick={() => onSelect({ kind: 'outlook', id: model.outlook!.id })}
-                      className="text-[11px] text-[var(--accent)] hover:underline underline-offset-2"
+                      className="text-xs text-[var(--accent)] hover:underline underline-offset-2"
                     >
                       查看详情
                     </button>
@@ -119,7 +119,7 @@ export function MorningNoticeCard({ data, onSelect }: MorningNoticeCardProps) {
                     {model.outlook.text}
                   </p>
                   {model.outlook.lookFor ? (
-                    <p className="text-[11px] text-[var(--ink-secondary)] leading-relaxed break-words">
+                    <p className="text-xs text-[var(--ink-secondary)] leading-relaxed break-words">
                       留意信号：{model.outlook.lookFor}
                     </p>
                   ) : null}
@@ -130,13 +130,13 @@ export function MorningNoticeCard({ data, onSelect }: MorningNoticeCardProps) {
             {/* 今日视角（中性、不判死，一种参考视角） */}
             {model.reading ? (
               <div data-testid="morning-reading" className="flex flex-col gap-1">
-                <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--ink-tertiary)]">
+                <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-tertiary)]">
                   <span className="font-medium">一种参考视角 · {model.reading.sourceName}</span>
                   {onSelect ? (
                     <button
                       type="button"
                       onClick={() => onSelect({ kind: 'reading', id: model.reading!.id })}
-                      className="text-[11px] text-[var(--accent)] hover:underline underline-offset-2"
+                      className="text-xs text-[var(--accent)] hover:underline underline-offset-2"
                     >
                       打开原文
                     </button>
@@ -145,7 +145,7 @@ export function MorningNoticeCard({ data, onSelect }: MorningNoticeCardProps) {
                 <p className="text-xs text-[var(--ink-secondary)] leading-relaxed break-words">
                   {model.reading.excerpt}
                 </p>
-                <span className="text-[10.5px] text-[var(--ink-tertiary)]">
+                <span className="text-xs text-[var(--ink-tertiary)]">
                   仅作对照参考，以你的实际感受与判断为准
                 </span>
               </div>
@@ -158,7 +158,7 @@ export function MorningNoticeCard({ data, onSelect }: MorningNoticeCardProps) {
                 className={`${hasMainContent ? 'pt-2 border-t border-[var(--border-subtle)]/80 ' : ''}flex flex-col gap-2`}
               >
                 {model.easeLine ? (
-                  <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--status-ok)]">
+                  <div className="flex items-center gap-1.5 text-xs text-[var(--status-ok)]">
                     <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-ok)] shrink-0" />
                     <span className="break-words">{model.easeLine}</span>
                   </div>
@@ -168,7 +168,7 @@ export function MorningNoticeCard({ data, onSelect }: MorningNoticeCardProps) {
                     {model.badges.map((badge) => (
                       <span
                         key={badge.key}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--r-micro)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 text-[11px] text-[var(--ink-secondary)]"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--r-micro)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 text-xs text-[var(--ink-secondary)]"
                       >
                         <span>{badge.label}</span>
                         <span className="font-mono ut-num font-medium text-[var(--ink-primary)]">
@@ -182,7 +182,7 @@ export function MorningNoticeCard({ data, onSelect }: MorningNoticeCardProps) {
             ) : null}
 
             {/* 跳转回看按日对照轻链接（US-26，零侵入 ChatView/App） */}
-            <div className="pt-2 border-t border-[var(--border-subtle)]/80 flex items-center justify-between gap-2 text-[11px]">
+            <div className="pt-2 border-t border-[var(--border-subtle)]/80 flex items-center justify-between gap-2 text-xs">
               <span className="text-[var(--ink-tertiary)]">晚间可与当日真实轨迹并排互参</span>
               <button
                 type="button"

@@ -11,6 +11,7 @@ import {
   commitWizardEntry,
   deleteMapEntry,
   directErrorForPath,
+  hasSubtreeErrors,
   pathKey,
   readKvEntries,
   readStringArray,
@@ -20,6 +21,7 @@ import {
   resolveFieldOptions,
   subtreeErrorsSignature,
   suggestWizardKey,
+  summarizeStructuredEntry,
   toggleMultiSelectValue,
   upsertKvEntry,
   validateMapKey,
@@ -238,6 +240,22 @@ describe('Field-level error matching & React.memo subtree signatures', () => {
       'sources.0.url:必须以 http:// 或 https:// 开头',
     )
     assert.equal(subtreeErrorsSignature(errors, ['exclude']), '')
+    assert.equal(hasSubtreeErrors(errors, ['sources', 0]), true)
+    assert.equal(hasSubtreeErrors(errors, ['sources', 1]), false)
+  })
+
+  it('summarizeStructuredEntry extracts concise secret-safe fragments for collapsed summary rows', () => {
+    const parts = summarizeStructuredEntry(SOURCES_LIST_FIELD.fields, {
+      enabled: false,
+      id: 'news',
+      kind: 'fetch',
+      url: 'https://docs.localhost/release-notes',
+      every: '30m',
+      domain: 'work',
+      api_key: 'should-never-appear',
+    })
+    assert.deepEqual(parts, ['已停用', '网页', '30m'])
+    assert.equal(parts.some((p) => p.includes('should-never-appear')), false)
   })
 })
 
@@ -278,10 +296,14 @@ describe('Static security, PD-02, testid, and zero-app-dependency guards', () =>
       'ff-map-key-input-',
       'ff-map-add-',
       'ff-map-entry-',
+      'ff-map-toggle-',
+      'ff-map-toggle-all-',
       'ff-map-del-',
       'ff-list-',
       'ff-list-add-',
       'ff-list-item-',
+      'ff-list-toggle-',
+      'ff-list-toggle-all-',
       'ff-list-del-',
       'ff-wizard-',
       'ff-wizard-steps',
@@ -322,6 +344,25 @@ describe('Static security, PD-02, testid, and zero-app-dependency guards', () =>
       assert.equal(src.includes('.innerHTML'), false, `${name} must not touch .innerHTML`)
       assert.equal(src.includes(forbidden), false, `${name} violates PD-02 naming`)
     }
+  })
+
+  it('flattens group/map/list nesting (no card-inside-card) and keeps root font-size at 16px baseline', () => {
+    // Only AddWizardModal's inner step body may use ut-card; FormFieldRendererImpl itself must never nest ut-card inside SettingsSection.
+    const implIdx = rendererSrc.indexOf('function FormFieldRendererImpl')
+    assert.ok(implIdx > 0)
+    const implSrc = rendererSrc.slice(implIdx)
+    assert.equal(implSrc.includes('ut-card'), false, 'FormFieldRendererImpl must not render nested ut-card containers')
+    assert.ok(implSrc.includes('ff-group-toggle-'), 'FormFieldRendererImpl must support collapsible disclosure rows for sibling/heavy groups')
+
+    const configPaneSrc = readFileSync(path.join(webRoot, 'src/views/settings/system/ConfigPane.tsx'), 'utf8')
+    assert.ok(
+      configPaneSrc.includes("visibleFields[0]!.type === 'group'"),
+      'ConfigPane must pass hideHeader to unwrap single-group section wrappers',
+    )
+
+    const css = readFileSync(path.join(webRoot, 'src/styles/workbench.css'), 'utf8')
+    assert.match(css, /:root\s*\{\s*font-size:\s*16px;/, 'workbench.css must keep root html font-size at 16px so Tailwind rem scale stays readable')
+    assert.match(css, /:root\[data-font-size="comfortable"\]\s*\{\s*font-size:\s*17px;/, 'comfortable font-size must scale root rem globally')
   })
 
   it('guarantees zero reverse references to mobile app workspace across clients/web/src', () => {

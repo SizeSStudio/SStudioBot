@@ -119,7 +119,7 @@ export function ReflectInspector({
     return (
       <div className="flex flex-col gap-3.5">
         <div>
-          <div className="text-[11px] text-[var(--ink-tertiary)] mb-1">多视角互参 · {fmtTime(cc.ts)}</div>
+          <div className="text-xs text-[var(--ink-tertiary)] mb-1">多视角互参 · {fmtTime(cc.ts)}</div>
           <h3 className="text-[15px] font-semibold leading-snug">{cc.question || `互参 #${cc.id}`}</h3>
         </div>
         {cc.agreements ? (
@@ -160,18 +160,18 @@ export function ReflectInspector({
                   )
                 }
                 const renderSide = (tag: string, s: typeof d.a) => {
-                  if (!s) return <div className="text-[11.5px] text-[var(--ink-tertiary)]">{tag}：（未注明出处）</div>
+                  if (!s) return <div className="text-xs text-[var(--ink-tertiary)]">{tag}：（未注明出处）</div>
                   const sel = refToInspectorSelection(s.ref)
                   const lbl = sideLabel(s)
                   return (
-                    <div className="text-[11.5px] text-[var(--ink-primary)]">
+                    <div className="text-xs text-[var(--ink-primary)]">
                       <span className="text-[var(--ink-secondary)] font-medium">{tag}：</span>
                       {sel ? (
-                        <button type="button" onClick={() => onSelect(sel)} className="font-mono text-[11px] text-[var(--accent)] hover:underline break-all text-left">
+                        <button type="button" onClick={() => onSelect(sel)} className="font-mono text-xs text-[var(--accent)] hover:underline break-all text-left">
                           {lbl}
                         </button>
                       ) : (
-                        <span className="font-mono text-[11px] break-all">{lbl}</span>
+                        <span className="font-mono text-xs break-all">{lbl}</span>
                       )}
                     </div>
                   )
@@ -180,7 +180,7 @@ export function ReflectInspector({
                   <div key={i} className="p-2.5 rounded-[var(--r-inset)] bg-[var(--status-warn)]/8 border border-[var(--status-warn)]/25 flex flex-col gap-1">
                     {renderSide('一方', d.a)}
                     {renderSide('另一方', d.b)}
-                    {d.note ? <div className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed break-words pt-0.5">{d.note}</div> : null}
+                    {d.note ? <div className="text-xs text-[var(--ink-secondary)] leading-relaxed break-words pt-0.5">{d.note}</div> : null}
                   </div>
                 )
               })}
@@ -192,7 +192,7 @@ export function ReflectInspector({
             <SectionLabel>参考槽位</SectionLabel>
             <div className="flex flex-wrap gap-1.5">
               {cc.sources.map((s) => (
-                <span key={s.slot} className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-[11px] text-[var(--ink-secondary)]">
+                <span key={s.slot} className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-xs text-[var(--ink-secondary)]">
                   {s.slot} ({s.refs.length})
                 </span>
               ))}
@@ -209,7 +209,7 @@ export function ReflectInspector({
     return (
       <div className="flex flex-col gap-3.5">
         <div>
-          <div className="text-[11px] text-[var(--ink-tertiary)] mb-1">
+          <div className="text-xs text-[var(--ink-tertiary)] mb-1">
             {rd.lens_name || rd.lens} · {rd.period || fmtTime(rd.ts)}
           </div>
           <h3 className="text-[15px] font-semibold leading-snug">{rd.question || '冻结读盘记录'}</h3>
@@ -222,7 +222,7 @@ export function ReflectInspector({
               {rd.claims.map((c, i) => (
                 <div key={i} className="p-2.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)] text-xs leading-relaxed">
                   <div>{c.claim}</div>
-                  {c.revisit_at ? <div className="text-[10px] text-[var(--ink-tertiary)] mt-1">回看日：{c.revisit_at}</div> : null}
+                  {c.revisit_at ? <div className="text-xs text-[var(--ink-tertiary)] mt-1">回看日：{c.revisit_at}</div> : null}
                 </div>
               ))}
             </div>
@@ -238,7 +238,7 @@ export function ReflectInspector({
     return (
       <div className="flex flex-col gap-3.5">
         <div>
-          <div className="text-[11px] text-[var(--ink-tertiary)] mb-1">冻结前瞻 · {ol.period}</div>
+          <div className="text-xs text-[var(--ink-tertiary)] mb-1">冻结前瞻 · {ol.period}</div>
           <p className="text-[14px] leading-relaxed font-medium text-[var(--ink-primary)] whitespace-pre-wrap">{ol.text}</p>
         </div>
         {ol.look_for ? (
@@ -268,7 +268,7 @@ export function ReflectInspector({
     return (
       <div className="flex flex-col gap-3">
         <div>
-          <div className="text-[11px] text-[var(--ink-tertiary)] mb-1">复盘 · {rv.kind} · {rv.period}</div>
+          <div className="text-xs text-[var(--ink-tertiary)] mb-1">复盘 · {rv.kind} · {rv.period}</div>
           {rv.facts ? <p className="text-xs leading-relaxed text-[var(--ink-secondary)] whitespace-pre-wrap">{rv.facts}</p> : null}
         </div>
         {mdTree ? <Markdown tree={mdTree} /> : null}

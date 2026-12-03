@@ -24,21 +24,21 @@ export function AppearancePane() {
     { id: 'system', title: '跟随系统', subtitle: '自动同步 macOS 外观模式', previewBg: 'linear-gradient(135deg, #F4F6F8 50%, #0E1115 50%)', previewAccent: '#1B4B6B' },
   ]
 
-  const previewFontSize = prefs.fontSize === 'compact' ? '12px' : prefs.fontSize === 'comfortable' ? '14px' : '13px'
-  const previewGap = prefs.density === 'compact' ? 'gap-1.5' : 'gap-2.5'
+  const previewFontSize = prefs.fontSize === 'compact' ? '14px' : prefs.fontSize === 'comfortable' ? '16.5px' : '15px'
+  const previewGap = prefs.density === 'compact' ? 'gap-2' : 'gap-3'
 
   return (
     <div className="flex flex-col gap-6">
       <SettingsPageHeader
         title="外观与排版"
-        description="实时预览并调整 UnTread 桌面工作台的主题色板、字号、排版密度与消息发送方式。"
+        description="实时预览并调整 UnTread 桌面工作台的主题色板、界面字号、排版密度与消息发送方式"
       />
 
-      {/* Live Interactive Mini-Chat Preview (Cindy / Paseo pattern) */}
+      {/* Live Interactive Mini-Chat Preview */}
       <div className="ut-card overflow-hidden">
-        <div className="px-4 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-rail)]/80 flex items-center justify-between text-[11px] text-[var(--ink-tertiary)]">
+        <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-rail)]/80 flex items-center justify-between text-xs text-[var(--ink-secondary)]">
           <span>实时界面预览 · {resolved === 'dark' ? '寒山银墨' : '素瓷靛水'}</span>
-          <span className="font-mono">
+          <span className="font-mono ut-num">
             {prefs.fontSize} · {prefs.density} · {prefs.sendKey === 'enter' ? 'Enter 发送' : '⌘Enter 发送'}
           </span>
         </div>
@@ -50,15 +50,15 @@ export function AppearancePane() {
                 color: 'var(--user-bubble-ink)',
                 fontSize: previewFontSize,
               }}
-              className="px-3 py-1.5 rounded-[var(--r-card)] max-w-[78%] leading-relaxed shadow-[var(--shadow-sm)]"
+              className="px-3.5 py-2 rounded-[var(--r-card)] max-w-[78%] leading-relaxed shadow-[var(--shadow-sm)]"
             >
               帮我把飞书群聊里的跟进事项归到这周主线里，先别对外回复。
             </div>
           </div>
           <div style={{ fontSize: previewFontSize }} className="text-[var(--ink-primary)] leading-relaxed max-w-[85%]">
-            已经归入「本周主线」，待回复的 2 条草稿已放进 <strong className="font-semibold">办事 · 等你点头</strong>，等你确认后再发出。
+            已经归入「本周主线」，待回复的 2 条草稿已放进 <strong className="font-medium">办事 · 等你点头</strong>，等你确认后再发出。
           </div>
-          <div className="ut-composer px-3 py-1.5 flex items-center justify-between text-[11px] text-[var(--ink-tertiary)]">
+          <div className="ut-composer px-3.5 py-2 flex items-center justify-between text-xs text-[var(--ink-secondary)]">
             <span>说一句当下要办的事…</span>
             <span className="ut-kbd">{prefs.sendKey === 'enter' ? '↵' : '⌘↵'}</span>
           </div>
@@ -66,7 +66,7 @@ export function AppearancePane() {
       </div>
 
       {/* Theme Selector */}
-      <SettingsSection title="主题配色" description="基于 UnTread Visual Spec v1.1 阴阳相济双模色板。">
+      <SettingsSection title="主题配色" description="基于 UnTread Visual Spec v1.1 阴阳相济双模色板">
         <div className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
           {themes.map((t) => {
             const active = pref === t.id
@@ -76,7 +76,7 @@ export function AppearancePane() {
                 type="button"
                 data-testid={`theme-card-${t.id}`}
                 onClick={() => setPref(t.id)}
-                className={`rounded-[var(--r-card)] border p-3 text-left flex flex-col gap-2 transition-all ${
+                className={`rounded-[var(--r-card)] border p-3.5 text-left flex flex-col gap-2.5 transition-[border-color,background-color] ${
                   active
                     ? 'border-[var(--accent)] bg-[var(--accent-soft)]/35 ring-1 ring-[var(--accent)]/30'
                     : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
@@ -86,16 +86,16 @@ export function AppearancePane() {
                   className="h-12 rounded-[var(--r-inset)] border border-[var(--border-subtle)] p-2 flex items-end justify-between"
                   style={{ background: t.previewBg }}
                 >
-                  <span className="w-7 h-2 rounded-full" style={{ background: t.previewAccent }} />
+                  <span className="w-8 h-2 rounded-full" style={{ background: t.previewAccent }} />
                   {active ? (
-                    <span className="w-4 h-4 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center">
-                      <Icon name="check" size={10} />
+                    <span className="w-5 h-5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center">
+                      <Icon name="check" size={12} />
                     </span>
                   ) : null}
                 </div>
                 <div>
-                  <div className="text-[12.5px] font-semibold text-[var(--ink-primary)]">{t.title}</div>
-                  <div className="text-[11px] text-[var(--ink-tertiary)] mt-0.5">{t.subtitle}</div>
+                  <div className="text-sm font-medium text-[var(--ink-primary)]">{t.title}</div>
+                  <div className="text-xs text-[var(--ink-secondary)] mt-0.5">{t.subtitle}</div>
                 </div>
               </button>
             )
@@ -106,8 +106,8 @@ export function AppearancePane() {
       {/* Typography & Interaction Rows */}
       <SettingsSection title="排版与输入习惯">
         <SettingsRow
-          title="正文字号"
-          description="调整对话流与长文 Markdown 的阅读字号。"
+          title="界面与正文字号"
+          description="同步调整对话正文与全局工作台界面的阅读字号"
           control={
             <SegmentedControl<FontSizePref>
               value={prefs.fontSize}

@@ -45,7 +45,7 @@ export function AskLensDrawer({
         <button
           type="button"
           onClick={() => onOpenSettings('profile')}
-          className="text-[11.5px] text-[var(--accent)] hover:underline"
+          className="text-xs text-[var(--accent)] hover:underline"
         >
           去配置出生信息与视角 →
         </button>

@@ -79,20 +79,20 @@ export function McpRegistrySection({
                 {summary.servers.map((srv) => (
                   <span
                     key={srv.id}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--r-micro)] border text-[11px] ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--r-micro)] border text-xs ${
                       srv.enabled
                         ? 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--ink-primary)]'
                         : 'bg-[var(--bg-subtle)]/55 border-[var(--border-subtle)] text-[var(--ink-tertiary)]'
                     }`}
                   >
                     <span className="font-mono font-medium">{srv.id}</span>
-                    <span className="text-[10.5px] text-[var(--ink-tertiary)]">
+                    <span className="text-xs text-[var(--ink-tertiary)]">
                       {MCP_GROUP_LABELS[srv.group] ?? srv.group} · {srv.transport}
                     </span>
                     {!srv.enabled ? (
-                      <span className="text-[10px] text-[var(--ink-tertiary)]">已停用</span>
+                      <span className="text-xs text-[var(--ink-tertiary)]">已停用</span>
                     ) : srv.writeCapable ? (
-                      <span className="text-[10px] text-[var(--status-warn)]">可写</span>
+                      <span className="text-xs text-[var(--status-warn)]">可写</span>
                     ) : null}
                   </span>
                 ))}

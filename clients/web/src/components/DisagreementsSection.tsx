@@ -34,7 +34,7 @@ function SideChip({
 }) {
   if (!side) {
     return (
-      <div className="text-[11.5px] text-[var(--ink-tertiary)]">
+      <div className="text-xs text-[var(--ink-tertiary)]">
         <span className="font-medium text-[var(--ink-secondary)]">{tag}：</span>
         （未注明出处）
       </div>
@@ -43,7 +43,7 @@ function SideChip({
   const target = refToInspectorSelection(side.ref)
   const label = sideLabel(side)
   return (
-    <div className="text-[11.5px] text-[var(--ink-primary)] flex items-baseline gap-1 flex-wrap">
+    <div className="text-xs text-[var(--ink-primary)] flex items-baseline gap-1 flex-wrap">
       <span className="font-medium text-[var(--ink-secondary)] shrink-0">{tag}：</span>
       {target ? (
         <button
@@ -52,12 +52,12 @@ function SideChip({
             e.stopPropagation()
             onSelect(target)
           }}
-          className="font-mono text-[11px] text-[var(--accent)] hover:underline break-all text-left"
+          className="font-mono text-xs text-[var(--accent)] hover:underline break-all text-left"
         >
           {label}
         </button>
       ) : (
-        <span className="font-mono text-[11px] text-[var(--ink-primary)] break-all">{label}</span>
+        <span className="font-mono text-xs text-[var(--ink-primary)] break-all">{label}</span>
       )}
     </div>
   )
@@ -90,19 +90,19 @@ export function DisagreementsSection({
             <h2 className="text-[14px] font-semibold text-[var(--ink-primary)]">对不上</h2>
             <span
               data-testid="disagreements-total-badge"
-              className="px-2 py-0.5 rounded-full bg-[var(--status-pending-bg)] border border-[var(--status-warn)]/30 text-[11px] font-medium text-[var(--status-warn)] ut-num"
+              className="px-2 py-0.5 rounded-full bg-[var(--status-pending-bg)] border border-[var(--status-warn)]/30 text-xs font-medium text-[var(--status-warn)] ut-num"
             >
               {total} 处待看
             </span>
           </div>
-          <p className="text-[11.5px] text-[var(--ink-tertiary)] mt-0.5">
+          <p className="text-xs text-[var(--ink-tertiary)] mt-0.5">
             不推送打扰、不替你裁决；两边出处与日期摆在这里，点开表态或回看后消解（§0.2）
           </p>
         </div>
         <button
           type="button"
           onClick={onReload}
-          className="px-2.5 py-1 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1"
+          className="px-2.5 py-1 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1"
         >
           <Icon name="refresh" size={11} />
           <span>刷新</span>
@@ -112,7 +112,7 @@ export function DisagreementsSection({
       {/* 1. self_items 矛盾：它看到的和我认的不一样 */}
       {data.self_items.length > 0 ? (
         <div data-testid="disagreements-self-items" className="flex flex-col gap-2">
-          <div className="text-[12px] font-semibold text-[var(--ink-secondary)]">
+          <div className="text-xs font-semibold text-[var(--ink-secondary)]">
             它看到的和我认的不一样（{data.self_items.length}）
           </div>
           <div className="flex flex-col gap-2">
@@ -129,7 +129,7 @@ export function DisagreementsSection({
                     selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/30' : ''
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <div className="flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)] font-medium">
                         {selfKind(item.kind)}
@@ -145,23 +145,23 @@ export function DisagreementsSection({
                   </div>
                   {item.mismatch.length > 0 ? (
                     <div className="rounded-[var(--r-inset)] bg-[var(--bg-subtle)] px-2.5 py-2 flex flex-col gap-1 border-l-2 border-[var(--status-warn)]/50">
-                      <div className="text-[10.5px] font-medium text-[var(--ink-tertiary)]">
+                      <div className="text-xs font-medium text-[var(--ink-tertiary)]">
                         与已认可的记录对不上：
                       </div>
                       {item.mismatch.map((mid) => {
                         const endorsed = endorsedById.get(String(mid))
                         const ets = endorsed?.updated_at ?? endorsed?.last_seen ?? endorsed?.first_seen
                         return (
-                          <div key={mid} className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed break-words">
+                          <div key={mid} className="text-xs text-[var(--ink-secondary)] leading-relaxed break-words">
                             · {endorsed ? endorsed.text : `已认可条目 #${mid}`}
-                            {ets ? <span className="ml-1.5 text-[10.5px] text-[var(--ink-tertiary)] ut-num">（{fmtTime(ets)}）</span> : null}
+                            {ets ? <span className="ml-1.5 text-xs text-[var(--ink-tertiary)] ut-num">（{fmtTime(ets)}）</span> : null}
                           </div>
                         )
                       })}
                     </div>
                   ) : null}
                   {item.evidence.length > 0 ? (
-                    <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] text-[var(--ink-tertiary)]">
+                    <div className="flex items-center gap-1.5 flex-wrap text-xs text-[var(--ink-tertiary)]">
                       <span>出处：</span>
                       {item.evidence.slice(0, 3).map((ev) => (
                         <span key={ev} className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] font-mono">
@@ -180,7 +180,7 @@ export function DisagreementsSection({
       {/* 2. held 提案：我说的和我做的不一样 */}
       {data.held.length > 0 ? (
         <div data-testid="disagreements-held-proposals" className="flex flex-col gap-2">
-          <div className="text-[12px] font-semibold text-[var(--ink-secondary)]">
+          <div className="text-xs font-semibold text-[var(--ink-secondary)]">
             挂着的提案：说的和做的不一样（{data.held.length}）
           </div>
           <div className="flex flex-col gap-2">
@@ -196,7 +196,7 @@ export function DisagreementsSection({
                     selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/30' : ''
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <div className="flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--status-pending-bg)] text-[var(--status-warn)] font-medium">
                         {p.tier} 级 · 挂起
@@ -209,9 +209,9 @@ export function DisagreementsSection({
                     {p.problem || p.change || p.target}
                   </div>
                   {p.held ? (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11.5px]">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
                       <div className="rounded-[var(--r-inset)] bg-[var(--bg-subtle)] p-2.5 flex flex-col gap-1">
-                        <div className="text-[10.5px] font-semibold text-[var(--ink-tertiary)]">
+                        <div className="text-xs font-semibold text-[var(--ink-tertiary)]">
                           我说的（{p.held.said.length}）
                         </div>
                         {p.held.said.slice(0, 3).map((line, i) => (
@@ -221,7 +221,7 @@ export function DisagreementsSection({
                         ))}
                       </div>
                       <div className="rounded-[var(--r-inset)] bg-[var(--bg-subtle)] p-2.5 flex flex-col gap-1">
-                        <div className="text-[10.5px] font-semibold text-[var(--ink-tertiary)]">
+                        <div className="text-xs font-semibold text-[var(--ink-tertiary)]">
                           我做的（{p.held.used.length}）
                         </div>
                         {p.held.used.slice(0, 3).map((line, i) => (
@@ -242,7 +242,7 @@ export function DisagreementsSection({
       {/* 3. 未回看互参 disputes：几方说法对不上 */}
       {data.disputes.length > 0 ? (
         <div data-testid="disagreements-crosscheck-disputes" className="flex flex-col gap-2">
-          <div className="text-[12px] font-semibold text-[var(--ink-secondary)]">
+          <div className="text-xs font-semibold text-[var(--ink-secondary)]">
             几方说法对不上（{data.disputes.length} 份互参待回看）
           </div>
           <div className="flex flex-col gap-2">
@@ -267,7 +267,7 @@ export function DisagreementsSection({
                     selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/30' : ''
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <div className="flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-1.5">
                       <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium">
                         互参 #{entry.crosscheck_id}
@@ -288,7 +288,7 @@ export function DisagreementsSection({
                         return (
                           <div
                             key={idx}
-                            className="rounded-[var(--r-inset)] bg-[var(--bg-subtle)] px-2.5 py-2 border-l-2 border-[var(--border-subtle)] text-[11.5px] text-[var(--ink-secondary)] flex flex-col gap-0.5"
+                            className="rounded-[var(--r-inset)] bg-[var(--bg-subtle)] px-2.5 py-2 border-l-2 border-[var(--border-subtle)] text-xs text-[var(--ink-secondary)] flex flex-col gap-0.5"
                           >
                             {describe(raw, 4).map((line, k) => (
                               <div key={k} className="break-words">
@@ -306,7 +306,7 @@ export function DisagreementsSection({
                           <SideChip tag="一方" side={parsed.a} onSelect={onSelect} />
                           <SideChip tag="另一方" side={parsed.b} onSelect={onSelect} />
                           {parsed.note ? (
-                            <div className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed break-words pt-0.5">
+                            <div className="text-xs text-[var(--ink-secondary)] leading-relaxed break-words pt-0.5">
                               {parsed.note}
                             </div>
                           ) : null}
@@ -314,7 +314,7 @@ export function DisagreementsSection({
                       )
                     })}
                   </div>
-                  <div className="text-[11px] text-[var(--accent)] font-medium">
+                  <div className="text-xs text-[var(--accent)] font-medium">
                     点开右侧检查器写下回看感受 →
                   </div>
                 </div>

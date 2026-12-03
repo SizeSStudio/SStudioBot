@@ -77,7 +77,7 @@ export function ExecutorRoutingSection({
               <option value="codex">Codex (codex)</option>
               <option value="pi">Pi (pi)</option>
             </SelectField>
-            <span className="text-[11px] text-[var(--ink-tertiary)]">
+            <span className="text-xs text-[var(--ink-tertiary)]">
               未单次指定执行器时，派活任务优先交给它执行。
             </span>
           </div>
@@ -95,7 +95,7 @@ export function ExecutorRoutingSection({
               <option value="codex">Codex (codex · 暂不支持断网镜头)</option>
               <option value="pi">Pi (pi · 暂不支持断网镜头)</option>
             </SelectField>
-            <span className="text-[11px] text-[var(--ink-tertiary)]">
+            <span className="text-xs text-[var(--ink-tertiary)]">
               镜头含生辰与私人记录，仅支持具备断网受限模式的执行器（agy / claude）。
             </span>
           </div>
@@ -134,7 +134,7 @@ export function ExecutorRoutingSection({
         ) : null}
 
         <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-[var(--border-subtle)]">
-          <div className="text-[11px] text-[var(--ink-tertiary)]">
+          <div className="text-xs text-[var(--ink-tertiary)]">
             当前生效：Worker <code className="font-mono text-[var(--ink-primary)]">{liveExecutors?.worker ?? 'auto'}</code> · 镜头{' '}
             <code className="font-mono text-[var(--ink-primary)]">{liveExecutors?.lens ?? 'auto'}</code>
             {lensesRes?.executor?.active ? (
@@ -176,7 +176,7 @@ export function ExecutorRoutingSection({
                           {meta?.name ?? p.kind}
                         </span>
                         {p.version ? (
-                          <span className="font-mono text-[10.5px] text-[var(--ink-tertiary)]">
+                          <span className="font-mono text-xs text-[var(--ink-tertiary)]">
                             {/^\d/.test(p.version) ? `v${p.version}` : p.version}
                           </span>
                         ) : null}
@@ -191,11 +191,11 @@ export function ExecutorRoutingSection({
                       </div>
                     </div>
                     {p.available ? (
-                      <div className="text-[11px] text-[var(--ink-tertiary)] truncate">
+                      <div className="text-xs text-[var(--ink-tertiary)] truncate">
                         {p.bin ? <span className="font-mono">{p.bin}</span> : (meta?.desc ?? '已就绪')}
                       </div>
                     ) : (
-                      <div className="text-[11px] text-[var(--ink-secondary)] leading-relaxed">
+                      <div className="text-xs text-[var(--ink-secondary)] leading-relaxed">
                         {p.reason || '当前不可用'}
                       </div>
                     )}

@@ -40,7 +40,7 @@ export function ReviewsSection({
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
           <h2 className="text-[14px] font-semibold text-[var(--ink-primary)]">每日 / 每周复盘</h2>
-          <p className="text-[11.5px] text-[var(--ink-tertiary)]">
+          <p className="text-xs text-[var(--ink-tertiary)]">
             点击任意复盘条目在右侧检查器查看完整事实、你的原话与对照记录
           </p>
         </div>
@@ -76,12 +76,12 @@ export function ReviewsSection({
               className="px-3.5 py-2.5 rounded-[var(--r-inset)] border border-[var(--accent)]/30 bg-[var(--accent-soft)]/35 flex items-center justify-between gap-2 text-xs"
             >
               <div className="flex items-center gap-2 min-w-0">
-                <span className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium text-[11px] shrink-0">
+                <span className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium text-xs shrink-0">
                   待聊 · {REVIEW_KIND_ZH[op.kind] ?? op.kind}
                 </span>
                 <span className="font-mono text-[var(--ink-primary)]">{op.period}</span>
               </div>
-              <span className="text-[11px] text-[var(--ink-tertiary)] ut-num shrink-0">
+              <span className="text-xs text-[var(--ink-tertiary)] ut-num shrink-0">
                 截止 {fmtTime(op.deadline)}
               </span>
             </div>
@@ -108,7 +108,7 @@ export function ReviewsSection({
                   selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/30' : ''
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-1.5">
                     <span className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium">
                       {REVIEW_KIND_ZH[rv.kind] ?? rv.kind}
@@ -122,7 +122,7 @@ export function ReviewsSection({
                 <div className="text-[13px] text-[var(--ink-primary)] line-clamp-2 leading-relaxed">
                   {excerpt}
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-[var(--ink-tertiary)]">
+                <div className="flex items-center justify-between text-xs text-[var(--ink-tertiary)]">
                   <span>你的原话 {rv.owner_words.length} 句</span>
                   <span className="ut-num">{rv.ts ? fmtTime(rv.ts) : rv.period}</span>
                 </div>

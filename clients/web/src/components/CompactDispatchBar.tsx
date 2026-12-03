@@ -168,7 +168,7 @@ export function CompactDispatchBar({
       className="ut-card p-3.5 border-[var(--accent)]/35 flex flex-col gap-2.5"
     >
       {/* Context strip + ESC dismiss */}
-      <div className="flex items-center justify-between gap-2 text-[11.5px]">
+      <div className="flex items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-1.5 min-w-0">
           <Icon name="tasks" size={12} className="text-[var(--accent)] shrink-0" />
           <span className="px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] font-medium truncate">
@@ -183,7 +183,7 @@ export function CompactDispatchBar({
           type="button"
           onClick={onClose}
           title="收起派活条 (ESC)"
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--r-micro)] text-[10.5px] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors shrink-0"
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--r-micro)] text-xs text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors shrink-0"
         >
           <span className="font-mono">ESC</span>
           <Icon name="close" size={11} />
@@ -256,7 +256,7 @@ export function CompactDispatchBar({
                 <button
                   type="button"
                   onClick={() => { setCustomRepo(false); setRepo('') }}
-                  className="px-1.5 py-1 text-[11px] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] shrink-0"
+                  className="px-1.5 py-1 text-xs text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] shrink-0"
                 >
                   列表
                 </button>
@@ -320,7 +320,7 @@ export function CompactDispatchBar({
       </div>
 
       {selectedAgentInfo && selectedAgentInfo.available === false ? (
-        <div className="text-[11px] text-[var(--status-warn)] leading-snug">
+        <div className="text-xs text-[var(--status-warn)] leading-snug">
           执行器 {selectedAgentInfo.kind} 在所选节点暂不可用：{selectedAgentInfo.reason || '未检测到可执行环境'}
         </div>
       ) : null}

@@ -98,13 +98,13 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
   return (
     <div className="flex flex-col gap-5">
       <SettingsPageHeader
-        title="高级配置（Schema 表单 & YAML）"
-        description="支持所有主节点配置文件的结构化编辑（含嵌套组、列表与映射）与原始 YAML 模式，受哈希锁与放宽二次确认保护。"
+        title="高级配置"
+        description="按文件编辑主节点结构化配置或原始 YAML，所有改动受哈希锁与放宽二次确认保护"
         actions={
           <>
             {formPath && !isOwnerProfile ? (
               <SegmentedControl<'form' | 'raw'>
-                size="xs"
+                size="sm"
                 value={effectiveRaw ? 'raw' : 'form'}
                 onChange={(m) => setRawMode(m === 'raw')}
                 options={[
@@ -118,7 +118,7 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
               data-testid="config-save-btn"
               disabled={Boolean(busy)}
               onClick={() => void doSave()}
-              className="ut-btn-primary px-3.5 py-1.5 text-xs font-medium"
+              className="ut-btn-primary px-4 py-1.5 text-[13px] font-medium"
             >
               {busy ? '保存中…' : '保存更改'}
             </button>
@@ -126,28 +126,33 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
         }
       />
 
-      {/* File Selector Pills */}
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex flex-wrap gap-1.5">
-          {files.map((f) => (
-            <button
-              key={f.file}
-              type="button"
-              data-testid={`config-file-${f.file}`}
-              onClick={() => { setSelectedFile(f.file); setSaveMsg(null); setNeedAck(null); setFieldErrors([]) }}
-              className={`px-3 py-1.5 rounded-[var(--r-inset)] border text-xs transition-colors ${
-                selectedFile === f.file
-                  ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
-                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
-              }`}
-            >
-              {f.title || f.file}
-            </button>
-          ))}
+      {/* Quiet File Selector Strip + Advanced Toggle */}
+      <div className="flex items-center justify-between gap-3 flex-wrap pb-1 border-b border-[var(--border-subtle)]">
+        <div className="flex items-center gap-1 flex-wrap" role="tablist" aria-label="配置文件">
+          {files.map((f) => {
+            const active = selectedFile === f.file
+            return (
+              <button
+                key={f.file}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`config-file-${f.file}`}
+                onClick={() => { setSelectedFile(f.file); setSaveMsg(null); setNeedAck(null); setFieldErrors([]) }}
+                className={`px-3 py-1.5 rounded-[var(--r-inset)] text-[13px] transition-colors ${
+                  active
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                    : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                {f.title || f.file}
+              </button>
+            )
+          })}
         </div>
         {!effectiveRaw && formPath ? (
-          <div className="flex items-center gap-2 text-xs text-[var(--ink-secondary)]">
-            <span>显示高级字段</span>
+          <div className="flex items-center gap-2 text-[13px] text-[var(--ink-secondary)] shrink-0">
+            <span>高级字段</span>
             <Switch
               checked={showAdvanced}
               onChange={setShowAdvanced}
@@ -159,7 +164,7 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
       </div>
 
       {saveMsg ? (
-        <div className="px-3.5 py-2 rounded-[var(--r-inset)] bg-[var(--status-online-bg)] border border-[var(--status-ok)]/25 text-xs text-[var(--status-ok)]">
+        <div className="px-4 py-2.5 rounded-[var(--r-inset)] bg-[var(--status-online-bg)] border border-[var(--status-ok)]/25 text-[13px] text-[var(--status-ok)]">
           {saveMsg}
         </div>
       ) : null}
@@ -167,9 +172,9 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
 
       {/* Structured Sections or Raw YAML */}
       {!effectiveRaw && formPath && formRes ? (
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-6">
           {formRes.broken ? (
-            <div className="px-3.5 py-2.5 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] border border-[var(--status-danger)]/25 text-xs text-[var(--status-danger)]">
+            <div className="px-4 py-3 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] border border-[var(--status-danger)]/25 text-[13px] text-[var(--status-danger)]">
               当前配置文件解析失败（已设为只读，请切到「原始 YAML」修复）：{formRes.broken}
             </div>
           ) : null}
@@ -180,6 +185,11 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
                 (f) => (showAdvanced || !f.advanced) && visible(f, formValues, sec.fields),
               )
               if (visibleFields.length === 0) return null
+              const singleStructured =
+                visibleFields.length === 1 &&
+                (visibleFields[0]!.type === 'group' ||
+                  visibleFields[0]!.type === 'map' ||
+                  visibleFields[0]!.type === 'list')
               return (
                 <SettingsSection key={sec.title} title={sec.title} description={sec.help}>
                   {visibleFields.map((f) => (
@@ -193,6 +203,7 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
                       errors={fieldErrors}
                       showAdvanced={showAdvanced}
                       readonly={Boolean(formRes.broken)}
+                      hideHeader={singleStructured}
                     />
                   ))}
                 </SettingsSection>
@@ -204,21 +215,21 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
           <textarea
             value={rawYaml}
             onChange={(e) => setRawYaml(e.target.value)}
-            rows={18}
-            className="w-full p-3 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 font-mono text-xs leading-relaxed text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent)]"
+            rows={20}
+            className="w-full p-3.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 font-mono text-[13px] leading-relaxed text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent)]"
           />
         </div>
       )}
 
       {/* History Rollback */}
       {history.length > 0 ? (
-        <SettingsSection title="版本历史（一键回滚）">
+        <SettingsSection title="版本历史">
           {history.slice(0, 6).map((h) => (
             <SettingsRow
               key={h.sha}
               icon="git"
               title={h.subject}
-              badge={<span className="font-mono text-[11px] text-[var(--ink-tertiary)]">{h.sha.slice(0, 7)}</span>}
+              badge={<span className="font-mono text-xs text-[var(--ink-tertiary)]">{h.sha.slice(0, 7)}</span>}
               description={fmtTime(h.at)}
               control={
                 <button
@@ -231,7 +242,7 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
                       if (r.ok) { reloadForm(); reloadRaw() }
                     })
                   }
-                  className="ut-btn-sec px-2.5 py-1 text-xs"
+                  className="ut-btn-sec px-3 py-1.5 text-[13px]"
                 >
                   回滚到此版本
                 </button>
@@ -250,17 +261,17 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
         onClose={() => setNeedAck(null)}
       >
         <div className="flex flex-col gap-4">
-          <ul className="list-disc pl-5 text-xs font-mono text-[var(--ink-primary)] space-y-1">
+          <ul className="list-disc pl-5 text-[13px] font-mono text-[var(--ink-primary)] space-y-1.5">
             {(needAck ?? []).map((k) => <li key={k}>{k}</li>)}
           </ul>
-          <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
-            <button type="button" onClick={() => setNeedAck(null)} className="ut-btn-ghost px-3 py-1.5 text-xs">
+          <div className="flex justify-end gap-2 pt-3 border-t border-[var(--border-subtle)]">
+            <button type="button" onClick={() => setNeedAck(null)} className="ut-btn-ghost px-3.5 py-1.5 text-[13px]">
               取消
             </button>
             <button
               type="button"
               onClick={() => void doSave(needAck ?? undefined)}
-              className="ut-btn-primary px-4 py-1.5 text-xs font-medium"
+              className="ut-btn-primary px-4 py-1.5 text-[13px] font-medium"
             >
               确认放宽并保存
             </button>

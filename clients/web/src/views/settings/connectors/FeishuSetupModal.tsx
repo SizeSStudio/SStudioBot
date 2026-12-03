@@ -139,7 +139,7 @@ export function FeishuSetupModal({
                     Bot {feishuStatus.bot_connected ? '已连通' : feishuStatus.lark_bot_ready ? '应用已就绪' : '待补 App Secret'}
                   </StatusPill>
                 </div>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-[var(--ink-secondary)]">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[var(--ink-secondary)]">
                   {feishuStatus.lark_user_name ? <span>用户：{feishuStatus.lark_user_name}</span> : null}
                   {feishuStatus.lark_open_id ? <span className="font-mono">open_id: {feishuStatus.lark_open_id}</span> : null}
                   {feishuStatus.lark_app_id_masked ? (
@@ -160,10 +160,10 @@ export function FeishuSetupModal({
 
             {syncAckKeys?.length ? (
               <div className="p-2.5 rounded-[var(--r-inset)] border border-[var(--status-warn)]/35 bg-[var(--status-pending-bg)] flex flex-col gap-2">
-                <div className="text-[11.5px] text-[var(--ink-primary)]">
+                <div className="text-xs text-[var(--ink-primary)]">
                   绑定你的飞书 open_id 属于放宽认人边界，请二次确认：
                 </div>
-                <ul className="list-disc pl-4 font-mono text-[11px] text-[var(--ink-secondary)]">
+                <ul className="list-disc pl-4 font-mono text-xs text-[var(--ink-secondary)]">
                   {syncAckKeys.map((k) => <li key={k}>{k}</li>)}
                 </ul>
                 <div className="flex justify-end gap-1.5">
@@ -203,7 +203,7 @@ export function FeishuSetupModal({
             }
           />
           {feishuStatus ? (
-            <div className="flex items-center gap-1.5 text-[11px]">
+            <div className="flex items-center gap-1.5 text-xs">
               <StatusPill tone={feishuStatus.bot_connected ? 'ok' : hasAppId ? 'ok' : 'warn'} dot>
                 Bot: {feishuStatus.bot_connected ? '已连' : hasAppId ? '凭据就绪' : '未配'}
               </StatusPill>
@@ -224,7 +224,7 @@ export function FeishuSetupModal({
               <strong>飞书邮箱、只读群分拣与个人身份工具已经可以直接使用</strong>。点击上方「一键同步本机飞书身份」会自动把你的个人 open_id 和 App ID 同步给主节点；若还想启用飞书机器人长连接实时收发消息，同步后只需切到「手动填入凭据」补充一次 <code className="font-mono">FEISHU_APP_SECRET</code> 即可，无需重扫创建第二个飞书应用。
             </p>
             {syncRes ? (
-              <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex flex-wrap gap-3 text-[11px] text-[var(--ink-secondary)]">
+              <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex flex-wrap gap-3 text-xs text-[var(--ink-secondary)]">
                 <span>App ID：{syncRes.app_id_masked ?? '未同步'}</span>
                 <span>open_id：{syncRes.open_id ?? '未同步'}</span>
                 <span>App Secret：{syncRes.needs_app_secret ? '待补充' : '已就绪'}</span>
@@ -341,10 +341,10 @@ export function FeishuSetupModal({
 
                   {qr.qrAckKeys?.length ? (
                     <div className="mt-1 p-2.5 rounded-[var(--r-inset)] border border-[var(--status-warn)]/35 bg-[var(--status-pending-bg)] flex flex-col gap-2">
-                      <div className="text-[11.5px] text-[var(--ink-primary)]">
+                      <div className="text-xs text-[var(--ink-primary)]">
                         绑定你的飞书 open_id 属于放宽认人边界，请二次确认：
                       </div>
-                      <ul className="list-disc pl-4 font-mono text-[11px] text-[var(--ink-secondary)]">
+                      <ul className="list-disc pl-4 font-mono text-xs text-[var(--ink-secondary)]">
                         {qr.qrAckKeys.map((k) => <li key={k}>{k}</li>)}
                       </ul>
                       <div className="flex justify-end gap-1.5">

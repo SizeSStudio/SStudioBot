@@ -116,7 +116,7 @@ function SourcePluginRow({
               key={sec}
               type="button"
               onClick={() => onJumpSecret(sec)}
-              className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--status-pending-bg)] text-[var(--status-warn)] font-mono text-[11px] hover:underline"
+              className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--status-pending-bg)] text-[var(--status-warn)] font-mono text-xs hover:underline"
             >
               {sec} → 去配置
             </button>
@@ -221,7 +221,7 @@ export function SourcesSection({
             <h2 className="text-[13px] font-semibold text-[var(--ink-primary)] tracking-tight">
               信息源与观察规则配置（sources.yaml）
             </h2>
-            <p className="text-[11.5px] text-[var(--ink-tertiary)] mt-0.5 leading-snug">
+            <p className="text-xs text-[var(--ink-tertiary)] mt-0.5 leading-snug">
               直接编辑飞书观察（私聊、表情回应自动关闭）、其他来源（支持三步向导、插件密钥多选与参数键值）与排除名单，受哈希锁与放宽二次确认保护。
             </p>
           </div>

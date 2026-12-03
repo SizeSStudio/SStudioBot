@@ -306,6 +306,11 @@ export function ProfilePane({
                 (f) => !f.advanced && visible(f, activeValues, sec.fields),
               )
               if (visibleFields.length === 0) return null
+              const singleStructured =
+                visibleFields.length === 1 &&
+                (visibleFields[0]!.type === 'group' ||
+                  visibleFields[0]!.type === 'map' ||
+                  visibleFields[0]!.type === 'list')
               return (
                 <SettingsSection key={sec.title} title={sec.title} description={sec.help}>
                   {visibleFields.map((f) => (
@@ -319,6 +324,7 @@ export function ProfilePane({
                       errors={fieldErrors}
                       showAdvanced={false}
                       readonly={Boolean(activeForm.broken)}
+                      hideHeader={singleStructured}
                     />
                   ))}
                 </SettingsSection>

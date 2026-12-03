@@ -111,7 +111,7 @@ export function LocalMarkdownImage({
       >
         <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]/60 animate-pulse" />
         <span className="shrink-0">{streaming ? '等待图片路径完整…' : '正在读取本地图片…'}</span>
-        <span className="truncate font-mono text-[11px] text-[var(--ink-tertiary)]">{fileLabelOf(localPath)}</span>
+        <span className="truncate font-mono text-xs text-[var(--ink-tertiary)]">{fileLabelOf(localPath)}</span>
       </span>
     )
   }
@@ -128,7 +128,7 @@ export function LocalMarkdownImage({
           className="block max-w-full max-h-[420px] w-auto h-auto rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 object-contain"
         />
         {label ? (
-          <span className="mt-1 block truncate text-[11px] text-[var(--ink-tertiary)]">{label}</span>
+          <span className="mt-1 block truncate text-xs text-[var(--ink-tertiary)]">{label}</span>
         ) : null}
       </span>
     )
@@ -151,14 +151,14 @@ export function LocalMarkdownImage({
           <button
             type="button"
             onClick={retry}
-            className="inline-flex shrink-0 items-center gap-1 rounded-[var(--r-micro)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--ink-secondary)] hover:text-[var(--accent)] cursor-pointer"
+            className="inline-flex shrink-0 items-center gap-1 rounded-[var(--r-micro)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-xs text-[var(--ink-secondary)] hover:text-[var(--accent)] cursor-pointer"
           >
             <Icon name="refresh" size={11} />
             <span>重试</span>
           </button>
         ) : null}
       </span>
-      <code className="mt-1 block font-mono text-[11px] break-all text-[var(--ink-tertiary)]">{localPath}</code>
+      <code className="mt-1 block font-mono text-xs break-all text-[var(--ink-tertiary)]">{localPath}</code>
     </span>
   )
 }

@@ -393,3 +393,74 @@ export function subtreeErrorsSignature(errors: readonly FormFieldError[] | undef
   }
   return parts.join('|')
 }
+
+/** Return true if any 422 field error falls on or beneath `path` (used to auto-expand collapsed entries). */
+export function hasSubtreeErrors(errors: readonly FormFieldError[] | undefined, path: Path): boolean {
+  return subtreeErrorsSignature(errors, path).length > 0
+}
+
+/**
+ * Produce up to `maxParts` concise, secret-safe summary fragments for a collapsed map/list entry row
+ * so users can scan structured settings at a glance without nested expanded card walls.
+ */
+export function summarizeStructuredEntry(
+  fields: readonly FormField[] | undefined,
+  entryVal: unknown,
+  maxParts = 3,
+): string[] {
+  if (!fields?.length || !isPlainObj(entryVal) || maxParts <= 0) return []
+  const out: string[] = []
+  const push = (s: string) => {
+    const t = s.trim()
+    if (!t || out.length >= maxParts || out.includes(t)) return
+    out.push(t.length > 36 ? `${t.slice(0, 35)}…` : t)
+  }
+
+  // Surface disabled state first so inactive items stand out quietly.
+  if (typeof entryVal.enabled === 'boolean' && !entryVal.enabled) {
+    push('已停用')
+  }
+
+  for (const f of fields) {
+    if (out.length >= maxParts) break
+    if (f.advanced || f.key === 'id' || f.key === 'enabled' || f.key === 'name') continue
+    if (/secret|token|password|key_env|api_key/i.test(f.key)) continue
+    if (!visible(f, entryVal, fields)) continue
+    const v = getAt(entryVal, keyPath(f))
+    if (v === undefined || v === null || v === '') continue
+
+    if (typeof v === 'boolean') {
+      if (v) push(f.label)
+      continue
+    }
+    if (typeof v === 'number') {
+      push(`${f.label} ${v}${f.unit ? ` ${f.unit}` : ''}`)
+      continue
+    }
+    if (typeof v === 'string') {
+      const matchedOpt = f.options?.find((o) => String(o.value) === v)
+      if (matchedOpt) {
+        push(matchedOpt.label)
+      } else if (/^https?:\/\//i.test(v)) {
+        try {
+          const u = new URL(v)
+          push(u.host)
+        } catch {
+          push(v)
+        }
+      } else {
+        push(v)
+      }
+      continue
+    }
+    if (Array.isArray(v) && v.length > 0) {
+      push(`${f.label} ${v.length} 项`)
+      continue
+    }
+    if (isPlainObj(v)) {
+      const count = Object.values(v).filter((x) => x !== null && x !== undefined && x !== '').length
+      if (count > 0) push(`${f.label} ${count} 项`)
+    }
+  }
+  return out
+}

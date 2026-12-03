@@ -285,7 +285,7 @@ export function MatterDetailView({
               <StatusPill tone={statusInfo.tone} dot>
                 {statusInfo.label}
               </StatusPill>
-              <span className="px-2 py-0.5 rounded-full border border-[var(--border-subtle)] text-[11px] text-[var(--ink-tertiary)]">
+              <span className="px-2 py-0.5 rounded-full border border-[var(--border-subtle)] text-xs text-[var(--ink-tertiary)]">
                 {matterDomainLabel(matter.domain)}
               </span>
             </div>
@@ -388,7 +388,7 @@ export function MatterDetailView({
             )}
 
             {matter.close_condition ? (
-              <p className="text-[12.5px] text-[var(--ink-secondary)] leading-relaxed max-w-[760px]">
+              <p className="text-[13px] text-[var(--ink-secondary)] leading-relaxed max-w-[760px]">
                 <span className="text-[var(--ink-tertiary)] mr-1.5">方向与完成标准：</span>
                 {matter.close_condition}
               </p>
@@ -417,7 +417,7 @@ export function MatterDetailView({
           <section data-testid="matter-detail-main" className="min-w-0 flex flex-col gap-4">
             {relatedThreads.length > 0 ? (
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                <span className="text-[11px] text-[var(--ink-tertiary)] shrink-0 mr-1">关联对话</span>
+                <span className="text-xs text-[var(--ink-tertiary)] shrink-0 mr-1">关联对话</span>
                 {relatedThreads.map((t) => (
                   <button
                     key={t.id}
@@ -427,7 +427,7 @@ export function MatterDetailView({
                   >
                     <Icon name="chat" size={11} className="text-[var(--ink-tertiary)] shrink-0" />
                     <span className="truncate">{t.title || `对话 ${t.id.slice(0, 6)}`}</span>
-                    <span className="text-[10.5px] text-[var(--ink-tertiary)] ut-num shrink-0">
+                    <span className="text-xs text-[var(--ink-tertiary)] ut-num shrink-0">
                       {fmtTime(t.last_item_at ?? t.created_at)}
                     </span>
                   </button>
@@ -451,7 +451,7 @@ export function MatterDetailView({
             {/* 1. Direction / Close Standard + Three-State Flow */}
             <div data-testid="matter-status-card" className="ut-card p-4 flex flex-col gap-3.5">
               <div>
-                <div className="text-[11px] font-medium text-[var(--ink-tertiary)] mb-1.5">
+                <div className="text-xs font-medium text-[var(--ink-tertiary)] mb-1.5">
                   发心 · 方向与完成标准
                 </div>
                 {matter.close_condition ? (
@@ -466,13 +466,13 @@ export function MatterDetailView({
               </div>
 
               <div data-testid="matter-followup-posture" className="pt-3 border-t border-[var(--border-subtle)] flex flex-col gap-2.5">
-                <div className="text-[11px] font-medium text-[var(--ink-tertiary)]">跟进态势（等你 / 等对方）</div>
+                <div className="text-xs font-medium text-[var(--ink-tertiary)]">跟进态势（等你 / 等对方）</div>
                 <div data-testid="matter-wait-me-list" className="flex flex-col gap-1.5">
-                  <div className="text-[11px] text-[var(--status-warn)] font-medium">
+                  <div className="text-xs text-[var(--status-warn)] font-medium">
                     等你处理（{openWaitMeEvents.length + pendingApprovals.length}）
                   </div>
                   {openWaitMeEvents.length === 0 && pendingApprovals.length === 0 ? (
-                    <div className="text-[11px] text-[var(--ink-tertiary)]">眼下暂无需要你回复或拍板的条目</div>
+                    <div className="text-xs text-[var(--ink-tertiary)]">眼下暂无需要你回复或拍板的条目</div>
                   ) : (
                     <>
                       {pendingApprovals.slice(0, 3).map((ap) => (
@@ -480,7 +480,7 @@ export function MatterDetailView({
                           key={`ap:${ap.id}`}
                           type="button"
                           onClick={() => onSelect({ kind: 'approval', id: ap.id })}
-                          className="w-full text-left px-2 py-1.5 rounded-[var(--r-inset)] bg-[var(--status-pending-bg)] hover:bg-[var(--status-warn)]/15 text-[11.5px] text-[var(--ink-primary)] transition-colors truncate"
+                          className="w-full text-left px-2 py-1.5 rounded-[var(--r-inset)] bg-[var(--status-pending-bg)] hover:bg-[var(--status-warn)]/15 text-xs text-[var(--ink-primary)] transition-colors truncate"
                         >
                           待审批：{ap.title || `审批 #${ap.id}`}
                         </button>
@@ -488,7 +488,7 @@ export function MatterDetailView({
                       {openWaitMeEvents.map((ev) => (
                         <div
                           key={`me:${ev.id}`}
-                          className="flex items-start justify-between gap-2 px-2 py-1.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)] text-[11.5px]"
+                          className="flex items-start justify-between gap-2 px-2 py-1.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)] text-xs"
                         >
                           <div className="min-w-0 flex-1">
                             <div className="text-[var(--ink-primary)] leading-snug break-words">
@@ -498,7 +498,7 @@ export function MatterDetailView({
                           <button
                             type="button"
                             onClick={() => void w5.patchEvent(ev.id, { state: 'done' }).then(() => handleRefreshAll())}
-                            className="text-[11px] text-[var(--accent)] hover:underline shrink-0"
+                            className="text-xs text-[var(--accent)] hover:underline shrink-0"
                           >
                             已回
                           </button>
@@ -509,31 +509,31 @@ export function MatterDetailView({
                 </div>
 
                 <div data-testid="matter-wait-them-list" className="flex flex-col gap-1.5">
-                  <div className="text-[11px] text-[var(--accent)] font-medium">
+                  <div className="text-xs text-[var(--accent)] font-medium">
                     等对方（{openWaitThemEvents.length}）
                   </div>
                   {openWaitThemEvents.length === 0 ? (
-                    <div className="text-[11px] text-[var(--ink-tertiary)]">当前无等待对方回复或交付的条目</div>
+                    <div className="text-xs text-[var(--ink-tertiary)]">当前无等待对方回复或交付的条目</div>
                   ) : (
                     openWaitThemEvents.map((ev) => {
                       const waitDur = formatWaitDuration(ev.ts)
                       return (
                         <div
                           key={`them:${ev.id}`}
-                          className="flex items-start justify-between gap-2 px-2 py-1.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)] text-[11.5px]"
+                          className="flex items-start justify-between gap-2 px-2 py-1.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)] text-xs"
                         >
                           <div className="min-w-0 flex-1">
                             <div className="text-[var(--ink-primary)] leading-snug break-words">
                               {ev.actor ? `${ev.actor}：` : ''}{ev.summary}
                             </div>
-                            <div className="text-[10.5px] text-[var(--ink-tertiary)] mt-0.5">
+                            <div className="text-xs text-[var(--ink-tertiary)] mt-0.5">
                               {[ev.place, waitDur].filter(Boolean).join(' · ')}
                             </div>
                           </div>
                           <button
                             type="button"
                             onClick={() => void w5.patchEvent(ev.id, { state: 'done' }).then(() => handleRefreshAll())}
-                            className="text-[11px] text-[var(--accent)] hover:underline shrink-0"
+                            className="text-xs text-[var(--accent)] hover:underline shrink-0"
                           >
                             已收口
                           </button>
@@ -545,7 +545,7 @@ export function MatterDetailView({
               </div>
 
               <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-col gap-2">
-                <div className="text-[11px] font-medium text-[var(--ink-tertiary)]">这件事的状态</div>
+                <div className="text-xs font-medium text-[var(--ink-tertiary)]">这件事的状态</div>
                 <div className="grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
@@ -596,7 +596,7 @@ export function MatterDetailView({
                     data-testid="matter-status-dropped"
                     disabled={Boolean(matterBusy) || matter.status === 'dropped'}
                     onClick={() => void changeStatus('dropped', '单事页放下')}
-                    className="text-[11px] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] hover:underline disabled:opacity-45"
+                    className="text-xs text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] hover:underline disabled:opacity-45"
                   >
                     放下此事
                   </button>
@@ -606,14 +606,14 @@ export function MatterDetailView({
                       data-testid="matter-detail-undo-auto"
                       disabled={Boolean(matterBusy)}
                       onClick={() => void undoAutoTidy()}
-                      className="text-[11px] text-[var(--accent)] hover:underline disabled:opacity-45"
+                      className="text-xs text-[var(--accent)] hover:underline disabled:opacity-45"
                     >
                       撤销自动整理
                     </button>
                   ) : null}
                 </div>
                 {matter.status === 'paused' ? (
-                  <p className="text-[11px] text-[var(--ink-tertiary)] leading-relaxed">
+                  <p className="text-xs text-[var(--ink-tertiary)] leading-relaxed">
                     已暂停日常催促与整理提醒，想继续时随时切回「进行中」。
                   </p>
                 ) : null}
@@ -621,7 +621,7 @@ export function MatterDetailView({
 
               {data?.children && data.children.length > 0 ? (
                 <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-col gap-1.5">
-                  <div className="text-[11px] font-medium text-[var(--ink-tertiary)]">
+                  <div className="text-xs font-medium text-[var(--ink-tertiary)]">
                     分支子事项（{data.children.length}）
                   </div>
                   <div className="flex flex-col gap-1">
@@ -633,7 +633,7 @@ export function MatterDetailView({
                         className="w-full text-left px-2.5 py-1.5 rounded-[var(--r-inset)] hover:bg-[var(--bg-subtle)] flex items-center justify-between gap-2 text-xs text-[var(--ink-primary)] transition-colors"
                       >
                         <span className="truncate">{child.title || `事项 #${child.id}`}</span>
-                        <span className="text-[10.5px] text-[var(--ink-tertiary)] shrink-0">
+                        <span className="text-xs text-[var(--ink-tertiary)] shrink-0">
                           {matterStatusMeta(child.status).label}
                         </span>
                       </button>
@@ -646,16 +646,16 @@ export function MatterDetailView({
             {/* 2. Pin 2 PD-03: 事 + 心双维度复盘 (Restrained Dual-Dimension Reflection) */}
             <div data-testid="matter-dual-reflection" className="ut-card p-4 flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-semibold text-[var(--ink-primary)]">事 + 心双维度复盘</span>
+                <span className="text-xs font-semibold text-[var(--ink-primary)]">事 + 心双维度复盘</span>
                 <button
                   type="button"
                   onClick={openOrStartReflectionThread}
-                  className="text-[11px] text-[var(--accent)] hover:underline shrink-0"
+                  className="text-xs text-[var(--accent)] hover:underline shrink-0"
                 >
                   进对话深聊
                 </button>
               </div>
-              <p className="text-[11px] text-[var(--ink-tertiary)] leading-relaxed">
+              <p className="text-xs text-[var(--ink-tertiary)] leading-relaxed">
                 办事也是看见自己的窗口：做到这里，事上卡在哪，心上起了什么念头？
               </p>
 
@@ -685,7 +685,7 @@ export function MatterDetailView({
               </div>
 
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-[var(--accent)] min-h-[16px]">
+                <span className="text-xs text-[var(--accent)] min-h-[16px]">
                   {reflectSavedHint ?? ''}
                 </span>
                 <button
@@ -705,10 +705,10 @@ export function MatterDetailView({
                   {recentReflections.map((item) => (
                     <div
                       key={item.key}
-                      className="px-2.5 py-1.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/65 text-[11.5px] text-[var(--ink-secondary)] leading-relaxed whitespace-pre-wrap break-words"
+                      className="px-2.5 py-1.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/65 text-xs text-[var(--ink-secondary)] leading-relaxed whitespace-pre-wrap break-words"
                     >
                       <div>{item.text}</div>
-                      <div className="text-[10px] text-[var(--ink-tertiary)] ut-num mt-0.5">{fmtTime(item.ts)}</div>
+                      <div className="text-xs text-[var(--ink-tertiary)] ut-num mt-0.5">{fmtTime(item.ts)}</div>
                     </div>
                   ))}
                 </div>
@@ -717,7 +717,7 @@ export function MatterDetailView({
 
             {/* 3. Pending Approvals scoped to this Matter */}
             <div data-testid="matter-pending-approvals" className="ut-card p-4 flex flex-col gap-2.5">
-              <div className="text-[12px] font-semibold text-[var(--ink-primary)]">
+              <div className="text-xs font-semibold text-[var(--ink-primary)]">
                 本事项待审批{pendingApprovals.length > 0 ? `（${pendingApprovals.length}）` : ''}
               </div>
               {pendingApprovals.length === 0 ? (
@@ -738,14 +738,14 @@ export function MatterDetailView({
 
             {/* 4. KB Project Binding */}
             <div data-testid="matter-rail-kb" className="ut-card p-4 flex flex-col gap-2">
-              <div className="text-[12px] font-semibold text-[var(--ink-primary)]">关联知识库项目</div>
+              <div className="text-xs font-semibold text-[var(--ink-primary)]">关联知识库项目</div>
               <KbBindingBar matterId={String(matter.id)} bindings={kbBindings} onChanged={handleRefreshAll} />
             </div>
 
             {/* 5. Recent Undoable Matter Ops (quietly omitted when empty) */}
             {undoableOps.length > 0 ? (
               <div className="ut-card p-4 flex flex-col gap-2">
-                <div className="text-[11.5px] font-medium text-[var(--ink-tertiary)]">最近整理（可撤销）</div>
+                <div className="text-xs font-medium text-[var(--ink-tertiary)]">最近整理（可撤销）</div>
                 <div className="flex flex-col gap-1.5">
                   {undoableOps.map((op) => (
                     <div
@@ -756,7 +756,7 @@ export function MatterDetailView({
                       <button
                         type="button"
                         onClick={() => void w5.undoMatterOp(op.id).then(() => handleRefreshAll())}
-                        className="text-[11px] text-[var(--accent)] hover:underline shrink-0"
+                        className="text-xs text-[var(--accent)] hover:underline shrink-0"
                       >
                         撤销
                       </button>

@@ -19,7 +19,9 @@ import {
   type ApprovalsRes, type BlobRes, type DevicesRes, type ThreadItemsRes, type ThreadsRes,
 } from "../../../protocol/api/read.ts";
 import { TasksQuery, type NodesRes, type TaskRes, type TasksRes } from "../../../protocol/api/tasks.ts";
+import { TracesQuery, type TraceDetailRes, type TracesRes } from "../../../protocol/api/traces.ts";
 import type { Db, Row } from "../db/db.ts";
+import { getTraceTimeline, listTraceGroups } from "../audit/traces.ts";
 import type { NodePeer } from "../link/session.ts";
 import { log } from "../log.ts";
 import { authorize, type Authorize, type Caller } from "./authz.ts";
@@ -118,6 +120,9 @@ export class Api {
       ...ledgerRoutes({ db: d.db, blobs: d.blobs }).map((w) => r(w.method, w.path, w.fn)),
       // 单事全貌 (#107): matter ↔ KB entity bindings, one timeline per matter / project
       ...matterTimelineRoutes({ db: d.db, kbNodes: d.kbNodes }).map((w) => r(w.method, w.path, w.fn)),
+      // 胶水层行为轨迹 (#117): read-only action trace groups & step drill-down timeline
+      r("GET", "/api/v1/traces", (q) => this.#traces(q)),
+      r("GET", "/api/v1/traces/([^/]{1,160})", (_q, _c, m) => this.#traceDetail(m[1]!)),
     ];
   }
 
@@ -288,6 +293,27 @@ export class Api {
       };
       return { status: 200, body };
     });
+  }
+
+  /** GET /api/v1/traces?category=&status=&ref=&limit= — grouped glue-layer action traces (#117). */
+  #traces(req: Req): Out {
+    const q = parse(TracesQuery, req.query);
+    if (!q) return bad("category, status, ref, or limit is invalid");
+    const limit = q.limit ? Math.min(Math.max(Number(q.limit), 1), 200) : 60;
+    const body: TracesRes = this.db.tx(() => listTraceGroups(this.db, {
+      category: q.category,
+      status: q.status,
+      ref: q.ref,
+      limit,
+    }));
+    return { status: 200, body };
+  }
+
+  /** GET /api/v1/traces/:traceId — full ordered step timeline for one trace_id (#117). */
+  #traceDetail(traceId: string): Out {
+    const body: TraceDetailRes | null = this.db.tx(() => getTraceTimeline(this.db, traceId));
+    if (!body) return bad("no such trace", 404);
+    return { status: 200, body };
   }
 
   /** 02 「大载荷」: at most BLOB_CHUNK bytes a call; the client pulls in order and `cancel`s to stop. */

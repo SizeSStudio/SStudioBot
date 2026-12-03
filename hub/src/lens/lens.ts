@@ -25,6 +25,7 @@ import { OWNER_LANE } from "../timers/schedule.ts";
 import { isoWeek, monthOf, periodOk, today } from "../ledgers/life.ts";
 import { ownerName } from "../ledgers/conf.ts";
 import { setLensNames } from "../api/ledger-views.ts";
+import { latestTraceStep, recordTraceAmbient } from "../audit/traces.ts";
 
 type Row = Record<string, any>;
 const JOB_RETRY_HOURS = 12, RETRY_MS = 30 * 60_000;
@@ -135,6 +136,17 @@ export function requestReading(r: ReadingRequest): number {
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, Date.now(), r.lens, method, version, r.question + (r.changedBecause ? `\n（再看的原因：${r.changedBecause}）` : ""),
     horizon ?? (r.matterId ? "matter" : null), period, r.matterId ?? null, "queued", r.originLane ?? OWNER_LANE, r.originTurn ?? null, r.requestedBy).lastInsertRowid);
   emit("reading", id);
+  recordTraceAmbient({
+    trace_id: `lens:${id}`,
+    category: "lens",
+    actor: r.requestedBy,
+    stage: "enqueue",
+    status: "queued",
+    summary: `镜头解读 #${id}（${def.zh} · ${method}${period ? ` · ${period}` : ""}）已入队`,
+    blocker_reason: "等待本机受限断网镜头执行器接单",
+    refs: [`reading:${id}`, ...(r.matterId ? [`matter:${r.matterId}`] : [])],
+    detail: { lens: r.lens, method, period: period ?? null, requested_by: r.requestedBy },
+  });
   log("lens", "queued", { id, lens: r.lens, method, by: r.requestedBy });
   queueMicrotask(() => { void kickLens(); });
   return id;
@@ -209,15 +221,54 @@ export function revisitReading(id: number, o: { claimIdx?: number | null; text: 
 
 let busy = false;
 
-/** take the next queued reading to the runner; nothing happens without one (they wait) */
+/** take the next queued reading to the runner; nothing happens without one (they wait, with explicit blocked trace) */
 export async function kickLens(): Promise<void> {
-  if (busy || !runner || notReady() != null) return;
-  const r = one("SELECT * FROM readings WHERE status='queued' AND COALESCE(not_before,0)<=? ORDER BY id LIMIT 1", Date.now());
+  if (busy) return;
+  let r: Row | undefined;
+  try {
+    r = one("SELECT * FROM readings WHERE status='queued' AND COALESCE(not_before,0)<=? ORDER BY id LIMIT 1", Date.now());
+  } catch {
+    return;
+  }
   if (!r) return;
+  const waitWhy = !runner ? "镜头运行器尚未挂载（需要本机节点接入）" : notReady();
+  if (waitWhy != null) {
+    const st = lensExecutorStatus();
+    const blocker = st?.reason ?? waitWhy;
+    const traceId = `lens:${r.id}`;
+    const prev = latestTraceStep(db(), traceId);
+    if (prev?.status !== "blocked" || prev.blocker_reason !== blocker) {
+      recordTraceAmbient({
+        trace_id: traceId,
+        category: "lens",
+        actor: st?.configured ? `lens:${st.configured}` : "lens-runner",
+        stage: "ready_check",
+        status: "blocked",
+        summary: `镜头解读 #${r.id}（${LENSES[r.lens]?.zh ?? r.lens} · ${r.method}）阻塞：执行器未就绪`,
+        blocker_reason: blocker,
+        action_hint: "settings:models",
+        refs: [`reading:${r.id}`, ...(r.matter_id ? [`matter:${r.matter_id}`] : [])],
+        detail: { lens: r.lens, method: r.method, configured: st?.configured ?? "auto", active: st?.active ?? null },
+      });
+    }
+    return;
+  }
   busy = true;
+  const startedAt = Date.now();
+  const st = lensExecutorStatus();
   run("UPDATE readings SET status='running' WHERE id=?", r.id);
   emit("reading", r.id);
-  try { await runOne(r); } catch (e) { fail(r, String((e as Error)?.message ?? e)); }
+  recordTraceAmbient({
+    trace_id: `lens:${r.id}`,
+    category: "lens",
+    actor: st?.active ?? "lens-runner",
+    stage: "execute",
+    status: "running",
+    summary: `镜头解读 #${r.id}（${LENSES[r.lens]?.zh ?? r.lens} · ${r.method}）开始运行`,
+    refs: [`reading:${r.id}`, ...(r.matter_id ? [`matter:${r.matter_id}`] : [])],
+    detail: { lens: r.lens, method: r.method, executor: st?.active ?? null },
+  });
+  try { await runOne(r, startedAt, st?.active ?? null); } catch (e) { fail(r, String((e as Error)?.message ?? e), startedAt, st?.active ?? null); }
   finally { busy = false; }
   void kickLens();
 }
@@ -225,18 +276,44 @@ export async function kickLens(): Promise<void> {
 /** at boot: a reading the last process left running goes back in the queue */
 export function recoverLens() { for (const r of all("SELECT id FROM readings WHERE status='running'")) { run("UPDATE readings SET status='queued' WHERE id=?", r.id); emit("reading", r.id); } }
 
-function fail(r: Row, err: string) {
+function fail(r: Row, err: string, startedAt?: number, executor?: string | null) {
   log("lens", "failed", { id: r.id, err: err.slice(0, 300) });
+  const elapsed = startedAt != null ? Date.now() - startedAt : null;
+  const refs = [`reading:${r.id}`, ...(r.matter_id ? [`matter:${r.matter_id}`] : [])];
   if (r.requested_by === "job") {
     const n = Number(r.retries ?? 0) + 1, at = Date.now() + RETRY_MS * n;
     if (at < Number(r.ts) + JOB_RETRY_HOURS * 3600_000) {
       run("UPDATE readings SET status='queued', not_before=?, retries=?, error=? WHERE id=?", at, n, err.slice(0, 500), r.id);
       emit("reading", r.id);
+      recordTraceAmbient({
+        trace_id: `lens:${r.id}`,
+        category: "lens",
+        actor: executor ?? "lens-runner",
+        stage: "retry",
+        status: "queued",
+        summary: `镜头解读 #${r.id} 失败，已排期第 ${n} 次重试`,
+        blocker_reason: `执行出错，等待重试（第 ${n} 次）：${err.slice(0, 240)}`,
+        action_hint: "settings:models",
+        duration_ms: elapsed,
+        refs,
+      });
       return;
     }
   }
   run("UPDATE readings SET status='failed', error=?, done_at=? WHERE id=?", err.slice(0, 500), Date.now(), r.id);
   emit("reading", r.id);
+  recordTraceAmbient({
+    trace_id: `lens:${r.id}`,
+    category: "lens",
+    actor: executor ?? "lens-runner",
+    stage: "finish",
+    status: "failed",
+    summary: `镜头解读 #${r.id}（${LENSES[r.lens]?.zh ?? r.lens} · ${r.method}）执行失败`,
+    blocker_reason: err.slice(0, 300),
+    action_hint: "settings:models",
+    duration_ms: elapsed,
+    refs,
+  });
   if (r.requested_by !== "job") notify(r, `【镜头没看成：解读 #${r.id}】${LENSES[r.lens]?.zh ?? r.lens} ${r.method}：${err.slice(0, 200)}\n简单说一声就好。`, "failed");
 }
 
@@ -279,7 +356,7 @@ function jobOf(r: Row): LensJob {
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-async function runOne(r: Row) {
+async function runOne(r: Row, startedAt?: number, executor?: string | null) {
   if (!LENSES[r.lens]?.methods[r.method]) throw new Error(`没有这门镜头或方法：${r.lens} ${r.method}`);
   const job = jobOf(r);
   const a = await runner!(job);
@@ -306,6 +383,17 @@ async function runOne(r: Row) {
     reading, nj, cj, chartRef, frozen, Date.now(), r.id);
   run("INSERT INTO signals(ts, kind, role, value_json, src) VALUES(?,?,?,?,?)", Date.now(), "reading_done", "lens", JSON.stringify({ reading: r.id, lens: r.lens, method: r.method }), "model");
   emit("reading", r.id);
+  recordTraceAmbient({
+    trace_id: `lens:${r.id}`,
+    category: "lens",
+    actor: executor ?? "lens-runner",
+    stage: "finish",
+    status: "done",
+    summary: `镜头解读 #${r.id}（${LENSES[r.lens]!.zh} · ${r.method}）已完成并落账（${claims.length} 条回看点）`,
+    duration_ms: startedAt != null ? Date.now() - startedAt : null,
+    refs: [`reading:${r.id}`, ...(r.matter_id ? [`matter:${r.matter_id}`] : [])],
+    detail: { lens: r.lens, method: r.method, claims_count: claims.length, notice_count: notice.length, frozen: true },
+  });
   void appendJournal(`解读 #${r.id}（${LENSES[r.lens]!.zh} ${r.method}${r.period ? ` ${r.period}` : ""}）写下：${notice.join("；") || reading.slice(0, 120)}`, { src: "lens" });
   log("lens", "done", { id: r.id, claims: claims.length });
   if (r.requested_by !== "job") {

@@ -8,6 +8,7 @@ import { log } from "./log.ts";
 import { channel as channelOf } from "./channels/registry.ts";
 import type { OutboxRow, RegisteredChannel, SendResult } from "./channels/types.ts";
 import { assertLoud, isImportRow, outsideQuiet } from "./import/quiet.ts";
+import { recordTrace, type TraceCategory } from "./audit/traces.ts";
 
 // One shape for rows and results, one registry (03 「channels」): both live with the channel contract.
 export type { ChannelCaps, OutboxRow, SendResult } from "./channels/types.ts";
@@ -89,7 +90,25 @@ export function toOutlet(db: Db, group: OutletGroup, payload: string, o: { kind?
     const { channel, to } = parseOutlet(e);
     if (channel === "client" && o.noClient) continue;
     const p = channel === "client" ? undefined : channelOf(channel);
-    if (channel !== "client" && !p) { log("outbox", "outlet has no channel running, skipped", { group, outlet: e }); continue; }
+    if (channel !== "client" && !p) {
+      log("outbox", "outlet has no channel running, skipped", { group, outlet: e });
+      const apprCard = o.idem ? /^approval:(\d+):card/.exec(o.idem) : null;
+      const pushRef = o.idem ? /^push:(\d+)/.exec(o.idem) : null;
+      const traceId = apprCard ? `approval:${apprCard[1]}` : pushRef ? `push:${pushRef[1]}` : `push:outlet:${group}:${Date.now()}`;
+      recordTrace(db, {
+        trace_id: traceId,
+        category: apprCard ? "approval" : "push",
+        actor: channel,
+        stage: "route",
+        status: "blocked",
+        summary: `出口组「${group}」跳过未运行通道 ${e}`,
+        blocker_reason: `channels.yaml 出口组「${group}」指向 ${e}，但通道插件「${channel}」未运行或未配置`,
+        action_hint: "settings:connectors",
+        refs: apprCard ? [`approval:${apprCard[1]}`] : [],
+        detail: { group, outlet: e, channel },
+      });
+      continue;
+    }
     if (o.cardsOnly && p && !p.caps.cards) continue;
     ids.push(enqueue(db, {
       channel, target: { outlet: group, ...(to ? { to } : {}), surface: channel === "client" ? "client" : `${channel}:${to ?? ""}` },
@@ -114,6 +133,59 @@ const rowOf = (r: Row): OutboxRow => ({
 });
 
 export type Settled = (row: OutboxRow, status: "sent" | "failed" | "unknown" | "expired" | "unrouted", detail?: string) => void;
+
+function traceTargetOf(row: OutboxRow): { traceId: string; category: TraceCategory; stage: string; approvalId?: number } {
+  if (row.approval_id != null) {
+    return { traceId: `approval:${row.approval_id}`, category: "approval", stage: "deliver", approvalId: row.approval_id };
+  }
+  const apprCard = /^approval:(\d+):card/.exec(row.idem_key);
+  if (apprCard) {
+    return { traceId: `approval:${apprCard[1]}`, category: "approval", stage: "card_deliver", approvalId: Number(apprCard[1]) };
+  }
+  const pushHit = /^push:(\d+)/.exec(row.idem_key);
+  if (pushHit) {
+    return { traceId: `push:${pushHit[1]}`, category: "push", stage: "deliver" };
+  }
+  return { traceId: `push:outbox:${row.id}`, category: "push", stage: "deliver" };
+}
+
+function deliveryBlocker(row: OutboxRow, err: string): { blocker: string; hint: string } {
+  const to = typeof row.target.to === "string" ? row.target.to : "";
+  if (/no chat for target/i.test(err)) {
+    if (to === "chat:admin") {
+      return {
+        blocker: "channels.yaml 未配置 feishu.admin_chat，且尚未建立用户飞书私聊会话，无法投递管理群卡片或通知",
+        hint: "settings:config:channels.yaml",
+      };
+    }
+    if (to === "chat:workbench") {
+      return {
+        blocker: "channels.yaml 未配置 feishu.workbench_chat，无法投递工作台消息",
+        hint: "settings:config:channels.yaml",
+      };
+    }
+    if (to === "dm") {
+      return {
+        blocker: "尚未记录用户飞书私聊会话（请先在飞书向机器人发一句消息），无法投递私聊",
+        hint: "settings:connectors",
+      };
+    }
+    return {
+      blocker: `发件目标缺少会话 chat_id（${err}）`,
+      hint: "settings:config:channels.yaml",
+    };
+  }
+  if (/feishu bot identity is not configured/i.test(err)) {
+    return {
+      blocker: "飞书机器人凭证（FEISHU_APP_ID / FEISHU_APP_SECRET）未配置，无法发信",
+      hint: "settings:connectors",
+    };
+  }
+  return {
+    blocker: `${row.channel} 发信失败：${err}`,
+    hint: "settings:connectors",
+  };
+}
 
 export class Outbox {
   readonly db: Db;
@@ -169,40 +241,119 @@ export class Outbox {
 
   async #one(row: OutboxRow) {
     const db = this.db;
+    const t0 = Date.now();
+    const { traceId, category, stage, approvalId } = traceTargetOf(row);
+    const baseRefs = [`outbox:${row.id}`, ...(approvalId != null ? [`approval:${approvalId}`] : [])];
     if (row.send_by && row.send_by < Date.now()) {
       db.run("UPDATE outbox SET status = 'expired' WHERE id = ?", row.id);
       log("outbox", "expired before sending", { id: row.id });
+      recordTrace(db, {
+        trace_id: traceId,
+        category,
+        actor: row.channel,
+        stage,
+        status: "failed",
+        summary: `${row.kind === "card" ? "卡片" : "消息"}发送前已过期`,
+        blocker_reason: "发件箱消息已超过有效期（send_by），未发出",
+        refs: baseRefs,
+      });
       return this.#settle(row, "expired");
     }
     // the channel-send choke point: a row carrying the import's label is failed, never sent (import/quiet.ts)
     if (isImportRow(row.run_id, row.lane, row.idem_key)) {
       db.run("UPDATE outbox SET status = 'failed', error = 'system@import never sends' WHERE id = ?", row.id);
       log("outbox", "row from system@import failed, not sent", { id: row.id });
+      recordTrace(db, {
+        trace_id: traceId,
+        category,
+        actor: row.channel,
+        stage,
+        status: "blocked",
+        summary: "导入静默守卫拦截外发",
+        blocker_reason: "system@import 导入期间禁止对外发信",
+        refs: baseRefs,
+      });
       return this.#settle(row, "failed", "system@import never sends");
     }
     const ch = row.channel === "client" ? this.#client : channelOf(row.channel);
     if (!ch) {
       db.run("UPDATE outbox SET status = 'unrouted', error = ? WHERE id = ?", `no channel plugin "${row.channel}"`, row.id);
       log("outbox", "no plugin for channel", { id: row.id, channel: row.channel });
+      recordTrace(db, {
+        trace_id: traceId,
+        category,
+        actor: row.channel,
+        stage,
+        status: "blocked",
+        summary: `发信阻塞：未找到渠道插件 ${row.channel}`,
+        blocker_reason: `未找到运行中的渠道插件「${row.channel}」，消息无法投递`,
+        action_hint: "settings:connectors",
+        refs: baseRefs,
+      });
       return this.#settle(row, "unrouted");
     }
     db.run("UPDATE outbox SET status = 'sending', attempts = attempts + 1 WHERE id = ?", row.id);
     let res: SendResult;
     try { res = await ch.send(row); } catch (e) { res = { ok: false, error: String((e as Error)?.message ?? e), retry: true }; }
+    const elapsed = Date.now() - t0;
     const attempts = row.attempts + 1;
     if (res.ok) {
       db.run("UPDATE outbox SET status = 'sent', sent_msg_id = ?, error = NULL WHERE id = ?", res.msg_id ?? null, row.id);
+      const isPendingCard = stage === "card_deliver" && approvalId != null
+        && db.one<{ status: string }>("SELECT status FROM approvals WHERE id = ?", approvalId)?.status === "pending";
+      recordTrace(db, {
+        trace_id: traceId,
+        category,
+        actor: row.channel,
+        stage,
+        status: isPendingCard ? "queued" : "done",
+        summary: isPendingCard
+          ? `审批卡片已投递至 ${row.channel}${res.shadow ? "（影子模式）" : ""}，等待用户确认`
+          : `${row.kind === "card" ? "卡片" : "消息"}已经 ${row.channel}${res.shadow ? "（影子模式）" : ""} 送达`,
+        ...(isPendingCard ? { blocker_reason: `审批 #${approvalId} 卡片已投递至 ${row.channel}，等待用户决定` } : {}),
+        duration_ms: elapsed,
+        refs: [...baseRefs, ...(res.msg_id ? [res.msg_id] : [])],
+        detail: { channel: row.channel, kind: row.kind, as_identity: row.as_identity, shadow: !!res.shadow },
+      });
       return this.#settle(row, "sent");
     }
     const err = res.error.slice(0, 500);
+    const { blocker, hint } = deliveryBlocker(row, err);
     if (res.unknown) {   // §底3.3: it may have gone out; sending again could say it twice
       db.run("UPDATE outbox SET status = 'unknown', error = ? WHERE id = ?", err, row.id);
       log("outbox", "send result unknown, not retried", { id: row.id });
+      recordTrace(db, {
+        trace_id: traceId,
+        category,
+        actor: row.channel,
+        stage,
+        status: "failed",
+        summary: `${row.channel} 发信回执不明，为防重复已停止重试`,
+        blocker_reason: `发信结果未知（可能已发出，为防重复未重试）：${err}`,
+        action_hint: hint,
+        duration_ms: elapsed,
+        refs: baseRefs,
+      });
       return this.#settle(row, "unknown", err);
     }
     const final = res.retry === false || attempts >= MAX_ATTEMPTS;
     db.run("UPDATE outbox SET status = ?, error = ?, next_try = ? WHERE id = ?", final ? "failed" : "queued", err, final ? null : Date.now() + backoff(attempts), row.id);
     log("outbox", final ? "send failed for good" : "send failed, will retry", { id: row.id, attempts });
+    recordTrace(db, {
+      trace_id: traceId,
+      category,
+      actor: row.channel,
+      stage,
+      status: final ? (/no chat for target|not configured/i.test(err) ? "blocked" : "failed") : "queued",
+      summary: final
+        ? `${row.channel} ${row.kind === "card" ? "卡片" : "消息"}投递失败（第 ${attempts} 次）`
+        : `${row.channel} 投递失败，排期第 ${attempts + 1} 次重试`,
+      blocker_reason: blocker,
+      action_hint: hint,
+      duration_ms: elapsed,
+      refs: baseRefs,
+      detail: { channel: row.channel, kind: row.kind, attempts, final },
+    });
     if (final) this.#settle(row, "failed", err);
   }
 }

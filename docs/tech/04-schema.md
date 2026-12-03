@@ -1208,6 +1208,32 @@ CREATE TABLE config_changes(
 ) STRICT;
 ```
 
+**action_traces**　新（v3，#117）· 不搬 · 无（按需拉，不进流）· 内部 · 30 天（§11）
+```sql
+CREATE TABLE action_traces(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  trace_id TEXT NOT NULL,            -- 一次业务链路追踪 id（triage:*|push:*|approval:*|lens:*|task:*|guard:*）
+  category TEXT NOT NULL,            -- triage|push|approval|lens|task|guard
+  actor TEXT,                        -- 执行器、模块或通道（agy|claude|feishu|fcm|commandGuard|agy-permission|scheduler…）
+  stage TEXT NOT NULL,               -- 阶段名（observe|skip|classify|reaction_close|enqueue|quiet_defer|route|deliver|draft|decide|ready_check|execute|dispatch|waiting_node|gate|finish|check…）
+  status TEXT NOT NULL,              -- queued|running|blocked|done|failed
+  summary TEXT NOT NULL,             -- 一行脱敏摘要
+  reason TEXT,                       -- 判定/路由/跳过依据（脱敏）
+  blocker_reason TEXT,               -- queued/blocked/failed 必填的结构化阻断或失败原因
+  action_hint TEXT,                  -- 可选一键处理入口（settings:models|settings:connectors|settings:config|settings:config:<file>|settings:devices|settings:jobs）
+  duration_ms INTEGER,               -- 本阶段耗时（毫秒）
+  refs_json TEXT,                    -- 关联实体引用 JSON 数组，如 ["event:12","approval:5","task:t3"]
+  detail_json TEXT,                  -- 轻量脱敏结构化补充字段（不存密钥或私人正文）
+  ts INTEGER NOT NULL
+) STRICT;
+CREATE INDEX action_traces_ts ON action_traces(ts);
+CREATE INDEX action_traces_trace ON action_traces(trace_id, id);
+CREATE INDEX action_traces_cat_ts ON action_traces(category, ts);
+CREATE INDEX action_traces_status_ts ON action_traces(status, ts);
+```
+- 胶水层 6 类核心链路（分拣、推送/发件、审批、镜头、任务、守卫）的只追加过程审计流；写入统一经 `hub/src/audit/traces.ts` 脱敏且不抛错，严禁落盘密钥、token、生辰全文或 `self/` 私人正文（§读5.1）。
+- 只读接口 `GET /api/v1/traces` 与 `GET /api/v1/traces/:traceId` 按 `trace_id` 聚合与下钻，不进高频 `change_log` 流。
+
 ## 10 change_log 触发器
 
 pump 怎么读、合并、按角色过滤、心跳、发 `reset`，都见 §触6.4，这里不重复。这里只定哪张表怎么写进 `change_log`。
@@ -1344,6 +1370,7 @@ SELECT (SELECT MIN(seq) FROM change_log) AS lo,
 | client_ops | ※ `ts < now − 30 天` | 每天 |
 | push_queue | ※ `state IN ('done','void') AND closed_at < now − 30 天` | 每天 |
 | device_invites | ※ `expires < now − 30 天` | 每天 |
+| action_traces | `ts < now − 30 天` | 每天 |
 | blobs/ | ※ 不被任何 `_ref` 列引用、且 mtime 早于 1 天的文件删掉 | 每天 |
 | graph_nodes、graph_edges | 整表重建（`rebuildGraph`），照旧 | 照旧 |
 | pages、pages_fts | 跟 agent-home 同步，照旧 | 照旧 |

@@ -36,6 +36,7 @@ import { log } from "../log.ts";
 import { enqueue } from "../push/queue.ts";
 import { NodeOffline, type NodeRegistry } from "./nodes.ts";
 import { callNodeTool } from "./tools.ts";
+import { recordTrace } from "../audit/traces.ts";
 
 const MIN = 60_000;
 /** ※ constants until they get config keys (§办3.4 says 「可改」): */
@@ -237,7 +238,20 @@ export class TaskEngine {
     if (o.node && !nodes.known(o.node)) throw new TaskError(404, "没有这台节点");
     const hello = nodes.online(node) && nodes.acceptsWork(node) ? nodes.helloOf(node) : undefined;
     const picked = resolveWorkerAgent(o.agent, hello);
-    if (hello && picked.error) throw new TaskError(422, picked.error);
+    if (hello && picked.error) {
+      recordTrace(db, {
+        trace_id: `task:rejected:${Date.now()}`,
+        category: "task",
+        actor: o.agent ?? "auto",
+        stage: "dispatch",
+        status: "blocked",
+        summary: `任务派发被拒：执行器不可用（${o.agent ?? "auto"} @ ${nodes.name(node)}）`,
+        blocker_reason: picked.error,
+        action_hint: "settings:models",
+        detail: { node, requested_agent: o.agent ?? null, repo: o.repo ?? null },
+      });
+      throw new TaskError(422, picked.error);
+    }
     const agent = picked.agent;
     const now = Date.now();
     const id = db.tx(() => {
@@ -253,6 +267,18 @@ export class TaskEngine {
       touchThread(db, lane(id), now);
       // 限1 (§办3.3): work on a machine other than the hub's own → tell me once, don't wait for me
       if (node !== "local") pushNotice(db, `task:${id}:dispatched`, lane(id), `任务 ${id} 派到了「${nodes.name(node)}」：${redact(o.goal).slice(0, 80)}`);
+      recordTrace(db, {
+        trace_id: `task:${id}`,
+        category: "task",
+        actor: agent ?? "auto",
+        stage: "dispatch",
+        status: "queued",
+        summary: `任务 ${id} 已入队（${nodes.name(node)} · ${agent ?? "自动选择"}）：${redact(o.goal).slice(0, 80)}`,
+        blocker_reason: `等待节点「${nodes.name(node)}」开启执行会话`,
+        refs: [`task:${id}`],
+        detail: { node, agent, repo: o.repo ?? null, profile: o.profile ?? null },
+        ts: now,
+      });
       return id;
     });
     log("tasks", "started", { task: id, node: node.slice(0, 8), agent });
@@ -333,6 +359,16 @@ export class TaskEngine {
       catch (e) { log("tasks", "cancel: interrupt failed", { task: id, err: errText(e) }); }
     }
     this.#profile(id)?.ended(this.#must(id), "interrupted", "cancelled");
+    recordTrace(db, {
+      trace_id: `task:${id}`,
+      category: "task",
+      actor: "user",
+      stage: "cancel",
+      status: "done",
+      summary: `任务 ${id} 已取消`,
+      reason: "任务已取消并标记工作树可清理",
+      refs: [`task:${id}`],
+    });
     return this.#must(id);
   }
 
@@ -460,10 +496,22 @@ export class TaskEngine {
         itemStart(db, h.blobs, { lane: ln, run_id: run, kind: "tool", name: e.name.slice(0, 100), call_id: e.item.slice(0, 200), body: { args: e.args } });
         return;
       case "tool_end": {
-        const it = db.one<{ id: number; body_json: string | null }>("SELECT id, body_json FROM run_items WHERE run_id = ? AND call_id = ? ORDER BY id DESC LIMIT 1", run, e.item.slice(0, 200));
+        const it = db.one<{ id: number; name: string | null; body_json: string | null }>("SELECT id, name, body_json FROM run_items WHERE run_id = ? AND call_id = ? ORDER BY id DESC LIMIT 1", run, e.item.slice(0, 200));
         const v = { args: it ? json(it.body_json).args : undefined, ...(e.result !== undefined ? { result: e.result } : {}), ...(e.diff ? { diff: e.diff } : {}) };
         if (it) itemEnd(db, h.blobs, it.id, e.ok ? "done" : "error", v);
         else itemStart(db, h.blobs, { lane: ln, run_id: run, kind: "tool", call_id: e.item.slice(0, 200), body: v, status: e.ok ? "done" : "error" });
+        if (!e.ok) {
+          recordTrace(db, {
+            trace_id: `task:${id}`,
+            category: "task",
+            actor: `${String(cur.agent ?? "worker")}@${device}`,
+            stage: "tool",
+            status: "running",
+            summary: `任务 ${id} 工具调用报错：${String(it?.name ?? "tool")}`,
+            reason: "节点工具返回错误，任务继续处理",
+            refs: [`task:${id}`],
+          });
+        }
         return;
       }
       case "permission": case "ask":
@@ -482,6 +530,17 @@ export class TaskEngine {
         const when = new Date(until).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
         this.#notice(id, run, "task", `额度用完了，${e.resets_at ? `${when} 恢复，到点接着跑` : `恢复时间没报，${when} 再试`}`);
         pushNotice(db, `task:${id}:quota:${until}`, ln, `任务 ${id} 额度用完，${when} 接着跑`);
+        recordTrace(db, {
+          trace_id: `task:${id}`,
+          category: "task",
+          actor: `${String(cur.agent ?? "worker")}@${device}`,
+          stage: "quota",
+          status: "blocked",
+          summary: `任务 ${id} 触发执行器额度上限，预计 ${when} 自动续跑`,
+          blocker_reason: `执行器订阅额度已耗尽，已排期 ${when} 恢复后自动续跑`,
+          action_hint: "settings:models",
+          refs: [`task:${id}`],
+        });
         return;
       }
       case "progress":
@@ -512,6 +571,16 @@ export class TaskEngine {
         db.emit("task", id);
         this.#notice(id, run, "task", `开了 PR：${e.url}，CI 我盯着`);
         this.#timer_(id, Date.now() + TIMES.ciFirstMs, { op: "ci", pr_id: pr });
+        recordTrace(db, {
+          trace_id: `task:${id}`,
+          category: "task",
+          actor: `${String(cur.agent ?? "worker")}@${device}`,
+          stage: "pr",
+          status: "running",
+          summary: `任务 ${id} 已提交 PR${e.number ? ` #${e.number}` : ""}`,
+          refs: [`task:${id}`, `pr:${e.url}`],
+          detail: { repo: e.repo ?? null, number: e.number ?? null, branch: e.branch ?? null },
+        });
         return;
       }
     }
@@ -532,17 +601,61 @@ export class TaskEngine {
     db.run("UPDATE runs SET status = ?, stop_reason = ?, error = ?, ended = ? WHERE id = ? AND status = 'running'", runStatus, stop.slice(0, 40), error ? redact(error).slice(0, 2000) : null, now, run);
     if (cur.status === "cancelled") return;
     if (cur.status === "queued" && cur.quota_until != null) return;   // a quota ended the turn: the timer resumes it
+    const elapsed = cur.started ? Math.max(0, now - Number(cur.started)) : null;
+    const actor = `${String(cur.agent ?? "worker")}@${String(cur.node ?? "")}`;
     if (stop === "interrupted" && !mine) {
       // the node or the agent restarted under it (05 权限和问我): cards are void, 「需要你处理」, my next message resumes
       voidTaskCards(db, id, { attempt, status: "invalidated", by: "code:restart" });
       db.run("UPDATE tasks SET status = 'interrupted' WHERE id = ?", id);
+      recordTrace(db, {
+        trace_id: `task:${id}`,
+        category: "task",
+        actor,
+        stage: "interrupted",
+        status: "blocked",
+        summary: `任务 ${id} 因节点或执行器重启中断`,
+        blocker_reason: redact(error ?? "节点或执行器进程重启，任务停在半路等待用户发一句续接").slice(0, 300),
+        action_hint: "settings:devices",
+        duration_ms: elapsed,
+        refs: [`task:${id}`],
+        ts: now,
+      });
       const p = this.#profile(id);
       if (p) { const t2 = this.#task(id)!; queueMicrotask(() => p.ended(t2, "interrupted", error ?? "节点或 agent 重启了")); return; }
       this.#notice(id, run, "task", "节点或 agent 重启了，这一轮断在半路；你说一句我就在同一个 session 里接着来");
       return;
     }
-    if (stop === "error") db.run("UPDATE tasks SET status = 'failed', error = ?, ended = ? WHERE id = ?", redact(error ?? "出错了").slice(0, 2000), now, id);
-    else db.run("UPDATE tasks SET status = 'done', ended = ?, error = NULL WHERE id = ?", now, id);
+    if (stop === "error") {
+      const errMsg = redact(error ?? "出错了").slice(0, 2000);
+      db.run("UPDATE tasks SET status = 'failed', error = ?, ended = ? WHERE id = ?", errMsg, now, id);
+      recordTrace(db, {
+        trace_id: `task:${id}`,
+        category: "task",
+        actor,
+        stage: "finish",
+        status: "failed",
+        summary: `任务 ${id} 执行失败`,
+        blocker_reason: errMsg.slice(0, 300),
+        action_hint: "settings:devices",
+        duration_ms: elapsed,
+        refs: [`task:${id}`],
+        ts: now,
+      });
+    } else {
+      db.run("UPDATE tasks SET status = 'done', ended = ?, error = NULL WHERE id = ?", now, id);
+      const prRefs = db.all<{ url: string }>("SELECT url FROM task_prs WHERE task_id = ?", id).map((x) => `pr:${x.url}`);
+      recordTrace(db, {
+        trace_id: `task:${id}`,
+        category: "task",
+        actor,
+        stage: "finish",
+        status: "done",
+        summary: `任务 ${id} 执行完成${prRefs.length ? `（关联 ${prRefs.length} 个 PR）` : ""}`,
+        duration_ms: elapsed,
+        refs: [`task:${id}`, ...prRefs],
+        ts: now,
+      });
+    }
     const p = this.#profile(id);
     if (p) { const t2 = this.#task(id)!; queueMicrotask(() => p.ended(t2, stop, error)); }
     db.run("UPDATE timers SET status = 'cancelled' WHERE task_id = ? AND kind = 'task' AND status = 'pending' AND json_extract(payload_json, '$.op') = 'release'", id);
@@ -568,6 +681,16 @@ export class TaskEngine {
         task_id: p.task_id, attempt: p.attempt, session_ref: p.session_ref ?? (t.session_ref as string | null) ?? undefined, tool_use_id: p.request_id,
       });
       db.run("UPDATE tasks SET status = 'waiting' WHERE id = ? AND status IN ('running','waiting')", p.task_id);
+      recordTrace(db, {
+        trace_id: `task:${p.task_id}`,
+        category: "task",
+        actor: `node:${device}`,
+        stage: "gate",
+        status: "blocked",
+        summary: `任务 ${p.task_id} 等待用户处理${kind === "ask" ? "提问" : "权限审批"}（#${a}）`,
+        blocker_reason: `节点请求「${redact(p.title || (kind === "ask" ? "等待回答" : "等待权限确认")).slice(0, 120)}」（审批 #${a}）`,
+        refs: [`task:${p.task_id}`, `approval:${a}`],
+      });
       return a;
     });
     log("tasks", "card", { task: p.task_id, approval: id, kind });
@@ -608,11 +731,22 @@ export class TaskEngine {
 
   /** The node is gone: its tasks wait for it (§办3.4 失联: no automatic move). Cards stay; the process may live. */
   offline(device: string) {
-    const { db } = this.#d;
+    const { db, nodes } = this.#d;
     db.tx(() => {
       for (const t of db.all<{ id: string }>("SELECT id FROM tasks WHERE node = ? AND status IN ('running','waiting')", device)) {
         db.kvSet(`task.was:${t.id}`, String(db.one<{ status: string }>("SELECT status FROM tasks WHERE id = ?", t.id)!.status));
         db.run("UPDATE tasks SET status = 'waiting_node' WHERE id = ?", t.id);
+        recordTrace(db, {
+          trace_id: `task:${t.id}`,
+          category: "task",
+          actor: device,
+          stage: "waiting_node",
+          status: "blocked",
+          summary: `任务 ${t.id} 暂停：节点「${nodes.name(device)}」已离线`,
+          blocker_reason: `目标节点「${nodes.name(device)}」连接断开，任务等待节点重连`,
+          action_hint: "settings:devices",
+          refs: [`task:${t.id}`],
+        });
       }
     });
   }
@@ -673,13 +807,38 @@ export class TaskEngine {
     const t = this.#must(id);
     const node = String(t.node);
     if (!nodes.online(node) || !nodes.acceptsWork(node)) {
+      const why = !nodes.online(node)
+        ? `目标节点「${nodes.name(node)}」当前离线，任务等待节点上线后自动启动`
+        : `目标节点「${nodes.name(node)}」版本过旧，请先升级节点程序`;
       db.tx(() => { db.run("UPDATE tasks SET status = 'waiting_node' WHERE id = ? AND status = 'queued'", id); });
+      recordTrace(db, {
+        trace_id: `task:${id}`,
+        category: "task",
+        actor: node,
+        stage: "waiting_node",
+        status: "blocked",
+        summary: `任务 ${id} 等待节点「${nodes.name(node)}」就绪`,
+        blocker_reason: why,
+        action_hint: "settings:devices",
+        refs: [`task:${id}`],
+      });
       if (o.resume || o.handoff) db.kvSet(`task.reopen:${id}`, JSON.stringify(o));
       return;
     }
     const attempt = Number(t.attempt) + 1, now = Date.now();
     if (this.#orphan(id)) {
       db.tx(() => { db.run("UPDATE tasks SET status = 'failed', error = ?, ended = ? WHERE id = ?", "这种任务的运行器不在了", now, id); db.emit("task", id); });
+      recordTrace(db, {
+        trace_id: `task:${id}`,
+        category: "task",
+        actor: node,
+        stage: "dispatch",
+        status: "failed",
+        summary: `任务 ${id} 启动失败：专属运行器未注册`,
+        blocker_reason: "这种任务的运行器不在了",
+        action_hint: "settings:devices",
+        refs: [`task:${id}`],
+      });
       return;
     }
     const prof = this.#profile(id);
@@ -689,6 +848,17 @@ export class TaskEngine {
     if (!agent || picked.error) {
       const msg = redact(picked.error ?? "这台节点没报有哪个 agent").slice(0, 2000);
       db.tx(() => { db.run("UPDATE tasks SET status = 'failed', error = ?, ended = ? WHERE id = ?", msg, now, id); db.emit("task", id); });
+      recordTrace(db, {
+        trace_id: `task:${id}`,
+        category: "task",
+        actor: node,
+        stage: "dispatch",
+        status: "failed",
+        summary: `任务 ${id} 启动失败：节点无可用执行器`,
+        blocker_reason: msg.slice(0, 300),
+        action_hint: "settings:models",
+        refs: [`task:${id}`],
+      });
       if (prof) prof.ended(this.#must(id), "error", msg);
       return;
     }
@@ -715,10 +885,23 @@ export class TaskEngine {
     try { r = await expect(nodes.request(node, "POST", "/node/v1/sessions", req, TIMES.openTimeoutMs), SessionOpenRes, "开 session"); }
     catch (e) {
       const off = e instanceof NodeOffline;
+      const err = redact(errText(e));
       db.tx(() => {
-        db.run("UPDATE runs SET status = 'failed', error = ?, ended = ? WHERE id = ? AND status = 'running'", redact(errText(e)), Date.now(), runId(id, attempt, 1));
+        db.run("UPDATE runs SET status = 'failed', error = ?, ended = ? WHERE id = ? AND status = 'running'", err, Date.now(), runId(id, attempt, 1));
         if (off) { db.run("UPDATE tasks SET status = 'waiting_node' WHERE id = ? AND status = 'running'", id); if (o.resume || o.handoff) db.kvSet(`task.reopen:${id}`, JSON.stringify(o)); }
-        else db.run("UPDATE tasks SET status = 'failed', error = ?, ended = ? WHERE id = ? AND status = 'running'", redact(errText(e)), Date.now(), id);
+        else db.run("UPDATE tasks SET status = 'failed', error = ?, ended = ? WHERE id = ? AND status = 'running'", err, Date.now(), id);
+      });
+      recordTrace(db, {
+        trace_id: `task:${id}`,
+        category: "task",
+        actor: `${agent}@${node}`,
+        stage: off ? "waiting_node" : "open_session",
+        status: off ? "blocked" : "failed",
+        summary: off ? `任务 ${id} 打开会话时节点断连，转入等待节点` : `任务 ${id} 打开执行会话失败`,
+        blocker_reason: off ? `打开会话时节点「${nodes.name(node)}」断连，等待重连` : `打开执行会话失败：${err}`,
+        action_hint: "settings:devices",
+        duration_ms: Date.now() - now,
+        refs: [`task:${id}`],
       });
       log("tasks", "open failed", { task: id, err: errText(e) });
       if (prof && !off) prof.ended(this.#must(id), "error", errText(e));
@@ -734,6 +917,17 @@ export class TaskEngine {
         db.run("INSERT OR IGNORE INTO worktrees(node, path, task_id, repo, branch, created_at) VALUES (?,?,?,?,?,?)", node, r.worktree.path, id, r.worktree.repo, r.worktree.branch, Date.now());
       }
       db.emit("task", id);
+    });
+    recordTrace(db, {
+      trace_id: `task:${id}`,
+      category: "task",
+      actor: `${agent}@${node}`,
+      stage: "execute",
+      status: "running",
+      summary: `任务 ${id} 会话已启动（${agent} @ ${nodes.name(node)}，attempt #${attempt}）`,
+      duration_ms: Date.now() - now,
+      refs: [`task:${id}`],
+      detail: { node, agent, attempt, fresh: !!r.fresh, worktree: r.worktree?.branch ?? null },
     });
     log("tasks", "session open", { task: id, attempt, fresh: !!r.fresh });
   }
@@ -940,6 +1134,21 @@ export class TaskEngine {
       db.emit("task", id);
     });
     if (r.state === "open") this.#timer_(id, now + (r.ci === "pending" ? TIMES.ciPendingMs : TIMES.ciSettledMs), { op: "ci", pr_id: prId });
+    if (r.ci === "green" || r.ci === "red" || r.state !== "open") {
+      const failedNames = r.checks.filter((c) => c.state === "failure" || c.state === "fail" || c.state === "red").map((c) => c.name).join("、");
+      recordTrace(db, {
+        trace_id: `task:${id}`,
+        category: "task",
+        actor: "ci",
+        stage: "gate",
+        status: r.ci === "red" ? "blocked" : "running",
+        summary: `PR ${pr.number ? `#${pr.number} ` : ""}CI 门禁：${r.ci}${r.state !== "open" ? `（${r.state}）` : ""}`,
+        ...(r.ci === "red" ? { blocker_reason: `PR CI 未通过${failedNames ? `（${failedNames}）` : ""}，已唤醒任务继续修复` } : { reason: `PR 状态 ${r.state}` }),
+        refs: [`task:${id}`, `pr:${String(pr.url)}`],
+        detail: { ci: r.ci, state: r.state, red_streak: streak },
+        ts: now,
+      });
+    }
     if (!newRed || r.state !== "open") return;
     const logTail = redact(r.failed_log ?? "").slice(-FAILED_LOG_MAX);
     const failed = r.checks.filter((c) => c.state === "failure" || c.state === "fail" || c.state === "red").map((c) => c.name).join("、");

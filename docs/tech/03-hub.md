@@ -14,6 +14,7 @@
 |---|---|---|
 | `main` | 装配、启动、关停、上线通知 | — |
 | `db` | 开库、`tx()`、`emit()`、清理和 blob GC（04 §11） | 全部 |
+| `audit` | 胶水层只追加行为轨迹写入、脱敏与只读聚合/时间线查询（§底3.9） | `action_traces` |
 | `config` | 加载、热加载（按 mtime）、zod、`widening()`、表单描述、唯一写路径、`config_changes` | `config_changes` |
 | `inbox` | 落库、lane、合批、派发、插话、停、重启恢复、熔断 | `inbox`、`runs` |
 | `runner` | Runner 接口；pi 嵌入；提示词拼装；压缩；换模型 | `sessions`、`run_items` |

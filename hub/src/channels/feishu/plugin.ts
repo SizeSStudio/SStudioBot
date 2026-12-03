@@ -20,6 +20,7 @@ import { larkCli, sendAsUser, type Lark } from "./user.ts";
 import { Observer } from "./observer.ts";
 import { OWNER_DM_KEY, OWNER_DM_LANE, ownerDmChat } from "./state.ts";
 import { isQuiet, QuietViolation } from "../../import/quiet.ts";
+import { recordTraceAmbient } from "../../audit/traces.ts";
 
 export { OWNER_DM_KEY, OWNER_DM_LANE, ownerDmChat };
 
@@ -372,6 +373,21 @@ export class FeishuChannel implements ChannelPlugin {
       return { ok: true, msg_id: replace };
     }
     if (!chat && !replyTo) return { ok: false, error: `no chat for target ${JSON.stringify(Object.keys(o.target))}`, retry: false };
+    if (o.target.to === "chat:admin" && !channelsConf().feishu.admin_chat && chat && chat === ownerDmChat()) {
+      const apprCard = /^approval:(\d+):card/.exec(o.idem_key);
+      const pushHit = /^push:(\d+)/.exec(o.idem_key);
+      recordTraceAmbient({
+        trace_id: apprCard ? `approval:${apprCard[1]}` : pushHit ? `push:${pushHit[1]}` : `push:outbox:${o.id}`,
+        category: apprCard ? "approval" : "push",
+        actor: "feishu",
+        stage: "route",
+        status: "running",
+        summary: "channels.yaml 未配置 admin_chat，已自动回退至用户飞书私聊投递",
+        reason: "feishu.admin_chat 为空，回退使用已记录的用户私聊会话",
+        action_hint: "settings:config:channels.yaml",
+        refs: [`outbox:${o.id}`, ...(apprCard ? [`approval:${apprCard[1]}`] : [])],
+      });
+    }
     const msg_type = o.kind === "card" ? "interactive" : "post";
     const content = o.kind === "card" ? JSON.stringify(cardFor(o.payload)) : postContent(o.payload);
     const uuid = o.idem_key.slice(0, 50);

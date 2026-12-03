@@ -13,11 +13,12 @@ import { describe } from '../../../app/src/w5/describe.ts'
 import { disputeOf, sideLabel } from '../../../app/src/w5/disagree.ts'
 import { proposalStatus } from '../../../app/src/w5/labels.ts'
 import { ApprovalCard } from '../components/ApprovalCard.tsx'
+import { TraceInspector } from '../components/ActionTracePanel.tsx'
 import { refToInspectorSelection } from '../components/DisagreementsSection.tsx'
 import { MatterTimeline } from '../components/MatterTimeline.tsx'
 import { Icon } from '../lib/icons.tsx'
 import { fmtTime, RefusalBanner, useTarget } from '../lib/runtime.tsx'
-import { useHubGet, type InspectorSelection, type NavTab } from '../lib/workbench.ts'
+import { useHubGet, type InspectorSelection, type NavTab, type OpenSettingsHandler } from '../lib/workbench.ts'
 import { DiffView } from '../render/DiffView.tsx'
 import { Markdown } from '../render/Markdown.tsx'
 import { useLinkGate } from './LinkGate.tsx'
@@ -1031,6 +1032,7 @@ const SELECTION_TITLES: Record<NonNullable<InspectorSelection>['kind'], string> 
   review: '复盘详情',
   self_item: '觉察项详情',
   proposal: '提案详情',
+  trace: '行为轨迹详情',
 }
 
 export function InspectorPane({
@@ -1040,6 +1042,7 @@ export function InspectorPane({
   onSelect,
   onNavigate,
   onSelectThread,
+  onOpenSettings,
 }: {
   selection: InspectorSelection
   onClear: () => void
@@ -1047,6 +1050,7 @@ export function InspectorPane({
   onSelect: (sel: InspectorSelection) => void
   onNavigate: (tab: NavTab) => void
   onSelectThread: (tid: string) => void
+  onOpenSettings?: OpenSettingsHandler
 }) {
   const approval = useEntity(store, 'approval', selection?.kind === 'approval' ? selection.id : undefined)?.data
 
@@ -1103,6 +1107,8 @@ export function InspectorPane({
           <SelfItemInspector id={selection.id} onDeleted={onClear} />
         ) : selection.kind === 'proposal' ? (
           <ProposalInspector id={selection.id} />
+        ) : selection.kind === 'trace' ? (
+          <TraceInspector id={selection.id} onSelect={onSelect} onOpenSettings={onOpenSettings} />
         ) : selection.kind === 'crosscheck' || selection.kind === 'reading' || selection.kind === 'outlook' || selection.kind === 'review' ? (
           <ReflectInspector kind={selection.kind} id={selection.id} onSelect={onSelect} />
         ) : (

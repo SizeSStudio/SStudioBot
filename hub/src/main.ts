@@ -89,6 +89,7 @@ import { dreamExpert, postDreamDiff, runDream } from "./memory/dream.ts";
 import { importRoutes } from "./import/routes.ts";
 import { liveImportDeps } from "./import/wire.ts";
 import { releaseNotice } from "./release.ts";
+import { countActiveBlockers } from "./audit/traces.ts";
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -249,11 +250,13 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
 }
 
 export function statusOf(hub: Pick<Hub, "db" | "startedAt" | "hubKey" | "link">): StatusRes {
+  const tc = countActiveBlockers(hub.db);
   return StatusRes.parse({
     version: VERSION, hub_sha: revision().sha, protocol: { current: PROTOCOL.current, min: PROTOCOL.min },
     hub_key_fingerprint: hub.hubKey.fingerprint, hub_pk: hub.hubKey.publicB64u,
     started_at: hub.startedAt, db_version: hub.db.userVersion(),
     relay: { enabled: consoleConf().relay.enabled, connected: hub.link.relay?.connected ?? false },
+    trace_summary: { blocked: tc.blocked, failed: tc.failed },
   });
 }
 

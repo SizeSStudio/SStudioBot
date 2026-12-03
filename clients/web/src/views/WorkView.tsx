@@ -3,16 +3,18 @@ import type { FormPayload } from '../../../../protocol/api/config-form.ts'
 import type { Event, Matter, Tidy } from '../../../../protocol/api/entities.ts'
 import type { FeishuConnectorStatusRes } from '../../../../protocol/api/itself.ts'
 import type { EventsRes, MattersRes } from '../../../../protocol/api/ledgers.ts'
+import type { TracesRes } from '../../../../protocol/api/traces.ts'
 import { bridge, type LocalHubState } from '../../../app/src/bridge.ts'
 import { actions, reviewFeishuGroups, store, useConn, w5 } from '../../../app/src/conn/client.ts'
 import { isComposingKey } from '../../../app/src/render/ime.ts'
 import { useList } from '../../../app/src/store/hooks.ts'
 import { agentProbesOf, agentsOf, isEnded, nodeStatusText, quotaLines, taskLine, taskRank } from '../../../app/src/task/status.ts'
+import { ActionTracePanel } from '../components/ActionTracePanel.tsx'
 import { ApprovalCard } from '../components/ApprovalCard.tsx'
 import { Icon } from '../lib/icons.tsx'
 import { MotionIndicator, useFlipList } from '../lib/motion.ts'
 import { fmtTime, RefusalBanner, useTarget, useViewing } from '../lib/runtime.tsx'
-import { useHubGet, type InspectorSelection } from '../lib/workbench.ts'
+import { useHubGet, type InspectorSelection, type OpenSettingsHandler } from '../lib/workbench.ts'
 
 type WorkTab = 'approvals' | 'matters' | 'tasks' | 'tidy'
 
@@ -33,12 +35,15 @@ const STATE_ZH: Record<string, string> = {
 export function WorkView({
   selection,
   onSelect,
+  onOpenSettings,
 }: {
   selection: InspectorSelection
   onSelect: (sel: InspectorSelection) => void
+  onOpenSettings?: OpenSettingsHandler
 }) {
   useViewing('work')
   const [tab, setTab] = useState<WorkTab>('approvals')
+  const [showTraces, setShowTraces] = useState(false)
   const [showHistoryApprovals, setShowHistoryApprovals] = useState(false)
   const [matterFilter, setMatterFilter] = useState<'open' | 'all'>('open')
   const [taskFilter, setTaskFilter] = useState<'all' | 'you' | 'run' | 'done'>('all')
@@ -76,6 +81,7 @@ export function WorkView({
   const { data: tidyRes, reload: reloadTidy } = useHubGet<{ seq: number; items: Tidy[] }>('/api/v1/tidy')
   const { data: eventsRes, reload: reloadEvents } = useHubGet<EventsRes>('/api/v1/events')
   const { data: feishuStatus, reload: reloadFeishuStatus } = useHubGet<FeishuConnectorStatusRes>('/api/v1/connectors/feishu/status')
+  const { data: traceSummary } = useHubGet<TracesRes>('/api/v1/traces', { limit: '1' })
   const { data: reposForm } = useHubGet<FormPayload>(dispatchOpen ? '/api/v1/config/repos.yaml/form' : null)
   const storeMatters = useList(store, 'matter')
 
@@ -270,16 +276,16 @@ export function WorkView({
                 key={t.id}
                 type="button"
                 role="tab"
-                aria-selected={tab === t.id}
+                aria-selected={!showTraces && tab === t.id}
                 data-testid={`work-tab-${t.id}`}
-                onClick={() => setTab(t.id)}
+                onClick={() => { setShowTraces(false); setTab(t.id) }}
                 className={`relative isolate px-3 py-1.5 rounded-[var(--r-inset)] text-xs font-medium transition-colors inline-flex items-center gap-1.5 ${
-                  tab === t.id
+                  !showTraces && tab === t.id
                     ? 'text-[var(--ink-primary)]'
                     : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                 }`}
               >
-                {tab === t.id ? (
+                {!showTraces && tab === t.id ? (
                   <MotionIndicator className="rounded-[var(--r-inset)] bg-[var(--bg-surface)] shadow-[var(--shadow-sm)]" />
                 ) : null}
                 <span>{t.label}</span>
@@ -317,7 +323,10 @@ export function WorkView({
           </span>
           <button
             type="button"
-            onClick={() => setTab('tasks')}
+            onClick={() => {
+              setShowTraces(false)
+              setTab('tasks')
+            }}
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)]/40 text-[var(--ink-secondary)] transition-colors"
           >
             <Icon name="server" size={11} className={onlineNodesCount > 0 ? 'text-[var(--status-ok)]' : 'text-[var(--ink-tertiary)]'} />
@@ -327,6 +336,7 @@ export function WorkView({
           <button
             type="button"
             onClick={() => {
+              setShowTraces(false)
               setTab('tidy')
               setEventSourceFilter('feishu')
             }}
@@ -354,14 +364,78 @@ export function WorkView({
               </span>
             ) : null}
           </button>
+          {(() => {
+            const blocked = traceSummary?.blocked_count ?? 0
+            const failed = traceSummary?.failed_count ?? 0
+            const issues = blocked + failed
+            const total = traceSummary?.counts.total ?? 0
+            return (
+              <button
+                type="button"
+                data-testid="work-trace-pill"
+                aria-pressed={showTraces}
+                onClick={() => setShowTraces((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors ${
+                  showTraces
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                    : issues > 0
+                      ? 'border-[var(--status-warn)]/40 bg-[var(--status-pending-bg)] text-[var(--status-warn)] font-medium hover:border-[var(--status-warn)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)]/40 text-[var(--ink-secondary)]'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    failed > 0
+                      ? 'bg-[var(--status-danger)]'
+                      : blocked > 0
+                        ? 'bg-[var(--status-warn)]'
+                        : 'bg-[var(--status-ok)]'
+                  }`}
+                />
+                <span>{issues > 0 ? `行为轨迹 · ${issues} 处异常` : '行为轨迹'}</span>
+                {issues > 0 ? (
+                  <span className="px-1.5 rounded-full bg-[var(--status-warn)] text-white text-[10px] ut-num">
+                    {issues}
+                  </span>
+                ) : total > 0 ? (
+                  <span className="text-[10.5px] text-[var(--ink-tertiary)] ut-num">{total}</span>
+                ) : null}
+              </button>
+            )
+          })()}
         </div>
       </div>
 
       {/* Main Content */}
       <div className="flex-1 overflow-y-auto px-6 py-5">
         <div className="max-w-[920px] flex flex-col gap-4">
+          {showTraces ? (
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <div className="text-sm font-semibold text-[var(--ink-primary)]">胶水层行为轨迹</div>
+                  <div className="text-xs text-[var(--ink-tertiary)] mt-0.5">
+                    分拣、推送、审批、镜头、任务与守卫全链路留痕；点击任意条目在右侧检查器查看时间线。
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowTraces(false)}
+                  className="ut-btn-ghost px-2.5 py-1 text-xs"
+                >
+                  返回办事视图
+                </button>
+              </div>
+              <ActionTracePanel
+                selection={selection}
+                onSelect={onSelect}
+                onOpenSettings={onOpenSettings}
+              />
+            </div>
+          ) : null}
+
           {/* 1. Approvals */}
-          {tab === 'approvals' ? (
+          {!showTraces && tab === 'approvals' ? (
             <>
               <div className="flex items-center justify-between">
                 <div className="text-xs font-medium text-[var(--ink-secondary)]">
@@ -415,7 +489,7 @@ export function WorkView({
           ) : null}
 
           {/* 2. Matters */}
-          {tab === 'matters' ? (
+          {!showTraces && tab === 'matters' ? (
             <>
               <div className="flex items-center justify-between">
                 <div className="flex gap-1.5">
@@ -484,7 +558,7 @@ export function WorkView({
           ) : null}
 
           {/* 3. Tasks & Nodes */}
-          {tab === 'tasks' ? (
+          {!showTraces && tab === 'tasks' ? (
             <>
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex gap-1.5">
@@ -755,7 +829,7 @@ export function WorkView({
           ) : null}
 
           {/* 4. Tidy & Captured Events */}
-          {tab === 'tidy' ? (
+          {!showTraces && tab === 'tidy' ? (
             <div className="flex flex-col gap-5">
               {/* Feishu Group & DM Observer Explicit Confirmation Card (DESIGN §触2.5) */}
               {showFeishuReviewBanner && feishuStatus?.groups ? (

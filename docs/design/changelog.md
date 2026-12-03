@@ -2,6 +2,13 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 胶水层行为全过程可审计与可视化（#117，2026-12-03）
+更新 §底3.9（同步更新 `tech/03-hub.md`、`tech/04-schema.md`）：
+- **统一只追加行为审计账本**：新增 `hub/src/db/v3.sql`（`action_traces` STRICT 表及 4 个查询索引，纳入 `cleanupDaily` 30 天滚动清理）与 `hub/src/audit/traces.ts`（`recordTrace` 防抛错、自动过滤密钥/敏感字段、对 `queued`/`blocked`/`failed` 强制保证非空可读 `blocker_reason`、规范化 `trace_id` 避免路由特殊字符，提供按 `trace_id` 聚合查询 `listTraceGroups`、时间线下钻 `getTraceTimeline` 与阻塞计数 `countActiveBlockers`）。
+- **6 类胶水链路全过程留痕**：覆盖 `triage`（飞书观察器授权/群审/跳过/reaction 自动关闭与分拣定级、入账、起草/升级耗时与原因）、`push`（推送队列入队/夜间或省心延后/配额/投递、发件箱路由/缺 `admin_chat` 或插件阻塞/重试失败、`chat:admin` 回退用户私聊、定时器 `quiet_defer` 顺延与收口）、`approval`（起草、不可用草稿降级校验、决定越权拦截、批准/拒绝/作废/过期与回执）、`lens`（入队、执行器就绪检查未就绪时写 `blocked` + `action_hint=settings:models`、选中执行器、耗时与成功/失败落账，不落生辰或解读全文）、`task`（派发、422 不可用执行器阻塞、`waiting_node` 离线等待、权限门禁卡、工具错误/CI 门禁、终态耗时与 PR 引用）、`guard`（工具列拒绝、`selfGuard`、`commandGuard` 及原生 `agy-permission` 放行/拦截/审批卡结果，不落原始命令或私密正文）。
+- **协议与只读 API（严格加法）**：`protocol/api/traces.ts` 新增 `ActionTraceStep`、`ActionTraceSummary`、`TracesRes`、`TraceDetailRes` 并注册到 `protocol/schemas.ts`；`hub/src/api/index.ts` 新增 `GET /api/v1/traces` 与 `GET /api/v1/traces/:traceId`（只读，`node` 角色 403），`GET /api/v1/status` 可选增量附带 `trace_summary`。
+- **桌面端克制审阅入口**：保持 4 主分区不变；新增 `clients/web/src/components/ActionTracePanel.tsx` 与 `InspectorPane` `trace` 下钻时间线，默认高亮 `blocked`/`failed` 并附一键跳转配置入口，已完成步骤默认折叠收纳；接入 `WorkView` 顶部运行状态胶囊（`work-trace-pill`）与 `设置 › 状态`（`StatusPane`）区块。未放宽任何权限、审批、守卫或 D 级红线。
+
 ### 解耦镜头（Lens）与 Worker 执行器绑定，接入一等 `agy` 节点适配器（#116，2026-12-03）
 更新 §办1.1、§办3.1、§办3.2 与 §参3：
 - **协议只增不减**：`protocol/node/hello.ts` 新增 `AgentProbe`，在 `Hello` 增加可选 `agent_probes`、在 `AgentInfo` 增加可选 `offline`；`protocol/api/entities.ts` `Node` 透出可选 `agent_probes`；`protocol/api/itself.ts` `ModelsRes` 增加可选 `executors`；`protocol/api/ledgers.ts` `LensesRes` 增加可选 `executor` 实时状态。

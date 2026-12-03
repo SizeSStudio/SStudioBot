@@ -7,6 +7,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { privacyCol, type Col } from "../turn.ts";
 import { guardCheck, hardRedLine, selfGuard, type GuardVerdict } from "../tools/guard.ts";
+import { recordTrace } from "../audit/traces.ts";
+import type { Db } from "../db/db.ts";
 
 export type PermissionMode = "bold" | "controlled" | "strict";
 export type Verdict =
@@ -21,6 +23,8 @@ export interface PermissionEnv {
   ownTool: boolean;
   /** explicit user-configured review patterns (default empty); hits trigger a glance approval card */
   reviewPatterns?: readonly string[];
+  /** optional trace sink; records sanitized verdict metadata (never rawInput or private content) */
+  trace?: { db: Db; traceId: string; runId?: string };
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -177,7 +181,62 @@ function matchReviewPattern(r: NativeRequest, paths: string[], patterns: readonl
   return undefined;
 }
 
-export function classifyNative(r: NativeRequest, env: PermissionEnv): Verdict {
+/** Record a sanitized native-tool permission decision (never persists rawInput, raw commands, or private text). */
+export function recordNativePermissionTrace(
+  db: Db | undefined | null,
+  o: {
+    traceId: string;
+    runId?: string;
+    kind: string;
+    mode: PermissionMode;
+    col: Col;
+    verdict: Verdict;
+    sessionAllowHit?: boolean;
+    approvalId?: number;
+  },
+) {
+  if (!db) return;
+  const { verdict } = o;
+  const allowed = verdict.act === "allow" || o.sessionAllowHit === true;
+  const stage = o.sessionAllowHit ? "allow" : verdict.act === "allow" ? "allow" : verdict.act === "ask" ? "ask_card" : "deny";
+  const refs = [
+    ...(o.runId ? [`run:${o.runId}`] : []),
+    ...(o.approvalId != null ? [`approval:${o.approvalId}`] : []),
+  ];
+  const hint = verdict.act === "deny" && o.mode === "strict"
+    ? "settings:models"
+    : verdict.act === "ask" && verdict.cls.startsWith("review:")
+      ? "settings:config:models.yaml"
+      : undefined;
+  recordTrace(db, {
+    trace_id: o.traceId,
+    category: "guard",
+    actor: "agy-permission",
+    stage,
+    status: allowed ? "done" : "blocked",
+    summary: o.sessionAllowHit
+      ? `原生权限按本会话允许放行（${o.kind || "tool"}）`
+      : verdict.act === "allow"
+        ? `原生权限放行（${o.kind || "tool"} · ${o.mode}）`
+        : verdict.act === "ask"
+          ? `原生权限转看一眼审批（${o.kind || "tool"} · ${verdict.cls}）`
+          : `原生权限拦截（${o.kind || "tool"}）`,
+    reason: verdict.why,
+    ...(!allowed ? { blocker_reason: verdict.why } : {}),
+    ...(hint ? { action_hint: hint } : {}),
+    refs,
+    detail: {
+      kind: o.kind || "tool",
+      mode: o.mode,
+      col: o.col,
+      act: verdict.act,
+      cls: verdict.act === "ask" ? verdict.cls : null,
+      session_allow: !!o.sessionAllowHit,
+    },
+  });
+}
+
+function classifyNativeCore(r: NativeRequest, env: PermissionEnv): Verdict {
   const isUserTurn = env.col === "typed";
   // UnTread's own tools: callTool's column, guards and L2 gate decide (send → card, always)
   if (env.ownTool) return { act: "allow", why: "UnTread 工具" };
@@ -229,6 +288,21 @@ export function classifyNative(r: NativeRequest, env: PermissionEnv): Verdict {
   }
   // switch_mode (could leave the agent's permission mode) and anything unknown: ask
   return { act: "ask", why: `没见过的操作（${kind || "unknown"}）`, cls: `other:${kind || "unknown"}` };
+}
+
+export function classifyNative(r: NativeRequest, env: PermissionEnv): Verdict {
+  const verdict = classifyNativeCore(r, env);
+  if (env.trace) {
+    recordNativePermissionTrace(env.trace.db, {
+      traceId: env.trace.traceId,
+      runId: env.trace.runId,
+      kind: r.kind,
+      mode: env.mode,
+      col: env.col,
+      verdict,
+    });
+  }
+  return verdict;
 }
 
 /** The glance card's three choices (#94). allow_always is never forwarded to agy: 本会话允许 lives in the runner. */

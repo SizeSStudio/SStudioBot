@@ -2,17 +2,26 @@ import { useMemo } from 'react'
 import type { z } from 'zod'
 import type { HealthRes, OverviewRes, UsageRes } from '../../../../../../protocol/api/itself.ts'
 import { useHubMeta } from '../../../../../app/src/conn/client.ts'
+import { ActionTracePanel } from '../../../components/ActionTracePanel.tsx'
 import { EmptyCard, SettingsPageHeader, SettingsRow, SettingsSection, StatusPill } from '../../../components/ui.tsx'
 import { Icon } from '../../../lib/icons.tsx'
 import { fmtTime } from '../../../lib/runtime.tsx'
-import { useHubGet } from '../../../lib/workbench.ts'
+import { useHubGet, type InspectorSelection, type OpenSettingsHandler } from '../../../lib/workbench.ts'
 
 type OverviewData = z.infer<typeof OverviewRes>
 type HealthData = z.infer<typeof HealthRes>
 
 // ── 3. Status & Weekly Health Pane ───────────────────────────────────────────────────────────────────────
 
-export function StatusPane() {
+export function StatusPane({
+  selection = null,
+  onSelect,
+  onOpenSettings,
+}: {
+  selection?: InspectorSelection
+  onSelect?: (sel: InspectorSelection) => void
+  onOpenSettings?: OpenSettingsHandler
+} = {}) {
   const hubMeta = useHubMeta()
   const { data: ov, loading: ovLoading, reload: reloadOv } = useHubGet<OverviewData>('/api/v1/overview')
   const { data: usage, reload: reloadUsage } = useHubGet<UsageRes>('/api/v1/usage', { days: '14' })
@@ -85,6 +94,19 @@ export function StatusPane() {
               </div>
             </div>
           </div>
+
+          <SettingsSection
+            title="胶水层行为轨迹"
+            description="分拣、推送、审批、镜头、任务与守卫全过程留痕；点击任意条目可在右侧检查器展开步骤时间线。"
+          >
+            <div className="p-4">
+              <ActionTracePanel
+                selection={selection}
+                onSelect={(sel) => onSelect?.(sel)}
+                onOpenSettings={onOpenSettings}
+              />
+            </div>
+          </SettingsSection>
 
           <SettingsSection title="服务与通道健康探针">
             {ov.health.length === 0 ? (

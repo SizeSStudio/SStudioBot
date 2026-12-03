@@ -17,6 +17,7 @@ import { assertLoud } from "../import/quiet.ts";
 import { PRIVATE_CHANNEL, PRIVATE_FCM, ruleOf } from "./table.ts";
 import { Presence } from "./presence.ts";
 import type { FcmResult, FcmSender } from "./fcm.ts";
+import { recordTrace } from "../audit/traces.ts";
 
 const MIN = 60_000, DAY = 86_400_000;
 const OPEN = "('wait','counted','night','sent')";
@@ -49,12 +50,26 @@ export function enqueue(db: Db, it: PushItem, now = Date.now()): number {
   return db.tx(() => {
     const hit = db.one<{ id: number }>("SELECT id FROM push_queue WHERE cat = ? AND ref = ?", it.cat, it.ref);
     if (hit) return hit.id;
-    return Number(db.run(
+    const id = Number(db.run(
       `INSERT INTO push_queue(cat, ref, lane, domain, urgent, quota, text, state, not_before, deadline, expires_at, enq_at)
        VALUES (?,?,?,?,?,?,?,'wait',?,?,?,?)`,
       it.cat, it.ref, it.lane ?? null, it.domain ?? "work", r.urgent ? 1 : 0, r.quota ? 1 : 0, it.text,
       it.not_before ?? null, r.waitQuiet ? now + g.max_delay_minutes * MIN : null, it.expires_at ?? null, now,
     ).lastInsertRowid);
+    const domain = it.domain ?? "work";
+    recordTrace(db, {
+      trace_id: `push:${id}`,
+      category: "push",
+      actor: "push-queue",
+      stage: "enqueue",
+      status: "queued",
+      summary: `推送入队（${it.cat}）→ ${domain === "personal" ? "私人提醒" : it.ref}`,
+      blocker_reason: `等待推送路由与时机检查（${it.cat}，出口 ${domain === "personal" ? "main" : r.outlet}）`,
+      refs: [it.ref],
+      detail: { cat: it.cat, domain, urgent: r.urgent, quota: r.quota, outlet: domain === "personal" ? "main" : r.outlet },
+      ts: now,
+    });
+    return id;
   });
 }
 
@@ -137,7 +152,20 @@ export function markRead(db: Db, r: { ref: string; upto_ts?: number | null; via:
       `SELECT id, ref FROM push_queue WHERE state IN ${OPEN} AND snooze IS NULL
          AND (ref = ? OR substr(ref, 1, ?) = ? OR (? IS NOT NULL AND lane = ? AND enq_at <= ?))`,
       r.ref, r.ref.length + 1, `${r.ref}:`, lane ?? null, lane ?? null, upto ?? now);
-    for (const p of rows) db.run("UPDATE push_queue SET state = 'done', closed_at = ? WHERE id = ?", now, p.id);
+    for (const p of rows) {
+      db.run("UPDATE push_queue SET state = 'done', closed_at = ? WHERE id = ?", now, p.id);
+      recordTrace(db, {
+        trace_id: `push:${p.id}`,
+        category: "push",
+        actor: r.via,
+        stage: "read_close",
+        status: "done",
+        summary: "用户已查看，待推送自动收口",
+        reason: `已通过 ${r.via} 标记已读`,
+        refs: [p.ref],
+        ts: now,
+      });
+    }
     return db.one<Row>("SELECT * FROM reads WHERE ref = ?", r.ref)!;
   });
 }
@@ -186,6 +214,16 @@ export function morningFacts(db: Db, now = Date.now(), lane = "feishu:dm:owner")
         db.run("UPDATE push_queue SET state = 'done', closed_at = ?, sent_json = ? WHERE id = ? AND state = 'night'",
           now, JSON.stringify([{ via: "morning", at: now, ok: true }]), Number(r.id));
         if (r.snooze && String(r.ref).startsWith("approval:")) db.emit("approval", String(r.ref).slice(9));
+        recordTrace(db, {
+          trace_id: `push:${Number(r.id)}`,
+          category: "push",
+          actor: "morning",
+          stage: "deliver",
+          status: "done",
+          summary: "夜间攒存条目已合并进早报送达",
+          refs: [String(r.ref)],
+          ts: now,
+        });
       }
       if (askDay3) db.kvSet("ease.asked", String(ease.since));
     }),
@@ -212,6 +250,7 @@ export class Push {
   #timer: ReturnType<typeof setInterval> | undefined;
   #running: Promise<void> | null = null;
   #again = false;
+  #quietTraced = new Set<number>();
 
   constructor(d: PushDeps) {
     this.#d = d; this.db = d.db;
@@ -266,8 +305,21 @@ export class Push {
     // past send_by: void, whatever state it is in (§底3.3)
     db.tx(() => {
       for (const r of db.all<Row>(`SELECT id, ref, snooze FROM push_queue WHERE state IN ${OPEN} AND expires_at IS NOT NULL AND expires_at <= ?`, now)) {
-        close(Number(r.id), "void", null);
+        const pid = Number(r.id);
+        close(pid, "void", null);
+        this.#quietTraced.delete(pid);
         if (r.snooze && String(r.ref).startsWith("approval:")) db.emit("approval", String(r.ref).slice(9));
+        recordTrace(db, {
+          trace_id: `push:${pid}`,
+          category: "push",
+          actor: "push-queue",
+          stage: "expire",
+          status: "failed",
+          summary: "推送已过有效期（expires_at），自动作废",
+          blocker_reason: "推送超过有效期仍未送达，已自动作废",
+          refs: [String(r.ref)],
+          ts: now,
+        });
       }
     });
     // no morning job to take the night's batch (it is off): what was held goes out by day instead of never
@@ -285,8 +337,39 @@ export class Push {
       let used = usedToday(db, now);
       for (const r of due) {
         const id = Number(r.id), rule = ruleOf(String(r.cat));
-        if (ease && !rule.ease) { close(id, "void", [{ via: "ease", at: now, ok: false }]); continue; }
-        if (present && this.#viewed(r, viewing)) { close(id, "done", [{ via: "viewing", at: now, ok: true }]); continue; }
+        const refStr = String(r.ref);
+        if (ease && !rule.ease) {
+          close(id, "void", [{ via: "ease", at: now, ok: false }]);
+          this.#quietTraced.delete(id);
+          recordTrace(db, {
+            trace_id: `push:${id}`,
+            category: "push",
+            actor: "push-router",
+            stage: "route",
+            status: "done",
+            summary: `省心模式收敛推送（${String(r.cat)}）`,
+            reason: "当前处于省心模式，按路由表不打扰推送",
+            refs: [refStr],
+            ts: now,
+          });
+          continue;
+        }
+        if (present && this.#viewed(r, viewing)) {
+          close(id, "done", [{ via: "viewing", at: now, ok: true }]);
+          this.#quietTraced.delete(id);
+          recordTrace(db, {
+            trace_id: `push:${id}`,
+            category: "push",
+            actor: "push-router",
+            stage: "route",
+            status: "done",
+            summary: "用户正查看对应视图，免重复推送",
+            reason: "客户端在场且正查看该条目",
+            refs: [refStr],
+            ts: now,
+          });
+          continue;
+        }
         if (night) {
           const end = nightEnd(now);
           const allowed = g.push.night_allow.includes(String(r.cat))
@@ -294,16 +377,78 @@ export class Push {
           if (!allowed) {
             if (rule.nightToEnd) db.run("UPDATE push_queue SET not_before = ?, deadline = NULL WHERE id = ?", end, id);
             else db.run("UPDATE push_queue SET state = 'night', deadline = NULL WHERE id = ?", id);
+            recordTrace(db, {
+              trace_id: `push:${id}`,
+              category: "push",
+              actor: "push-router",
+              stage: "quiet_defer",
+              status: "queued",
+              summary: `夜间静默窗口推迟推送（${String(r.cat)}）`,
+              blocker_reason: `当前处于夜间静默（${g.push.night.from}–${g.push.night.to}），${rule.nightToEnd ? "顺延至夜间结束" : "已归入明早早报"}`,
+              action_hint: "settings:config:gate.yaml",
+              refs: [refStr],
+              ts: now,
+            });
             continue;
           }
         }
-        if (present && !rule.message) { if (r.state !== "counted") db.run("UPDATE push_queue SET state = 'counted' WHERE id = ?", id); continue; }
+        if (present && !rule.message) {
+          if (r.state !== "counted") {
+            db.run("UPDATE push_queue SET state = 'counted' WHERE id = ?", id);
+            recordTrace(db, {
+              trace_id: `push:${id}`,
+              category: "push",
+              actor: "push-router",
+              stage: "route",
+              status: "queued",
+              summary: "用户在客户端在场，暂只计数不弹窗",
+              blocker_reason: "用户当前在客户端活跃，待离开后再按需补推",
+              refs: [refStr],
+              ts: now,
+            });
+          }
+          continue;
+        }
         // 对话中先等 — until the deadline (enqueued + max_delay)
-        if (rule.waitQuiet && !(r.deadline != null && now >= Number(r.deadline)) && (!quiet || this.#busy((r.lane as string | null) ?? null))) continue;
+        if (rule.waitQuiet && !(r.deadline != null && now >= Number(r.deadline)) && (!quiet || this.#busy((r.lane as string | null) ?? null))) {
+          if (!this.#quietTraced.has(id)) {
+            this.#quietTraced.add(id);
+            recordTrace(db, {
+              trace_id: `push:${id}`,
+              category: "push",
+              actor: "push-router",
+              stage: "quiet_defer",
+              status: "queued",
+              summary: `对话活跃中，静默窗顺延推送（${String(r.cat)}）`,
+              blocker_reason: `等待会话静默满 ${g.push.quiet_minutes} 分钟后再发（最长顺延 ${g.push.max_delay_minutes} 分钟）`,
+              action_hint: "settings:config:gate.yaml",
+              refs: [refStr],
+              ts: now,
+            });
+          }
+          continue;
+        }
         if (Number(r.quota) === 1) {
-          if (used >= g.proactive_daily_cap) { db.run("UPDATE push_queue SET state = 'night', deadline = NULL WHERE id = ?", id); continue; }
+          if (used >= g.proactive_daily_cap) {
+            db.run("UPDATE push_queue SET state = 'night', deadline = NULL WHERE id = ?", id);
+            this.#quietTraced.delete(id);
+            recordTrace(db, {
+              trace_id: `push:${id}`,
+              category: "push",
+              actor: "push-router",
+              stage: "quiet_defer",
+              status: "queued",
+              summary: `达到今日主动消息上限，顺延至早报（${String(r.cat)}）`,
+              blocker_reason: `今日主动推送额度已满（${used}/${g.proactive_daily_cap}），顺延至明早早报`,
+              action_hint: "settings:config:gate.yaml",
+              refs: [refStr],
+              ts: now,
+            });
+            continue;
+          }
           used++;
         }
+        this.#quietTraced.delete(id);
         // an alert while I'm here: the outlet only, the phone stays quiet (I'm at a client)
         send.push({ r, fcm: !present });
       }
@@ -313,6 +458,7 @@ export class Push {
 
   /** D1: urgent = FCM and the channel; D15: the rest = FCM if it took it, else the channel. */
   async #send(r: Row, now: number, fcm = true) {
+    const t0 = Date.now();
     const { db } = this;
     const id = Number(r.id), rule = ruleOf(String(r.cat)), personal = r.domain === "personal";
     const n = openCount(db);
@@ -342,15 +488,17 @@ export class Push {
         ways.push({ via: "fcm", at: now, ok: res === "ok", ...(res !== "ok" ? { why: res } : {}) });
       }
     }
+    let committed = false;
+    let outletUsed = personal ? "main" : rule.outlet;
     db.tx(() => {
       // still open? (read or decided while FCM was answering)
       const cur = db.one<{ state: string }>("SELECT state FROM push_queue WHERE id = ?", id);
       if (!cur || !["wait", "counted"].includes(cur.state)) return;
       if (rule.urgent || !fcmOk) {
         // personal never goes to a shared outlet (§读5.1)
-        const outlet = personal ? "main" : rule.outlet;
+        outletUsed = personal ? "main" : rule.outlet;
         // a client reads cards and rows from its own views; an alert has none, so its client copy goes out here
-        const ids = toOutlet(db, outlet, personal ? PRIVATE_CHANNEL : line + more, { lane: (r.lane as string | null) ?? undefined, idem: `push:${id}`, noClient: !rule.message });
+        const ids = toOutlet(db, outletUsed, personal ? PRIVATE_CHANNEL : line + more, { lane: (r.lane as string | null) ?? undefined, idem: `push:${id}`, noClient: !rule.message });
         ways.push(...(ids.length ? ids.map((o) => ({ via: "channel", at: now, ok: true, outbox_id: o })) : [{ via: "channel", at: now, ok: false, why: "no channel running" }]));
       }
       // an alert asks nothing of me once it is out: it doesn't stay open in 「N 条」
@@ -358,7 +506,47 @@ export class Push {
       db.run("UPDATE push_queue SET state = ?, sent_at = ?, sent_json = ?, closed_at = ? WHERE id = ?",
         open ? "sent" : "done", now, JSON.stringify(ways), open ? null : now, id);
       if (r.snooze && String(r.ref).startsWith("approval:")) db.emit("approval", String(r.ref).slice(9));
+      committed = true;
     });
+    if (committed) {
+      const okWays = ways.filter((w) => w.ok);
+      const outboxRefs = ways.filter((w) => w.outbox_id != null).map((w) => `outbox:${w.outbox_id}`);
+      const refs = [String(r.ref), ...outboxRefs];
+      const elapsed = Date.now() - t0;
+      if (okWays.length === 0) {
+        const whyList = ways.map((w) => `${w.via}:${w.why ?? "失败"}`).join("；") || "无可用推送出口";
+        recordTrace(db, {
+          trace_id: `push:${id}`,
+          category: "push",
+          actor: `outlet:${outletUsed}`,
+          stage: "route",
+          status: "blocked",
+          summary: `推送投递阻塞（${String(r.cat)} → 出口组 ${outletUsed}）`,
+          blocker_reason: `没有可用的推送通道（${whyList}），请检查外部连接或 channels.yaml 出口组配置`,
+          action_hint: "settings:connectors",
+          duration_ms: elapsed,
+          refs,
+          detail: { cat: String(r.cat), outlet: outletUsed, ways: ways.map((w) => ({ via: w.via, ok: w.ok, why: w.why ?? null })) },
+          ts: now,
+        });
+      } else {
+        const waitingOutbox = outboxRefs.length > 0 && !fcmOk;
+        recordTrace(db, {
+          trace_id: `push:${id}`,
+          category: "push",
+          actor: [...new Set(okWays.map((w) => w.via))].join("+"),
+          stage: waitingOutbox ? "route" : "deliver",
+          status: waitingOutbox ? "running" : "done",
+          summary: waitingOutbox
+            ? `推送已路由至出口组「${outletUsed}」等待发件箱送达（${outboxRefs.length} 路）`
+            : `推送已送达（${okWays.map((w) => w.via).join("+")}）`,
+          duration_ms: elapsed,
+          refs,
+          detail: { cat: String(r.cat), outlet: outletUsed, fcm_ok: fcmOk, outbox_count: outboxRefs.length },
+          ts: now,
+        });
+      }
+    }
     log("push", "sent", { id, cat: r.cat, ways: ways.map((w) => `${w.via}:${w.ok ? "ok" : "no"}`).join(",") });
   }
 }

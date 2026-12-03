@@ -12,7 +12,7 @@ import {
   usePersistedWidth,
   type InspectorSelection,
   type NavTab,
-  type SettingsPane,
+  type OpenSettingsHandler,
 } from '../lib/workbench.ts'
 import { CommandPalette } from './CommandPalette.tsx'
 import { InspectorPane } from './InspectorPane.tsx'
@@ -69,7 +69,7 @@ export function WorkbenchShell({
   onNewThread: (domain?: 'work' | 'personal') => void
   selection: InspectorSelection
   onSelect: (sel: InspectorSelection) => void
-  onOpenSettings: (pane: SettingsPane) => void
+  onOpenSettings: OpenSettingsHandler
   children: ReactNode
 }) {
   const c = useConn()
@@ -190,7 +190,12 @@ export function WorkbenchShell({
   }, [selection, setInspectorOpen])
 
   // Inspector enter/exit presence (docked vs. narrow-window overlay) + focus hand-off.
-  const inspectorShown = activeTab !== 'settings' && inspectorOpen
+  // Keep Settings spacious 2-pane by default, but allow right Inspector drill-down when inspecting a trace from StatusPane.
+  const inspectorShown = (activeTab !== 'settings' || selection?.kind === 'trace') && inspectorOpen
+  const handleCloseInspector = useCallback(() => {
+    setInspectorOpen(false)
+    if (activeTab === 'settings' && selection?.kind === 'trace') onSelect(null)
+  }, [activeTab, selection, onSelect, setInspectorOpen])
   const docked = usePresence(inspectorShown && !narrowWindow)
   const overlay = usePresence(inspectorShown && narrowWindow)
   const inspectorHostRef = useRef<HTMLDivElement>(null)
@@ -952,10 +957,11 @@ export function WorkbenchShell({
                 <InspectorPane
                   selection={selection}
                   onClear={() => onSelect(null)}
-                  onClose={() => setInspectorOpen(false)}
+                  onClose={handleCloseInspector}
                   onSelect={onSelect}
                   onNavigate={onNavigate}
                   onSelectThread={onSelectThread}
+                  onOpenSettings={onOpenSettings}
                 />
               </div>
             </div>
@@ -966,7 +972,7 @@ export function WorkbenchShell({
           <div
             data-closing={overlay.closing || undefined}
             className="ut-fade absolute inset-0 z-30 flex justify-end bg-black/20 backdrop-blur-[1px]"
-            onClick={() => setInspectorOpen(false)}
+            onClick={handleCloseInspector}
           >
             <div
               ref={inspectorHostRef}
@@ -980,10 +986,11 @@ export function WorkbenchShell({
               <InspectorPane
                 selection={selection}
                 onClear={() => onSelect(null)}
-                onClose={() => setInspectorOpen(false)}
+                onClose={handleCloseInspector}
                 onSelect={onSelect}
                 onNavigate={onNavigate}
                 onSelectThread={onSelectThread}
+                onOpenSettings={onOpenSettings}
               />
             </div>
           </div>

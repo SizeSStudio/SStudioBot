@@ -16,7 +16,7 @@ import type { LensExecutorStatus } from "../../../protocol/api/ledgers.ts";
 import type { ToolCall, ToolCallRes } from "../../../protocol/node/v1.ts";
 import { executorsConf, harnessConf, type ExecutorChoice, type HarnessKind } from "../config/load.ts";
 import { log } from "../log.ts";
-import { chartFiles, pluginDir, skillFiles } from "./chart.ts";
+import { chartFiles, kbFiles, skillFiles } from "./chart.ts";
 import type { LensAnswer, LensJob, LensRunner } from "./lens.ts";
 import { recordTrace } from "../audit/traces.ts";
 
@@ -218,10 +218,12 @@ export function nodeLensRunner(d: LensRunnerDeps): {
       throw new Error(reason);
     }
     const chosen = st.active;
-    const made = await charts(job, { plugin: d.plugin ?? pluginDir() });
+    const made = await charts(job, d.plugin ? { plugin: d.plugin } : {});
     const files: Record<string, string> = {
       "job.md": PREFACE + job.prompt + "\n",
-      ...job.files, ...made.files, ...skillFiles(job.skills, d.plugin ?? pluginDir()),
+      ...job.files, ...made.files,
+      ...skillFiles(job.skills, d.plugin),
+      ...kbFiles(job.lens, d.plugin),
     };
     // goal stays generic: the material (and any birth data) is only behind kb_read, never in the task row or lane
     const t = d.engine.start({

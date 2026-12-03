@@ -5,7 +5,7 @@ import {
   type LocalHubState,
   type Pairing as BridgePairing,
   type TunnelStatus,
-} from '../../../../../app/src/bridge.ts'
+} from '../../../../../shared/src/bridge.ts'
 import {
   actions,
   defaultName,
@@ -14,9 +14,9 @@ import {
   unpair,
   useHubMeta,
   usePairing,
-} from '../../../../../app/src/conn/client.ts'
-import { useList } from '../../../../../app/src/store/hooks.ts'
-import { agentProbesOf, agentsOf, nodeStatusText } from '../../../../../app/src/task/status.ts'
+} from '../../../conn/client.ts'
+import { useList } from '../../../store/hooks.ts'
+import { agentProbesOf, agentsOf, nodeStatusText } from '../../../../../shared/src/task/status.ts'
 import { ModalSheet, SettingsPageHeader, SettingsRow, SettingsSection, StatusPill } from '../../../components/ui.tsx'
 import { Icon } from '../../../lib/icons.tsx'
 import { fmtTime } from '../../../lib/runtime.tsx'

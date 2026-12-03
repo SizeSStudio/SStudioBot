@@ -4,8 +4,8 @@
 // - 全程纯文本安全渲染（零原始 HTML、零远程资源），严守克制调性
 import { useEffect, useMemo, useState } from 'react'
 import type { SelfItem } from '../../../../protocol/api/entities.ts'
-import { w5 } from '../../../app/src/conn/client.ts'
-import { isComposingKey } from '../../../app/src/render/ime.ts'
+import { w5 } from '../conn/client.ts'
+import { isComposingKey } from '../../../shared/src/render/ime.ts'
 import { Icon } from '../lib/icons.tsx'
 import {
   formatDayHeader,

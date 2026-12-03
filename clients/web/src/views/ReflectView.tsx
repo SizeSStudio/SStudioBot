@@ -9,9 +9,9 @@ import type {
   SelfItemsRes as SelfItemsResSchema,
   TimelineRes,
 } from '../../../../protocol/api/ledgers.ts'
-import { store, w5 } from '../../../app/src/conn/client.ts'
-import { isComposingKey } from '../../../app/src/render/ime.ts'
-import { useList } from '../../../app/src/store/hooks.ts'
+import { store, w5 } from '../conn/client.ts'
+import { isComposingKey } from '../../../shared/src/render/ime.ts'
+import { useList } from '../store/hooks.ts'
 import { DailyCompareCard } from '../components/DailyCompareCard.tsx'
 import { DisagreementsSection } from '../components/DisagreementsSection.tsx'
 import { KbWorkbenchPanel } from '../components/KbWorkbenchPanel.tsx'

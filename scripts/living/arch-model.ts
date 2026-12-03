@@ -433,7 +433,7 @@ export const SUBSYSTEM_SPECS: readonly SubsystemArchSpec[] = [
         dataIn: "Relay WebSocket 密文流 + UI Action",
         dataOut: "响应式前端状态 + 加密 Req 帧",
         gate: "校验 Hub 公钥指纹，防中继中间人",
-        anchors: ["clients/app/src/conn/machine.ts", "clients/app/src/conn/client.ts", "clients/app/src/store/store.ts", "clients/app/src/w5/actions.ts"],
+        anchors: ["clients/shared/src/conn/machine.ts", "clients/shared/src/conn/runtime.ts", "clients/shared/src/store/store.ts", "clients/shared/src/w5/actions.ts"],
       },
       {
         id: "cli-mobile",
@@ -760,7 +760,7 @@ export const DATA_FLOW_SPECS: readonly DataFlowSpec[] = [
         actor: "ChatView + conn/machine.ts",
         action: "收集文本与附件引用，通过共享连接状态机封装 POST /api/v1/inputs 请求帧并用当前 Noise 会话密钥加密。",
         payload: "Req(/api/v1/inputs) → Noise AEAD 密文帧",
-        anchors: ["clients/web/src/views/ChatView.tsx", "clients/app/src/conn/machine.ts"],
+        anchors: ["clients/web/src/views/ChatView.tsx", "clients/shared/src/conn/machine.ts"],
       },
       {
         id: "s2",
@@ -1134,7 +1134,7 @@ export const DATA_FLOW_SPECS: readonly DataFlowSpec[] = [
         action: "页面仅经 ut-app:// 协议加载，响应头强制注入严格 CSP（仅允许连接已配对 Relay 原点），阻断一切远程图片/字体/脚本与原始 HTML 执行；每次 CI 跑 --selftest 验证 0 违规。",
         payload: "ut-app:// + Content-Security-Policy 响应头",
         gate: "CI --selftest 注入恶意样本，外发请求与 CSP 违规必须双 0",
-        anchors: ["clients/desktop/protocol.ts", "clients/app/src/selftest/evil.ts"],
+        anchors: ["clients/desktop/protocol.ts", "clients/shared/src/selftest/evil.ts"],
       },
     ],
   },

@@ -123,11 +123,9 @@ export function stageDesktop(): void {
     return base !== 'test' && base !== 'data' && base !== 'node_modules'
   })
 
-  // 2) Client helpers imported by desktop main process
-  for (const rel of [
-    'clients/app/src/conn/pairCode.ts',
-    'clients/app/src/render/links.ts',
-  ]) copyFile(rel)
+  // 2) Zero-framework shared client modules imported by desktop main process
+  copyDir('clients/shared/src')
+  copyFile('clients/shared/package.json')
 
   // 3) Desktop main/preload sources (no tests, no tsconfig) + built web assets
   for (const name of readdirSync(desktopDir)) {

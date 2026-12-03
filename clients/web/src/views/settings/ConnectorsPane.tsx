@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { z } from 'zod'
-import type { FormPayload } from '../../../../../protocol/api/config-form.ts'
+import type { FormFieldError, FormPayload } from '../../../../../protocol/api/config-form.ts'
 import type {
   ConfigRefused,
   FeishuConnectorStatusRes,
@@ -10,8 +10,8 @@ import type {
   SecretsRes,
   SourcesRes,
 } from '../../../../../protocol/api/itself.ts'
-import { conn, reviewFeishuGroups, w5, writes } from '../../../../app/src/conn/client.ts'
-import { classifyLink } from '../../../../app/src/render/links.ts'
+import { classifyLink } from '../../../../shared/src/render/links.ts'
+import { keyPath, visible } from '../../../../shared/src/w5/form.ts'
 import { QrSvg } from '../../components/QrSvg.tsx'
 import {
   EmptyCard,
@@ -23,10 +23,12 @@ import {
   StatusPill,
   Switch,
 } from '../../components/ui.tsx'
+import { conn, reviewFeishuGroups, w5, writes } from '../../conn/client.ts'
 import { Icon, type IconName } from '../../lib/icons.tsx'
 import { fmtTime, RefusalBanner, useTarget } from '../../lib/runtime.tsx'
 import { useHubGet } from '../../lib/workbench.ts'
 import { useLinkGate } from '../../shell/LinkGate.tsx'
+import { FormFieldRenderer } from './system/FormFieldRenderer.tsx'
 
 type SourcesData = z.infer<typeof SourcesRes>
 type GroupsData = z.infer<typeof GroupsRes>
@@ -302,16 +304,22 @@ export function ConnectorsPane({
   const [feishuMsg, setFeishuMsg] = useState<string | null>(null)
   const [feishuErr, setFeishuErr] = useState<string | null>(null)
 
-  // Add / Edit Source Modal
-  const [sourceModalMode, setSourceModalMode] = useState<'closed' | 'add' | string>('closed')
-  const [srcKind, setSrcKind] = useState<'feishu-mail' | 'git' | 'fetch' | 'command'>('feishu-mail')
-  const [srcId, setSrcId] = useState('mail')
-  const [srcEvery, setSrcEvery] = useState('10m')
-  const [srcTarget, setSrcTarget] = useState('')
-  const [srcEnabled, setSrcEnabled] = useState(true)
+  // Structured sources.yaml FormFieldRenderer state
+  const [sourcesDraft, setSourcesDraft] = useState<unknown>(null)
+  const [sourcesErrors, setSourcesErrors] = useState<FormFieldError[]>([])
+  const [sourcesSaveMsg, setSourcesSaveMsg] = useState<string | null>(null)
+  const [wizardSignal, setWizardSignal] = useState(0)
   const [srcBusy, setSrcBusy] = useState(false)
   const [srcErr, setSrcErr] = useState<string | null>(null)
   const [pendingAck, setPendingAck] = useState<{ file: string; keys: string[]; values: unknown; hash: string } | null>(null)
+  const sourcesFormSectionRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (sourcesForm) {
+      setSourcesDraft(sourcesForm.values)
+      setSourcesErrors([])
+    }
+  }, [sourcesForm])
 
   const sources = sourcesRes?.sources ?? []
   const groups = groupsRes?.groups ?? []
@@ -544,7 +552,11 @@ export function ConnectorsPane({
       setPendingAck({ file, keys: body.need_ack, values, hash })
       return { ok: false as const, ack: true }
     }
-    return { ok: false as const, error: body?.errors?.[0]?.message || body?.error || r.error }
+    return {
+      ok: false as const,
+      error: body?.errors?.[0]?.message || body?.error || r.error,
+      errors: body?.errors ?? [],
+    }
   }
 
   const toggleFeishuDm = async (next: boolean) => {
@@ -563,25 +575,22 @@ export function ConnectorsPane({
 
   const openAddSource = () => {
     setSrcErr(null)
-    setSrcKind('feishu-mail')
-    setSrcId('mail')
-    setSrcEvery('10m')
-    setSrcTarget('')
-    setSrcEnabled(true)
-    setSourceModalMode('add')
+    setSourcesSaveMsg(null)
+    setWizardSignal((n) => n + 1)
+    sourcesFormSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
   const openEditSource = (id: string) => {
-    const raw = (sourcesFormVal.sources ?? []).find((s) => String(s.id ?? '') === id)
-    if (!raw) return
-    const k = String(raw.kind ?? 'feishu-mail') as typeof srcKind
-    setSrcErr(null)
-    setSrcKind(k === 'git' || k === 'fetch' || k === 'command' ? k : 'feishu-mail')
-    setSrcId(String(raw.id ?? id))
-    setSrcEvery(String(raw.every ?? '10m'))
-    setSrcTarget(k === 'git' ? String(raw.repo ?? '') : k === 'fetch' ? String(raw.url ?? '') : k === 'command' ? String(raw.run ?? '') : '')
-    setSrcEnabled(raw.enabled !== false)
-    setSourceModalMode(id)
+    const container = sourcesFormSectionRef.current
+    if (!container) return
+    const items = container.querySelectorAll<HTMLElement>('[data-entry-id]')
+    for (const el of items) {
+      if (el.dataset.entryId === id) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        return
+      }
+    }
+    container.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
   const toggleSourceEnabled = async (id: string, enabled: boolean) => {
@@ -604,46 +613,30 @@ export function ConnectorsPane({
     if (!res.ok && res.error) setSrcErr(res.error)
   }
 
-  const submitSourceModal = async () => {
+  const saveSourcesDraft = async () => {
     if (!sourcesForm) return
-    const id = srcId.trim().toLowerCase()
-    if (!/^[a-z][a-z0-9_-]{1,31}$/.test(id)) {
-      setSrcErr('信息源 ID 须以小写字母开头，2–32 位（字母/数字/_/-）')
-      return
-    }
-    const entry: Record<string, unknown> = {
-      id,
-      kind: srcKind,
-      every: srcEvery.trim() || '15m',
-      enabled: srcEnabled,
-    }
-    if (srcKind === 'git') {
-      if (!srcTarget.trim()) { setSrcErr('请填写 repos.yaml 中登记的仓库名'); return }
-      entry.repo = srcTarget.trim()
-    } else if (srcKind === 'fetch') {
-      if (!/^https?:\/\//i.test(srcTarget.trim())) { setSrcErr('请填写有效的 http(s) 网页地址'); return }
-      entry.url = srcTarget.trim()
-    } else if (srcKind === 'command') {
-      if (!srcTarget.trim()) { setSrcErr('请填写插件命令目录名（位于 $UT_PLUGINS/sources/<name>/run）'); return }
-      entry.run = srcTarget.trim()
-    }
-
-    const prevList = sourcesFormVal.sources ?? []
-    const nextList =
-      sourceModalMode === 'add'
-        ? [...prevList, entry]
-        : prevList.map((s) => (String(s.id ?? '') === sourceModalMode ? { ...s, ...entry } : s))
-
     setSrcBusy(true)
     setSrcErr(null)
-    const res = await saveConfigWithAck('sources.yaml', { ...sourcesFormVal, sources: nextList }, sourcesForm.hash)
+    setSourcesSaveMsg(null)
+    setSourcesErrors([])
+    const res = await saveConfigWithAck('sources.yaml', sourcesDraft, sourcesForm.hash)
     setSrcBusy(false)
     if (res.ok) {
-      setSourceModalMode('closed')
-      setSrcTarget('')
-    } else if (res.error) {
-      setSrcErr(res.error)
+      setSourcesErrors([])
+      setSourcesSaveMsg('已保存信息源与观察规则配置（sources.yaml）')
+    } else if (!('ack' in res && res.ack)) {
+      const errs = 'errors' in res ? res.errors : undefined
+      if (errs && errs.length > 0) setSourcesErrors(errs)
+      if (res.error) setSrcErr(res.error)
     }
+  }
+
+  const resetSourcesDraft = () => {
+    if (!sourcesForm) return
+    setSourcesDraft(sourcesForm.values)
+    setSourcesErrors([])
+    setSrcErr(null)
+    setSourcesSaveMsg(null)
   }
 
   const qrSecondsLeft = qrFlow ? Math.max(0, Math.floor(qrFlow.expires_at / 1000) - nowSec) : 0
@@ -1015,6 +1008,89 @@ export function ConnectorsPane({
         )}
       </SettingsSection>
 
+      {/* 3. Structured sources.yaml Editor (reusing FormFieldRenderer with multiselect, tags, kv, and AddWizard) */}
+      <div ref={sourcesFormSectionRef} data-testid="connectors-sources-form" className="flex flex-col gap-4">
+        <div className="flex items-end justify-between gap-3 flex-wrap px-0.5">
+          <div className="min-w-0">
+            <h2 className="text-[13px] font-semibold text-[var(--ink-primary)] tracking-tight">
+              信息源与观察规则配置（sources.yaml）
+            </h2>
+            <p className="text-[11.5px] text-[var(--ink-tertiary)] mt-0.5 leading-snug">
+              直接编辑飞书观察（私聊、表情回应自动关闭）、其他来源（支持三步向导、插件密钥多选与参数键值）与排除名单，受哈希锁与放宽二次确认保护。
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="sources-form-reset"
+              disabled={srcBusy || !sourcesForm}
+              onClick={resetSourcesDraft}
+              className="ut-btn-ghost px-2.5 py-1.5 text-xs"
+            >
+              撤回未存改动
+            </button>
+            <button
+              type="button"
+              data-testid="sources-form-save"
+              disabled={srcBusy || !sourcesForm || Boolean(sourcesForm?.broken)}
+              onClick={() => void saveSourcesDraft()}
+              className="ut-btn-primary px-3.5 py-1.5 text-xs font-medium"
+            >
+              {srcBusy ? '保存中…' : '保存信息源配置'}
+            </button>
+          </div>
+        </div>
+
+        {sourcesSaveMsg ? (
+          <div className="px-3.5 py-2 rounded-[var(--r-inset)] bg-[var(--status-online-bg)] border border-[var(--status-ok)]/25 text-xs text-[var(--status-ok)]">
+            {sourcesSaveMsg}
+          </div>
+        ) : null}
+        {srcErr ? (
+          <div className="px-3.5 py-2 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] border border-[var(--status-danger)]/25 text-xs text-[var(--status-danger)]">
+            {srcErr}
+          </div>
+        ) : null}
+        {sourcesForm?.broken ? (
+          <div className="px-3.5 py-2.5 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] border border-[var(--status-danger)]/25 text-xs text-[var(--status-danger)]">
+            sources.yaml 解析失败（已设为只读，请点击上方「打开 sources.yaml」在原始 YAML 中修复）：{sourcesForm.broken}
+          </div>
+        ) : null}
+
+        {sourcesForm ? (
+          <div className="flex flex-col gap-5">
+            {sourcesForm.spec.sections
+              .filter((s) => !s.advanced)
+              .map((sec) => {
+                const visibleFields = sec.fields.filter(
+                  (f) => !f.advanced && visible(f, sourcesDraft, sec.fields),
+                )
+                if (visibleFields.length === 0) return null
+                return (
+                  <SettingsSection key={sec.title} title={sec.title} description={sec.help}>
+                    {visibleFields.map((f) => (
+                      <FormFieldRenderer
+                        key={f.key}
+                        field={f}
+                        path={keyPath(f)}
+                        rootValues={sourcesDraft}
+                        setRootValues={setSourcesDraft}
+                        contextOptions={sourcesForm.context.options}
+                        errors={sourcesErrors}
+                        showAdvanced={false}
+                        readonly={Boolean(sourcesForm.broken)}
+                        openWizardSignal={f.key === 'sources' ? wizardSignal : undefined}
+                      />
+                    ))}
+                  </SettingsSection>
+                )
+              })}
+          </div>
+        ) : (
+          <div className="text-xs text-[var(--ink-tertiary)] px-1">正在读取 sources.yaml 配置表单…</div>
+        )}
+      </div>
+
       {/* Feishu Dual-Track Setup Drawer (QR Code + Manual) */}
       <ModalSheet
         open={feishuSetupOpen}
@@ -1355,96 +1431,6 @@ export function ConnectorsPane({
         </div>
       </ModalSheet>
 
-      {/* Add / Edit Read-Only Source Modal */}
-      <ModalSheet
-        open={sourceModalMode !== 'closed'}
-        title={sourceModalMode === 'add' ? '添加只读信息源插件' : `编辑信息源 · ${sourceModalMode}`}
-        subtitle="写入 sources.yaml 并接受放宽二次确认，只读采集、无对外写权限"
-        width="540px"
-        onClose={() => setSourceModalMode('closed')}
-      >
-        <div className="flex flex-col gap-4">
-          <div>
-            <label className="block text-xs font-medium text-[var(--ink-secondary)] mb-1.5">信息源类型</label>
-            <SegmentedControl<'feishu-mail' | 'git' | 'fetch' | 'command'>
-              value={srcKind}
-              onChange={(k) => {
-                setSrcKind(k)
-                if (sourceModalMode === 'add') {
-                  setSrcId(k === 'feishu-mail' ? 'mail' : k === 'git' ? 'repo-feed' : k === 'fetch' ? 'web-feed' : 'custom-src')
-                }
-              }}
-              options={[
-                { value: 'feishu-mail', label: '飞书邮箱' },
-                { value: 'git', label: 'Git 仓库' },
-                { value: 'fetch', label: '网页追踪' },
-                { value: 'command', label: 'Command 插件' },
-              ]}
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">信息源 ID</label>
-              <input
-                type="text"
-                value={srcId}
-                disabled={sourceModalMode !== 'add'}
-                onChange={(e) => setSrcId(e.target.value)}
-                placeholder="例如 mail / core-repo"
-                className="w-full px-3 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-xs focus:outline-none focus:border-[var(--accent)] disabled:opacity-60"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">拉取周期</label>
-              <input
-                type="text"
-                value={srcEvery}
-                onChange={(e) => setSrcEvery(e.target.value)}
-                placeholder="例如 10m / 30m / 6h"
-                className="w-full px-3 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-xs focus:outline-none focus:border-[var(--accent)]"
-              />
-            </div>
-          </div>
-
-          {srcKind !== 'feishu-mail' ? (
-            <div>
-              <label className="block text-xs font-medium text-[var(--ink-secondary)] mb-1">
-                {srcKind === 'git' ? '仓库名（来自 repos.yaml）' : srcKind === 'fetch' ? '目标网页 URL' : '插件目录名（$UT_PLUGINS/sources/<name>/run）'}
-              </label>
-              <input
-                type="text"
-                value={srcTarget}
-                onChange={(e) => setSrcTarget(e.target.value)}
-                placeholder={srcKind === 'git' ? 'untread' : srcKind === 'fetch' ? 'https://…' : 'jira'}
-                className="w-full px-3 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-xs focus:outline-none focus:border-[var(--accent)]"
-              />
-            </div>
-          ) : (
-            <div className="text-xs text-[var(--ink-secondary)] px-3 py-2 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/70">
-              飞书邮箱复用主节点已有的 <code className="font-mono">lark-cli</code> 登录，只读收件箱与已发送，不把邮件标为已读。
-            </div>
-          )}
-
-          {srcErr ? <div className="text-xs text-[var(--status-danger)]">{srcErr}</div> : null}
-
-          <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
-            <button type="button" onClick={() => setSourceModalMode('closed')} className="ut-btn-ghost px-3 py-1.5 text-xs">
-              取消
-            </button>
-            <button
-              type="button"
-              data-testid="save-source-btn"
-              disabled={srcBusy}
-              onClick={() => void submitSourceModal()}
-              className="ut-btn-primary px-4 py-1.5 text-xs font-medium"
-            >
-              {srcBusy ? '保存中…' : sourceModalMode === 'add' ? '添加信息源' : '保存修改'}
-            </button>
-          </div>
-        </div>
-      </ModalSheet>
-
       {/* Group Policy Drawer Sheet */}
       <ModalSheet
         open={groupSheetChannel !== null}
@@ -1502,8 +1488,16 @@ export function ConnectorsPane({
               type="button"
               onClick={() => {
                 if (!pendingAck) return
+                const targetFile = pendingAck.file
                 void saveConfigWithAck(pendingAck.file, pendingAck.values, pendingAck.hash, pendingAck.keys).then((r) => {
-                  if (r.ok) { setSourceModalMode('closed'); setSrcTarget('') }
+                  const errs = !r.ok && 'errors' in r ? r.errors : undefined
+                  if (r.ok && targetFile === 'sources.yaml') {
+                    setSourcesErrors([])
+                    setSrcErr(null)
+                    setSourcesSaveMsg('已确认放宽并保存信息源配置（sources.yaml）')
+                  } else if (errs && errs.length > 0) {
+                    setSourcesErrors(errs)
+                  }
                 })
               }}
               className="ut-btn-primary px-4 py-1.5 text-xs font-medium"

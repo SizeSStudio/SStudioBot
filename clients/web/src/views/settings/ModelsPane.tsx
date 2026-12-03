@@ -14,12 +14,12 @@ import {
   bridge,
   type SavedModelProfileSummary,
   type SaveModelProfileReq,
-} from '../../../../app/src/bridge.ts'
-import { conn, store, w5, writes } from '../../../../app/src/conn/client.ts'
-import { isComposingKey } from '../../../../app/src/render/ime.ts'
-import { classifyLink } from '../../../../app/src/render/links.ts'
-import { useList } from '../../../../app/src/store/hooks.ts'
-import { agentProbesOf, nodeStatusText } from '../../../../app/src/task/status.ts'
+} from '../../../../shared/src/bridge.ts'
+import { conn, store, w5, writes } from '../../conn/client.ts'
+import { isComposingKey } from '../../../../shared/src/render/ime.ts'
+import { classifyLink } from '../../../../shared/src/render/links.ts'
+import { useList } from '../../store/hooks.ts'
+import { agentProbesOf, nodeStatusText } from '../../../../shared/src/task/status.ts'
 import {
   EmptyCard,
   ModalSheet,

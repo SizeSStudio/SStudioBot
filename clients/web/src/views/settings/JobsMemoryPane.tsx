@@ -10,11 +10,11 @@ import type {
   MemoryPagesRes,
   MemorySearchRes,
 } from '../../../../../protocol/api/itself.ts'
-import { bridge, type LocalKbInfo } from '../../../../app/src/bridge.ts'
-import { conn, w5 } from '../../../../app/src/conn/client.ts'
-import { isComposingKey } from '../../../../app/src/render/ime.ts'
-import { parseMarkdown } from '../../../../app/src/render/md.ts'
-import { splitDiff } from '../../../../app/src/task/diff.ts'
+import { bridge, type LocalKbInfo } from '../../../../shared/src/bridge.ts'
+import { conn, w5 } from '../../conn/client.ts'
+import { isComposingKey } from '../../../../shared/src/render/ime.ts'
+import { parseMarkdown } from '../../../../shared/src/render/md.ts'
+import { splitDiff } from '../../../../shared/src/task/diff.ts'
 import {
   EmptyCard,
   ModalSheet,

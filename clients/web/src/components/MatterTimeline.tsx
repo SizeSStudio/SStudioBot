@@ -5,9 +5,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type {
   KbClaim, MatterKbRes, MatterTimelineRes, TimelineItem,
 } from '../../../../protocol/api/ledgers.ts'
-import { conn, w5 } from '../../../app/src/conn/client.ts'
-import { classifyLink } from '../../../app/src/render/links.ts'
-import { parseMarkdown } from '../../../app/src/render/md.ts'
+import { conn, w5 } from '../conn/client.ts'
+import { classifyLink } from '../../../shared/src/render/links.ts'
+import { parseMarkdown } from '../../../shared/src/render/md.ts'
 import { Icon, type IconName } from '../lib/icons.tsx'
 import { fmtTime, RefusalBanner, useTarget } from '../lib/runtime.tsx'
 import { useHubGet, type InspectorSelection } from '../lib/workbench.ts'

@@ -2,9 +2,9 @@
 // Renders all EVIL_SAMPLES through whitelisted Markdown and EVIL_DIFFS through @pierre/diffs (allOpen),
 // emitting data-testid="selftest-sample", "selftest-diff", and "selftest-done".
 import { useEffect, useMemo, useState } from 'react'
-import { parseMarkdown } from '../../../app/src/render/md.ts'
-import { EVIL_DIFFS, EVIL_SAMPLES } from '../../../app/src/selftest/evil.ts'
-import { splitDiff } from '../../../app/src/task/diff.ts'
+import { parseMarkdown } from '../../../shared/src/render/md.ts'
+import { EVIL_DIFFS, EVIL_SAMPLES } from '../../../shared/src/selftest/evil.ts'
+import { splitDiff } from '../../../shared/src/task/diff.ts'
 import { DiffView } from '../render/DiffView.tsx'
 import { Markdown } from '../render/Markdown.tsx'
 

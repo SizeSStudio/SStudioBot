@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Approval } from '../../../../protocol/api/entities.ts'
-import { answersOf, detailOf, pick, type Picks, type Question } from '../../../app/src/chat/permission.ts'
-import { actions, conn } from '../../../app/src/conn/client.ts'
-import { pullBlob } from '../../../app/src/html/pull.ts'
-import { isComposingKey } from '../../../app/src/render/ime.ts'
-import { decodeText, DIFF_MAX, shaOf, splitDiff } from '../../../app/src/task/diff.ts'
+import { answersOf, detailOf, pick, type Picks, type Question } from '../../../shared/src/chat/permission.ts'
+import { actions, conn } from '../conn/client.ts'
+import { pullBlob } from '../../../shared/src/html/pull.ts'
+import { isComposingKey } from '../../../shared/src/render/ime.ts'
+import { decodeText, DIFF_MAX, shaOf, splitDiff } from '../../../shared/src/task/diff.ts'
 import {
   channelDisplayName,
   describeDeliveryError,

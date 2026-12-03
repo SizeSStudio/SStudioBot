@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import {
   parseCodesigningIdentities,
   pickMacSignIdentity,
@@ -91,5 +94,33 @@ describe('stage-desktop version resolution', () => {
       resolveDesktopAppVersion('0.2.0', ['client-v0.2.1'], { UT_APP_VERSION: 'not-a-semver' }),
       '0.2.1',
     )
+  })
+})
+
+describe('stage-desktop shared workspace layout', () => {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  const clientsDir = path.resolve(here, '../..')
+
+  it('stages clients/shared without referencing clients/app', () => {
+    const src = readFileSync(path.join(clientsDir, 'scripts/stage-desktop.ts'), 'utf8')
+    assert.equal(src.includes('clients/app/'), false, 'stage-desktop.ts must not reference clients/app/')
+    assert.equal(src.includes("copyDir('clients/shared/src')"), true)
+    assert.equal(src.includes("copyFile('clients/shared/package.json')"), true)
+  })
+
+  it('ships real desktop-consumed shared modules loadable directly by Node 24', async () => {
+    for (const rel of [
+      'shared/src/bridge.ts',
+      'shared/src/conn/pairCode.ts',
+      'shared/src/render/links.ts',
+    ]) {
+      assert.equal(existsSync(path.join(clientsDir, rel)), true, `missing ${rel}`)
+    }
+    const pairCode = await import('../../shared/src/conn/pairCode.ts')
+    const links = await import('../../shared/src/render/links.ts')
+    const bridge = await import('../../shared/src/bridge.ts')
+    assert.equal(typeof pairCode.readPairCode, 'function')
+    assert.equal(typeof links.classifyLink, 'function')
+    assert.equal('bridge' in bridge, true)
   })
 })

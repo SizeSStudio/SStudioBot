@@ -22,6 +22,29 @@ test("allowed directions", () => {
   assert.deepEqual(probs("hub/src/kb/local-transport.ts", `import { dispatchKbTool, getKbStatus } from "../../../kb/src/dispatch.ts"; import { loadKbConfig } from "../../../kb/src/config.ts";`), []);
 });
 
+test("clients sub-workspace allowed directions", () => {
+  assert.deepEqual(
+    probs("clients/web/src/App.tsx", `import { createClientRuntime } from "../../shared/src/conn/runtime.ts"; import { x } from "@ut-clients/shared/conn/runtime.ts"; import { Frame } from "../../../protocol/frames.ts"; import React from "react";`),
+    [],
+  );
+  assert.deepEqual(
+    probs("clients/app/src/conn/client.ts", `import { createClientRuntime } from "../../../shared/src/conn/runtime.ts"; import { Store } from "@ut-clients/shared/store/store.ts"; import "react-native"; import "expo-linking";`),
+    [],
+  );
+  assert.deepEqual(
+    probs("clients/desktop/main.ts", `import { readPairCode } from "../shared/src/conn/pairCode.ts"; import { app } from "electron";`),
+    [],
+  );
+  assert.deepEqual(
+    probs("clients/desktop/test/packaging.test.ts", `import { stageDesktop } from "../../scripts/stage-desktop.ts";`),
+    [],
+  );
+  assert.deepEqual(
+    probs("clients/shared/src/store/store.ts", `import type { Frame } from "../../../../protocol/frames.ts"; import { z } from "zod"; import { sha256 } from "@noble/hashes/sha2.js"; import MarkdownIt from "markdown-it";`),
+    [],
+  );
+});
+
 test("forbidden directions", () => {
   assert.match(probs("hub/src/x.ts", `import a from "../../node/src/a.ts";`)[0]!, /hub\/ must not import node\//);
   assert.match(probs("hub/src/x.ts", `import a from "../../kb/src/index.ts";`)[0]!, /only import read-only kb modules/);
@@ -36,10 +59,44 @@ test("forbidden directions", () => {
   assert.match(probs("hub/x.ts", `import a from "../core/src/db.ts";`)[0]!, /must not import core/);
   assert.match(probs("core/src/x.ts", `import a from "../../protocol/frames.ts";`)[0]!, /core\/ must not import protocol/);
   assert.match(probs("clients/x.ts", `import a from "../hub/a.ts";`)[0]!, /clients\/ must not import hub/);
+  assert.match(probs("hub/src/x.ts", `import a from "@ut-clients/shared";`)[0]!, /hub\/ must not import clients\//);
 });
 
-test("server relative imports need .ts", () => {
+test("clients sub-workspace forbidden directions and zero-framework shared guard", () => {
+  assert.match(probs("clients/web/src/App.tsx", `import a from "../../app/src/conn/client.ts";`)[0]!, /clients\/web\/ must not import clients\/app\//);
+  assert.match(probs("clients/web/src/App.tsx", `import a from "@ut-clients/app/src/conn/client.ts";`)[0]!, /clients\/web\/ must not import clients\/app\//);
+  assert.match(probs("clients/web/test/x.test.ts", `import a from "../../app/src/w5/form.ts";`)[0]!, /clients\/web\/ must not import clients\/app\//);
+  assert.match(probs("clients/desktop/main.ts", `import a from "../app/src/bridge.ts";`)[0]!, /clients\/desktop\/ must not import clients\/app\//);
+  assert.match(probs("clients/desktop/main.ts", `import a from "../scripts/stage-desktop.ts";`)[0]!, /clients\/desktop\/ must not import clients\/scripts\//);
+  assert.match(probs("clients/app/src/x.tsx", `import a from "../../web/src/App.tsx";`)[0]!, /clients\/app\/ must not import clients\/web\//);
+  assert.match(probs("clients/shared/src/x.ts", `import a from "../../app/src/bridge.ts";`)[0]!, /clients\/shared\/ must not import clients\/app\//);
+
+  for (const pkg of [
+    "react",
+    "react-dom",
+    "react-native",
+    "react-native-quick-crypto",
+    "expo",
+    "expo-notifications",
+    "@expo/metro-runtime",
+    "electron",
+    "uniwind",
+  ]) {
+    assert.match(
+      probs("clients/shared/src/x.ts", `import x from "${pkg}";`)[0]!,
+      /zero-framework/,
+      `expected zero-framework violation for ${pkg}`,
+    );
+  }
+});
+
+test("server and clients/shared relative imports require explicit extensions", () => {
   assert.match(probs("hub/x.ts", `import a from "./a";`)[0]!, /end in \.ts/);
   assert.match(probs("kb/src/x.ts", `import a from "./a";`)[0]!, /end in \.ts/);
   assert.deepEqual(probs("hub/x.ts", `import a from "./a.json" with { type: "json" };`), []);
+  assert.match(probs("clients/shared/src/x.ts", `import a from "./a";`)[0]!, /must end in \.ts, \.js, or \.json/);
+  assert.deepEqual(
+    probs("clients/shared/src/x.ts", `import a from "./a.ts"; import b from "./b.js"; import c from "./c.json";`),
+    [],
+  );
 });

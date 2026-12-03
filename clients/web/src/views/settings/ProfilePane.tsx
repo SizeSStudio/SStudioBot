@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { z } from 'zod'
-import type { FormPayload } from '../../../../../protocol/api/config-form.ts'
+import type { FormFieldError, FormPayload } from '../../../../../protocol/api/config-form.ts'
 import type { ConfigRefused, ModelsRes } from '../../../../../protocol/api/itself.ts'
-import { w5, writes } from '../../../../app/src/conn/client.ts'
-import { keyPath, visible } from '../../../../app/src/w5/form.ts'
+import { w5, writes } from '../../conn/client.ts'
+import { keyPath, visible } from '../../../../shared/src/w5/form.ts'
 import {
   EmptyCard,
   ModalSheet,
@@ -43,14 +43,15 @@ export function ProfilePane({
   const [saving, setSaving] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const [localErr, setLocalErr] = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<FormFieldError[]>([])
   const [pendingAck, setPendingAck] = useState<{
     kind: ProfileTab
     keys: string[]
     values: unknown
   } | null>(null)
 
-  useEffect(() => { if (peopleForm) setPeopleValues(peopleForm.values) }, [peopleForm])
-  useEffect(() => { if (profileForm) setProfileValues(profileForm.values) }, [profileForm])
+  useEffect(() => { if (peopleForm) { setPeopleValues(peopleForm.values); setFieldErrors([]) } }, [peopleForm])
+  useEffect(() => { if (profileForm) { setProfileValues(profileForm.values); setFieldErrors([]) } }, [profileForm])
 
   const { busy: peopleBusy, refusal: peopleRefusal } = useTarget('config:people.yaml')
   const { busy: profileBusy, refusal: profileRefusal } = useTarget('profile')
@@ -76,6 +77,7 @@ export function ProfilePane({
   const doSave = async (kind: ProfileTab, values: unknown, ack?: string[]) => {
     setSaving(true)
     setLocalErr(null)
+    setFieldErrors([])
     setToast(null)
     const r =
       kind === 'identity'
@@ -88,6 +90,7 @@ export function ProfilePane({
       const stale = writes.refusal(targetKey)
       if (stale) writes.dismiss(stale.id)
       setPendingAck(null)
+      setFieldErrors([])
       if (kind === 'identity') {
         reloadPeople()
         setToast('已保存身份与认人信息（people.yaml）')
@@ -109,6 +112,7 @@ export function ProfilePane({
       setPendingAck({ kind, keys: body.need_ack, values })
       return
     }
+    if (body?.errors?.length) setFieldErrors(body.errors)
     const fieldErr = body?.errors?.[0]?.message
     setLocalErr(fieldErr || body?.error || r.error || '保存失败')
   }
@@ -246,7 +250,7 @@ export function ProfilePane({
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <SegmentedControl<ProfileTab>
           value={tab}
-          onChange={(next) => { setTab(next); setLocalErr(null); setToast(null) }}
+          onChange={(next) => { setTab(next); setLocalErr(null); setFieldErrors([]); setToast(null) }}
           options={[
             { value: 'identity', label: '我的身份与关系 (people.yaml)' },
             { value: 'birth', label: '出生信息与命盘视角 (self.yaml)' },
@@ -312,6 +316,9 @@ export function ProfilePane({
                       rootValues={activeValues}
                       setRootValues={setActiveValues}
                       contextOptions={activeForm.context.options}
+                      errors={fieldErrors}
+                      showAdvanced={false}
+                      readonly={Boolean(activeForm.broken)}
                     />
                   ))}
                 </SettingsSection>

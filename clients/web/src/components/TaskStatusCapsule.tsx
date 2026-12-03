@@ -4,7 +4,7 @@
 // Never embeds code editors, file trees, or full diff hunks.
 import { useEffect, useMemo, useState } from 'react'
 import type { Task } from '../../../../protocol/api/entities.ts'
-import { classifyLink } from '../../../app/src/render/links.ts'
+import { classifyLink } from '../../../shared/src/render/links.ts'
 import { Icon } from '../lib/icons.tsx'
 import { fmtTime } from '../lib/runtime.tsx'
 import {

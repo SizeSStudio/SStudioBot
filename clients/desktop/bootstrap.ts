@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import type { ProgressStep } from '../app/src/bridge.ts'
+import type { ProgressStep } from '../shared/src/bridge.ts'
 
 export const EMPTY_CONFIRMATION = 'INITIALIZE EMPTY SSBOT INSTANCE'
 export const UT_EMPTY_CONFIRMATION = 'INITIALIZE EMPTY UNTREAD INSTANCE'

@@ -13,7 +13,7 @@ import type {
   ModelTierPrice,
   SavedModelProfileSummary,
   SaveModelProfileReq,
-} from '../app/src/bridge.ts'
+} from '../shared/src/bridge.ts'
 import { BackendRefused, canHoldKeys, type SafeStorageLike } from './keys.ts'
 
 export const DEFAULT_PROFILE_ID = 'default'

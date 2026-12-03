@@ -14,7 +14,7 @@ import { encodeFrame, parseFrame, type Req, type Res } from '../../protocol/fram
 import { encodeLen, FrameReader } from '../../protocol/lenframe.ts'
 import { nodeDh } from '../../protocol/noise/node-crypto.ts'
 import { b64u, fromB64u, PAIR_LINK_PREFIXES, UT_PAIR_LINK_PREFIX } from '../../protocol/pair.ts'
-import type { LocalHubProgressStep, LocalHubState, LocalKbInfo, LocalKbMount } from '../app/src/bridge.ts'
+import type { LocalHubProgressStep, LocalHubState, LocalKbInfo, LocalKbMount } from '../shared/src/bridge.ts'
 
 export const DEFAULT_LOCAL_RELAY_PORT = 17840
 export const DEFAULT_LOCAL_PROXY_PORT = 17811

@@ -169,6 +169,7 @@ test("(f) group @me → draft run → commitment check → send approval as me �
     if (args[1] === "+messages-search") return JSON.stringify({ data: { messages: search } });
     if (args[1] === "+chat-list") return JSON.stringify({ data: { chats: [{ chat_id: GROUP_A, name: "甲群" }, { chat_id: GROUP_B, name: "乙群" }] } });
     if (args[1] === "messages" && args[2] === "read_status") return JSON.stringify({ data: { items: [] } });
+    if (args[1] === "reactions" && args[2] === "batch_query") return JSON.stringify({ data: { success_msg_reaction_details: [] } });
     asMe.push({ args, stdin });
     return JSON.stringify({ data: { message_id: "om_fakeasme0001" } });
   };

@@ -192,8 +192,16 @@ export const FORM_SPECS: Record<string, FormSpec> = {
   "sources.yaml": {
     file: "sources.yaml", title: "信息源", summary: "群消息之外，它还从哪里看事。读到的内容只进分拣、记成事件，不能发任何东西。",
     sections: [
-      { title: "飞书私聊", fields: [group("feishu", "飞书", "", [
+      { title: "飞书观察", fields: [group("feishu", "飞书", "", [
         bool("dm", "读别人发给我的私聊", "打开后，别人发给你的单聊会送去模型分拣，只记事件，不起草。你和它自己的私聊不算。默认关。", { default: false, widen: { when: "on", note: "别人发给你的私聊内容会开始送去模型。" } }),
+        group("reaction_ack", "表情回应自动关闭", "你对飞书待回消息点确认类表情后，自动把对应事件标为已处理并作废待发草稿；只认你本人点的表情，他人点不关闭。", [
+          bool("enabled", "启用表情自动关闭", "关掉后不再按表情回应自动关闭待回事件，只认文字回复和手动操作。默认开。", { default: DEFAULTS.sources.feishu.reaction_ack.enabled }),
+          { key: "emojis", type: "tags", label: "确认类表情", help: `飞书表情类型名（不区分大小写），点中列表里的任意一个就视为已确认回应。默认：${DEFAULTS.sources.feishu.reaction_ack.emojis.join("、")}。`, default: DEFAULTS.sources.feishu.reaction_ack.emojis, placeholder: "输入表情名后按回车，如 OK、Get、LGTM" },
+          { key: "levels", type: "multiselect", label: "自动关闭的级别", help: "只自动关闭选中的事件级别。「要你拍板」通常需要实质决定，默认不自动关，需要时可勾选加入。", default: DEFAULTS.sources.feishu.reaction_ack.levels, options: [
+            { value: "reply", label: "要你回" },
+            { value: "decide", label: "要你拍板" },
+          ] },
+        ]),
       ])] },
       { title: "其他来源", help: "暂时不想读就关开关。新来源第一次只记下起点，不回溯旧内容。", fields: [{
         key: "sources", type: "list", label: "信息源", identity: "id", removable: true, titleFrom: "kind", rowMeta: "source", inline: ["enabled"],

@@ -431,7 +431,7 @@ CREATE TABLE events(
   matter_id INTEGER, topic TEXT,
   state TEXT NOT NULL,               -- open|done|dropped|seen
   done_at INTEGER,
-  done_by TEXT,                      -- replied|approved|rejected|owner|owner@console|import
+  done_by TEXT,                      -- replied|reaction|approved|rejected|owner|owner@console|import
   msg_ids_json TEXT,                 -- ["om_…", …]
   created_at INTEGER,
   UNIQUE(source, ref)

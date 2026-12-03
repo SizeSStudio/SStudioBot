@@ -90,6 +90,7 @@ case "$1 $2" in
   "im +messages-search") cat "$D/search.json" ;;
   "im +chat-list") cat "$D/chats.json" ;;
   "im messages") echo '{"data":{"items":[]}}' ;;
+  "im reactions") echo '{"data":{"success_msg_reaction_details":[]}}' ;;
   *) echo "$1 $2" >> "$D/other.log"; echo '{"data":{}}' ;;
 esac
 `, { mode: 0o755 });

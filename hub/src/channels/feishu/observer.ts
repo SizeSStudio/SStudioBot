@@ -8,7 +8,7 @@ import { widening } from "../../config/widening.ts";
 import { readConfigFile, saveConfigText } from "../../config/write.ts";
 import { all, db as ambientDb, kvGet, kvSet, one, run } from "../../db/ambient.ts";
 import type { Db } from "../../db/db.ts";
-import { markReplied } from "../../ledgers/events.ts";
+import { markReplied, markRepliedByReaction, openFeishuEventMessages } from "../../ledgers/events.ts";
 import { log } from "../../log.ts";
 import { channel } from "../registry.ts";
 import { button, buttons, card, md, type FeishuCard } from "./cards.ts";
@@ -18,10 +18,16 @@ import { ownerDmChat } from "./state.ts";
 import { userIdentityReady, type Lark } from "./user.ts";
 
 const POLL_MS = Number(process.env.UT_OBSERVE_S ?? process.env.SBOT_OBSERVE_S ?? 30) * 1000;
+// Feishu im.reactions.batch_query caps each request at 20 message IDs (and page_size_per_message at 10)
+const REACTION_BATCH_SIZE = 20;
+const REACTION_PAGE_SIZE = 10;
+const MAX_REACTION_PAGES = 5;
+const REACTION_LOOKBACK_DAYS = 14;
+const REACTION_SCOPE_ERR_RE = /missing_scope|no_permission|im:message\.reactions:read|99991672|99991679/i;
 export const ACT_LABEL: Record<Activation, string> = { always: "全部", when_mentioned: "只看@我", digest: "只出摘要", disabled: "关闭" };
 
-/** set by approvals (W1d): a message I sent myself in a chat voids pending drafts there (§触2.4) */
-export const observerHooks: { ownerMessage: (chat: string, ts: number, msgId: string) => void } = { ownerMessage: () => {} };
+/** set by approvals (W1d): a message or confirmation reaction from the user voids pending drafts (§触2.4, §读2.5) */
+export const observerHooks: { ownerMessage: (chat: string, ts: number, msgId: string, opts?: { triggerOnly?: boolean }) => void } = { ownerMessage: () => {} };
 
 type GroupsConfig = ReturnType<typeof groupsConf>;
 type ChatRow = { chat_id: string; name?: string | null; external?: number | null; muted?: number | null };
@@ -160,10 +166,93 @@ export function searchTime(v: unknown): number {
   return m ? Date.parse(`${m[1]}T${m[2]}${m[3] ?? ":00"}+08:00`) : Number(v) || Date.now();
 }
 
+export interface ReactionItem {
+  emoji: string;
+  operatorId: string;
+  operatorType?: string;
+  actionTime: number;
+}
+
+/** Parse Feishu reaction timestamps (ms string/number, sec number, or YYYY-MM-DD HH:mm). */
+export function parseReactionTime(v: unknown, fallback = Date.now()): number {
+  if (typeof v === "number" && Number.isFinite(v) && v > 0) return v < 1e11 ? Math.floor(v * 1000) : Math.floor(v);
+  const s = String(v ?? "").trim();
+  if (!s) return fallback;
+  if (/^\d+$/.test(s)) {
+    const n = Number(s);
+    if (Number.isFinite(n) && n > 0) return n < 1e11 ? Math.floor(n * 1000) : Math.floor(n);
+  }
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(:\d{2})?$/.exec(s);
+  if (m) return Date.parse(`${m[1]}T${m[2]}${m[3] ?? ":00"}+08:00`);
+  const parsed = Date.parse(s);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === "object" && !Array.isArray(v);
+
+/**
+ * Normalize Feishu reaction records across API shapes:
+ * - `im reactions batch_query`: `message_reaction_items[]` with `emoji_type`, `action_time`, `operator.{operator_id|open_id|id}`
+ * - `+messages-search` / `+chat-messages-list` enrichment: `{ counts, details }` or a direct array of reaction items
+ * - `im reactions list`: `items[]` with `reaction_type.emoji_type`
+ */
+export function extractReactionItems(raw: unknown): ReactionItem[] {
+  const out: ReactionItem[] = [];
+  const pushOne = (item: unknown) => {
+    if (!isObj(item)) return;
+    if (Array.isArray(item.message_reaction_items)) { for (const sub of item.message_reaction_items) pushOne(sub); return; }
+    const emojiRaw = item.emoji_type ?? (isObj(item.reaction_type) ? item.reaction_type.emoji_type : item.reaction_type) ?? item.emoji;
+    const emoji = typeof emojiRaw === "string" ? emojiRaw.trim() : "";
+    if (!emoji) return;
+    const baseTime = parseReactionTime(item.action_time ?? item.ts);
+    if (Array.isArray(item.operators)) {
+      for (const op of item.operators) {
+        if (typeof op === "string" && op.trim()) {
+          out.push({ emoji, operatorId: op.trim(), actionTime: baseTime });
+        } else if (isObj(op)) {
+          const operatorId = String(op.operator_id ?? op.open_id ?? op.id ?? "").trim();
+          const operatorType = typeof op.operator_type === "string" ? op.operator_type : undefined;
+          if (operatorId) out.push({ emoji, operatorId, operatorType, actionTime: parseReactionTime(op.action_time ?? op.ts, baseTime) });
+        }
+      }
+      return;
+    }
+    const op = isObj(item.operator) ? item.operator : item;
+    const operatorId = String(op.operator_id ?? op.open_id ?? op.id ?? item.operator_id ?? item.open_id ?? "").trim();
+    const operatorType = typeof (op.operator_type ?? item.operator_type) === "string" ? String(op.operator_type ?? item.operator_type) : undefined;
+    if (!operatorId) return;
+    out.push({ emoji, operatorId, operatorType, actionTime: baseTime });
+  };
+  if (Array.isArray(raw)) {
+    for (const item of raw) pushOne(item);
+  } else if (isObj(raw)) {
+    if (Array.isArray(raw.message_reaction_items)) for (const item of raw.message_reaction_items) pushOne(item);
+    else if (Array.isArray(raw.items)) for (const item of raw.items) pushOne(item);
+    else if (Array.isArray(raw.details)) for (const item of raw.details) pushOne(item);
+    else pushOne(raw);
+  }
+  return out;
+}
+
+/** Return the earliest reaction added by `ownerId` whose emoji matches `emojis` (case-insensitive). */
+export function findOwnerAckReaction(items: readonly ReactionItem[], ownerId: string | undefined, emojis: readonly string[]): ReactionItem | undefined {
+  const owner = String(ownerId ?? "").trim();
+  if (!owner || !emojis.length) return undefined;
+  const allowed = new Set(emojis.map((e) => e.trim().toLowerCase()).filter(Boolean));
+  if (!allowed.size) return undefined;
+  const hits = items.filter((it) =>
+    it.operatorId === owner && (!it.operatorType || it.operatorType === "user") && allowed.has(it.emoji.toLowerCase()),
+  );
+  if (!hits.length) return undefined;
+  hits.sort((a, b) => a.actionTime - b.actionTime);
+  return hits[0];
+}
+
 export class Observer {
   #timer?: NodeJS.Timeout;
   #busy = false;
   #warned = false;
+  #reactionScopeWarned = false;
   #lark: Lark;
   #plugin: FeishuChannel;
 
@@ -207,25 +296,61 @@ export class Observer {
     if (id) kvSet(`groupcard:${id}`, JSON.stringify(ids.slice(0, 8)));
   }
 
+  #applyOwnerReaction(msgId: string, emoji: string, ts: number, fallbackChatId: string | null | undefined, levels: readonly string[]): number {
+    const closed = markRepliedByReaction(msgId, emoji, ts, { levels });
+    if (!closed.length) return 0;
+    const voided = new Set<string>();
+    for (const r of closed) {
+      const chatId = r.placeId ?? fallbackChatId ?? "";
+      for (const mId of r.msgIds) {
+        const key = `${chatId}:${mId}`;
+        if (voided.has(key)) continue;
+        voided.add(key);
+        observerHooks.ownerMessage(chatId, ts, mId, { triggerOnly: true });
+      }
+    }
+    return closed.length;
+  }
+
   async poll() {
     const end = Date.now();
     const cursor = Number(kvGet("observer.cursor") ?? end);
     const start = Math.max(cursor - 120_000, end - 6 * 3600_000);
     // the search API rejects fractional seconds
     const iso = (ms: number) => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(/\.\d{3}Z$/, "+00:00");
+    // Keep --no-reactions so missing im:message.reactions:read never breaks core message polling; delayed and live
+    // reactions are checked separately in pollOpenReactions() with graceful degradation (and inline m.reactions if present).
     const out = await this.#lark(["im", "+messages-search", "--as", "user", "--query", "", "--start", iso(start),
       "--end", iso(end), "--page-all", "--page-size", "50", "--page-limit", "40", "--no-reactions", "--json"], undefined, 120_000);
     const rows: any[] = JSON.parse(out).data?.messages ?? [];
     const { admin_chat, workbench_chat } = channelsConf().feishu;
     const owner = ownerFeishu();
-    const src = sourcesConf(), dm = src.feishu.dm, botDm = ownerDmChat();
+    const src = sourcesConf(), dm = src.feishu.dm, ack = src.feishu.reaction_ack, botDm = ownerDmChat();
     let added = 0, unknownChat = false;
     for (const m of rows) {
       const p2p = m.chat_type === "p2p";
       if ((p2p && (!dm || m.chat_id === botDm)) || m.chat_id === admin_chat || m.chat_id === workbench_chat || m.deleted) continue;
       const s = m.sender ?? {};
       if (src.exclude.chats.includes(m.chat_id) || (s.id && src.exclude.persons.includes(s.id))) continue;   // Y5
-      if (one("SELECT 1 FROM messages WHERE id=?", m.message_id)) continue;
+      const reactionHit = ack.enabled && owner && m.reactions
+        ? findOwnerAckReaction(extractReactionItems(m.reactions), owner, ack.emojis)
+        : undefined;
+      if (reactionHit) {
+        this.#applyOwnerReaction(m.message_id, reactionHit.emoji, reactionHit.actionTime, m.chat_id, ack.levels);
+      }
+      const existing = one("SELECT raw_json FROM messages WHERE id=?", m.message_id);
+      if (existing) {
+        if (reactionHit) {
+          try {
+            const raw = JSON.parse(String(existing.raw_json ?? "{}"));
+            if (!raw.owner_ack_reaction) {
+              raw.owner_ack_reaction = { emoji: reactionHit.emoji, ts: reactionHit.actionTime };
+              run("UPDATE messages SET raw_json=? WHERE id=?", JSON.stringify(raw), m.message_id);
+            }
+          } catch { /* keep existing raw_json */ }
+        }
+        continue;
+      }
       const isOwner = !!owner && s.id === owner, isBot = s.sender_type && s.sender_type !== "user";
       // the chat list has no DMs: keep the peer's name from their own messages so the chat is never 「unknown」
       if (p2p) run(`INSERT INTO chats(chat_id, name, external, muted, chat_mode, seen_at) VALUES(?,?,0,0,'p2p',?) ON CONFLICT(chat_id) DO UPDATE SET
@@ -242,7 +367,8 @@ export class Observer {
            VALUES(?,?,?,?,?,?,?,?,?,?,?)`, m.message_id, p2p ? "feishu:p2p" : "feishu:group", m.chat_id, m.thread_id ?? null, s.id ?? null,
         isOwner ? "owner" : isBot ? "bot" : "other", ts, String(m.content ?? ""),
         JSON.stringify({ chat_name: chatName, sender_name: s.name, msg_type: m.msg_type, link: m.message_app_link, reply_to: m.reply_to,
-          pos: Number(m.message_position) || undefined, mentions, names: (m.mentions ?? []).map((x: any) => x.name) }),
+          pos: Number(m.message_position) || undefined, mentions, names: (m.mentions ?? []).map((x: any) => x.name),
+          ...(reactionHit ? { owner_ack_reaction: { emoji: reactionHit.emoji, ts: reactionHit.actionTime } } : {}) }),
         p2p ? null : "work", status);
       added++;
       if (isOwner) {
@@ -252,6 +378,85 @@ export class Observer {
     }
     kvSet("observer.cursor", String(end));
     if (added) log("observer", "polled", { rows: rows.length, added });
+    await this.pollOpenReactions();
     if (unknownChat && Date.now() - Number(kvGet("observer.chats_at") ?? 0) > 10 * 60_000) await this.#newGroups(await refreshChats(this.#lark));
+  }
+
+  /**
+   * Poll reactions for recent open Feishu events (§读2.5) so delayed confirmation reactions added minutes or hours
+   * after the original message still auto-close the waiting ask. Degrades gracefully on missing scope or CLI error.
+   */
+  async pollOpenReactions(): Promise<number> {
+    try {
+      const src = sourcesConf();
+      const ack = src.feishu.reaction_ack;
+      if (!ack.enabled || !ack.emojis.length || !ack.levels.length) return 0;
+      const owner = ownerFeishu();
+      if (!owner) return 0;
+      const { admin_chat, workbench_chat } = channelsConf().feishu;
+      const excluded = new Set(src.exclude.chats);
+      const targets = openFeishuEventMessages({ days: REACTION_LOOKBACK_DAYS, levels: ack.levels })
+        .filter((t) => !t.chatId || (!excluded.has(t.chatId) && t.chatId !== admin_chat && t.chatId !== workbench_chat));
+      if (!targets.length) return 0;
+
+      const byMsg = new Map(targets.map((t) => [t.messageId, t]));
+      let totalClosed = 0;
+
+      for (let i = 0; i < targets.length; i += REACTION_BATCH_SIZE) {
+        let queries: Array<{ message_id: string; page_token?: string }> = targets
+          .slice(i, i + REACTION_BATCH_SIZE)
+          .map((t) => ({ message_id: t.messageId }));
+
+        for (let page = 0; page < MAX_REACTION_PAGES && queries.length; page++) {
+          const out = await this.#lark(
+            [
+              "im", "reactions", "batch_query",
+              "--as", "user",
+              "--params", JSON.stringify({ user_id_type: "open_id" }),
+              "--data", JSON.stringify({ queries, page_size_per_message: REACTION_PAGE_SIZE }),
+              "--json",
+            ],
+            undefined,
+            60_000,
+          );
+          const parsed = JSON.parse(out);
+          const body = parsed?.data ?? parsed ?? {};
+          const details: any[] = Array.isArray(body.success_msg_reaction_details) ? body.success_msg_reaction_details : [];
+          const nextQueries: Array<{ message_id: string; page_token: string }> = [];
+
+          for (const d of details) {
+            const msgId = typeof d?.message_id === "string" ? d.message_id : "";
+            if (!msgId) continue;
+            const items = extractReactionItems(d.message_reaction_items ?? d.items);
+            const hit = findOwnerAckReaction(items, owner, ack.emojis);
+            if (hit) {
+              const target = byMsg.get(msgId);
+              totalClosed += this.#applyOwnerReaction(msgId, hit.emoji, hit.actionTime, target?.chatId, ack.levels);
+            } else if (d.has_more === true && typeof d.page_token === "string" && d.page_token) {
+              nextQueries.push({ message_id: msgId, page_token: d.page_token });
+            }
+          }
+          queries = nextQueries;
+        }
+      }
+
+      if (this.#reactionScopeWarned) {
+        this.#reactionScopeWarned = false;
+        log("observer", "reaction polling recovered");
+      }
+      if (totalClosed) log("observer", "reactions closed events", { checked: targets.length, closed: totalClosed });
+      return totalClosed;
+    } catch (e) {
+      const msg = String((e as Error)?.message ?? e).slice(0, 300);
+      if (REACTION_SCOPE_ERR_RE.test(msg)) {
+        if (!this.#reactionScopeWarned) {
+          this.#reactionScopeWarned = true;
+          log("observer", "reaction polling skipped (missing permission; core message polling unaffected)", { err: msg });
+        }
+      } else {
+        log("observer", "reaction polling failed (core message polling unaffected)", { err: msg });
+      }
+      return 0;
+    }
   }
 }

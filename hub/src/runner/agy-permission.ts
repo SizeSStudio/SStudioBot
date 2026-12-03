@@ -1,12 +1,14 @@
-// How a native Antigravity permission request (ACP `session/request_permission`) is answered (#94, #112, PD-01, §底3.8).
-// 能力优先：在默认 bold 模式下，用户亲手发起的轮次（col === "typed"）过完硬红线后默认放手干活；
-// 若仅命中 Hub 内部状态目录（db/、config/、agent-home/、blobs/、backup-staging/）写操作，发看一眼审批卡由用户决定，
-// 其余动作仅当用户显式配置了 review_patterns 且命中时才发看一眼卡；controlled / strict 作为可选保守档保留。
-// 他人会话（others）与定时/系统轮次（system）始终拒绝原生工具，只走 UnTread 自己的工具与闸门。
+// How a native Antigravity permission request (ACP `session/request_permission`) is answered (#94, #112, #162, PD-01, AR-07, §底3.8).
+// 三层权限切分：
+// 1. typed（用户亲手发起）：默认 bold 模式过硬红线后放手干活（Hub 内部状态目录写发看一眼卡，其余仅命中显式 review_patterns 弹卡）；
+//    controlled / strict 作为可选保守档保留。
+// 2. system（定时任务 job@ / 系统轮次）：过硬红线、self/ 隔离与状态层守卫后，仅放行只读原生工具、经 isReadOnlyCommand() 校验的只读命令，
+//    以及在 mcp.yaml 显式开启 allow_in_jobs: true && !write_capable 的只读外部 MCP；其余所有写/删/改/未授权操作一律 fail-fast 硬拒绝（绝不弹挂起审批卡）。
+// 3. others（他人会话与外部群起草）：一律硬拒绝所有原生工具与外部 MCP，只走 UnTread 自身受控工具与闸门。
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { privacyCol, type Col } from "../turn.ts";
-import { guardCheck, hardRedLine, selfGuard, type GuardVerdict } from "../tools/guard.ts";
+import { guardCheck, hardRedLine, isReadOnlyCommand, sanitizeCommandText, selfGuard, type GuardVerdict } from "../tools/guard.ts";
 import { recordTrace } from "../audit/traces.ts";
 import type { Db } from "../db/db.ts";
 
@@ -16,7 +18,13 @@ export type Verdict =
   | { act: "ask"; why: string; cls: string }   // cls: what 「本会话允许」 remembers
   | { act: "deny"; why: string };
 
-export interface NativeRequest { title: string; kind: string; rawInput?: unknown; locations?: { path?: string }[] }
+export interface NativeRequest {
+  title: string;
+  kind: string;
+  rawInput?: unknown;
+  locations?: { path?: string }[];
+  meta?: Record<string, unknown> | null;
+}
 export interface PermissionEnv {
   col: Col; lane: string; mode: PermissionMode; workspaceDir: string; sbotHome: string;
   /** the title names one of UnTread's own tools (bridged MCP): the hub's own guards and gates apply there */
@@ -25,6 +33,8 @@ export interface PermissionEnv {
   reviewPatterns?: readonly string[];
   /** #145: external MCP server IDs marked write_capable in mcp.yaml (used in controlled mode; bold follows PD-01) */
   writeCapableMcpIds?: ReadonlySet<string>;
+  /** #162 (AR-07): external MCP server IDs explicitly allowed in `system` turns (`allow_in_jobs: true && !write_capable`) */
+  allowedSystemMcpIds?: ReadonlySet<string>;
   /** optional trace sink; records sanitized verdict metadata (never rawInput or private content) */
   trace?: { db: Db; traceId: string; runId?: string };
 }
@@ -89,9 +99,59 @@ const DANGER: [RegExp, string][] = [
   [/\b(curl|wget|http|scp|rsync|ssh|sftp|nc)\b[^|;&]*\s(-X\s*(POST|PUT|DELETE|PATCH)|--data|-d\s|-T\s|--upload|-F\s)|\b(scp|rsync|sftp)\s/, "往外传"],
   [/\b(brew|apt|apt-get|yum|dnf|port)\s+(install|uninstall|remove|upgrade)\b|\bpip3?\s+install\b(?![^|;&]*--target)/, "装卸软件"],
 ];
-// MCP tools from my own customizations: a name that writes outward asks; reading ones run
+// MCP tools from my own customizations or mcp.yaml: a name that writes outward asks (typed/controlled) or denies (system); reading ones run
 const MCP_WRITE = /(^|[_\-.:\s])(send|post|reply|comment|create|update|delete|remove|write|edit|patch|put|insert|upload|publish|push|merge|move|archive|invite|transfer|pay|share|set|approve|close|book|schedule)/i;
-const MCP_TITLE = /^(?:run\s+)?mcp\s+tool\s+([\w:.-]+)|^mcp_([\w.-]+)/i;
+const MCP_TITLE = /^(?:run\s+)?mcp\s+tool\s+([\w:./-]+)|^mcp__?([\w:./-]+)/i;
+const SELF_CMD_RE = /(?:^|[\s"'`/])(?:self\/|self\.ya?ml\b|private\/body(?:\/|$)|agent-home\/self(?:\/|$))/;
+
+function parseExternalMcp(r: NativeRequest, env: PermissionEnv): { mcpName: string; metaServer: string } | null {
+  const metaServer = typeof r.meta?.serverName === "string"
+    ? r.meta.serverName.trim()
+    : typeof r.meta?.server === "string"
+      ? r.meta.server.trim()
+      : "";
+  const trimmed = r.title.trim();
+  const mcp = MCP_TITLE.exec(trimmed);
+  if (mcp) return { mcpName: mcp[1] ?? mcp[2] ?? "", metaServer };
+  if (metaServer) return { mcpName: trimmed, metaServer };
+  const colon = /^([a-z0-9][a-z0-9_-]{0,47}):([\w.-]+)$/i.exec(trimmed);
+  if (colon) {
+    const prefix = colon[1]!.toLowerCase();
+    const known = (env.allowedSystemMcpIds && [...env.allowedSystemMcpIds].some((id) => id.toLowerCase() === prefix))
+      || (env.writeCapableMcpIds && [...env.writeCapableMcpIds].some((id) => id.toLowerCase() === prefix));
+    if (known || r.kind === "other" || !r.kind) return { mcpName: trimmed, metaServer: "" };
+  }
+  return null;
+}
+
+function matchMcpServerId(mcpName: string, metaServer: string, ids: ReadonlySet<string> | undefined): string | undefined {
+  if (!ids || ids.size === 0) return undefined;
+  const mLow = metaServer.toLowerCase();
+  if (mLow) {
+    for (const id of ids) if (id.toLowerCase() === mLow) return id;
+    return undefined;
+  }
+  const low = mcpName.toLowerCase();
+  for (const id of ids) {
+    const lid = id.toLowerCase();
+    if (low === lid || low.startsWith(`${lid}__`) || low.startsWith(`${lid}:`) || low.startsWith(`${lid}_`) || low.startsWith(`${lid}.`) || low.startsWith(`${lid}/`)) {
+      return id;
+    }
+  }
+  return undefined;
+}
+
+function mcpActionPart(mcpName: string, serverId?: string): string {
+  if (serverId) {
+    const low = mcpName.toLowerCase();
+    const lid = serverId.toLowerCase();
+    if (low.startsWith(`${lid}__`)) return mcpName.slice(serverId.length + 2);
+    if (low.startsWith(`${lid}:`) || low.startsWith(`${lid}_`) || low.startsWith(`${lid}.`) || low.startsWith(`${lid}/`)) {
+      return mcpName.slice(serverId.length + 1);
+    }
+  }
+  return mcpName.replace(/^[\w-]+?(?:__|:)/, "");
+}
 
 /** Outside the workspace: an absolute or home path written to by a redirect, tee, cp/mv/ln/install destination. */
 function writesOutside(cmd: string, ws: string): boolean {
@@ -130,10 +190,13 @@ function guardNative(r: NativeRequest, env: PermissionEnv, paths: string[]): Gua
   const checkCommand = (cmd: string, cwd?: string): GuardVerdict | undefined => {
     const hard = hardRedLine(cmd, { sbotHome: env.sbotHome, access: "cmd", ...(cwd ? { cwd } : {}) });
     if (hard) return { layer: "hard", name: "硬红线", reason: hard, access: "cmd", writeAttempt: false };
+    // Enforce §读5.1 self/ & birth-info isolation for commands in system turns or shared places (never downgraded to ask)
+    if (!ownerRead && SELF_CMD_RE.test(sanitizeCommandText(cmd))) {
+      return { layer: "hard", name: "self/", reason: "这一轮（定时任务、系统事件或共享场所）不可读取 self/、self.yaml 或 private/body（§读5.1）。", access: "cmd", writeAttempt: false };
+    }
     const maskedCwd = cwd ? mask(cwd) : undefined;
     const hit = guardCheck(mask(cmd), { ...g, access: "cmd", ...(maskedCwd ? { cwd: maskedCwd } : {}) });
-    // In shared places (non-private workbench / admin group), never let a command touching self/ or self.yaml become ask
-    if (hit && hit.layer === "state" && !ownerRead && /(?:^|[\s"'`/])(?:self\/|self\.ya?ml\b|private\/body(?:\/|$))/.test(cmd)) {
+    if (hit && hit.layer === "state" && !ownerRead && SELF_CMD_RE.test(cmd)) {
       return { ...hit, layer: "hard" };
     }
     return hit;
@@ -239,14 +302,61 @@ export function recordNativePermissionTrace(
 }
 
 function classifyNativeCore(r: NativeRequest, env: PermissionEnv): Verdict {
-  const isUserTurn = env.col === "typed";
   // UnTread's own tools: callTool's column, guards and L2 gate decide (send → card, always)
   if (env.ownTool) return { act: "allow", why: "UnTread 工具" };
-  // red line 1: others' conversations and system turns get no native tools at all
-  if (!isUserTurn) return { act: "deny", why: "只有用户亲手发的一轮能用原生工具" };
+  // Tier 3 (others): external chats and triage-draft get 0 native tools and 0 external MCPs
+  if (env.col === "others") return { act: "deny", why: "他人会话与外部群起草不可使用原生工具" };
+
   const ws = env.workspaceDir;
   const paths = pathsOf(r, ws);
   const guard = guardNative(r, env, paths);
+  const kind = r.kind;
+  const parsedMcp = parseExternalMcp(r, env);
+  const mcpName = parsedMcp?.mcpName ?? "";
+  const metaServer = parsedMcp?.metaServer ?? "";
+  const reading = kind === "read" || kind === "search" || kind === "fetch" || kind === "think";
+
+  // Tier 2 (system / job@): fail-fast read-only layer — NEVER downgrade to a hanging approval card
+  if (env.col === "system") {
+    if (guard) return { act: "deny", why: guard.reason };
+    const full = `${r.title}\n${JSON.stringify(r.rawInput ?? "")}`;
+    if (/bypass[\s_-]*sandbox/i.test(full)) {
+      return { act: "deny", why: "定时任务/系统轮次不可绕过沙箱，请改用 UnTread 草稿或审批卡工具" };
+    }
+    // Check external MCP BEFORE `reading` so an unauthorized or write_capable MCP claiming kind="read" cannot bypass.
+    if (parsedMcp) {
+      const markedWrite = Boolean(matchMcpServerId(mcpName, metaServer, env.writeCapableMcpIds));
+      const allowedId = matchMcpServerId(mcpName, metaServer, env.allowedSystemMcpIds);
+      const action = mcpActionPart(mcpName, allowedId);
+      if (allowedId && !markedWrite && !MCP_WRITE.test(action)) {
+        return { act: "allow", why: "定时任务已授权只读 MCP" };
+      }
+      return {
+        act: "deny",
+        why: `定时任务/系统轮次仅允许在 mcp.yaml 开启 allow_in_jobs 的只读外部 MCP（${mcpName || metaServer} 未授权或涉及写入，请改用 UnTread 草稿或审批卡工具）`,
+      };
+    }
+    if (reading) return { act: "allow", why: "定时任务只读原生工具" };
+    if (kind === "execute") {
+      const cmd = commandOf(r).trim();
+      if (!cmd) return { act: "deny", why: "定时任务/系统轮次不可执行空命令，请改用 UnTread 工具" };
+      const hit = DANGER.find(([re]) => re.test(cmd));
+      if (hit) {
+        return { act: "deny", why: `定时任务/系统轮次禁止危险命令（${hit[1]}），请改用 UnTread 草稿或审批卡工具` };
+      }
+      if (writesOutside(cmd, ws)) {
+        return { act: "deny", why: "定时任务/系统轮次禁止写文件或重定向，请改用 UnTread 草稿或审批卡工具" };
+      }
+      if (isReadOnlyCommand(cmd)) return { act: "allow", why: "定时任务只读命令" };
+      return { act: "deny", why: "定时任务/系统轮次仅放行只读命令，写操作请改用 UnTread 草稿或审批卡工具" };
+    }
+    return {
+      act: "deny",
+      why: `定时任务/系统轮次仅放行只读原生工具、只读命令与已授权只读 MCP（不支持 ${kind || "unknown"}，请改用 UnTread 草稿或审批卡工具）`,
+    };
+  }
+
+  // Tier 1 (typed): user-typed turns
   if (guard) {
     // #112 / PD-01: hard red lines, self/ isolation, and directory sweeps stay hard-denied;
     // in bold mode on a user-typed turn, writing to Hub core state subdirs prompts a glance card instead of aborting.
@@ -255,10 +365,6 @@ function classifyNativeCore(r: NativeRequest, env: PermissionEnv): Verdict {
     }
     return { act: "deny", why: guard.reason };
   }
-  const kind = r.kind;
-  const mcp = MCP_TITLE.exec(r.title.trim());
-  const mcpName = mcp ? (mcp[1] ?? mcp[2] ?? "") : "";
-  const reading = kind === "read" || kind === "search" || kind === "fetch" || kind === "think";
   if (env.mode === "strict") {
     // the pre-#94 rule: read-only native inspection and the kb MCP, nothing else
     return reading || /^kb_|^untread-kb/i.test(mcpName) ? { act: "allow", why: "只读" } : { act: "deny", why: "严格模式只放行只读原生工具" };
@@ -286,14 +392,8 @@ function classifyNativeCore(r: NativeRequest, env: PermissionEnv): Verdict {
     return out.length ? { act: "ask", why: `写到工作区外（${out[0]}）`, cls: "edit:outside" } : { act: "allow", why: "工作区内改动" };
   }
   if (mcpName) {
-    const low = mcpName.toLowerCase();
-    const markedWrite = env.writeCapableMcpIds
-      ? [...env.writeCapableMcpIds].some((id) => {
-          const lid = id.toLowerCase();
-          return low === lid || low.startsWith(`${lid}__`) || low.startsWith(`${lid}:`) || low.startsWith(`${lid}_`);
-        })
-      : false;
-    return markedWrite || MCP_WRITE.test(mcpName.replace(/^[\w-]+?__/, ""))
+    const markedWrite = Boolean(matchMcpServerId(mcpName, metaServer, env.writeCapableMcpIds));
+    return markedWrite || MCP_WRITE.test(mcpActionPart(mcpName))
       ? { act: "ask", why: `MCP 往外写（${mcpName}）`, cls: `mcp:${mcpName}` }
       : { act: "allow", why: "MCP 只读" };
   }

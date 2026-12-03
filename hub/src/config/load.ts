@@ -342,6 +342,7 @@ export interface McpServerSpec {
   secret_env_map?: Record<string, string>;
   host_env_refs?: string[];
   write_capable: boolean;
+  allow_in_jobs: boolean;
   engines?: McpEngine[];
   estimated_tools: number;
 }
@@ -395,6 +396,7 @@ export function mcpConf(): McpConf {
       ...(secret_env_map ? { secret_env_map } : {}),
       ...(host_env_refs?.length ? { host_env_refs } : {}),
       write_capable: raw.write_capable === true,
+      allow_in_jobs: raw.allow_in_jobs === true,
       ...(engines?.length ? { engines } : {}),
       estimated_tools: Math.max(1, Math.round(num(raw.estimated_tools, 8))),
     });

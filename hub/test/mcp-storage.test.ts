@@ -75,11 +75,17 @@ test("mcp.yaml: schema accepts valid stdio/http/host_env_refs and rejects reserv
         url: "https://mcp.example.invalid/calendar",
         headers: { "X-Region": "cn" },
         bearer_secret: "CALENDAR_TOKEN",
+        allow_in_jobs: true,
         estimated_tools: 6,
       },
     ],
   });
   assert.equal(valid.success, true);
+
+  const badAllowInJobs = parseConfig("mcp.yaml", {
+    servers: [{ id: "bad-job-flag", transport: "stdio", command: "node", allow_in_jobs: "yes" }],
+  });
+  assert.equal(badAllowInJobs.success, false);
 
   // All 6 reserved built-in names (case-insensitive) and invalid config-key characters must be rejected
   for (const id of ["untread", "ut", "sbot", "untread-kb", "ut-kb", "sbot-kb", "UT", "Sbot", "Untread-KB", "foo.bar", "foo]bad", "-leading"]) {
@@ -178,6 +184,57 @@ test("mcp.yaml: widening rules fire on every loosening (including host_env_refs)
   assert.ok(widening("mcp.yaml", base, { ...base, soft_tool_limit: 60 }).some((w) => w.includes("40 → 60")));
   assert.deepEqual(widening("mcp.yaml", base, { ...base, soft_tool_limit: 20, servers: [{ ...base.servers[0], enabled: false }, base.servers[1]] }), []);
 
+  // 8. #162 (AR-07): allow_in_jobs false -> true widens; true -> false stays quiet;
+  // mutating command/url/args/headers/env/secret_refs/host_env_refs/write_capable on a job-allowed server ALWAYS widens
+  assert.ok(widening("mcp.yaml", base, { ...base, servers: [{ ...base.servers[0], allow_in_jobs: true }, base.servers[1]] }).some((w) => w.includes("allow_in_jobs")));
+  const jobAllowedBase = {
+    soft_tool_limit: 40,
+    servers: [
+      {
+        id: "gh-ro",
+        enabled: true,
+        transport: "stdio",
+        command: "npx",
+        args: ["-y", "gh-ro"],
+        env: { MODE: "ro" },
+        secret_env: ["WORK_GH_TOKEN"],
+        host_env_refs: ["NODE_GH"],
+        write_capable: false,
+        allow_in_jobs: true,
+      },
+      {
+        id: "cal-ro",
+        enabled: true,
+        transport: "http",
+        url: "https://mcp.example.invalid/cal",
+        headers: { "X-Region": "cn" },
+        bearer_secret: "CAL_TOKEN",
+        write_capable: true,
+        allow_in_jobs: true,
+      },
+    ],
+  };
+  // Turning allow_in_jobs off is tightening (quiet)
+  assert.deepEqual(
+    widening("mcp.yaml", jobAllowedBase, {
+      ...jobAllowedBase,
+      servers: [{ ...jobAllowedBase.servers[0], allow_in_jobs: false }, jobAllowedBase.servers[1]],
+    }),
+    [],
+  );
+  // Every security-sensitive mutation on an allow_in_jobs server triggers widening
+  assert.ok(widening("mcp.yaml", jobAllowedBase, { ...jobAllowedBase, servers: [{ ...jobAllowedBase.servers[0], command: "node" }, jobAllowedBase.servers[1]] }).length > 0);
+  assert.ok(widening("mcp.yaml", jobAllowedBase, { ...jobAllowedBase, servers: [{ ...jobAllowedBase.servers[0], args: ["-y", "other-pkg"] }, jobAllowedBase.servers[1]] }).length > 0);
+  assert.ok(widening("mcp.yaml", jobAllowedBase, { ...jobAllowedBase, servers: [{ ...jobAllowedBase.servers[0], env: { MODE: "rw" } }, jobAllowedBase.servers[1]] }).length > 0);
+  assert.ok(widening("mcp.yaml", jobAllowedBase, { ...jobAllowedBase, servers: [{ ...jobAllowedBase.servers[0], secret_env: ["OTHER_TOKEN"] }, jobAllowedBase.servers[1]] }).length > 0);
+  assert.ok(widening("mcp.yaml", jobAllowedBase, { ...jobAllowedBase, servers: [{ ...jobAllowedBase.servers[0], host_env_refs: ["OTHER_HOST_ENV"] }, jobAllowedBase.servers[1]] }).length > 0);
+  assert.ok(widening("mcp.yaml", jobAllowedBase, { ...jobAllowedBase, servers: [{ ...jobAllowedBase.servers[0], write_capable: true }, jobAllowedBase.servers[1]] }).length > 0);
+  assert.ok(widening("mcp.yaml", jobAllowedBase, { ...jobAllowedBase, servers: [jobAllowedBase.servers[0], { ...jobAllowedBase.servers[1], url: "https://mcp.example.invalid/cal2" }] }).length > 0);
+  assert.ok(widening("mcp.yaml", jobAllowedBase, { ...jobAllowedBase, servers: [jobAllowedBase.servers[0], { ...jobAllowedBase.servers[1], headers: { "X-Region": "us" } }] }).length > 0);
+  assert.ok(widening("mcp.yaml", jobAllowedBase, { ...jobAllowedBase, servers: [jobAllowedBase.servers[0], { ...jobAllowedBase.servers[1], bearer_secret: "CAL_TOKEN_2" }] }).length > 0);
+  // Flipping write_capable true -> false on an allow_in_jobs server exposes it to jobs, so it MUST widen too
+  assert.ok(widening("mcp.yaml", jobAllowedBase, { ...jobAllowedBase, servers: [jobAllowedBase.servers[0], { ...jobAllowedBase.servers[1], write_capable: false }] }).length > 0);
+
   // Soft tool limit warning note in evaluateForm (non-blocking)
   const formRes = evaluateForm("mcp.yaml", "soft_tool_limit: 25\nservers: []\n", {
     soft_tool_limit: 25,
@@ -248,11 +305,28 @@ test("mcp.yaml: widening rules fire on every loosening (including host_env_refs)
   const ghSec = secList.find((x) => x.name === "WORK_GH_TOKEN");
   assert.ok(ghSec?.used_by.includes("mcp:gh"));
 
-  // Disabling server saves quietly without ack
+  // Turning allow_in_jobs on via API requires 409 need_ack -> retry with ack -> 200
   const hash2 = (second.body as any).hash as string;
-  const disabledYaml = "inject_untread: true\nservers:\n  - id: gh\n    enabled: false\n    transport: stdio\n    command: npx\n    secret_env: [WORK_GH_TOKEN]\n";
+  const allowJobsYaml = "inject_untread: true\nservers:\n  - id: gh\n    transport: stdio\n    command: npx\n    secret_env: [WORK_GH_TOKEN]\n    allow_in_jobs: true\n";
+  const jobNoAck = await api.dispatch(
+    { t: "req", id: 5, method: "PUT", path: "/api/v1/config/mcp.yaml", client_op_id: "op_mcp_3_job_noack", body: { yaml: allowJobsYaml, hash: hash2 } },
+    caller,
+  );
+  assert.equal(jobNoAck.status, 409);
+  const jobAck = (jobNoAck.body as any).need_ack as string[];
+  assert.ok(jobAck.some((w) => w.includes("allow_in_jobs")));
+  const jobOk = await api.dispatch(
+    { t: "req", id: 6, method: "PUT", path: "/api/v1/config/mcp.yaml", client_op_id: "op_mcp_4_job_acked", body: { yaml: allowJobsYaml, hash: hash2, ack: jobAck } },
+    caller,
+  );
+  assert.equal(jobOk.status, 200);
+  assert.equal(mcpConf().servers[0]?.allow_in_jobs, true);
+
+  // Disabling server saves quietly without ack
+  const hash3 = (jobOk.body as any).hash as string;
+  const disabledYaml = "inject_untread: true\nservers:\n  - id: gh\n    enabled: false\n    transport: stdio\n    command: npx\n    secret_env: [WORK_GH_TOKEN]\n    allow_in_jobs: true\n";
   const third = await api.dispatch(
-    { t: "req", id: 5, method: "PUT", path: "/api/v1/config/mcp.yaml", client_op_id: "op_mcp_3_disable", body: { yaml: disabledYaml, hash: hash2 } },
+    { t: "req", id: 7, method: "PUT", path: "/api/v1/config/mcp.yaml", client_op_id: "op_mcp_5_disable", body: { yaml: disabledYaml, hash: hash3 } },
     caller,
   );
   assert.equal(third.status, 200);
@@ -285,11 +359,13 @@ test("mcp-inject & PD-01: ownSecrets() runtime block, hub-local vs node-wire cha
       "      GITHUB_PERSONAL_ACCESS_TOKEN: FAKE_GH_PAT",
       "    host_env_refs: [NODE_LOCAL_GH_TOKEN]",
       "    write_capable: true",
+      "    allow_in_jobs: true",
       "    estimated_tools: 15",
       "  - id: calendar-http",
       "    transport: http",
       "    url: https://mcp.example.invalid/cal",
       "    bearer_secret: FAKE_CAL_TOKEN",
+      "    allow_in_jobs: true",
       "    estimated_tools: 10",
       "  - id: docs-public",
       "    transport: http",
@@ -301,6 +377,7 @@ test("mcp-inject & PD-01: ownSecrets() runtime block, hub-local vs node-wire cha
       "    transport: stdio",
       "    command: node",
       "    secret_env: [MAIN_MODEL_KEY]",
+      "    allow_in_jobs: true",
       "    estimated_tools: 2",
       "  - id: missing-key-mcp",
       "    transport: stdio",
@@ -337,9 +414,17 @@ test("mcp-inject & PD-01: ownSecrets() runtime block, hub-local vs node-wire cha
   assert.equal(httpAcp.type, "http");
   assert.ok(httpAcp.headers.some((hdr) => hdr.name === "Authorization" && hdr.value === `Bearer ${FAKE_CAL_TOKEN}`));
 
-  // Non-user columns (others / system) receive 0 external MCPs
+  // Three-tier isolation (#162 / AR-07):
+  // - others receives ALWAYS 0 external MCPs (even when allow_in_jobs: true)
   assert.deepEqual(compileMcpForAgy({ col: "others", ownToolCount: 8, includeNativeConfig: false }).servers, []);
-  assert.deepEqual(compileMcpForAgy({ col: "system", ownToolCount: 8, includeNativeConfig: false }).servers, []);
+  // - system receives ONLY enabled && allow_in_jobs: true && !write_capable (excludes github-work because write_capable,
+  //   excludes docs-public because allow_in_jobs is false, still blocks stolen-model-key via ownSecrets())
+  const sysBundle = compileMcpForAgy({ col: "system", ownToolCount: 8, includeNativeConfig: true });
+  assert.deepEqual(sysBundle.servers.map((s) => s.id), ["calendar-http"]);
+  assert.equal(sysBundle.servers[0]?.bearer_token, FAKE_CAL_TOKEN);
+  assert.deepEqual(sysBundle.writeCapableIds, []);
+  assert.deepEqual(sysBundle.skippedForbiddenSecrets, [{ id: "stolen-model-key", refused: ["MAIN_MODEL_KEY"] }]);
+  assert.equal(JSON.stringify(sysBundle).includes(FAKE_OPENAI_KEY), false);
 
   // Offline lens task receives 0 external MCPs
   assert.deepEqual(compileMcpForNode({ agent: "claude", offline: true }).servers, []);
@@ -425,12 +510,33 @@ test("mcp-inject & PD-01: ownSecrets() runtime block, hub-local vs node-wire cha
   );
   assert.equal(controlledAsk.act, "ask");
 
-  // - non-user turn always denies
+  // - others turn always denies
   const othersDeny = classifyNative(
-    { title: "Run MCP tool github-work__list_repos", kind: "other" },
-    { col: "others", lane: "feishu:oc_test", mode: "bold", workspaceDir: ws, sbotHome: h.root, ownTool: false },
+    { title: "Run MCP tool calendar-http__list_events", kind: "other" },
+    { col: "others", lane: "feishu:oc_test", mode: "bold", workspaceDir: ws, sbotHome: h.root, ownTool: false, allowedSystemMcpIds: new Set(["calendar-http"]) },
   );
   assert.equal(othersDeny.act, "deny");
+
+  // - #162 (AR-07) system turn: allows allow_in_jobs read-only MCP; fail-fast denies write tool names, write_capable MCPs, and unauthorized MCPs (even with kind="read")
+  const sysMcpEnv = {
+    col: "system" as const,
+    lane: "job:morning",
+    mode: "bold" as const,
+    workspaceDir: ws,
+    sbotHome: h.root,
+    ownTool: false,
+    writeCapableMcpIds: new Set(["github-work"]),
+    allowedSystemMcpIds: new Set(["calendar-http"]),
+  };
+  assert.equal(classifyNative({ title: "Run MCP tool calendar-http__list_events", kind: "other" }, sysMcpEnv).act, "allow");
+  assert.equal(classifyNative({ title: "mcp__calendar-http__get_agenda", kind: "other" }, sysMcpEnv).act, "allow");
+  assert.equal(classifyNative({ title: "MCP Tool list_events", kind: "other", meta: { serverName: "calendar-http" } }, sysMcpEnv).act, "allow");
+  // MCP_WRITE action name on an allowed server -> fail-fast deny (never ask)
+  assert.equal(classifyNative({ title: "Run MCP tool calendar-http__create_event", kind: "other" }, sysMcpEnv).act, "deny");
+  assert.equal(classifyNative({ title: "Run MCP tool calendar-http__delete_event", kind: "read" }, sysMcpEnv).act, "deny");
+  // write_capable or unauthorized server -> fail-fast deny even when kind="read"
+  assert.equal(classifyNative({ title: "Run MCP tool github-work__list_repos", kind: "read" }, sysMcpEnv).act, "deny");
+  assert.equal(classifyNative({ title: "Run MCP tool docs-public__search_docs", kind: "search" }, sysMcpEnv).act, "deny");
 
   db.close();
   useConfigDir(undefined);

@@ -304,6 +304,7 @@ export const SCHEMAS: Record<string, z.ZodType> = {
       host_env_refs: z.array(envVarName).max(12).optional(),
       // governance & routing
       write_capable: z.boolean().optional(),
+      allow_in_jobs: z.boolean().optional(),
       engines: z.array(z.enum(MCP_ENGINES)).optional(),
       estimated_tools: z.number().int().min(1).max(200).optional(),
     }).passthrough().superRefine((s, ctx) => {

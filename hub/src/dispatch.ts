@@ -21,7 +21,7 @@ import { colOf, ownerTyped, payloadOf, seesPersonal, sourceLabel, turnOf, type T
 import { setKick } from "./inbox.ts";
 import { issueToken, revokeRun } from "./proxy.ts";
 import { classifyUpstream, nextAttempt, retryDeadline, type UpstreamFailure } from "./retry.ts";
-import { toolsFor, toolNamed, type KbNodeTransport, type NodeClient, type ToolCtx } from "./tools/registry.ts";
+import { toolsFor, toolsForDraft, toolNamed, type KbNodeTransport, type NodeClient, type ToolCtx } from "./tools/registry.ts";
 import { queueReply, replyGated } from "./reply.ts";
 import type { CommitChecker } from "./commit-check.ts";
 import { itemStart } from "./items.ts";
@@ -583,14 +583,14 @@ export class Dispatcher {
       j.runId, j.lane, tier, model, putBlob(h.blobs, j.text), JSON.stringify({ ...j.versions, model }), Date.now());
     // channel "draft" has no plugin: even if something tried to reply, the outbox would mark it unrouted
     const turn: TurnContext = { channel: "draft", surface: "feishu:group", lane: j.lane, chat: j.chat, msg_id: j.msgId, thread: j.thread, src };
-    const ctx: ToolCtx = { db, h, run_id: j.runId, lane: j.lane, src, col, turn, node: this.d.node, replies: 0 };
+    const ctx: ToolCtx = { db, h, run_id: j.runId, lane: j.lane, src, col, turn, node: this.d.node, kbNodes: this.d.kbNodes, replies: 0 };
     const token = issueToken(db, { run_id: j.runId, tier, requester: "draft" });
     log("dispatch", "draft run start", { run: j.runId, lane: j.lane });
     let res: RunResult;
     try {
       res = await runner.run({
         lane: j.lane, role: "draft", tier, system: j.system, input: j.text, ctx, token, signal: new AbortController().signal,
-        tools: toolsFor(col).filter((t) => t.readOnly),
+        tools: toolsForDraft(col),
         onItem: (e) => { if (e.k === "message") itemStart(db, h.blobs, { lane: j.lane, run_id: j.runId, kind: "assistant", body: { text: e.text }, status: "done" }); },
       });
     } catch (e) {

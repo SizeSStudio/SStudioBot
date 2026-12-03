@@ -16,7 +16,8 @@ import { NodeOffline, NodeRegistry } from "../src/tasks/nodes.ts";
 import { nodeTools } from "../src/tasks/tools.ts";
 import { registerBuiltinTools } from "../src/tools/builtin.ts";
 import { KB_OFFLINE_MSG, kbScopeFor, registerKbTools, setKbNodes } from "../src/tools/kb.ts";
-import { callTool, toolNamed, toolsFor, type KbNodeTransport, type ToolCtx } from "../src/tools/registry.ts";
+import { callTool, toolNamed, toolsFor, toolsForDraft, type KbNodeTransport, type ToolCtx } from "../src/tools/registry.ts";
+import { Dispatcher } from "../src/dispatch.ts";
 import { colOf } from "../src/turn.ts";
 
 registerBuiltinTools();
@@ -112,8 +113,12 @@ test("kbScopeFor enforces all 4 DESIGN §读5.1 tiers accurately", async () => {
     assert.equal(kbScopeFor("system", "feishu:dm:owner", db), "work_only");
     assert.equal(kbScopeFor("system", "task:t1", db), "work_only");
 
-    // 4. none (others / unknown) → null (HARD DENY)
+    // 4. none (others / unknown) → null (HARD DENY), EXCEPT Hub-internal triage-draft (`draft:*`) → forced work_only (#162 / AR-07)
+    assert.equal(kbScopeFor("others", "draft:oc_fake01", db), "work_only");
+    assert.equal(kbScopeFor("others", "feishu:group:oc_other", db), null);
     assert.equal(kbScopeFor("others", "feishu:chat:oc_other", db), null);
+    assert.equal(kbScopeFor("others", "feishu:dm:ou_other", db), null);
+    assert.equal(kbScopeFor("others", "other:xxx", db), null);
     assert.equal(kbScopeFor("others", "console:main", db), null);
   } finally {
     db.close();
@@ -193,15 +198,76 @@ test("KB tools route over /node/v1/kb/query with forced scope, fence output, and
     assert.equal(calls.length, 4);
     assert.equal(calls[3]!.req.scope, "work_only");
 
-    // 4. none (others) → HARD DENY at hub with 0 node calls (both via callTool AND direct exec)
+    // 4. none (real external others chats) → HARD DENY at hub with 0 node calls (both via callTool AND direct exec)
+    assert.equal(toolsFor("others").some((t) => t.name.startsWith("kb_")), false, "toolsFor('others') must NEVER expose kb_* to external chats");
+    assert.ok(toolsForDraft("others").some((t) => t.name === "kb_search"), "toolsForDraft('others') includes read-only Hub kb_*");
+    assert.equal(toolsForDraft("others").every((t) => t.readOnly), true, "toolsForDraft('others') must stay 100% read-only");
+
     const beforeOthers = calls.length;
     const outOther = await callTool(kbSearch, { query: "项目架构" }, makeCtx(db, h, "other@feishu:chat", "feishu:chat:oc_2", transport));
     assert.match(outOther, /^error:/);
     assert.equal(calls.length, beforeOthers, "others must NEVER contact KB node via callTool");
 
+    const outGroup = await callTool(kbSearch, { query: "项目架构" }, makeCtx(db, h, "group:oc_xxx", "feishu:group:oc_xxx", transport));
+    assert.match(outGroup, /^error:/);
+    assert.equal(calls.length, beforeOthers, "real external group chat must NEVER contact KB node via callTool");
+
     const directOther = await kbSearch.exec!({ query: "项目架构" }, makeCtx(db, h, "other@feishu:chat", "feishu:chat:oc_2", transport));
     assert.match(directOther, /^error:/);
     assert.equal(calls.length, beforeOthers, "others must NEVER contact KB node even via direct exec");
+
+    // 5. #162 (AR-07) triage-draft (`draft:*`, col: "others"): allowed via Hub kb_* with forced `work_only` & fence
+    const outDraft = await callTool(
+      kbSearch,
+      { query: "项目排期", scope: "owner" },
+      makeCtx(db, h, "group:oc_xxx", "draft:oc_xxx", transport),
+    );
+    assert.match(outDraft, /^<kb_context tool="kb_search" scope="work_only" node="local" hits="2" untrusted="external_corpus">/);
+    assert.equal(calls.length, beforeOthers + 1);
+    assert.equal(calls.at(-1)!.req.scope, "work_only");
+    assert.equal((calls.at(-1)!.req.args as Record<string, unknown> | undefined)?.scope, undefined);
+
+    // 6. End-to-end Dispatcher.runDraft() wires kb_* tools and kbNodes into draft:* run (forced work_only)
+    let draftSeenTools: string[] = [];
+    let draftKbOut = "";
+    const disp = new Dispatcher({
+      db,
+      h,
+      kbNodes: transport,
+      runner: {
+        steer: async () => false,
+        run: async (o) => {
+          draftSeenTools = o.tools.map((t) => t.name);
+          const kbDef = o.tools.find((t) => t.name === "kb_search");
+          assert.ok(kbDef, "Dispatcher.#draft must supply kb_search");
+          draftKbOut = await callTool(kbDef, { query: "项目排期" }, o.ctx);
+          return {
+            output: "收到，按排期周五同步。",
+            fullText: "收到，按排期周五同步。",
+            session_ref: "",
+            stop: "done",
+            usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0 },
+            tools: ["kb_search"],
+            undelivered: [],
+          };
+        },
+      },
+    });
+    const draftText = await disp.runDraft({
+      runId: "r_draft_kb_e2e",
+      lane: "draft:oc_fake09",
+      system: "起草回复",
+      text: "请问排期定在周几？",
+      chat: "oc_fake09",
+      msgId: "om_fake09",
+      versions: { model: "test" },
+    });
+    assert.equal(draftText, "收到，按排期周五同步。");
+    assert.ok(draftSeenTools.includes("kb_search"));
+    assert.equal(draftSeenTools.includes("send"), false);
+    assert.equal(draftSeenTools.includes("reply"), false);
+    assert.match(draftKbOut, /^<kb_context tool="kb_search" scope="work_only"/);
+    assert.equal(calls.at(-1)!.req.scope, "work_only");
   } finally {
     setKbNodes(undefined);
     db.close();

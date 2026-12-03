@@ -1,6 +1,6 @@
 // 单事全貌 (#107): one matter — or one KB project — on one line. The hub's own strands (events, threads, tasks,
 // approvals, matter_ops of the matter and its 子事) and, when the matter is bound to KB entities (matter_kb, 04) and a
-// KB node is online, that entity's commits / documents / claims from the node (/node/v1/kb/query with `rows: true`).
+// local or federated KB transport is ready, that entity's commits / documents / claims (via KbNodeTransport with `rows: true`).
 // Callers here are client devices or the CLI (authz.ts: a node gets 403 on /api/v1), i.e. me: the KB is asked at
 // `owner` scope like /api/v1/memory/kb-query. Every text is untrusted data; nothing is rendered here.
 import type { z } from "zod";
@@ -11,6 +11,7 @@ import {
 import type { Req } from "../../../protocol/frames.ts";
 import { KbQueryRes, type KbQueryReq, type KbToolName } from "../../../protocol/node/kb.ts";
 import type { Db, Row } from "../db/db.ts";
+import { NodeOffline } from "../tasks/nodes.ts";
 import type { KbNodeTransport } from "../tools/registry.ts";
 import type { Caller } from "./authz.ts";
 import { matterView } from "./ledger-views.ts";
@@ -139,6 +140,7 @@ export async function kbRows(t: KbNodeTransport | undefined, tool: KbToolName, a
     if (!p.data.rows) return { connected: true, rows: [], error: "知识库节点版本较旧，不返回结构化结果；升级节点后可见代码与决策" };
     return { connected: true, rows: p.data.rows, error: null };
   } catch (e) {
+    if (e instanceof NodeOffline) return { connected: false, rows: [], error: null };
     return { connected: false, rows: [], error: String((e as Error)?.message ?? e).slice(0, 200) };
   }
 }

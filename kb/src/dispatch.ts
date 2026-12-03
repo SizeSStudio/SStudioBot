@@ -216,14 +216,14 @@ export function isKbToolName(name: string): name is KbToolName {
 }
 
 /**
- * Single shared read-only KB tool dispatcher used by both MCP (`kb/src/mcp.ts`)
- * and UnTread node API (`POST /node/v1/kb/query`).
+ * Single shared read-only KB tool dispatcher used by MCP (`kb/src/mcp.ts`),
+ * UnTread node API (`POST /node/v1/kb/query`), and Hub in-process local read-only queries.
  */
 export function dispatchKbTool(
   db: DatabaseSync,
   tool: KbToolName,
   args: Record<string, unknown>,
-  opts: { scope: AccessScope; client?: string; logPath?: string; domainLabels?: Record<string, string> },
+  opts: { scope: AccessScope; client?: string; logPath?: string; domainLabels?: Record<string, string>; readOnly?: boolean },
 ): KbToolResult {
   const t0 = performance.now();
   const scope = resolveEffectiveScope(opts.scope, strArg(args, "scope"));
@@ -396,18 +396,20 @@ export function dispatchKbTool(
     }
 
     const latencyMs = Math.round((performance.now() - t0) * 10) / 10;
-    recordTrace(db, opts.logPath, {
-      client,
-      tool,
-      args,
-      latencyMs,
-      hitCount,
-      returnedTokens,
-      fullDocsTokens,
-      routedDomains,
-      topTitles,
-      isZeroHit,
-    });
+    if (!opts.readOnly) {
+      recordTrace(db, opts.logPath, {
+        client,
+        tool,
+        args,
+        latencyMs,
+        hitCount,
+        returnedTokens,
+        fullDocsTokens,
+        routedDomains,
+        topTitles,
+        isZeroHit,
+      });
+    }
     return { ok: true, text, hitCount, returnedTokens, fullDocsTokens, scope, latencyMs, ...(rows ? { rows } : {}) };
   } catch (err) {
     const latencyMs = Math.round((performance.now() - t0) * 10) / 10;

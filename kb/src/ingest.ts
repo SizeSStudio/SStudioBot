@@ -28,17 +28,17 @@ export type { IngestOptions, IngestStats } from "./ingest/types.ts";
 // bulk and the 2 MB default keeps evicting them; the connection's own setting is restored afterwards.
 const INGEST_CACHE_KIB = 32_768;
 
-export function runIngest(db: DatabaseSync, cfg: KbConfig, rootDir: string, opts: IngestOptions = {}): IngestStats {
+export async function runIngest(db: DatabaseSync, cfg: KbConfig, rootDir: string, opts: IngestOptions = {}): Promise<IngestStats> {
   const prevCache = Number((db.prepare("PRAGMA cache_size").get() as { cache_size?: number } | undefined)?.cache_size);
   db.exec(`PRAGMA cache_size = -${INGEST_CACHE_KIB}`);
   try {
-    return ingestPhases(db, cfg, rootDir, opts);
+    return await ingestPhases(db, cfg, rootDir, opts);
   } finally {
     if (Number.isFinite(prevCache)) db.exec(`PRAGMA cache_size = ${prevCache}`);
   }
 }
 
-function ingestPhases(db: DatabaseSync, cfg: KbConfig, rootDir: string, opts: IngestOptions): IngestStats {
+async function ingestPhases(db: DatabaseSync, cfg: KbConfig, rootDir: string, opts: IngestOptions): Promise<IngestStats> {
   const ctx = createIngestContext(db, cfg, rootDir, opts);
   seedEntities(ctx);
 
@@ -65,7 +65,7 @@ function ingestPhases(db: DatabaseSync, cfg: KbConfig, rootDir: string, opts: In
     ingestFolderMounts(ctx, aliases);
     indexPendingFiles(ctx);
     ingestSessions(ctx, makeSessionRouter(ctx.routing, ctx.repoCanonicalByName, aliases));
-    ingestOnlineSources(ctx);
+    await ingestOnlineSources(ctx);
     registerPeople(ctx);
     const prunedVanished = pruneVanished(ctx);
     linkAndEvolveClaims(ctx);

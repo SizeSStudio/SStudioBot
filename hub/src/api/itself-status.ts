@@ -54,7 +54,7 @@ export interface StatusDeps {
   runJob?: (name: string) => boolean | Promise<boolean>;
   /** agent-home; default home().agentHome */
   memoryDir?: () => string;
-  /** connected KB node transport for owner-only GET /api/v1/memory/kb-query */
+  /** KB transport (local read-only kb.sqlite + remote node fallback) for /api/v1/memory/kb-status and kb-query */
   kbNodes?: KbNodeTransport;
   /** one line per channel plugin / relay, from whoever owns them (main.ts) */
   channelHealth?: () => { name: string; ok: boolean; detail: string | null; at: number | null }[];
@@ -429,8 +429,14 @@ async function memoryRollback(dir: string, sha: string): Promise<Out> {
   }
 }
 
-/** Built-in Knowledge Base node status read from nodes.extra_json (prefers online local node first). */
-export function memoryKbStatus(db: Db): MemoryKbStatusRes {
+/** Built-in Knowledge Base status: prefers ready local read-only kb.sqlite when transport supports it, then online nodes. */
+export function memoryKbStatus(db: Db, kbNodes?: KbNodeTransport): MemoryKbStatusRes {
+  const localCap = (kbNodes as { localStatus?: () => KbCapability | undefined } | undefined)?.localStatus?.();
+  if (localCap?.ready) {
+    const localRow = db.one<Row>("SELECT status FROM nodes WHERE device_id = 'local'");
+    const nodeName = String(localRow?.status ?? "") === "online" ? "本机节点" : "本机知识库";
+    return { connected: true, nodeId: "local", nodeName, kb: localCap };
+  }
   const rows = db.all<Row>(
     `SELECT n.device_id, n.status, n.extra_json, d.name AS device_name
      FROM nodes n LEFT JOIN devices d ON d.id = n.device_id
@@ -449,7 +455,18 @@ export function memoryKbStatus(db: Db): MemoryKbStatusRes {
     }
     if (!fallback) fallback = { connected: false, nodeId, nodeName, kb: parsed.data };
   }
-  return fallback ?? { connected: false, nodeId: null, nodeName: null, kb: null };
+  const target = kbNodes?.kbNode();
+  if (target?.kb.ready) {
+    return {
+      connected: true,
+      nodeId: target.deviceId,
+      nodeName: target.deviceId === "local" ? "本机知识库" : target.deviceId.slice(0, 8),
+      kb: target.kb,
+    };
+  }
+  if (fallback) return fallback;
+  if (localCap) return { connected: false, nodeId: "local", nodeName: "本机知识库", kb: localCap };
+  return { connected: false, nodeId: null, nodeName: null, kb: null };
 }
 
 // ───────── models, groups ─────────
@@ -534,6 +551,49 @@ export function itselfStatusRoutes(d: StatusDeps): { method: Req["method"]; path
     if (!f) return;
     Promise.resolve().then(f).catch((e) => log("api", `${what} failed`, { err: String((e as Error)?.message ?? e).slice(0, 200) }));
   };
+  const runMemoryKbQuery = async (rawInput: unknown): Promise<Out> => {
+    const q = parse(MemoryKbQueryQuery, rawInput);
+    if (!q) return bad("tool must be one of kb_overview|kb_search|kb_claims|kb_recent|kb_browse|kb_people|kb_read_chunk");
+    if (q.tool === "kb_read_chunk" && !q.artifact_id?.trim()) return bad("kb_read_chunk 要 artifact_id");
+    const target = d.kbNodes?.kbNode();
+    if (!d.kbNodes || !target) {
+      return ok({ ok: false, connected: false, nodeId: null, error: "本机知识库节点暂未连接" });
+    }
+    const args: Record<string, unknown> = {};
+    if (q.q?.trim()) {
+      if (q.tool === "kb_search" || q.tool === "kb_claims" || q.tool === "kb_people") args.query = q.q.trim();
+      else args.q = q.q.trim();
+    }
+    if (q.status && q.status !== "all") args.status = q.status;
+    if (q.domain?.trim()) args.domain = q.domain.trim();
+    if (q.limit !== undefined) args.limit = q.limit;
+    if (q.tool === "kb_read_chunk") args.artifact_id = q.artifact_id!.trim();
+    const kbReq: KbQueryReq = { tool: q.tool, args, scope: "owner", client: "untread-client" };
+    try {
+      const res = await d.kbNodes.request(target.deviceId, "POST", "/node/v1/kb/query", kbReq, 12_000);
+      if (res.status === 503) {
+        return ok({ ok: false, connected: false, nodeId: null, error: "本机知识库节点暂未连接" });
+      }
+      if (res.status !== 200) {
+        const msg = (res.body as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`;
+        return ok({ ok: false, connected: true, nodeId: target.deviceId, error: msg });
+      }
+      const parsed = KbQueryRes.safeParse(res.body);
+      if (!parsed.success) {
+        return ok({ ok: false, connected: true, nodeId: target.deviceId, error: "知识库节点返回格式异常" });
+      }
+      return ok({
+        ok: parsed.data.ok,
+        connected: true,
+        nodeId: target.deviceId,
+        hitCount: parsed.data.hitCount,
+        text: parsed.data.text,
+        ...(parsed.data.error ? { error: parsed.data.error } : {}),
+      });
+    } catch (e) {
+      return ok({ ok: false, connected: false, nodeId: target.deviceId, error: String((e as Error)?.message ?? e).slice(0, 200) });
+    }
+  };
   return [
     { method: "GET", path: "/api/v1/usage", fn: (req) => {
       const q = parse(UsageQuery, req.query);
@@ -608,47 +668,9 @@ export function itselfStatusRoutes(d: StatusDeps): { method: Req["method"]; path
       refresh();
       return ok(memorySearch(db, q.q));
     } },
-    { method: "GET", path: "/api/v1/memory/kb-status", fn: () => ok(memoryKbStatus(db)) },
-    { method: "GET", path: "/api/v1/memory/kb-query", fn: async (req) => {
-      const q = parse(MemoryKbQueryQuery, req.query);
-      if (!q) return bad("tool must be one of kb_overview|kb_search|kb_claims|kb_recent|kb_browse|kb_people|kb_read_chunk");
-      if (q.tool === "kb_read_chunk" && !q.artifact_id?.trim()) return bad("kb_read_chunk 要 artifact_id");
-      const target = d.kbNodes?.kbNode();
-      if (!d.kbNodes || !target) {
-        return ok({ ok: false, connected: false, nodeId: null, error: "本机知识库节点暂未连接" });
-      }
-      const args: Record<string, unknown> = {};
-      if (q.q?.trim()) {
-        if (q.tool === "kb_search" || q.tool === "kb_claims" || q.tool === "kb_people") args.query = q.q.trim();
-        else args.q = q.q.trim();
-      }
-      if (q.status && q.status !== "all") args.status = q.status;
-      if (q.domain?.trim()) args.domain = q.domain.trim();
-      if (q.limit !== undefined) args.limit = q.limit;
-      if (q.tool === "kb_read_chunk") args.artifact_id = q.artifact_id!.trim();
-      const kbReq: KbQueryReq = { tool: q.tool, args, scope: "owner", client: "untread-client" };
-      try {
-        const res = await d.kbNodes.request(target.deviceId, "POST", "/node/v1/kb/query", kbReq, 12_000);
-        if (res.status !== 200) {
-          const msg = (res.body as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`;
-          return ok({ ok: false, connected: true, nodeId: target.deviceId, error: msg });
-        }
-        const parsed = KbQueryRes.safeParse(res.body);
-        if (!parsed.success) {
-          return ok({ ok: false, connected: true, nodeId: target.deviceId, error: "知识库节点返回格式异常" });
-        }
-        return ok({
-          ok: parsed.data.ok,
-          connected: true,
-          nodeId: target.deviceId,
-          hitCount: parsed.data.hitCount,
-          text: parsed.data.text,
-          ...(parsed.data.error ? { error: parsed.data.error } : {}),
-        });
-      } catch (e) {
-        return ok({ ok: false, connected: false, nodeId: target.deviceId, error: String((e as Error)?.message ?? e).slice(0, 200) });
-      }
-    } },
+    { method: "GET", path: "/api/v1/memory/kb-status", fn: () => ok(memoryKbStatus(db, d.kbNodes)) },
+    { method: "GET", path: "/api/v1/memory/kb-query", fn: (req) => runMemoryKbQuery(req.query) },
+    { method: "POST", path: "/api/v1/memory/kb-query", fn: (req) => runMemoryKbQuery(req.body ?? req.query) },
     { method: "GET", path: "/api/v1/memory/commits/([0-9a-f]{7,64})", fn: (_q, _c, m) => memoryCommit(mem(), blobs, m[1]!) },
     { method: "POST", path: "/api/v1/memory/rollback", fn: (req, c) => withOpAsync(db, c, req, "memory.rollback", async () => {
       const b = parse(MemoryRollbackReq, req.body);

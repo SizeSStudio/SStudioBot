@@ -1,8 +1,9 @@
-// Built-in progressive Knowledge Base tools routed over /node/v1/kb/query (DESIGN §读1.4, §读1.5, §读5.1).
+// Built-in progressive Knowledge Base tools via unified KbNodeTransport (local read-only kb.sqlite first,
+// falling back to federated /node/v1/kb/query; DESIGN §读1.4, §读1.5, §读5.1, AR-02).
 //
 // Security & epistemic invariants:
 // 1. Scope is ALWAYS computed on the hub via self-guard.ts (`colAccess`) + thread domain — never widened by model args:
-//    - access === "none" (others / unknown) → HARD DENY at hub (0 node requests).
+//    - access === "none" (others / unknown) → HARD DENY at hub (0 local queries, 0 node requests).
 //    - access === "summary" (workbench, admin group, job@ / system@ timers, tasks, approvals) → forced `work_only`.
 //    - access === "whole" (owner-typed in client, owner Feishu DM, or a workbench declared private —
 //      channels.yaml feishu.workbench_private, #94; turn.ts seesPersonal is the one place that decides):
@@ -25,7 +26,7 @@ const KB_QUERY_TIMEOUT_MS = 15_000;
 
 let boundNodes: KbNodeTransport | undefined;
 
-/** Bind the hub's live NodeRegistry so main-agent and system-column runs reach connected KB nodes. */
+/** Bind the hub's live KB transport (local read-only adapter + remote node fallback) for main-agent and system-column runs. */
 export function setKbNodes(nodes: KbNodeTransport | undefined): void {
   boundNodes = nodes;
 }

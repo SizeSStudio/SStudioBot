@@ -41,7 +41,7 @@ const snapshotOut = cfg.snapshotHtmlPath;
 const mcpLogPath = cfg.mcpLogPath;
 
 if (cmd === "ingest") {
-  const st = runIngest(db, cfg, kbRoot, {
+  const st = await runIngest(db, cfg, kbRoot, {
     forceReindex: rest.includes("--force"),
     skipOnline: rest.includes("--skip-online"),
   });

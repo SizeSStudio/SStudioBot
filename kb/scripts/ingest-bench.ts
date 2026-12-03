@@ -17,7 +17,7 @@ type RunIngest = (
   cfg: KbConfig,
   rootDir: string,
   opts?: { skipOnline?: boolean; forceReindex?: boolean },
-) => IngestStats;
+) => Promise<IngestStats> | IngestStats;
 type OpenDb = (path: string) => DatabaseSync;
 
 interface Args {
@@ -220,18 +220,18 @@ async function main(): Promise<void> {
     try {
       const db = openDb(corpus.cfg.dbPath);
       const opts = { skipOnline: true };
-      const timed = (name: string, fn: () => void) => {
+      const timed = async (name: string, fn: () => Promise<unknown> | unknown) => {
         const t0 = performance.now();
-        fn();
+        await fn();
         record(name, performance.now() - t0);
       };
-      timed("cold", () => runIngest(db, corpus.cfg, kbRoot, opts));
+      await timed("cold", () => runIngest(db, corpus.cfg, kbRoot, opts));
       if (run === 0) {
         const fp = fingerprint(db, corpus.root);
         results.cold!.fingerprint = fp.hash;
         results.cold!.counts = { ...fp.counts, ...Object.fromEntries(Object.entries(fp.tables).map(([k, v]) => [`#${k}`, v])) };
       }
-      timed("noChange", () => runIngest(db, corpus.cfg, kbRoot, opts));
+      await timed("noChange", () => runIngest(db, corpus.cfg, kbRoot, opts));
       // Touch 10% (new content, same claim topics) and delete 2%: the usual "git pull" incremental shape.
       const rnd = prng(7 + run);
       const n = corpus.docPaths.length;
@@ -241,13 +241,13 @@ async function main(): Promise<void> {
         utimesSync(corpus.docPaths[i]!, editedAt, editedAt);
       }
       for (let i = 5; i < n; i += 50) unlinkSync(corpus.docPaths[i]!);
-      timed("partial10pct", () => runIngest(db, corpus.cfg, kbRoot, opts));
+      await timed("partial10pct", () => runIngest(db, corpus.cfg, kbRoot, opts));
       if (run === 0) {
         const fp = fingerprint(db, corpus.root);
         results.partial10pct!.fingerprint = fp.hash;
         results.partial10pct!.counts = fp.counts;
       }
-      timed("forceReindex", () => runIngest(db, corpus.cfg, kbRoot, { ...opts, forceReindex: true }));
+      await timed("forceReindex", () => runIngest(db, corpus.cfg, kbRoot, { ...opts, forceReindex: true }));
       if (run === 0) {
         const fp = fingerprint(db, corpus.root);
         results.forceReindex!.fingerprint = fp.hash;

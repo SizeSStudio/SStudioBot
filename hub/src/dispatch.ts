@@ -347,6 +347,12 @@ export class Dispatcher {
     }
     if (text === "/new") {
       if (this.#active.has(lane)) return;   // after the current run, so the next message lands in the new session
+      // Do not roll the session ahead of earlier due inputs still waiting to start on this lane.
+      const earlier = db.one(
+        `SELECT 1 FROM inbox WHERE lane = ? AND status = 'received' AND kind != 'command' ${this.#noCards} AND COALESCE(not_before, 0) <= ? AND id < ? LIMIT 1`,
+        lane, Date.now(), Number(r.id),
+      );
+      if (earlier) return;
       db.tx(() => {
         db.run("UPDATE sessions SET session_ref = NULL, generation = generation + 1, status = 'roll' WHERE key = ?", lane);
         db.run("UPDATE inbox SET status = 'done' WHERE id = ?", Number(r.id));
@@ -369,7 +375,15 @@ export class Dispatcher {
 
   async #steer(lane: string, a: Active) {
     const { db, runner } = this.d;
-    for (const r of db.all("SELECT * FROM inbox WHERE lane = ? AND status = 'received' AND kind = 'user' ORDER BY id", lane)) {
+    // Rows queued after a pending /new belong to the next session and must never be steered into the active run.
+    const cmd = db.one<{ id: number | null }>(
+      "SELECT MIN(id) AS id FROM inbox WHERE lane = ? AND status = 'received' AND kind = 'command' AND lower(trim(json_extract(payload_json, '$.text'))) = '/new'",
+      lane,
+    )?.id ?? null;
+    const rows = cmd != null
+      ? db.all("SELECT * FROM inbox WHERE lane = ? AND status = 'received' AND kind = 'user' AND id < ? ORDER BY id", lane, cmd)
+      : db.all("SELECT * FROM inbox WHERE lane = ? AND status = 'received' AND kind = 'user' ORDER BY id", lane);
+    for (const r of rows) {
       if (!ownerTyped(r)) continue;   // only what I type is steered in; everything else waits its turn
       if (!(await runner.steer(lane, turnText([r]), Number(r.id)))) return;
       db.run("UPDATE inbox SET status = 'processing', run_id = ?, tries = tries + 1 WHERE id = ? AND status = 'received'", a.run_id, Number(r.id));
@@ -413,63 +427,82 @@ export class Dispatcher {
 
   async #execute(lane: string, p: { rows: Row[]; run_id: string; src: string; tier: Tier; thinking?: boolean; role: Role; session_ref?: string }, a: Active) {
     const { db, h, runner } = this.d;
-    const t0 = Date.now(), col = colOf(p.src), rawTurn = { ...replyTurn(p.rows), src: p.src };
-    // Scheduled/proactive turns falling back to desktop main (`channel: "console"`) deliver through the built-in
-    // `client` channel so Outbox never marks them `unrouted` while preserving `surface: "console:chat"`.
-    const turn = rawTurn.channel === "console" ? { ...rawTurn, channel: "client" } : rawTurn;
-    const ctx: ToolCtx = { db, h, run_id: p.run_id, lane, src: p.src, col, turn, node: this.d.node, kbNodes: this.d.kbNodes, replies: 0, commitCheck: this.d.commitCheck };
-    const token = issueToken(db, { run_id: p.run_id, tier: p.tier, requester: p.role, thinking: p.thinking });
-    log("dispatch", "run start", { run: p.run_id, lane, src: p.src, n: p.rows.length });
-    // only a run I typed streams: what goes back to someone else passes the commitment check first, and a job's card
-    // would rule out a clean rerun (§底4.3) ※
-    const card = col === "typed" ? this.d.stream?.({ runId: p.run_id, lane, turn }) : undefined;
+    const t0 = Date.now(), col = colOf(p.src);
+    let turn: TurnContext = { channel: "outlet:main", surface: "outlet", src: p.src };
+    let ctx: ToolCtx = { db, h, run_id: p.run_id, lane, src: p.src, col, turn, node: this.d.node, kbNodes: this.d.kbNodes, replies: 0, commitCheck: this.d.commitCheck };
+    let card: StreamHandle | undefined;
     let shownDone = "", shownCur = "", emittedAssistant = false;
-    const show = () => card?.update([shownDone, shownCur].filter(Boolean).join("\n\n"));
     let res: RunResult;
-    const attachments: Array<{ name: string; mime: string; data: Buffer; blobRef?: string }> = [];
-    for (const r of p.rows) {
-      const rawAtt = payloadOf(r).attachments;
-      if (!Array.isArray(rawAtt)) continue;
-      for (const a of rawAtt) {
-        if (!a || typeof a !== "object") continue;
-        const { name, mime, blob_ref } = a as { name?: unknown; mime?: unknown; blob_ref?: unknown };
-        if (typeof name !== "string" || typeof mime !== "string" || typeof blob_ref !== "string") continue;
-        const data = getBlob(h.blobs, blob_ref);
-        if (data) attachments.push({ name, mime, data, blobRef: blob_ref });
-      }
-    }
     try {
-      res = await runner.run({
-        lane, role: p.role, tier: p.tier, thinking: p.thinking, session_ref: p.session_ref,
-        system: systemPrompt({ files: promptFiles(h.agentHome, col, lane), turn, src: p.src, col, lane, matter: matterContext(db, h.agentHome, lane),
-          learned: learnedSection(db, { mine: col !== "others", personal: col === "typed" && seesPersonal(lane) }),
-          sources: liveSourcesSection(db, col, lane) }),
-        input: turnText(p.rows), ...(attachments.length > 0 ? { attachments } : {}), tools: toolsFor(col), ctx, token, signal: a.ac.signal,
-        onItem: (e) => {
-          if (e.k === "message") {
-            emittedAssistant = true;
-            itemStart(db, h.blobs, { lane, run_id: p.run_id, kind: "assistant", body: { text: e.text }, status: "done" });
+      try {
+        const rawTurn = { ...replyTurn(p.rows), src: p.src };
+        // Scheduled/proactive turns falling back to desktop main (`channel: "console"`) deliver through the built-in
+        // `client` channel so Outbox never marks them `unrouted` while preserving `surface: "console:chat"`.
+        turn = rawTurn.channel === "console" ? { ...rawTurn, channel: "client" } : rawTurn;
+        ctx = { db, h, run_id: p.run_id, lane, src: p.src, col, turn, node: this.d.node, kbNodes: this.d.kbNodes, replies: 0, commitCheck: this.d.commitCheck };
+        const token = issueToken(db, { run_id: p.run_id, tier: p.tier, requester: p.role, thinking: p.thinking });
+        log("dispatch", "run start", { run: p.run_id, lane, src: p.src, n: p.rows.length });
+        // only a run I typed streams: what goes back to someone else passes the commitment check first, and a job's card
+        // would rule out a clean rerun (§底4.3) ※
+        card = col === "typed" ? this.d.stream?.({ runId: p.run_id, lane, turn }) : undefined;
+        const show = () => card?.update([shownDone, shownCur].filter(Boolean).join("\n\n"));
+        const attachments: Array<{ name: string; mime: string; data: Buffer; blobRef?: string }> = [];
+        for (const r of p.rows) {
+          const rawAtt = payloadOf(r).attachments;
+          if (!Array.isArray(rawAtt)) continue;
+          for (const att of rawAtt) {
+            if (!att || typeof att !== "object") continue;
+            const { name, mime, blob_ref } = att as { name?: unknown; mime?: unknown; blob_ref?: unknown };
+            if (typeof name !== "string" || typeof mime !== "string" || typeof blob_ref !== "string") continue;
+            const data = getBlob(h.blobs, blob_ref);
+            if (data) attachments.push({ name, mime, data, blobRef: blob_ref });
           }
-          // deltas are redacted by the runner; a finished message replaces its deltas
-          if (card && e.k === "delta") { shownCur += e.text; show(); }
-          if (card && e.k === "message") { shownDone = [shownDone, redact(e.text)].filter(Boolean).join("\n\n"); shownCur = ""; show(); }
-          this.d.onItem?.(p.run_id, lane, e);
-        },
-      });
+        }
+        res = await runner.run({
+          lane, role: p.role, tier: p.tier, thinking: p.thinking, session_ref: p.session_ref,
+          system: systemPrompt({ files: promptFiles(h.agentHome, col, lane), turn, src: p.src, col, lane, matter: matterContext(db, h.agentHome, lane),
+            learned: learnedSection(db, { mine: col !== "others", personal: col === "typed" && seesPersonal(lane) }),
+            sources: liveSourcesSection(db, col, lane) }),
+          input: turnText(p.rows), ...(attachments.length > 0 ? { attachments } : {}), tools: toolsFor(col), ctx, token, signal: a.ac.signal,
+          onItem: (e) => {
+            if (e.k === "message") {
+              emittedAssistant = true;
+              itemStart(db, h.blobs, { lane, run_id: p.run_id, kind: "assistant", body: { text: e.text }, status: "done" });
+            }
+            // deltas are redacted by the runner; a finished message replaces its deltas
+            if (card && e.k === "delta") { shownCur += e.text; show(); }
+            if (card && e.k === "message") { shownDone = [shownDone, redact(e.text)].filter(Boolean).join("\n\n"); shownCur = ""; show(); }
+            this.d.onItem?.(p.run_id, lane, e);
+          },
+        });
+      } catch (e) {
+        res = { output: "", fullText: "", session_ref: p.session_ref ?? "", stop: "error", error: String((e as Error)?.message ?? e), usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, tools: [], undelivered: [] };
+      } finally {
+        revokeRun(db, p.run_id);
+      }
+      if (a.stopped && res.stop !== "done") res.stop = "aborted";
+      const carded = card ? await this.#closeCard(card, res, ctx) : false;
+      // in someone else's conversation the final answer passes the commitment check first (§底3.4); it is async, so it
+      // happens here, before #finish's transaction, and #finish then sees a reply and sends nothing more
+      if (col === "others" && res.stop === "done" && ctx.replies === 0 && res.output.trim()) {
+        try { await replyGated(ctx, res.output.trim()); } catch (e) { log("dispatch", "gated reply failed", { run: p.run_id, err: String((e as Error)?.message ?? e).slice(0, 200) }); }
+        ctx.replies++;
+      }
+      this.#finish(lane, p, res, ctx, t0, carded, emittedAssistant);
     } catch (e) {
-      res = { output: "", fullText: "", session_ref: p.session_ref ?? "", stop: "error", error: String((e as Error)?.message ?? e), usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, tools: [], undelivered: [] };
-    } finally {
-      revokeRun(db, p.run_id);
+      // Last-resort safeguard: even if #closeCard or #finish throws, never leave orphan running/processing rows.
+      const errMsg = String((e as Error)?.message ?? e);
+      try { revokeRun(db, p.run_id); } catch { /* ignore */ }
+      try {
+        db.tx(() => {
+          db.run("UPDATE runs SET status = 'failed', stop_reason = 'error', error = ?, ended = ? WHERE id = ? AND status = 'running'", errMsg, Date.now(), p.run_id);
+          db.run("UPDATE inbox SET status = 'failed' WHERE run_id = ? AND status = 'processing'", p.run_id);
+        });
+      } catch (dbErr) {
+        log("dispatch", "run crash cleanup failed", { run: p.run_id, err: String((dbErr as Error)?.message ?? dbErr).slice(0, 300) });
+      }
+      throw e;
     }
-    if (a.stopped && res.stop !== "done") res.stop = "aborted";
-    const carded = card ? await this.#closeCard(card, res, ctx) : false;
-    // in someone else's conversation the final answer passes the commitment check first (§底3.4); it is async, so it
-    // happens here, before #finish's transaction, and #finish then sees a reply and sends nothing more
-    if (col === "others" && res.stop === "done" && ctx.replies === 0 && res.output.trim()) {
-      try { await replyGated(ctx, res.output.trim()); } catch (e) { log("dispatch", "gated reply failed", { run: p.run_id, err: String((e as Error)?.message ?? e).slice(0, 200) }); }
-      ctx.replies++;
-    }
-    this.#finish(lane, p, res, ctx, t0, carded, emittedAssistant);
   }
 
   /**

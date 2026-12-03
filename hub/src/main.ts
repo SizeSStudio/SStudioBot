@@ -129,6 +129,7 @@ export const sendApproval = (db: Db) => (a: SendApproval) => submitApproval(db, 
   target: a.target, context: a.context, origin_lane: "triage",
   checks: { hits: Array.isArray((a.checks as { hits?: unknown })?.hits) ? ((a.checks as { hits: unknown[] }).hits.filter((x) => typeof x === "string") as string[]) : ["承诺检测结果读不出"] },
   trigger: { chat: a.trigger_chat, msg_id: a.trigger_msg_id, ts: a.trigger_ts },
+  ...(a.redraft_of != null ? { redraft_of: a.redraft_of } : {}),
 });
 
 /** Sentinel's sink: one push row per alert (a fresh ref each time; Sentinel itself keeps a finding from repeating). */

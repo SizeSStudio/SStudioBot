@@ -353,7 +353,14 @@ function followC(d: ProposalDeps, p: Row) {
   const task = db.one<Row>("SELECT status FROM tasks WHERE id = ?", String(p.task_id));
   if (!pr) {
     if (task && ["done", "failed", "cancelled"].includes(String(task.status))) {
-      db.tx(() => { db.run("UPDATE proposals SET status = 'expired', decide_note = COALESCE(decide_note, '任务结束了，没开出 PR') WHERE id = ?", id); db.emit("proposal", id); });
+      db.tx(() => {
+        db.run("UPDATE proposals SET status = 'expired', decide_note = COALESCE(decide_note, '任务结束了，没开出 PR') WHERE id = ?", id);
+        if (p.rollback_of != null) {
+          db.run("UPDATE proposals SET review_json = json_set(COALESCE(review_json, '{}'), '$.rollback_failed', ?) WHERE id = ?", now(), Number(p.rollback_of));
+          db.emit("proposal", Number(p.rollback_of));
+        }
+        db.emit("proposal", id);
+      });
       notice(d, p, `提案 #${id}：任务 ${p.task_id} 结束了，没开出 PR ※。`);
     }
     return;
@@ -380,6 +387,10 @@ function followC(d: ProposalDeps, p: Row) {
   } else if (pr.state === "closed") {
     db.tx(() => {
       db.run("UPDATE proposals SET status = 'rejected', decide_note = COALESCE(decide_note, 'PR 没合就关了') WHERE id = ?", id);
+      if (p.rollback_of != null) {
+        db.run("UPDATE proposals SET review_json = json_set(COALESCE(review_json, '{}'), '$.rollback_failed', ?) WHERE id = ?", now(), Number(p.rollback_of));
+        db.emit("proposal", Number(p.rollback_of));
+      }
       db.emit("proposal", id);
     });
   }

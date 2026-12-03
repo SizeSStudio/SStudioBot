@@ -40,6 +40,8 @@ export interface ApprovalSpec {
   checks?: { hits: string[] };
   /** which outlet group shows the card (default admin; improve sends review / outlook proposals to main, §进2.4) */
   outlet?: OutletGroup;
+  /** when submitting a redraft of an existing card, reject insertion if that card already left pending */
+  redraft_of?: number;
 }
 
 /** What follows when a card of this kind leaves `pending` (decided, expired, superseded, invalidated), inside the same tx. */
@@ -229,7 +231,27 @@ export function submitApproval(db: Db, spec: ApprovalSpec): number {
     const matter = s.context && !s.context.matter ? matterOfTrigger(db, s.trigger?.msg_id) : undefined;
     if (matter) s = { ...s, context: { ...s.context, matter } };
   }
-  const id = db.tx(() => {
+  const result = db.tx((): { id: number; dropped: boolean } => {
+    if (s.redraft_of != null) {
+      const orig = db.one<{ status: string }>("SELECT status FROM approvals WHERE id = ?", s.redraft_of);
+      if (!orig || orig.status !== "pending") {
+        const origStatus = orig ? String(orig.status) : "missing";
+        recordTrace(db, {
+          trace_id: `approval:${s.redraft_of}`,
+          category: "approval",
+          actor: s.requester ?? "approvals",
+          stage: "redraft",
+          status: "blocked",
+          summary: `改稿提交已丢弃：原审批 #${s.redraft_of} 已离开待批态（${origStatus}）`,
+          blocker_reason: `竞态保护：原审批 #${s.redraft_of} 当前状态为 ${origStatus}，禁止为同一触发消息重复生成待批审批卡`,
+          refs: [`approval:${s.redraft_of}`, ...(s.run_id ? [`run:${s.run_id}`] : [])],
+          detail: { redraft_of: s.redraft_of, orig_status: origStatus, kind: s.kind },
+          ts: now,
+        });
+        log("approvals", "redraft dropped: original no longer pending", { redraft_of: s.redraft_of, status: origStatus });
+        return { id: s.redraft_of, dropped: true };
+      }
+    }
     const id = Number(db.run(
       `INSERT INTO approvals(kind, origin_lane, run_id, task_id, attempt, session_ref, tool_use_id, requester, channel, target_json, as_identity,
          title, draft, request_json, options_json, context_json, checks_json, trigger_chat, trigger_msg_id, trigger_ts, expires_at, ts)
@@ -280,6 +302,9 @@ export function submitApproval(db: Db, spec: ApprovalSpec): number {
       detail: { kind: s.kind, channel: s.channel ?? null, outlet: s.outlet ?? "admin", card_outbox_count: cardOutboxIds.length },
       ts: now,
     });
+    if (s.redraft_of != null) {
+      supersede(db, s.redraft_of, id);
+    }
     // 改稿 (requestRedraft): the new draft from the same place replaces the card that asked for it ※ — same lane,
     // kind and trigger message, so a triage card for another chat never replaces it
     if (s.origin_lane) {
@@ -288,10 +313,10 @@ export function submitApproval(db: Db, spec: ApprovalSpec): number {
            AND COALESCE(trigger_msg_id, '') = ?`, id, s.kind, s.origin_lane, s.trigger?.msg_id ?? "");
       for (const o of old) supersede(db, o.id, id);
     }
-    return id;
+    return { id, dropped: false };
   });
-  log("approvals", "submitted", { id, kind: s.kind });
-  return id;
+  if (!result.dropped) log("approvals", "submitted", { id: result.id, kind: s.kind });
+  return result.id;
 }
 
 export type Decider =
@@ -353,6 +378,14 @@ function closePush(db: Db, id: number, state: "done" | "void", now: number) {
     state, now, `approval:${id}`);
 }
 
+/** Drop queued lane redraft inbox rows once this approval leaves `pending`, preventing stale redraft runs. */
+function dropPendingRedrafts(db: Db, id: number) {
+  db.run(
+    "UPDATE inbox SET status = 'dropped' WHERE source = 'approval' AND source_msg_id LIKE ? AND status = 'received'",
+    `${id}:redraft:%`,
+  );
+}
+
 /** The options a card offers: the agent's (glance, ask) or the kind's defaults. */
 export function optionsOf(a: Row): { id: string; label: string; kind?: string }[] {
   if (a.options_json) { try { return JSON.parse(String(a.options_json)); } catch { return []; } }
@@ -411,6 +444,7 @@ export function decide(db: Db, id: number, d: Decision): DecideResult {
     db.run("UPDATE approvals SET status = ?, decided_by = ?, decided_at = ?, decide_note = ?, final_text = ?, answer_json = ? WHERE id = ?",
       status, byText(d.by), now, note, final, answer ? JSON.stringify(answer) : null, id);
     closePush(db, id, "done", now);
+    dropPendingRedrafts(db, id);
     let outbox_id: number | undefined;
     if (a.kind === "send" && status === "approved") {
       // exactly what was approved, once (approval_id is UNIQUE), by the approval's own send_by
@@ -623,6 +657,7 @@ export function snoozeApproval(
 function expire(db: Db, a: Row, now: number) {
   db.run("UPDATE approvals SET status = 'expired', decided_by = 'code:expired', decided_at = ? WHERE id = ? AND status = 'pending'", now, Number(a.id));
   closePush(db, Number(a.id), "void", now);
+  dropPendingRedrafts(db, Number(a.id));
   closed(db, a, "expired");
   refreshCards(db, a, "expired");
   recordTrace(db, {
@@ -664,6 +699,7 @@ export function supersede(db: Db, oldId: number, newId: number) {
     const now = Date.now();
     db.run("UPDATE approvals SET status = 'superseded', superseded_by = ?, decided_by = 'code:superseded', decided_at = ? WHERE id = ?", newId, now, oldId);
     closePush(db, oldId, "void", now);
+    dropPendingRedrafts(db, oldId);
     closed(db, a, "superseded");
     refreshCards(db, a, "superseded");
     recordTrace(db, {
@@ -694,6 +730,7 @@ export function invalidateForOwnerMessage(db: Db, o: { chat?: string; after_ts?:
       const aid = Number(a.id);
       db.run("UPDATE approvals SET status = 'invalidated', decided_by = 'owner_message', decided_at = ? WHERE id = ?", now, aid);
       closePush(db, aid, "void", now);
+      dropPendingRedrafts(db, aid);
       const after = db.one("SELECT * FROM approvals WHERE id = ?", aid) ?? a;
       closed(db, after, "invalidated");
       refreshCards(db, after, "invalidated");
@@ -720,6 +757,7 @@ export function voidCard(db: Db, id: number, o: { status: "invalidated" | "expir
     const n = Number(db.run("UPDATE approvals SET status = ?, decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'", o.status, o.by, now, id).changes);
     if (!n) return false;
     closePush(db, id, "void", now);
+    dropPendingRedrafts(db, id);
     const after = db.one("SELECT * FROM approvals WHERE id = ?", id)!;
     closed(db, after, o.status);
     refreshCards(db, after, o.status);

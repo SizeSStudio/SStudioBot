@@ -48,6 +48,7 @@ export interface SendApproval {
   kind: "send"; title: string; requester: string; draft: string; run_id: string; channel: "feishu"; as_identity: "user";
   target: Record<string, unknown>; context: Record<string, unknown>; checks: unknown;
   trigger_chat: string; trigger_msg_id: string; trigger_ts: number;
+  redraft_of?: number;
 }
 export interface TriageDeps {
   complete?: Complete;
@@ -385,7 +386,7 @@ export class Triage {
     const r = one("SELECT * FROM messages WHERE id=?", a.trigger_msg_id) as Msg | undefined;
     if (!r) { void notify.admin(`审批 #${approvalId} 改不了稿：原来那条消息找不到了。直接改字或拒掉吧。`); return; }
     try {
-      await this.draft(r, `上一稿（审批 #${approvalId}）他看了，要你改：${fenced(String(a.revise_notes ?? ""))}\n上一稿：${fenced(String(a.draft ?? ""))}`);
+      await this.draft(r, `上一稿（审批 #${approvalId}）他看了，要你改：${fenced(String(a.revise_notes ?? ""))}\n上一稿：${fenced(String(a.draft ?? ""))}`, approvalId);
     } catch (e) {
       log("triage", "redraft failed", { approval: approvalId, err: String((e as Error)?.message ?? e).slice(0, 200) });
       void notify.admin(`审批 #${approvalId} 改稿没成（${String((e as Error)?.message ?? e).slice(0, 80)}），原来那张还在。`);
@@ -393,7 +394,7 @@ export class Triage {
   }
 
   /** The draft run (§读2.4): only this chat's context, others' tool scope, a fresh session; out only as an approval. */
-  async draft(r: Msg, why: string) {
+  async draft(r: Msg, why: string, redraftOf?: number) {
     const t0 = Date.now();
     const traceId = `triage:${String(r.id)}`;
     const { runDraft, submitSend } = this.#d;
@@ -452,6 +453,7 @@ export class Triage {
       target: { channel: "feishu", chat_id: r.chat_id, message_id: r.id, thread_id: r.thread_id ?? undefined, in_thread: !!r.thread_id, surface: "feishu:group" },
       context: { chat_name: raw.chat_name, sender_name: raw.sender_name, trigger_text: r.text, context_text: contextText.slice(-6000), in_thread: !!r.thread_id, link: raw.link },
       checks, trigger_chat: r.chat_id, trigger_msg_id: r.id, trigger_ts: r.ts,
+      ...(redraftOf != null ? { redraft_of: redraftOf } : {}),
     });
     recordTraceAmbient({
       trace_id: traceId,

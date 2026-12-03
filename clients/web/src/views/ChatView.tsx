@@ -16,10 +16,11 @@ import { htmlRefOf, pullAndOpenHtml } from '../../../app/src/html/pull.ts'
 import { isComposingKey } from '../../../app/src/render/ime.ts'
 import { parseMarkdown, StreamingMarkdown } from '../../../app/src/render/md.ts'
 import { useEntity, useList, useTimeline } from '../../../app/src/store/hooks.ts'
-import { taskLine } from '../../../app/src/task/status.ts'
 import inkDark from '../assets/ink-hero-dark.jpg'
 import inkLight from '../assets/ink-hero-light.jpg'
 import { ApprovalCard } from '../components/ApprovalCard.tsx'
+import { CompactDispatchBar } from '../components/CompactDispatchBar.tsx'
+import { TaskStatusCapsule } from '../components/TaskStatusCapsule.tsx'
 import { MorningNoticeCard } from '../components/chat/MorningNoticeCard.tsx'
 import { SetupBanner, type SetupIssueKind } from '../components/chat/SetupBanner.tsx'
 import {
@@ -46,6 +47,7 @@ import {
 import { BrandMark, Icon } from '../lib/icons.tsx'
 import { usePrefs } from '../lib/prefs.ts'
 import { fmtTime, RefusalBanner, useTarget, useViewing } from '../lib/runtime.tsx'
+import { parseTaskSlashInput } from '../lib/task-capsule.ts'
 import { useTheme } from '../lib/theme.ts'
 import { useHubGet, type InspectorSelection, type SettingsPane } from '../lib/workbench.ts'
 import { Markdown } from '../render/Markdown.tsx'
@@ -524,29 +526,6 @@ function UserMessage({ input }: { input: Input }) {
   )
 }
 
-function InlineTaskCard({ task, onInspect }: { task: Task; onInspect: () => void }) {
-  const tl = taskLine(task)
-  return (
-    <button
-      type="button"
-      onClick={onInspect}
-      className="my-2 w-full ut-card ut-card-hover p-3 text-left flex items-center gap-3"
-    >
-      <div className="w-8 h-8 rounded-[var(--r-inset)] bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
-        <Icon name="tasks" size={16} />
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] font-medium text-[var(--accent)]">{tl.label}</span>
-          {task.agent ? <span className="font-mono text-[11px] text-[var(--ink-tertiary)]">{task.agent}</span> : null}
-        </div>
-        <div className="text-[13.5px] font-medium text-[var(--ink-primary)] truncate mt-0.5">{task.goal}</div>
-      </div>
-      <Icon name="chevron" size={14} className="text-[var(--ink-tertiary)] shrink-0" />
-    </button>
-  )
-}
-
 const STARTERS = [
   '帮我整理今天最要紧的待办和等你点头的事项',
   '把这周我关心的几件事串成一条主线看看',
@@ -573,6 +552,8 @@ export function ChatView({
   const easeOn = ease?.on === true
   const { rows, live } = useTimeline(store, thread?.lane)
   const laneRuns = useList(store, 'run', (r) => r.data.lane === thread?.lane)
+  const nodes = useList(store, 'node')
+  const matters = useList(store, 'matter')
   const allApprovals = useList(store, 'approval')
   const { dismissed: dismissedDeliveries, dismiss: dismissDelivery } = useDismissedDeliveries()
   const [approvalDockOpen, setApprovalDockOpen] = useState(false)
@@ -642,6 +623,10 @@ export function ChatView({
   const [paging, setPaging] = useState(false)
   const [editingTitle, setEditingTitle] = useState(false)
   const [titleDraft, setTitleDraft] = useState('')
+  const [dispatchBarOpen, setDispatchBarOpen] = useState(false)
+  const [dispatchInitialGoal, setDispatchInitialGoal] = useState('')
+  const [dispatchFromDraft, setDispatchFromDraft] = useState(false)
+  const [dispatchNonce, setDispatchNonce] = useState(0)
   const scrollRef = useRef<HTMLDivElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -669,7 +654,35 @@ export function ChatView({
     setSlashIdx(0)
     setAttachments([])
     setEditingTitle(false)
+    setDispatchBarOpen(false)
+    setDispatchInitialGoal('')
+    setDispatchFromDraft(false)
   }, [draftKey])
+
+  const threadMatterTitle = useMemo(() => {
+    if (thread?.matter_id == null) return null
+    const found = matters.find((m) => m.data.id === String(thread.matter_id))
+    return found?.data.title ?? null
+  }, [matters, thread?.matter_id])
+
+  const openDispatchBar = (prefill = '', fromDraft = false) => {
+    setDispatchInitialGoal(prefill)
+    setDispatchFromDraft(fromDraft)
+    setDispatchNonce((n) => n + 1)
+    setDispatchBarOpen(true)
+    setSlashDismissed(true)
+  }
+
+  const ensureOriginLane = async (): Promise<string | null> => {
+    if (thread?.lane) return thread.lane
+    const created = await actions.createThread({ domain: 'work' })
+    if (!created.ok) {
+      setSendErr(created.error || '新建对话失败，请检查与主节点的连接状态')
+      return null
+    }
+    const createdThread = (created.body as { thread?: Thread } | null)?.thread
+    return createdThread?.lane ?? null
+  }
 
   const nextBefore = thread ? store.nextBefore(thread.id) : null
 
@@ -881,6 +894,12 @@ export function ChatView({
   const send = async (overrideText?: string, overrideTier?: ChatTier) => {
     const pendingAtt = overrideText ? [] : attachments
     const rawText = (overrideText ?? draft).trim()
+    const taskSlash = parseTaskSlashInput(rawText)
+    if (taskSlash.matched) {
+      if (!overrideText) setDraft('')
+      openDispatchBar(taskSlash.goal, false)
+      return
+    }
     const text = rawText || (pendingAtt.length > 0 ? '请看附件' : '')
     if (!text) return
     setSendErr(null)
@@ -925,6 +944,9 @@ export function ChatView({
     switch (cmd.name) {
       case 'new':
         void send('/new')
+        break
+      case 'task':
+        openDispatchBar('', false)
         break
       case 'stop':
         if (activeRun) void actions.stopRun(activeRun.id)
@@ -1240,10 +1262,13 @@ export function ChatView({
               }
               if (row.entity === 'task') {
                 const t = row.rec.data as Task
+                const nodeName = t.node ? nodes.find((n) => n.data.id === t.node)?.data.name ?? t.node : undefined
                 return (
-                  <InlineTaskCard
+                  <TaskStatusCapsule
                     key={`tk-${row.id}`}
                     task={t}
+                    variant="inline"
+                    nodeName={nodeName}
                     onInspect={() => onSelect({ kind: 'task', id: t.id })}
                   />
                 )
@@ -1358,6 +1383,32 @@ export function ChatView({
             onSelect={executeSlash}
             onClose={() => setSlashDismissed(true)}
           />
+
+          {/* Quiet On-Demand Node Dispatch Bar (#126 / US-22) */}
+          {dispatchBarOpen ? (
+            <div className="mb-2">
+              <CompactDispatchBar
+                key={dispatchNonce}
+                open={dispatchBarOpen}
+                originLane={thread?.lane ?? null}
+                matterId={thread?.matter_id ?? null}
+                matterTitle={threadMatterTitle}
+                initialGoal={dispatchInitialGoal}
+                ensureOriginLane={ensureOriginLane}
+                onDispatched={() => {
+                  if (dispatchFromDraft) setDraft('')
+                  setDispatchFromDraft(false)
+                  setDispatchInitialGoal('')
+                  setSticky(true)
+                  requestAnimationFrame(() => scrollToBottom(true))
+                }}
+                onClose={() => {
+                  setDispatchBarOpen(false)
+                  setDispatchFromDraft(false)
+                }}
+              />
+            </div>
+          ) : null}
 
           <div
             onDragOver={(e) => {
@@ -1480,6 +1531,29 @@ export function ChatView({
                 >
                   <Icon name="paperclip" size={11} />
                   <span>{attachments.length > 0 ? `附件 (${attachments.length})` : '附件'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="composer-dispatch-toggle"
+                  onClick={() => {
+                    if (dispatchBarOpen) {
+                      setDispatchBarOpen(false)
+                      setDispatchFromDraft(false)
+                      return
+                    }
+                    const trimmed = draft.trim()
+                    const fromDraft = Boolean(trimmed) && !trimmed.startsWith('/')
+                    openDispatchBar(fromDraft ? trimmed : '', fromDraft)
+                  }}
+                  title="派活给在线节点与执行器（或输入 /task）"
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border transition-colors ${
+                    dispatchBarOpen
+                      ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--accent)]/40'
+                  }`}
+                >
+                  <Icon name="tasks" size={11} />
+                  <span>派给节点</span>
                 </button>
                 <TierSwitcher
                   tier={selectedTier}

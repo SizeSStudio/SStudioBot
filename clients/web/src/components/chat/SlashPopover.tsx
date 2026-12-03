@@ -13,6 +13,7 @@ export type SlashCommand = {
 
 export const DEFAULT_SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: 'new', label: '/new', description: '清空当前上下文，开启一段新对话', group: '会话控制', icon: 'plus' },
+  { name: 'task', label: '/task', description: '派活给在线节点与执行器（自动带入当前上下文）', group: '会话控制', icon: 'tasks' },
   { name: 'stop', label: '/stop', description: '立即中止当前正在生成的这一轮回复', group: '会话控制', icon: 'stop' },
   { name: 'cancel', label: '/cancel', description: '取消当前排队与执行中的请求', group: '会话控制', icon: 'close' },
   { name: 'ease', label: '/ease', description: '切换省心模式（只推必须你拍板的事项）', group: '会话控制', icon: 'bell' },

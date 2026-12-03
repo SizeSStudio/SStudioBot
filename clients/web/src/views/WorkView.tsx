@@ -1,17 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { FormPayload } from '../../../../protocol/api/config-form.ts'
 import type { Event, Matter, Tidy } from '../../../../protocol/api/entities.ts'
 import type { FeishuConnectorStatusRes } from '../../../../protocol/api/itself.ts'
 import type { EventsRes, MattersRes } from '../../../../protocol/api/ledgers.ts'
 import type { TracesRes } from '../../../../protocol/api/traces.ts'
 import { bridge, type LocalHubState } from '../../../app/src/bridge.ts'
-import { actions, reviewFeishuGroups, store, useConn, w5 } from '../../../app/src/conn/client.ts'
-import { isComposingKey } from '../../../app/src/render/ime.ts'
+import { reviewFeishuGroups, store, useConn, w5 } from '../../../app/src/conn/client.ts'
 import { useList } from '../../../app/src/store/hooks.ts'
-import { agentProbesOf, agentsOf, isEnded, nodeStatusText, quotaLines, taskLine, taskRank } from '../../../app/src/task/status.ts'
+import { agentProbesOf, isEnded, nodeStatusText, quotaLines, taskLine, taskRank } from '../../../app/src/task/status.ts'
 import { ActionTracePanel } from '../components/ActionTracePanel.tsx'
 import { ApprovalCard } from '../components/ApprovalCard.tsx'
+import { CompactDispatchBar } from '../components/CompactDispatchBar.tsx'
 import { MatterDetailView } from '../components/MatterDetailView.tsx'
+import { TaskStatusCapsule } from '../components/TaskStatusCapsule.tsx'
 import {
   compareActiveApprovals,
   hasAlertDelivery,
@@ -20,7 +20,7 @@ import {
 } from '../lib/approvals.ts'
 import { Icon } from '../lib/icons.tsx'
 import { MotionIndicator, useFlipList } from '../lib/motion.ts'
-import { fmtTime, RefusalBanner, useTarget, useViewing } from '../lib/runtime.tsx'
+import { fmtTime, useViewing } from '../lib/runtime.tsx'
 import { useHubGet, type InspectorSelection, type OpenSettingsHandler } from '../lib/workbench.ts'
 
 type WorkTab = 'approvals' | 'matters' | 'tasks' | 'tidy'
@@ -63,12 +63,6 @@ export function WorkView({
   const [matterFilter, setMatterFilter] = useState<'open' | 'all'>('open')
   const [taskFilter, setTaskFilter] = useState<'all' | 'you' | 'run' | 'done'>('all')
   const [dispatchOpen, setDispatchOpen] = useState(false)
-  const [goal, setGoal] = useState('')
-  const [repo, setRepo] = useState('')
-  const [customRepo, setCustomRepo] = useState(false)
-  const [selectedNode, setSelectedNode] = useState('')
-  const [selectedAgent, setSelectedAgent] = useState('')
-  const [customAgent, setCustomAgent] = useState(false)
   const [eventView, setEventView] = useState<'auto' | 'open' | 'all'>('auto')
   const [eventSourceFilter, setEventSourceFilter] = useState<'all' | 'feishu' | 'mail' | 'other'>('all')
   const [localStatus, setLocalStatus] = useState<LocalHubState | null>(null)
@@ -91,55 +85,13 @@ export function WorkView({
     return lh.onStatus(setLocalStatus)
   }, [])
 
-  // Fetch Matters, Tidy, all recent Events (including fyi/seen), Feishu Observer status, and registered Repos
+  // Fetch Matters, Tidy, all recent Events (including fyi/seen), and Feishu Observer status
   const { data: mattersRes, reload: reloadMatters } = useHubGet<MattersRes>('/api/v1/matters', { status: matterFilter })
   const { data: tidyRes, reload: reloadTidy } = useHubGet<{ seq: number; items: Tidy[] }>('/api/v1/tidy')
   const { data: eventsRes, reload: reloadEvents } = useHubGet<EventsRes>('/api/v1/events')
   const { data: feishuStatus, reload: reloadFeishuStatus } = useHubGet<FeishuConnectorStatusRes>('/api/v1/connectors/feishu/status')
   const { data: traceSummary } = useHubGet<TracesRes>('/api/v1/traces', { limit: '1' })
-  const { data: reposForm } = useHubGet<FormPayload>(dispatchOpen ? '/api/v1/config/repos.yaml/form' : null)
   const storeMatters = useList(store, 'matter')
-
-  const repoChoices = useMemo(() => {
-    const v = reposForm?.values
-    if (!v || typeof v !== 'object' || Array.isArray(v)) return []
-    return Object.keys(v as Record<string, unknown>).sort()
-  }, [reposForm])
-
-  const targetNodeForDispatch = useMemo(() => {
-    if (selectedNode) return nodes.find((n) => n.data.id === selectedNode)?.data
-    return nodes.find((n) => n.data.id === 'local')?.data ?? nodes[0]?.data
-  }, [nodes, selectedNode])
-
-  const agentChoices = useMemo(() => {
-    const BUILTIN_ORDER = ['agy', 'claude', 'codex', 'pi']
-    const probes = agentProbesOf(targetNodeForDispatch)
-    const probeMap = new Map(probes.map((p) => [p.kind, p]))
-    const kinds: string[] = [...BUILTIN_ORDER]
-    for (const p of probes) {
-      if (!kinds.includes(p.kind)) kinds.push(p.kind)
-    }
-    const pickedNodes = selectedNode ? nodes.filter((n) => n.data.id === selectedNode) : nodes
-    for (const n of pickedNodes) {
-      for (const a of agentsOf(n.data)) {
-        if (!kinds.includes(a.kind)) kinds.push(a.kind)
-      }
-    }
-    return kinds.map((kind) => {
-      const probe = probeMap.get(kind)
-      return {
-        kind,
-        available: probe ? probe.available : null,
-        version: probe?.version ?? null,
-        reason: probe?.reason ?? null,
-      }
-    })
-  }, [nodes, selectedNode, targetNodeForDispatch])
-
-  const selectedAgentInfo = useMemo(
-    () => (selectedAgent ? agentChoices.find((c) => c.kind === selectedAgent) : undefined),
-    [agentChoices, selectedAgent],
-  )
 
   useEffect(() => {
     if (mattersRes?.matters) {
@@ -221,7 +173,6 @@ export function WorkView({
   const showFeishuReviewBanner = Boolean(
     feishuStatus?.lark_user_ready && feishuStatus.groups && !feishuStatus.groups.reviewed,
   )
-  const { busy: dispatchBusy, refusal: dispatchRefusal } = useTarget('task-new')
 
   // Approve/reject removes a card: the rest glide up instead of snapping; new ones fade in.
   const approvalListRef = useRef<HTMLDivElement>(null)
@@ -257,24 +208,6 @@ export function WorkView({
       setLinkTargetMatterId('')
       reloadMatters()
       reloadEvents()
-    }
-  }
-
-  const handleDispatch = async () => {
-    const g = goal.trim()
-    if (!g) return
-    const r = await actions.startTask({
-      goal: g,
-      ...(repo.trim() ? { repo: repo.trim() } : {}),
-      ...(selectedNode ? { node: selectedNode } : {}),
-      ...(selectedAgent ? { agent: selectedAgent } : {}),
-    })
-    if (r.ok) {
-      setGoal('')
-      setRepo('')
-      setDispatchOpen(false)
-      const createdId = (r.body as { task?: { id?: string } } | null)?.task?.id
-      if (createdId) onSelect({ kind: 'task', id: createdId })
     }
   }
 
@@ -647,137 +580,11 @@ export function WorkView({
                 </button>
               </div>
 
-              {dispatchOpen ? (
-                <div className="ut-card p-4 flex flex-col gap-3">
-                  <div className="text-xs font-semibold text-[var(--ink-primary)]">派活给节点 Agent</div>
-                  <textarea
-                    value={goal}
-                    onChange={(e) => setGoal(e.target.value)}
-                    rows={2}
-                    placeholder="清楚描述你要它完成的目标…"
-                    className="w-full px-3 py-2 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs focus:outline-none focus:border-[var(--accent)]"
-                  />
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    {repoChoices.length > 0 && !customRepo ? (
-                      <select
-                        value={repo}
-                        onChange={(e) => {
-                          if (e.target.value === '__custom__') {
-                            setCustomRepo(true)
-                            setRepo('')
-                          } else {
-                            setRepo(e.target.value)
-                          }
-                        }}
-                        className="px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
-                      >
-                        <option value="">不指定仓库（可选）</option>
-                        {repoChoices.map((name) => (
-                          <option key={name} value={name}>{name}</option>
-                        ))}
-                        <option value="__custom__">手动填写路径…</option>
-                      </select>
-                    ) : (
-                      <div className="flex items-center gap-1">
-                        <input
-                          type="text"
-                          value={repo}
-                          onChange={(e) => setRepo(e.target.value)}
-                          placeholder="仓库名或路径（可选）"
-                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs focus:outline-none focus:border-[var(--accent)]"
-                        />
-                        {repoChoices.length > 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => { setCustomRepo(false); setRepo('') }}
-                            className="ut-btn-ghost px-1.5 py-1 text-[11px] shrink-0"
-                            title="从 repos.yaml 选择"
-                          >
-                            列表
-                          </button>
-                        ) : null}
-                      </div>
-                    )}
-                    <select
-                      value={selectedNode}
-                      onChange={(e) => setSelectedNode(e.target.value)}
-                      className="px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
-                    >
-                      <option value="">自动选择节点</option>
-                      {nodes.map((n) => (
-                        <option key={n.data.id} value={n.data.id}>
-                          {n.data.name} ({nodeStatusText(n.data.status)})
-                        </option>
-                      ))}
-                    </select>
-                    {!customAgent ? (
-                      <select
-                        data-testid="dispatch-agent-select"
-                        value={selectedAgent}
-                        onChange={(e) => {
-                          if (e.target.value === '__custom__') {
-                            setCustomAgent(true)
-                            setSelectedAgent('')
-                          } else {
-                            setSelectedAgent(e.target.value)
-                          }
-                        }}
-                        className="px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
-                      >
-                        <option value="">默认执行器（按设置自动选择）</option>
-                        {agentChoices.map((c) => {
-                          const ver = c.version ? ` · ${/^\d/.test(c.version) ? `v${c.version}` : c.version}` : ''
-                          const state = c.available === true ? `（就绪${ver}）` : c.available === false ? '（未就绪）' : ''
-                          return (
-                            <option key={c.kind} value={c.kind}>
-                              {c.kind}{state}
-                            </option>
-                          )
-                        })}
-                        <option value="__custom__">手动输入执行器…</option>
-                      </select>
-                    ) : (
-                      <div className="flex items-center gap-1">
-                        <input
-                          type="text"
-                          value={selectedAgent}
-                          onChange={(e) => setSelectedAgent(e.target.value)}
-                          placeholder="执行器（如 agy / claude / codex / pi）"
-                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs focus:outline-none focus:border-[var(--accent)]"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => { setCustomAgent(false); setSelectedAgent('') }}
-                          className="ut-btn-ghost px-1.5 py-1 text-[11px] shrink-0"
-                          title="从执行器列表选择"
-                        >
-                          列表
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                  {selectedAgentInfo && selectedAgentInfo.available === false ? (
-                    <div className="px-2.5 py-1.5 rounded-[var(--r-inset)] bg-[var(--status-pending-bg)] border border-[var(--status-warn)]/25 text-[11px] text-[var(--status-warn)] leading-relaxed">
-                      目标节点上 <code className="font-mono">{selectedAgentInfo.kind}</code> 当前未就绪
-                      {selectedAgentInfo.reason ? `：${selectedAgentInfo.reason}` : '。'}
-                    </div>
-                  ) : null}
-                  <RefusalBanner op={dispatchRefusal} />
-                  <div className="flex justify-end gap-2">
-                    <button type="button" onClick={() => setDispatchOpen(false)} className="ut-btn-ghost px-3 py-1.5 text-xs">
-                      取消
-                    </button>
-                    <button
-                      type="button"
-                      disabled={Boolean(dispatchBusy) || !goal.trim()}
-                      onClick={() => void handleDispatch()}
-                      className="ut-btn-primary px-3.5 py-1.5 text-xs font-medium"
-                    >
-                      {dispatchBusy ? '正在派发…' : '确认派活'}
-                    </button>
-                  </div>
-                </div>
-              ) : null}
+              <CompactDispatchBar
+                open={dispatchOpen}
+                onClose={() => setDispatchOpen(false)}
+                onDispatched={(id) => onSelect({ kind: 'task', id })}
+              />
 
               {/* Connected Nodes Strip */}
               {nodes.length > 0 ? (
@@ -839,43 +646,17 @@ export function WorkView({
                 <div className="flex flex-col gap-2">
                   {sortedTasks.map((r) => {
                     const t = r.data
-                    const tl = taskLine(t, nodes.find((n) => n.data.id === t.node)?.data.name)
+                    const nodeName = t.node ? nodes.find((n) => n.data.id === t.node)?.data.name ?? t.node : undefined
                     const selected = selection?.kind === 'task' && selection.id === t.id
-                    const toneCls =
-                      tl.tone === 'you'
-                        ? 'bg-[var(--status-warn)]/12 text-[var(--status-warn)]'
-                        : tl.tone === 'bad'
-                          ? 'bg-[var(--status-danger)]/10 text-[var(--status-danger)]'
-                          : tl.tone === 'run'
-                            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                            : 'bg-[var(--bg-subtle)] text-[var(--ink-tertiary)]'
                     return (
-                      <button
+                      <TaskStatusCapsule
                         key={t.id}
-                        type="button"
-                        data-testid={`task-row-${t.id}`}
-                        onClick={() => onSelect({ kind: 'task', id: t.id })}
-                        className={`ut-card ut-card-hover p-3.5 text-left flex items-center gap-3 ${
-                          selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/30' : ''
-                        }`}
-                      >
-                        <span className={`px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] font-medium shrink-0 ${toneCls}`}>
-                          {tl.label}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-[13.5px] font-medium text-[var(--ink-primary)] truncate">{t.goal}</div>
-                          <div className="text-[11px] text-[var(--ink-tertiary)] flex items-center gap-2 mt-0.5">
-                            {t.agent ? <span className="font-mono">{t.agent}</span> : null}
-                            {t.repo ? <span className="font-mono truncate">{t.repo}</span> : null}
-                            {t.diff_stat ? (
-                              <span className="ut-num">
-                                {t.diff_stat.files.length} 文件 +{t.diff_stat.added} −{t.diff_stat.removed}
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-                        <span className="text-[11px] text-[var(--ink-tertiary)] ut-num shrink-0">{fmtTime(t.ts)}</span>
-                      </button>
+                        task={t}
+                        variant="row"
+                        nodeName={nodeName}
+                        selected={selected}
+                        onInspect={() => onSelect({ kind: 'task', id: t.id })}
+                      />
                     )
                   })}
                 </div>

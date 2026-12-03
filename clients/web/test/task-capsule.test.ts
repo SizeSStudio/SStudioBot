@@ -144,7 +144,7 @@ test('extractTaskLinks deduplicates structured PRs, result/goal links, and block
   assert.equal(safeHttpUrl('JAVASCRIPT:void(0)'), null)
   assert.equal(safeHttpUrl('data:text/html,<script>alert(1)</script>'), null)
   assert.equal(safeHttpUrl('file:///etc/passwd'), null)
-  assert.equal(safeHttpUrl('mailto:demo@example.com'), null)
+  assert.equal(safeHttpUrl('mailto:ut@localhost'), null)
 
   const links = extractTaskLinks(
     makeTask({

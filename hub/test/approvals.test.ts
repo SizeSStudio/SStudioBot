@@ -125,6 +125,7 @@ test("draftProblem: real replies pass, empty and old/new system refusal/error te
   assert.ok(draftProblem("拒绝：这条命令或路径碰到了 $UT_HOME/config（主自己的数据不给工具改）"));
   assert.ok(draftProblem("拒绝：只读排查 UnTread 自己的目录时，要点名具体文件或子目录"));
   assert.ok(draftProblem("只有用户亲手发的一轮能用原生工具"));
+  assert.ok(draftProblem("他人会话与外部群起草不可使用原生工具"));
   assert.ok(draftProblem("Antigravity 本轮未返回文本内容，请重试"));
   assert.ok(draftProblem("Antigravity (agy acp) 启动失败：ENOENT"));
   assert.ok(draftProblem("agy acp 停止：refusal"));

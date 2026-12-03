@@ -433,7 +433,7 @@ export const FORM_SPECS: Record<string, FormSpec> = {
   "mcp.yaml": {
     file: "mcp.yaml",
     title: "外部 MCP 清单",
-    summary: "统一维护一套外部生产力 MCP 服务，切换主对话或派活引擎时自动按各家协议下发并保留本机原装 MCP；仅用户亲手轮次生效，他人会话、定时任务与断网镜头始终隔离。",
+    summary: "统一维护一套外部生产力 MCP 服务，切换主对话或派活引擎时自动按各家协议下发并保留本机原装 MCP；默认仅用户亲手轮次生效，显式开启「允许定时任务使用」且非可写的只读 MCP 可注入定时任务（system），他人会话与断网镜头始终隔离。",
     sections: [
       {
         title: "全局策略与提醒",
@@ -548,9 +548,13 @@ export const FORM_SPECS: Record<string, FormSpec> = {
               optionsFrom: "plugin_secrets",
               widen: { when: "add", note: "这个外部 MCP 能拿到新勾选的密钥。" },
             },
-            bool("write_capable", "高权限 / 可写入外部", "仅作为治理标记：在「受控审批」模式下自动对该服务的调用弹出看一眼卡；在默认「放手干活」模式下不额外阻断。", {
+            bool("write_capable", "高权限 / 可写入外部", "仅作为治理标记：在「受控审批」模式下自动对该服务的调用弹出看一眼卡；在默认「放手干活」模式下不额外阻断；开启后绝不注入定时任务。", {
               default: false,
               widen: { when: "on", note: "开启后标记该外部 MCP 具备高权限/写入能力。" },
+            }),
+            bool("allow_in_jobs", "允许定时任务使用（仅只读）", "默认关闭。仅当该服务未标记「高权限 / 可写入外部」且显式开启此开关时，定时任务与系统轮次（job@ / system）才可调用其只读工具；开启此项或改动已授权服务的入口、环境变量、请求头、密钥引用均需二次确认。他人会话始终禁用。", {
+              default: false,
+              widen: { when: "on", note: "定时任务与系统轮次将可调用该只读外部 MCP。" },
             }),
             {
               key: "engines",

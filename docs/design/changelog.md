@@ -2,6 +2,14 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 三层权限切分：定时任务只读原生/MCP 放行与 triage-draft 修复（#162 / AR-07，D 级权限变更，2026-12-03）
+更新 §办3.2、§底3.1、§底3.8（用户亲自拍板记录于 `AR-07`）：
+- **`mcp.yaml` 新增 `allow_in_jobs`（默认 `false`）**：在 `schemas.ts` / `load.ts` / `form-specs.ts` / `widening.ts` / `hub/seed/config/mcp.yaml` 补齐 `allow_in_jobs` 布尔授权开关；`allow_in_jobs` 从 `false` 变为 `true`，或对已开启 `allow_in_jobs` 的服务改动 `command` / `url` / `args` / `headers` / `env` / 密钥引用 / `host_env_refs` / `write_capable` 均触发 409 `need_ack`。`mcp-inject.ts` 按三层列隔离编译：`typed` 维持现状；`system` 仅注入 `enabled && allow_in_jobs === true && !write_capable` 的只读外部 MCP（保留 `ownSecrets()` 与 6 个保留名硬拦截）；`others` 与 `offline: true` 始终 0 外部 MCP。
+- **`agy-acp.ts` 非 `typed` 强制隔离本机定制与泳道重建**：启动 `agy acp` 时当 `col !== "typed"` 强制追加 `--include-default-customizations=false`（忽略全局 `include_default_customizations`），杜绝本机 `~/.gemini` 裸 `untread-kb` 或个人插件泄露给 `system` / `others` / `draft` 轮次；将 `col` 与实际生效的 `includeNative` 纳入 `declaredToolSig`，切换列时销毁旧暖进程防止串用定制或 `sessionAllow`；同步传递当前轮次允许的 `allowedSystemMcpIds` 至权限判别。
+- **`agy-permission.ts` 拆出 `system` 只读层（fail-fast，绝不弹挂起审批卡）**：保留 `ownTool` 优先与 `others` 硬拒绝；`col === "system"` 先强制过 `guardNative`（硬红线、`self/`/`self.yaml`/`private/body` 隔离、Hub 内核状态目录均硬拒，绝不降级成审批卡），随后仅放行只读原生工具（`read`/`search`/`fetch`/`think`）、经 `guard.ts` `isReadOnlyCommand()` 校验且无危险命令/写重定向的只读 `execute` 命令，以及命中当前轮次 `allowedSystemMcpIds` 且 `!markedWrite && !MCP_WRITE.test(...)` 的只读外部 MCP；其余所有写/删/改/未授权操作一律 fail-fast 硬拒，引导改用 UnTread 草稿或审批卡工具。
+- **修复 `triage-draft` 查工作背景（仅限 `draft:*` + 强制 `work_only`）**：`kbScopeFor(col, lane, db)` 仅对 `col === "others" && lane.startsWith("draft:")`（输出永不直发、必走 L2 发送审批卡）返回强制 `"work_only"`，真实外部聊天仍返回 `null` 硬拒绝；`registry.ts` 保持 `kb_*` 的 `cols.others === false`（`toolsFor("others")` 绝不暴露 `kb_*`），新增 `allowInDraft` 与 `toolsForDraft()` 专供 `dispatch.ts` `#draft()` 使用并补齐 `ctx.kbNodes` 透传，构成工具暴露 + `callTool` + `kbScopeFor` 三重防线。
+- **四条硬底线完整保留 & 后续边界**：密钥只写不读、对外发消息必走 L2 审批卡、`self/` 与生辰不进群与定时任务、禁止未授权写入/删除四条底线丝毫不松；按 `people.yaml` 分人差异化权限留待后续迭代单独规划。
+
 ### Orca 式单一真相 MCP 清单跨引擎下发与本机存储分项观测/缓存清理（#145，2026-12-03）
 更新 §办3.2、§底3.9（同步更新 `tech/02-protocol.md`）：
 - **单一真相外部 MCP 清单（`mcp.yaml`）**：复现既有 `SCHEMAS` / `FORM_SPECS` / `widening()` 配置闭环，新增独立 D 级配置文件 `mcp.yaml`（`inject_untread`、`conflict_policy: untread|native`、`soft_tool_limit` 及 `servers` 列表），支持 `stdio` 与 streamable `http` 外部 MCP 服务、按引擎过滤、单轮工具数软提醒及 409 `need_ack` 放宽确认。凭证仅按名称引用 `secrets.env`（`secret_env`、`secret_env_map`、`bearer_secret`，仅限主进程同机使用）或节点本机环境变量名白名单（`host_env_refs`），Schema 与运行期统一复用 `ownSecrets()` / `isOwnSecret()` 硬拦截明文密钥、URL 内嵌密码、保留名（`untread`/`ut`/`sbot`/`untread-kb`/`ut-kb`/`sbot-kb`）及全部主进程自有密钥（含模型端点 `key_ref`、`FEISHU_*`、`FCM_*`、`RELAY_TOKEN`），并纳入 `secrets-edit.ts` `usedBy()` 追踪。

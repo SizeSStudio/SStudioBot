@@ -212,6 +212,18 @@ export function widening(file: string, before: unknown, after: unknown): string[
       if (typeof s.bearer_secret === "string" && s.bearer_secret) set.add(s.bearer_secret);
       return [...set];
     };
+    const sortedKv = (v: unknown): [string, string][] => {
+      if (!isObj(v)) return [];
+      return Object.entries(v)
+        .filter((e): e is [string, string] => typeof e[1] === "string")
+        .sort(([k1], [k2]) => k1.localeCompare(k2));
+    };
+    const secretSpecKey = (s: Obj | undefined): string => JSON.stringify({
+      secret_env: [...new Set(strs(s?.secret_env))].sort(),
+      secret_env_map: sortedKv(s?.secret_env_map),
+      bearer_secret: typeof s?.bearer_secret === "string" ? s.bearer_secret : "",
+    });
+    const hostRefsKey = (s: Obj | undefined): string => JSON.stringify([...new Set(strs(s?.host_env_refs))].sort());
     const enginesOf = (s: Obj | undefined): string[] => {
       const list = strs(s?.engines);
       return list.length ? [...new Set(list)] : [...MCP_ENGINES];
@@ -233,7 +245,7 @@ export function widening(file: string, before: unknown, after: unknown): string[
       const wasActive = !!o && o.enabled !== false;
 
       if (!wasActive) {
-        out.push(`新启用外部 MCP「${id}」（${tr}：${target}${s.write_capable ? " · 高权限/可写" : ""}）`);
+        out.push(`新启用外部 MCP「${id}」（${tr}：${target}${s.write_capable ? " · 高权限/可写" : ""}${s.allow_in_jobs ? " · 允许定时任务" : ""}）`);
       } else {
         const oldTr = o.transport === "http" ? "http" : "stdio";
         const entryChanged = oldTr !== tr
@@ -247,6 +259,28 @@ export function widening(file: string, before: unknown, after: unknown): string[
         const nextEngines = enginesOf(s);
         const more = nextEngines.filter((e) => !prevEngines.includes(e));
         if (more.length) out.push(`外部 MCP「${id}」扩大下发引擎：新增 ${more.join("、")}`);
+
+        // #162 (AR-07): turning allow_in_jobs on, or mutating any execution/auth/write field on a job-allowed server
+        if (s.allow_in_jobs === true && o.allow_in_jobs !== true) {
+          out.push(`外部 MCP「${id}」允许定时任务/系统轮次调用（allow_in_jobs）`);
+        } else if (s.allow_in_jobs === true && o.allow_in_jobs === true) {
+          const jobChanges: string[] = [];
+          if (JSON.stringify(sortedKv(o.headers)) !== JSON.stringify(sortedKv(s.headers))) jobChanges.push("headers");
+          if (JSON.stringify(sortedKv(o.env)) !== JSON.stringify(sortedKv(s.env))) jobChanges.push("env");
+          if (secretSpecKey(o) !== secretSpecKey(s)) jobChanges.push("密钥引用");
+          if (hostRefsKey(o) !== hostRefsKey(s)) jobChanges.push("host_env_refs");
+          if (Boolean(o.write_capable) !== Boolean(s.write_capable) && s.write_capable !== true) jobChanges.push("write_capable");
+          if (!entryChanged && (
+            String(o.command ?? "") !== String(s.command ?? "")
+            || JSON.stringify(strs(o.args)) !== JSON.stringify(strs(s.args))
+            || String(o.url ?? "") !== String(s.url ?? "")
+          )) {
+            jobChanges.push("入口参数");
+          }
+          if (jobChanges.length) {
+            out.push(`已授权定时任务的外部 MCP「${id}」改动了 ${jobChanges.join("、")}`);
+          }
+        }
       }
 
       const prevHostEnv = strs(wasActive ? o?.host_env_refs : undefined);

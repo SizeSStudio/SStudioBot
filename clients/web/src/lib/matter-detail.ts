@@ -308,3 +308,109 @@ export function formatMatterFollowupMeta(m: Matter, now = Date.now()): MatterFol
     compactSummary: parts.join(' · '),
   }
 }
+
+// ── Issue #160: 主线 as a Project ─────────────────────────────────────────────────────────────────────────────────
+
+const CLOSED_MATTER_STATUSES = new Set(['done', 'reviewed', 'dropped', 'merged'])
+const matterTs = (m: Matter) => m.last_activity_at ?? m.opened_at ?? 0
+
+export type MainlineProject = {
+  main: Matter
+  /** its 子事 in the list, most recent first */
+  children: Matter[]
+  /** open threads filed under the mainline or any of its 子事 */
+  threadCount: number
+  /** latest activity across the mainline, its 子事 and their threads */
+  latest: number
+}
+
+export type MainlineGrouping = {
+  projects: MainlineProject[]
+  /** 未归类 / 零散事项: mainlines with no 子事, and 子事 whose mainline isn't in the list */
+  loose: Matter[]
+}
+
+/**
+ * Fold matters into Projects for the 办事 view: a mainline (no parent) with 子事 becomes a Project card holding them;
+ * everything else is loose (零散事项) and can be moved under a Project. Threads count by `mainline_id ?? matter_id`,
+ * the same key the sidebar groups by.
+ */
+export function groupMattersByMainline(
+  matters: readonly Matter[],
+  threads: readonly Pick<Thread, 'matter_id' | 'mainline_id' | 'status' | 'last_item_at' | 'created_at'>[] = [],
+): MainlineGrouping {
+  const byId = new Map<number, Matter>()
+  for (const m of matters) byId.set(Number(m.id), m)
+  const kids = new Map<number, Matter[]>()
+  const loose: Matter[] = []
+  for (const m of matters) {
+    const p = m.parent_id
+    if (p != null && byId.has(p) && byId.get(p)!.parent_id == null) {
+      const list = kids.get(p) ?? []
+      list.push(m)
+      kids.set(p, list)
+    }
+  }
+  for (const m of matters) {
+    const id = Number(m.id)
+    const p = m.parent_id
+    const filed = p != null && byId.has(p) && byId.get(p)!.parent_id == null
+    if (!filed && !kids.has(id)) loose.push(m)
+  }
+
+  const threadKey = new Map<number, number>()   // matter id → mainline id, for counting threads
+  for (const [mainId, list] of kids) {
+    threadKey.set(mainId, mainId)
+    for (const c of list) threadKey.set(Number(c.id), mainId)
+  }
+  const counts = new Map<number, { n: number; latest: number }>()
+  for (const t of threads) {
+    if (t.status === 'archived') continue
+    const k = t.mainline_id ?? t.matter_id
+    const mainId = k == null ? undefined : threadKey.get(k)
+    if (mainId == null) continue
+    const c = counts.get(mainId) ?? { n: 0, latest: 0 }
+    c.n += 1
+    c.latest = Math.max(c.latest, t.last_item_at ?? t.created_at)
+    counts.set(mainId, c)
+  }
+
+  const byRecent = (a: Matter, b: Matter) => matterTs(b) - matterTs(a) || Number(a.id) - Number(b.id)
+  const projects: MainlineProject[] = [...kids.entries()].map(([mainId, list]) => {
+    const main = byId.get(mainId)!
+    const children = [...list].sort(byRecent)
+    const c = counts.get(mainId)
+    return {
+      main,
+      children,
+      threadCount: c?.n ?? 0,
+      latest: Math.max(matterTs(main), ...children.map(matterTs), c?.latest ?? 0),
+    }
+  })
+  projects.sort((a, b) => b.latest - a.latest || Number(a.main.id) - Number(b.main.id))
+  return { projects, loose: [...loose].sort(byRecent) }
+}
+
+export type MatterPickOption = { id: number; label: string; child: boolean }
+export type MatterPickGroup = { mainId: number; label: string; options: MatterPickOption[] }
+
+/**
+ * Options for filing a thread under a matter (chat header): open matters, mainline first then its 子事, one group per
+ * mainline. A work thread can't go under a personal matter (the hub refuses: the domain can't widen), so those are left out.
+ */
+export function buildMatterPickerGroups(matters: readonly Matter[], threadDomain: string): MatterPickGroup[] {
+  const open = matters.filter((m) => !CLOSED_MATTER_STATUSES.has(m.status) && (threadDomain === 'personal' || m.domain !== 'personal'))
+  const ids = new Set(open.map((m) => Number(m.id)))
+  const title = (m: Matter) => m.title || `事项 #${m.id}`
+  const groups = new Map<number, MatterPickGroup>()
+  const byRecent = (a: Matter, b: Matter) => matterTs(b) - matterTs(a) || Number(a.id) - Number(b.id)
+  for (const m of [...open].sort(byRecent)) {
+    if (m.parent_id != null && ids.has(m.parent_id)) continue
+    groups.set(Number(m.id), { mainId: Number(m.id), label: title(m), options: [{ id: Number(m.id), label: title(m), child: false }] })
+  }
+  for (const m of [...open].sort(byRecent)) {
+    if (m.parent_id == null || !ids.has(m.parent_id)) continue
+    groups.get(m.parent_id)?.options.push({ id: Number(m.id), label: title(m), child: true })
+  }
+  return [...groups.values()]
+}

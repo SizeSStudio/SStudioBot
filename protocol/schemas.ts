@@ -114,6 +114,8 @@ export const ROUTES: readonly string[] = [
   // W5a: 读参觉改 (ledgers)
   "GET /api/v1/morning",
   "GET /api/v1/matters", "GET /api/v1/matters/:id", "POST /api/v1/matters/:id/regroup", "POST /api/v1/matter-ops/:id/undo",
+  // #160: a matter (mainline or 子事) opened by hand
+  "POST /api/v1/matters",
   // #107: matter ↔ KB entity, one timeline per matter / project
   "GET /api/v1/matters/:id/kb", "POST /api/v1/matters/:id/kb", "POST /api/v1/matters/:id/kb/unbind",
   "GET /api/v1/matters/:id/timeline", "GET /api/v1/kb/entities/:id/timeline",

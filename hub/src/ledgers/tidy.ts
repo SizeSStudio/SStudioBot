@@ -172,6 +172,7 @@ function similar(a: Set<string>, b: Set<string>) {
   for (const x of a) if (b.has(x)) n++;
   return n / (a.size + b.size - n);
 }
+const squash = (s: unknown) => String(s ?? "").toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
 const eventCount = (id: number) => { const f = familyIds(id); return Number(one(`SELECT COUNT(*) n FROM events WHERE matter_id IN (${inList(f)})`, ...f)!.n); };
 /** a set he already said doesn't belong together, or part of one, isn't asked again */
 const settledSets = () => all("SELECT data_json FROM matter_reviews WHERE kind='group' AND status='ok'").map((r) => new Set<number>(data(r).ids));
@@ -183,6 +184,9 @@ interface MainMatchEntry {
   domain: string;
   titleGrams: Set<string>;
   keyGrams: Set<string>[];
+  /** squashed title and keys, for containment checks */
+  title: string;
+  keys: string[];
 }
 
 function openMainMattersForMatch(): MainMatchEntry[] {
@@ -193,6 +197,8 @@ function openMainMattersForMatch(): MainMatchEntry[] {
       domain: String(m.domain || "work"),
       titleGrams: grams(m.title),
       keyGrams: keys.map((k) => grams(k)),
+      title: squash(m.title),
+      keys: keys.map(squash),
     };
   });
 }
@@ -212,6 +218,29 @@ function bestMatterMatch(text: string, domain: string | null | undefined, mains:
   }
   scored.sort((a, b) => b.s - a.s || a.id - b.id);
   return { best: scored[0], second: scored[1] };
+}
+
+// #160 主线优先: a matter the rules are about to open goes under an existing mainline when one clearly owns it. Weaker
+// than an attach (that needs ≥0.68), so it becomes a 子事 there rather than swallowing the events; still one clear winner.
+const CHILD_MIN = 0.4, CHILD_LEAD = 0.1;
+function fallbackParent(title: string, keys: string[], domain: string, mains: MainMatchEntry[]): number | undefined {
+  const texts = [title, ...keys].map(squash).filter((t) => t.length >= 2);
+  if (!texts.length) return undefined;
+  const scored: { id: number; s: number }[] = [];
+  for (const m of mains) {
+    if (m.domain !== domain) continue;
+    let s = 0;
+    for (const t of texts) {
+      const g = grams(t);
+      s = Math.max(s, similar(g, m.titleGrams), ...m.keyGrams.map((kg) => similar(g, kg)));
+      // the mainline's own name or one of its keys inside the new title (「蓝鲸」 in 「蓝鲸接口联调」): Jaccard undercounts that
+      if ([m.title, ...m.keys].some((k) => k.length >= 2 && t.includes(k))) s = Math.max(s, 0.6);
+    }
+    if (s > 0) scored.push({ id: m.id, s });
+  }
+  scored.sort((a, b) => b.s - a.s || a.id - b.id);
+  const [best, second] = scored;
+  return best && best.s >= CHILD_MIN && best.s - (second?.s ?? 0) >= CHILD_LEAD ? best.id : undefined;
 }
 
 function collectGroups(seen: Set<string>) {
@@ -292,6 +321,7 @@ const SYSTEM = `你在帮用户整理「需要跟进的事」账本。输入是�
       "events": [12, 15],
       "threads": ["th_abc"],
       "keys": ["合同审核"],
+      "parent": 3,
       "why": "一句话客观依据"
     }
   ],
@@ -311,7 +341,8 @@ const SYSTEM = `你在帮用户整理「需要跟进的事」账本。输入是�
 }
 
 规则：
-- new_matters：把真正需要持续跟进、回复、拍板或等待对方交付的未归事事件聚合成干净事项（最多 8 件）。只写客观标题，严禁编造用户发心或主观目标；单条纯播报/纯知会不要建事。
+- 主线优先：主线是用户的 Project。未归事事件先看能不能 attach_events 归入已有主线或其子事；只有确实是新的一件事才放进 new_matters。
+- new_matters：把真正需要持续跟进、回复、拍板或等待对方交付的未归事事件聚合成干净事项（最多 8 件）。只写客观标题，严禁编造用户发心或主观目标；单条纯播报/纯知会不要建事。它若是某条已有主线（列表里顶格的 #编号）下的一件新子事，parent 填那条主线的编号，作为子事挂进去；和所有已有主线都无关时才省略 parent。parent 只能是同为工作或同为私事的主线。
 - attach_events：明确属于已有打开事项的未归事事件直接归入；如果同时像多条主线拿不准，标 ambiguous=true。
 - thread_links：标题与内容明确对应某条已有打开事项的对话线程。
 - noise_events：属于机器人播报、系统日报、无须跟进的通知事件编号（切勿把明确需要回复或拍板的事件标成噪音）。
@@ -330,7 +361,9 @@ function facts(loosePool: Row[], threadPool: Row[]) {
     lines.push(`${indent}#${m.id} ${m.title}（${m.domain === "personal" ? "私事" : "工作"}，${m.status}${m.lane === "import" ? "，导入" : ""}${m.keys_json && m.keys_json !== "[]" ? `，又叫 ${JSON.parse(m.keys_json).join("、")}` : ""}）`);
     for (const e of all("SELECT * FROM events WHERE matter_id=? ORDER BY state='open' DESC, ts DESC LIMIT 8", m.id)) lines.push(evLine(e));
   };
-  for (const m of all(`SELECT * FROM matters WHERE ${MAIN_OPEN} ORDER BY id DESC LIMIT 120`)) {
+  const mainRows = all(`SELECT * FROM matters WHERE ${MAIN_OPEN} ORDER BY id DESC LIMIT 120`);
+  if (mainRows.length) lines.push("当前打开的主线（顶格是主线，└ 是它下面的子事）：");
+  for (const m of mainRows) {
     put(m, "");
     for (const k of all(`SELECT * FROM matters WHERE parent_id=? AND ${OPEN_MATTER} ORDER BY id`, m.id)) put(k, "  └ ");
   }
@@ -386,7 +419,7 @@ async function modelPass(
     skippedCache: false,
   };
   const { text, matters, events, threads } = facts(loosePool, threadPool);
-  const sig = createHash("sha256").update(`v2:auto_tidy\n${text}`).digest("hex");
+  const sig = createHash("sha256").update(`v3:auto_tidy\n${text}`).digest("hex");
   if (!forceModel && kvGet(K.sig) === sig) {
     outStats.skippedCache = true;
     return outStats;
@@ -512,8 +545,12 @@ async function modelPass(
         continue;
       }
     }
+    // #160: only a mainline the model was shown, still a mainline, same domain; anything else stays a loose new one
+    const rawParent = num(g?.parent);
+    const parentId = rawParent && matters.has(rawParent) && isMain(rawParent) && (matters.get(rawParent)!.domain ?? "work") === domain
+      ? rawParent : undefined;
     const created = autoCreateMatter(
-      { title: clean, domain, eventIds: evIds, threadIds: thIds, keys, muteFps },
+      { title: clean, domain, eventIds: evIds, threadIds: thIds, keys, muteFps, parentId },
       { by: "auto_tidy", why },
     );
     outStats.createdMatters++;
@@ -1055,8 +1092,9 @@ async function runTidyInner(opts: TidyRunOpts = {}): Promise<TidyRunSummary> {
         }
       }
       const evIds = c.events.map((e) => Number(e.id));
+      const parentId = fallbackParent(derivedTitle, keys, c.domain, mains);
       const created = autoCreateMatter(
-        { title: derivedTitle, domain: c.domain, eventIds: evIds, threadIds: c.threadIds, keys, muteFps },
+        { title: derivedTitle, domain: c.domain, eventIds: evIds, threadIds: c.threadIds, keys, muteFps, parentId },
         { by: "auto_tidy", why: degradedToRules ? "规则兜底自动理出跟进事项" : "自动整理理出跟进事项" },
       );
       createdMatters++;

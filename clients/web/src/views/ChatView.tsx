@@ -26,6 +26,7 @@ import { useHubGet, type InspectorSelection, type SettingsPane } from '../lib/wo
 import { ChatComposer } from './chat/ChatComposer.tsx'
 import { ChatTimeline } from './chat/ChatTimeline.tsx'
 import { PendingApprovalDock } from './chat/PendingApprovalDock.tsx'
+import { ThreadMatterPicker } from './chat/ThreadMatterPicker.tsx'
 import { UnpairedWelcome } from './chat/UnpairedWelcome.tsx'
 
 type ModelsData = z.infer<typeof ModelsRes>
@@ -160,6 +161,7 @@ export function ChatView({
     const found = matters.find((m) => m.data.id === String(thread.matter_id))
     return found?.data.title ?? null
   }, [matters, thread?.matter_id])
+  const matterList = useMemo(() => matters.map((m) => m.data), [matters])
 
   const openDispatchBar = (prefill = '', fromDraft = false) => {
     setDispatchInitialGoal(prefill)
@@ -480,8 +482,11 @@ export function ChatView({
               <Icon name="edit" size={11} className="text-[var(--ink-tertiary)]" />
             </button>
           )}
-          <span className="text-[11px] text-[var(--ink-tertiary)] shrink-0">
-            {thread.domain === 'personal' ? '私人域' : '工作域'}
+          <span className="inline-flex items-center gap-2 shrink-0 min-w-0">
+            <ThreadMatterPicker thread={thread} matters={matterList} />
+            <span className="text-[11px] text-[var(--ink-tertiary)] shrink-0">
+              {thread.domain === 'personal' ? '私人域' : '工作域'}
+            </span>
           </span>
         </div>
       ) : null}

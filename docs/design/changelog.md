@@ -2,6 +2,12 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 主线作为 Project 管理（#160，2026-12-03）
+更新 §读3.1、§读3.2（同步更新 `tech/02-protocol.md`）：
+- **协议纯加法**：`PATCH /api/v1/threads/:id` 加 `matter_id`（null 解绑），只有 `console:t:*` 对话能改挂，工作对话挂私事 409；新增 `POST /api/v1/matters { title, parent_id?, domain?, why? }` 亲手开主线或子事（子事跟主线 domain、只一层），记 `matter_ops` kind `create`，可撤销。
+- **工作台**：「在办的事」默认按主线分组（可切回按状态），主线卡片可折叠，显示子事数、对话数、最近动静；可移入 / 移出主线、建主线和子事、从主线或子事发起绑定的新对话。对话头可改挂主线 / 子事；侧栏按主线分组时标出对话挂的子事。
+- **整理主线优先**：模型输入先列打开的主线和子事，`new_matters` 可带同 domain 的 `parent`；规则兜底按标题 / keys 找唯一明确的同 domain 主线挂成子事。签名前缀升为 `v3:auto_tidy`。auto-title 还不在 main 上，主线优先留到它合并时一起做。
+
 ### 三层权限切分：定时任务只读原生/MCP 放行与 triage-draft 修复（#162 / AR-07，D 级权限变更，2026-12-03）
 更新 §办3.2、§底3.1、§底3.8（用户亲自拍板记录于 `AR-07`）：
 - **`mcp.yaml` 新增 `allow_in_jobs`（默认 `false`）**：在 `schemas.ts` / `load.ts` / `form-specs.ts` / `widening.ts` / `hub/seed/config/mcp.yaml` 补齐 `allow_in_jobs` 布尔授权开关；`allow_in_jobs` 从 `false` 变为 `true`，或对已开启 `allow_in_jobs` 的服务改动 `command` / `url` / `args` / `headers` / `env` / 密钥引用 / `host_env_refs` / `write_capable` 均触发 409 `need_ack`。`mcp-inject.ts` 按三层列隔离编译：`typed` 维持现状；`system` 仅注入 `enabled && allow_in_jobs === true && !write_capable` 的只读外部 MCP（保留 `ownSecrets()` 与 6 个保留名硬拦截）；`others` 与 `offline: true` 始终 0 外部 MCP。

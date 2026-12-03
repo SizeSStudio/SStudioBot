@@ -59,6 +59,8 @@ export function WorkView({
   const tasks = useList(store, 'task')
   const nodes = useList(store, 'node')
   const reads = useList(store, 'read')
+  const threadRecs = useList(store, 'thread')
+  const threads = useMemo(() => threadRecs.map((r) => r.data), [threadRecs])
 
   useEffect(() => {
     const lh = bridge?.localHub
@@ -324,6 +326,8 @@ export function WorkView({
               onReloadAll={reloadAll}
               onOpenMatter={onOpenMatter}
               onSelect={onSelect}
+              threads={threads}
+              onNewMatterThread={onNewMatterThread}
             />
           ) : null}
 

@@ -80,7 +80,7 @@ type Pair   = { t: "pair"; secret: string; public_key: string; name: string; pla
 | `POST /api/v1/bootstrap` | 快照 + 当时的 seq（一次同步读） | — |
 | `POST /api/v1/stream`、`/stream/expand`、`/stream/collapse` | 事件流 | — |
 | `GET /api/v1/threads`、`GET /api/v1/threads/:id/items?before=` | thread 列表、翻历史 | — |
-| `POST /api/v1/threads`、`PATCH /api/v1/threads/:id` | 开 thread（一般；带 `matter_id` 是主线）、改名置顶收起 | 乐观 |
+| `POST /api/v1/threads`、`PATCH /api/v1/threads/:id` | 开 thread（一般；带 `matter_id` 是主线）、改名置顶收起；PATCH 带 `matter_id`（null 解绑）把 `console:t:*` 对话挂到某件事 / 主线下，工作对话挂私事回 409（#160） | 乐观 |
 | `POST /api/v1/threads/:id/messages` | 发消息（进 `inbox`；lane 忙就排队，回 `queued`、`ahead`） | 乐观 |
 | `DELETE /api/v1/inputs/:id` | 撤回还在排队的输入（W3 加） | 确认后才算 |
 | `POST /api/v1/runs/:id/stop` | 停这一轮 | 确认后才算 |
@@ -92,6 +92,7 @@ type Pair   = { t: "pair"; secret: string; public_key: string; name: string; pla
 | `POST /api/v1/approvals/:id/retry {}` | 对已批外发卡在投递失败（`failed`/`unrouted`）后原地重入队，复用已批正文；严拒 `unknown`/`sent`/`queued`/`sending`/`expired`（#125） | 确认后才算 + 乐观锁 |
 | `GET/POST /api/v1/tasks`、`POST /api/v1/tasks/:id/{steer,stop,cancel,move}` | 派活、插话、停、取消、换机器 | 确认后才算（插话乐观） |
 | `GET /api/v1/matters`、`GET /api/v1/events`、`PATCH /api/v1/events/:id` | 事和事件（`Matter` 可选携带 `waiting_on`、`wait_me_count`、`wait_them_count`、`wait_since`、`wait_summary`、`auto_created`、`last_auto_op_id`，#136） | 乐观 |
+| `POST /api/v1/matters { title, parent_id?, domain?, why? }` | 亲手开一件事：不带 `parent_id` 是主线，带了是它下面的子事（子事的 id 归到它的主线，只一层；子事跟主线的 domain）。记一条 `matter_ops`（kind `create`），可撤销；回 `MatterOpRes`（#160） | 确认后才算 |
 | `POST /api/v1/tidy/run { days? }` | 手动立即执行两层自动整理（返回新立事项、归入事件、关联线程、过滤噪音、收口要盯与降级状态，#136） | 确认后才算 |
 | `GET /api/v1/timeline?from=&to=` | 时间线（personal，§读5.1） | — |
 | `GET /api/v1/persons`、`GET /api/v1/self/*`、`GET /api/v1/readings`、`/crosschecks`、`/outlooks`、`/reviews`、`/body` | 读、参、觉 | — |

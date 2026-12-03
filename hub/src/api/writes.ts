@@ -101,13 +101,27 @@ export function writeRoutes(d: WriteDeps): { method: Req["method"]; path: string
 
     { method: "PATCH", path: "/api/v1/threads/([^/]{1,80})", fn: op("thread.patch", (req, _c, m) => {
       const b = parse(ThreadPatchReq, req.body);
-      if (!b) return bad("body: { title?: string|null, pinned?, status?: open|archived }");
+      if (!b) return bad("body: { title?: string|null, pinned?, status?: open|archived, matter_id?: number|null }");
       const t = thread(m[1]!);
       if (!t) return bad("no such thread", 404);
       const sets: string[] = [], args: (string | number | null)[] = [];
       if (b.title !== undefined) { sets.push("title = ?"); args.push(b.title); }
       if (b.pinned !== undefined) { sets.push("pinned = ?"); args.push(b.pinned ? 1 : 0); }
       if (b.status !== undefined) { sets.push("status = ?"); args.push(b.status); }
+      if (b.matter_id !== undefined) {
+        // #160: only console threads move; Feishu mirrors, task threads and console:main keep where they are
+        if (!String(t.lane).startsWith("console:t:") || (t.kind !== "general" && t.kind !== "matter")) {
+          return conflict(409, { thread: threadView(db, t) }, "只有客户端里新建的对话能改归属的事");
+        }
+        if (b.matter_id !== null) {
+          const mt = db.one<{ domain: string | null; status: string }>("SELECT domain, status FROM matters WHERE id = ?", b.matter_id);
+          if (!mt) return bad("no such matter", 404);
+          if (mt.status === "merged") return bad("这件事已经合并到别处了，挂到合并后的那件上", 409);
+          // the domain can't change here: a work thread under a personal matter would widen who sees that matter (§读5.1)
+          if (mt.domain === "personal" && t.domain !== "personal") return conflict(409, { thread: threadView(db, t) }, "私事只能挂私人对话");
+        }
+        sets.push("matter_id = ?", "kind = ?"); args.push(b.matter_id, b.matter_id === null ? "general" : "matter");
+      }
       if (sets.length) db.run(`UPDATE threads SET ${sets.join(", ")} WHERE id = ?`, ...args, String(t.id));
       return { status: 200, body: { thread: threadView(db, thread(String(t.id))!) } satisfies ThreadRes };
     }) },

@@ -146,6 +146,28 @@ export function createMainline(title: string, ids: number[], a: Actor): { op: nu
   return r;
 }
 
+/**
+ * A matter opened by hand (#160): a new 主线, or — with `parentId` — a 子事 straight under that 主线 (given a 子事, its
+ * 主线; one level only). A 子事 takes its 主线's domain. Undo removes it again (or drops it once something hangs on it).
+ */
+export function createMatter(o: { title: string; domain?: "work" | "personal"; parentId?: number }, a: Actor): { op: number; id: number } {
+  const clean = String(o.title ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+  if (!clean) throw new Error("事要有个名字");
+  const r = tx(() => {
+    const P = o.parentId != null ? openRow(rootId(o.parentId) ?? o.parentId) : null;
+    const domain: "work" | "personal" = P ? (P.domain === "personal" ? "personal" : "work") : (o.domain ?? "work");
+    const M = openMatter({ title: clean, domain, lane: OWNER_LANE });
+    if (P) run("UPDATE matters SET parent_id=? WHERE id=?", P.id, M.id);
+    const id = begin("create", P ? `在 ${label(P)} 下新建子事 #${M.id}「${clean}」` : `新建 #${M.id}「${clean}」`, a);
+    finish(id, [`m${M.id}`, ...(P ? [`m${P.id}`] : [])], { matter: M.id, parent: P?.id ?? null, created: true });
+    emit("matter", M.id);
+    if (P) emit("matter", P.id);
+    return { op: id, id: M.id };
+  });
+  settled(r.op, true);
+  return r;
+}
+
 export function detachMatter(idIn: number, a: Actor): number {
   const op = tx(() => {
     const C = row(idIn);
@@ -334,12 +356,17 @@ export function autoCreateMatter(
     threadIds?: string[];
     keys?: string[];
     muteFps?: string[];
+    /** #160: open it as a 子事 under this open 主线 (same domain) instead of a loose new 主线; ignored otherwise */
+    parentId?: number;
   },
   a: Actor,
 ): { op: number; id: number } {
   const cleanTitle = String(o.title ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
   if (!cleanTitle) throw new Error("自动建事需要标题");
   const r = tx(() => {
+    const rootOf = o.parentId != null ? rootId(o.parentId) : null;
+    const P = rootOf != null ? one(`SELECT id, domain FROM matters WHERE id=? AND ${OPEN_MATTER}`, rootOf) : undefined;
+    const parent = P && (P.domain ?? "work") === o.domain ? Number(P.id) : null;
     const uniqEventIds = [...new Set(o.eventIds.filter((n) => Number.isInteger(n) && n > 0))];
     const evRows = uniqEventIds.length
       ? all(`SELECT * FROM events WHERE id IN (${inList(uniqEventIds)}) AND matter_id IS NULL ORDER BY ts DESC, id DESC`, ...uniqEventIds)
@@ -352,12 +379,12 @@ export function autoCreateMatter(
         )
       : [];
     const M = openMatter({ title: cleanTitle, domain: o.domain, lane: OWNER_LANE });
-    const opId = begin("auto_create", `自动理出 #${M.id}「${cleanTitle}」（${evRows.length} 条动态）`, a);
+    const opId = begin("auto_create", `自动理出 #${M.id}「${cleanTitle}」（${evRows.length} 条动态${parent ? `，挂在 #${parent} 下` : ""}）`, a);
     const now = Date.now();
     const evTs = evRows.map((e) => Number(e.ts)).filter((t) => Number.isFinite(t) && t > 0);
     const lastTs = evTs.length ? Math.max(...evTs) : now;
     const openTs = evTs.length ? Math.min(...evTs) : now;
-    run("UPDATE matters SET status='active', opened_at=?, last_activity_at=? WHERE id=?", openTs, lastTs, M.id);
+    run("UPDATE matters SET status='active', opened_at=?, last_activity_at=?, parent_id=? WHERE id=?", openTs, lastTs, parent, M.id);
 
     const actors = [
       ...new Set(
@@ -394,6 +421,7 @@ export function autoCreateMatter(
     const undo = { matter: M.id, events: prevEvents, threads: prevThreads, keys: addedKeys, created: true, mute_fps: muteFps, title: cleanTitle };
     finish(opId, touches, undo);
     emit("matter", M.id);
+    if (parent) emit("matter", parent);
     return { op: opId, id: M.id };
   });
   settled(r.op, true);
@@ -484,6 +512,14 @@ function reverse(o: Row) {
       break;
     case "detach":
       run("UPDATE matters SET parent_id=? WHERE id=?", u.parent_id, u.id);
+      break;
+    case "create":
+      pages = true;
+      // a thread started under it keeps pointing at it: drop rather than delete then
+      if (matterInUse(u.matter) || one("SELECT 1 FROM threads WHERE matter_id=? LIMIT 1", u.matter)) {
+        run("UPDATE matters SET status='dropped', closed_at=? WHERE id=?", Date.now(), u.matter);
+      } else deleteMatter(u.matter);
+      if (u.parent) emit("matter", Number(u.parent));
       break;
     case "status":
       for (const m of u.rows) run("UPDATE matters SET status=?, closed_at=?, paused_at=?, last_activity_at=? WHERE id=?", m.status, m.closed_at ?? null, m.paused_at ?? null, m.last_activity_at ?? null, m.id);

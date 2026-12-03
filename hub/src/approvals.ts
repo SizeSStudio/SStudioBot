@@ -42,12 +42,27 @@ export interface ApprovalSpec {
   outlet?: OutletGroup;
 }
 
-/** What follows when a card of this kind leaves `pending` (decided, expired, superseded), inside the same tx. */
+/** What follows when a card of this kind leaves `pending` (decided, expired, superseded, invalidated), inside the same tx. */
 export type CardClosed = (db: Db, a: Row, status: string) => void;
-const closedHooks = new Map<string, CardClosed>();
-/** improve/proposals.ts registers proposal and rollback here: approvals doesn't import improve. */
-export function onCardClosed(kind: ApprovalKind, fn: CardClosed) { closedHooks.set(kind, fn); }
-const closed = (db: Db, a: Row, status: string) => closedHooks.get(String(a.kind))?.(db, a, status);
+const closedHooks = new Map<string, Set<CardClosed>>();
+/** Register a listener for card closure (returns unsubscribe fn). improve/proposals.ts and runner/agy-acp.ts register here. */
+export function onCardClosed(kind: ApprovalKind, fn: CardClosed): () => void {
+  let set = closedHooks.get(kind);
+  if (!set) {
+    set = new Set();
+    closedHooks.set(kind, set);
+  }
+  set.add(fn);
+  return () => {
+    set.delete(fn);
+    if (set.size === 0) closedHooks.delete(kind);
+  };
+}
+const closed = (db: Db, a: Row, status: string) => {
+  const set = closedHooks.get(String(a.kind));
+  if (!set || set.size === 0) return;
+  for (const fn of [...set]) fn(db, a, status);
+};
 
 const HOUR = 3600_000;
 
@@ -675,18 +690,21 @@ export function invalidateForOwnerMessage(db: Db, o: { chat?: string; after_ts?:
       : db.all("SELECT * FROM approvals WHERE status = 'pending' AND trigger_chat = ? AND COALESCE(trigger_ts, 0) < ?", o.chat ?? "", o.after_ts ?? Date.now());
     const now = Date.now();
     for (const a of rows) {
-      db.run("UPDATE approvals SET status = 'invalidated', decided_by = 'owner_message', decided_at = ? WHERE id = ?", now, Number(a.id));
-      closePush(db, Number(a.id), "void", now);
-      refreshCards(db, a, "invalidated");
+      const aid = Number(a.id);
+      db.run("UPDATE approvals SET status = 'invalidated', decided_by = 'owner_message', decided_at = ? WHERE id = ?", now, aid);
+      closePush(db, aid, "void", now);
+      const after = db.one("SELECT * FROM approvals WHERE id = ?", aid) ?? a;
+      closed(db, after, "invalidated");
+      refreshCards(db, after, "invalidated");
       recordTrace(db, {
-        trace_id: `approval:${Number(a.id)}`,
+        trace_id: `approval:${aid}`,
         category: "approval",
         actor: "owner_message",
         stage: "close",
         status: "done",
-        summary: `审批 #${Number(a.id)} 已作废：用户已在原处回应`,
+        summary: `审批 #${aid} 已作废：用户已在原处回应`,
         reason: "检测到用户本人已在触发会话回复或确认",
-        refs: [`approval:${Number(a.id)}`],
+        refs: [`approval:${aid}`],
         ts: now,
       });
     }
@@ -701,7 +719,9 @@ export function voidCard(db: Db, id: number, o: { status: "invalidated" | "expir
     const n = Number(db.run("UPDATE approvals SET status = ?, decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'", o.status, o.by, now, id).changes);
     if (!n) return false;
     closePush(db, id, "void", now);
-    refreshCards(db, db.one("SELECT * FROM approvals WHERE id = ?", id)!, o.status);
+    const after = db.one("SELECT * FROM approvals WHERE id = ?", id)!;
+    closed(db, after, o.status);
+    refreshCards(db, after, o.status);
     recordTrace(db, {
       trace_id: `approval:${id}`,
       category: "approval",
@@ -732,7 +752,9 @@ export function voidTaskCards(db: Db, task_id: string, o: { attempt?: number; st
       const aid = Number(a.id);
       db.run("UPDATE approvals SET status = ?, decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'", o.status, o.by, now, aid);
       closePush(db, aid, "void", now);
-      refreshCards(db, db.one("SELECT * FROM approvals WHERE id = ?", aid)!, o.status);
+      const after = db.one("SELECT * FROM approvals WHERE id = ?", aid)!;
+      closed(db, after, o.status);
+      refreshCards(db, after, o.status);
       recordTrace(db, {
         trace_id: `approval:${aid}`,
         category: "approval",

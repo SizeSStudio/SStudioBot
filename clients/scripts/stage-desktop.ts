@@ -109,8 +109,10 @@ export function stageDesktop(): void {
     cpSync(src, dst, { recursive: true, ...(filter ? { filter } : {}) })
   }
 
-  // 1) Full shared protocol (excluding test/) + embedded hub/, relay/, node/, and kb/ runtime trees
+  // 1) Full shared protocol & executors (excluding test/) + embedded hub/, relay/, node/, and kb/ runtime trees
   copyDir('protocol', (p) => path.basename(p) !== 'test')
+  copyDir('executors', (p) => path.basename(p) !== 'test')
+  copyFile('executors/package.json')
   copyDir('hub/src')
   copyDir('hub/seed')
   copyFile('hub/package.json')
@@ -138,7 +140,7 @@ export function stageDesktop(): void {
   const rootNm = path.join(repoDir, 'node_modules')
   const clientsNm = path.join(clientsDir, 'node_modules')
   const seedPkgs = new Set<string>(['zod', '@noble/hashes'])
-  for (const manifestRel of ['protocol/package.json', 'hub/package.json', 'relay/package.json', 'node/package.json']) {
+  for (const manifestRel of ['protocol/package.json', 'executors/package.json', 'hub/package.json', 'relay/package.json', 'node/package.json']) {
     const m = JSON.parse(readFileSync(path.join(repoDir, manifestRel), 'utf8')) as {
       dependencies?: Record<string, string>
       optionalDependencies?: Record<string, string>

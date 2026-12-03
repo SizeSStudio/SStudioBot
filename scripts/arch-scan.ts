@@ -11,7 +11,7 @@ import { renderArchHtml } from "./living/arch-html.ts";
 import { verifyArchModel } from "./living/arch-model.ts";
 import type { VerifiedArchModel } from "./living/arch-model.ts";
 
-export type UnitName = "protocol" | "hub" | "node" | "relay" | "kb" | "clients" | "core" | "scripts";
+export type UnitName = "protocol" | "executors" | "hub" | "node" | "relay" | "kb" | "clients" | "core" | "scripts";
 
 export type UnitSummary = {
   name: UnitName;
@@ -124,6 +124,7 @@ export type ArchSnapshot = {
 
 const UNITS: readonly { name: UnitName; role: string; status: "active" | "frozen" | "tooling" }[] = [
   { name: "protocol", role: "共享线协议、帧格式、Noise 握手与实体 Schema（零运行态）", status: "active" },
+  { name: "executors", role: "服务端共享执行器线协议与子进程环境白名单（Hub / Node 共用）", status: "active" },
   { name: "hub", role: "单用户控制面：SQLite 账本、Runner、代理、审批闸门、渠道与 API", status: "active" },
   { name: "node", role: "执行节点守护进程：Claude/Codex/Pi/ACP 适配、Worktree 与本地 KB", status: "active" },
   { name: "relay", role: "可选密文中继 WebSocket：仅转发密文，不持信任边界", status: "active" },
@@ -135,6 +136,7 @@ const UNITS: readonly { name: UnitName; role: string; status: "active" | "frozen
 
 const PKG_UNIT: Record<string, UnitName> = {
   "@ut/protocol": "protocol",
+  "@ut/executors": "executors",
   "@ut/hub": "hub",
   "@ut/node": "node",
   "@ut/relay": "relay",

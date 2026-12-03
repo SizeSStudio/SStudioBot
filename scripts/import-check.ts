@@ -1,13 +1,14 @@
 // Dependency direction (docs/tech/01): relay, clients, kb import only protocol/ (never each other);
-// hub imports protocol/ and read-only kb/ modules (config, dispatch, query, tokenize, types);
-// node imports protocol/ and kb/; relay imports only protocol/envelope.ts; protocol/ imports nothing of ours;
+// executors imports only protocol/ (shared server-side wire/env helpers for hub/ and node/);
+// hub imports protocol/, executors/, and read-only kb/ modules (config, dispatch, query, tokenize, types);
+// node imports protocol/, executors/, and kb/; relay imports only protocol/envelope.ts; protocol/ imports nothing of ours;
 // core/ and the new dirs never import each other;
 // inside clients/: shared is zero-framework, web/app/desktop may import shared, web/desktop/scripts must not import app.
 // Server-side relative imports end in .ts (type stripping). Usage: node scripts/import-check.ts [root]
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, dirname, sep } from "node:path";
 
-const UNITS = ["protocol", "hub", "node", "relay", "clients", "core", "kb", "scripts"] as const;
+const UNITS = ["protocol", "executors", "hub", "node", "relay", "clients", "core", "kb", "scripts"] as const;
 type Unit = (typeof UNITS)[number];
 const CLIENT_SUBS = ["shared", "app", "web", "desktop", "scripts"] as const;
 type ClientSub = (typeof CLIENT_SUBS)[number];
@@ -33,13 +34,14 @@ const clientSubOf = (rel: string): ClientSub | null => {
 // which units a unit may reach with a relative path or our own package name
 const ALLOWED: Record<Unit, readonly Unit[]> = {
   protocol: ["protocol"],
-  hub: ["hub", "protocol", "kb"],  // narrowed to read-only kb modules below
-  node: ["node", "protocol", "kb"],
+  executors: ["executors", "protocol"],
+  hub: ["hub", "protocol", "executors", "kb"],  // narrowed to read-only kb modules below
+  node: ["node", "protocol", "executors", "kb"],
   relay: ["relay", "protocol"],  // narrowed to envelope.ts below
   clients: ["clients", "protocol"],
   core: ["core"],
   kb: ["kb", "protocol"],
-  scripts: ["scripts", "protocol", "hub", "node", "relay", "kb"],  // tooling may look at everything server-side
+  scripts: ["scripts", "protocol", "executors", "hub", "node", "relay", "kb"],  // tooling may look at everything server-side
 };
 const CLIENT_ALLOWED: Record<ClientSub, readonly ClientSub[]> = {
   shared: ["shared"],
@@ -57,6 +59,7 @@ const HUB_KB_READONLY = new Set([
 ]);
 const PKG: Record<string, Unit> = {
   "@ut/protocol": "protocol",
+  "@ut/executors": "executors",
   "@ut/hub": "hub",
   "@ut/node": "node",
   "@ut/relay": "relay",

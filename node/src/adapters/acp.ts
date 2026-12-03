@@ -10,14 +10,15 @@
 //   - no fs/terminal client capabilities: the agent uses its own tools, which ask through session/request_permission
 //   - #94: the session's policy (policy.ts) lets workspace work run and shows me 允许本次 / 本任务允许同类 / 拒绝 for
 //     the rest; the agent's own allow_always is never chosen
+import { AcpRpcClient, isOwnAcpToolTitle } from "../../../executors/acp-wire.ts";
 import { Channel, Table, errText, toMs, type AgentAdapter, type OpenOpts } from "./types.ts";
 import { TaskPolicy, type WorkerAsk } from "./policy.ts";
-import { JsonRpc, killTree, spawnAgent, type Spawned } from "./rpc.ts";
+import { killTree, spawnAgent, type Spawned } from "./rpc.ts";
 import { looksLikeQuota } from "./quota.ts";
 import { dedupeExternalMcp, detectNativeMcpNames, toAcpExternalMcpServers, writeCapableMcpSet } from "./mcp-translate.ts";
 
 type S = {
-  ch: Channel; pol: TaskPolicy; rpc: JsonRpc; sp: Spawned; caps: any; running: boolean; released: boolean;
+  ch: Channel; pol: TaskPolicy; rpc: AcpRpcClient; sp: Spawned; caps: any; running: boolean; released: boolean;
   text: string; item: number; resetsAt?: number; bound: boolean; offline: boolean; ownTools: Set<string>;
 };
 
@@ -49,73 +50,19 @@ const buildAcpServers = (x: OpenOpts, engineKind: string): Record<string, unknow
   }
   return out;
 };
-const OWN_ACP_SERVERS = new Set(["sbot", "ut", "untread"]);
-const PREFIXED_TOOL_RE = /^(?:run\s+)?(?:mcp\s+tool\s+)?(?:mcp__([a-z0-9_-]+?)__|mcp_([a-z0-9_-]+?)_|([a-z0-9_-]+):)(.+)$/i;
-const MCP_TOOL_TITLE = /^(?:run\s+)?mcp\s+tool\s+([a-z0-9_:-]+)$/i;
-const NATIVE_MUTATING_KINDS = new Set(["execute", "edit", "delete", "move"]);
-
-function parseToolTitle(raw: string): { prefixed: boolean; singleUnderscore: boolean; externalPrefix: boolean; mcpWrapped: boolean; bare: string } | null {
-  const s = raw.trim();
-  if (!s) return null;
-  const pm = PREFIXED_TOOL_RE.exec(s);
-  if (pm) {
-    const server = (pm[1] ?? pm[2] ?? pm[3] ?? "").toLowerCase();
-    const bare = (pm[4] ?? "").trim();
-    if (OWN_ACP_SERVERS.has(server)) {
-      return { prefixed: true, singleUnderscore: Boolean(pm[2]), externalPrefix: false, mcpWrapped: true, bare };
-    }
-    return { prefixed: false, singleUnderscore: false, externalPrefix: true, mcpWrapped: true, bare };
-  }
-  const m = MCP_TOOL_TITLE.exec(s);
-  if (m) {
-    return { prefixed: false, singleUnderscore: false, externalPrefix: false, mcpWrapped: true, bare: m[1]! };
-  }
-  return { prefixed: false, singleUnderscore: false, externalPrefix: false, mcpWrapped: false, bare: s };
-}
-
 /**
  * Decide whether an ACP `session/request_permission` tool call targets one of our own hub-provided MCP tools.
+ * Delegates to shared `isOwnAcpToolTitle` (#145 / ARCH-08):
  * - Any external `_meta.serverName` / `_meta.server` or external tool prefix (`<ext>:`, `mcp__<ext>__`, `mcp_<ext>_`)
- *   returns `false` immediately and NEVER falls back to bare tool-name matching (prevents external MCPs from
- *   impersonating built-in `ask` / `send` / `kb_read` tools to bypass approval).
+ *   returns `false` immediately and NEVER falls back to bare tool-name matching.
  * - In offline (lens) sessions, ONLY tools explicitly declared in `ownTools` match, and native mutating kinds never match.
  */
 export function isOwnAcpTool(tc: any, title: string, ownTools: ReadonlySet<string>, offline = false): boolean {
-  const metaServer = typeof tc?._meta?.serverName === "string"
-    ? tc._meta.serverName.trim()
-    : typeof tc?._meta?.server === "string"
-      ? tc._meta.server.trim()
-      : "";
-  if (metaServer && !OWN_ACP_SERVERS.has(metaServer.toLowerCase())) return false;
-
-  const kind = String(tc?.kind ?? "").toLowerCase();
-  const isNativeMutating = NATIVE_MUTATING_KINDS.has(kind);
-  const candidates = [
-    title,
-    typeof tc?._meta?.toolName === "string" ? tc._meta.toolName : "",
-    typeof tc?.name === "string" ? tc.name : "",
-  ];
-  for (const c of candidates) {
-    const parsed = parseToolTitle(c);
-    if (!parsed) continue;
-    if (parsed.externalPrefix) return false;
-  }
-  for (const c of candidates) {
-    const parsed = parseToolTitle(c);
-    if (!parsed) continue;
-    if (!parsed.mcpWrapped && isNativeMutating) continue;
-    if (offline) {
-      if (isNativeMutating) continue;
-      if (ownTools.size > 0 && ownTools.has(parsed.bare)) return true;
-      continue;
-    }
-    if (parsed.prefixed) {
-      if (parsed.singleUnderscore && ownTools.size > 0 && !ownTools.has(parsed.bare)) continue;
-      return true;
-    }
-    if (ownTools.size > 0 && ownTools.has(parsed.bare)) return true;
-  }
-  return false;
+  return isOwnAcpToolTitle(tc, title, {
+    ownTools,
+    offline,
+    allowUnwrappedBare: true,
+  });
 }
 
 export function acpAdapter(o: AcpOpts): AgentAdapter {
@@ -160,6 +107,7 @@ export function acpAdapter(o: AcpOpts): AgentAdapter {
       if (!s) return;
       s.released = true;
       t.delete(ref);
+      s.rpc.close("ACP session released");
       s.sp.proc.stdin?.end();
       setTimeout(() => killTree(s.sp.proc), 3000).unref();
     },
@@ -171,7 +119,7 @@ export function acpAdapter(o: AcpOpts): AgentAdapter {
     if (!bin) throw new Error(`ACP agent ${o.name} 没配命令`);
     const args = x.offline && o.offlineArgs?.length ? [...baseArgs, ...o.offlineArgs] : baseArgs;
     const sp = spawnAgent(bin, args, { cwd: x.cwd, env: x.env });
-    const rpc = new JsonRpc(sp.proc, true);
+    const rpc = new AcpRpcClient(sp.proc, { label: `ACP agent ${o.name}`, stderrTail: sp.stderrTail });
     const s: S = {
       ch: new Channel(),
       pol: new TaskPolicy(x.permission, x.cwd, {

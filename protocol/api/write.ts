@@ -153,6 +153,14 @@ export const SnoozeRes = z.object({ approval: Approval, until_ts: ms });
 export type SnoozeRes = z.infer<typeof SnoozeRes>;
 
 /**
+ * POST /api/v1/approvals/:id/retry — re-queue an approved `send` whose outbox delivery ended in `failed` or
+ * `unrouted` (§底3.3). Reuses the exact approved text (`final_text ?? draft`); refuses `unknown`, `sent`,
+ * `sending`, `streaming`, `queued`, `expired`, and any non-`approved` or non-`send` card.
+ */
+export const ApprovalRetryReq = z.object({});
+export type ApprovalRetryReq = z.infer<typeof ApprovalRetryReq>;
+
+/**
  * Every write route and how a client shows it. `locked`: it also carries a version and may answer 409 with the
  * current entity (decide is confirmed and locked at once, 02's table). Only grows.
  */
@@ -166,6 +174,7 @@ export const WRITES: Readonly<Record<string, { kind: WriteKind; locked?: true }>
   "PUT /api/v1/approvals/:id/draft": { kind: "locked", locked: true },
   "POST /api/v1/approvals/:id/redraft": { kind: "confirmed", locked: true },
   "POST /api/v1/approvals/:id/snooze": { kind: "optimistic" },
+  "POST /api/v1/approvals/:id/retry": { kind: "confirmed", locked: true },
   "PATCH /api/v1/devices/:id": { kind: "confirmed" },
   "DELETE /api/v1/devices/:id": { kind: "confirmed" },
   "POST /api/v1/devices/invites": { kind: "confirmed" },

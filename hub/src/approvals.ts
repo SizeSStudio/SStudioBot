@@ -5,7 +5,7 @@
 // session: durable, so an answer given while the node is away still arrives when it is back).
 import type { Db, Row } from "./db/db.ts";
 import { gateConf, jobsConf, peopleConf } from "./config/load.ts";
-import { enqueue, toOutlet, type OutletGroup } from "./outbox.ts";
+import { enqueue, toOutlet, type OutboxRow, type OutletGroup } from "./outbox.ts";
 import { enqueue as pushEnqueue } from "./push/queue.ts";
 import { ingest } from "./inbox.ts";
 import { localStamp, wallTime } from "./time.ts";
@@ -13,6 +13,10 @@ import { redact, redactDeep } from "./tools/redact.ts";
 import { log } from "./log.ts";
 import { assertLoud } from "./import/quiet.ts";
 import { recordTrace } from "./audit/traces.ts";
+import { touchThread } from "./api/threads.ts";
+import { itemStart } from "./items.ts";
+import { channel as channelOf } from "./channels/registry.ts";
+import { OWNER_DM_KEY, OWNER_DM_LANE } from "./channels/feishu/state.ts";
 
 export type ApprovalKind = "send" | "plan" | "glance" | "ask" | "proposal" | "rollback";
 
@@ -743,4 +747,293 @@ export function voidTaskCards(db: Db, task_id: string, o: { attempt?: number; st
     }
     return rows;
   });
+}
+
+const CHANNEL_NAMES: Record<string, string> = {
+  feishu: "飞书",
+  mail: "邮件",
+  email: "邮件",
+  wechat: "微信",
+  client: "客户端",
+};
+
+function channelDisplayName(ch: string | null | undefined): string {
+  const k = String(ch ?? "").trim().toLowerCase();
+  if (!k) return "外部渠道";
+  return CHANNEL_NAMES[k] ?? k;
+}
+
+/** Human-readable Chinese reason for outbox delivery failures (shared semantics with desktop UI). */
+export function humanizeDeliveryError(channel: string | null | undefined, status: string, error?: string | null): string {
+  const name = channelDisplayName(channel);
+  const raw = String(error ?? "").trim();
+  if (status === "unrouted" || /no channel plugin/i.test(raw)) {
+    return `未启用或未连接「${name}」通道插件`;
+  }
+  if (/未安装 lark-cli|ENOENT/i.test(raw)) {
+    return "主节点未安装或未配置 lark-cli，个人身份发信不可用";
+  }
+  if (/scope|permission|99991672|lack of|insufficient/i.test(raw)) {
+    return `缺少「${name}」发消息权限，请在「设置 › 外部连接」检查授权权限`;
+  }
+  if (/auth|token|login|99991663|99991668|unauthorized|expired/i.test(raw)) {
+    return `「${name}」登录凭证已失效或未授权，请重新扫码或更新凭证`;
+  }
+  if (/feishu bot identity is not configured/i.test(raw)) {
+    return "飞书机器人凭证（FEISHU_APP_ID / FEISHU_APP_SECRET）未配置";
+  }
+  if (/no chat for target/i.test(raw)) {
+    return "找不到目标会话 ID，无法投递到原处";
+  }
+  const safe = raw ? redact(raw).replace(/\s+/g, " ").slice(0, 200) : "投递返回异常";
+  return `${name}通道返回异常：${safe}`;
+}
+
+/**
+ * Re-queue an approved `send` card whose outbox delivery ended in `failed` or `unrouted` (§底3.3).
+ * Never inserts a second outbox row (preserves `id`, `approval_id`, `idem_key`), never mutates approved text or target,
+ * and strictly refuses `unknown`, `sent`, `sending`, `streaming`, `queued`, `expired`, and non-`approved`/non-`send` cards.
+ */
+export function retryApproval(
+  db: Db,
+  id: number,
+  r: { by: Decider; now?: number },
+): { ok: true; outbox_id: number } | Refused {
+  const now = r.now ?? Date.now();
+  if (!isMe(db, r.by)) {
+    log("approvals", "retry refused: not the owner", { id, by: r.by.kind });
+    recordTrace(db, {
+      trace_id: `approval:${id}`,
+      category: "approval",
+      actor: byText(r.by),
+      stage: "retry",
+      status: "blocked",
+      summary: `审批 #${id} 重试发送被拒绝：非本人身份`,
+      blocker_reason: "只有本人能重试发送这张卡",
+      refs: [`approval:${id}`],
+      ts: now,
+    });
+    return no("not_me", "只有本人能重试发送这张卡");
+  }
+  return db.tx((): { ok: true; outbox_id: number } | Refused => {
+    const a = db.one<Row>("SELECT * FROM approvals WHERE id = ?", id);
+    if (!a) return no("missing", `没有审批 #${id}`);
+    if (String(a.kind) !== "send") return no("bad", "只有对外发消息的审批卡支持重试发送");
+    const st = String(a.status);
+    if (st === "pending") return no("decided", "这张审批卡还没批准，请先点批准通过");
+    if (st === "rejected") return no("decided", "这张审批卡已拒绝，不能重试发送");
+    if (GONE.has(st)) return no("gone", "这张审批卡已过期或作废，不能重试发送");
+    if (st !== "approved") return no("decided", `这张审批卡当前状态为 ${st}，不能重试发送`);
+
+    const ob = db.one<Row>("SELECT * FROM outbox WHERE approval_id = ?", id);
+    if (!ob) return no("decided", "未找到关联的发件箱记录，无法重试");
+    const obId = Number(ob.id);
+    const prevStatus = String(ob.status);
+
+    const blockRetry = (code: Refusal, reason: string): Refused => {
+      recordTrace(db, {
+        trace_id: `approval:${id}`,
+        category: "approval",
+        actor: byText(r.by),
+        stage: "retry",
+        status: "blocked",
+        summary: `审批 #${id} 重试发送被拒绝（当前投递态：${prevStatus}）`,
+        blocker_reason: reason,
+        refs: [`approval:${id}`, `outbox:${obId}`],
+        detail: { prev_status: prevStatus, channel: String(a.channel ?? "") },
+        ts: now,
+      });
+      return no(code, reason);
+    };
+
+    if (prevStatus === "unknown") {
+      return blockRetry("decided", "上次发送回执不明（消息可能已发出），为防重复发两条禁止重试，请先到原渠道确认");
+    }
+    if (prevStatus === "sent") {
+      return blockRetry("decided", "这条消息已经成功发出，无需重试");
+    }
+    if (prevStatus === "queued" || prevStatus === "sending" || prevStatus === "streaming") {
+      return blockRetry("decided", "这条消息正在排队或发送中，请勿重复提交");
+    }
+    if (prevStatus === "expired") {
+      return blockRetry("gone", "这条消息已超过发送时限作废，请复制原文手动处理");
+    }
+    if (prevStatus !== "failed" && prevStatus !== "unrouted") {
+      return blockRetry("decided", `当前发件箱状态为 ${prevStatus}，不能重试发送`);
+    }
+
+    // Read-only snapshot integrity check: approved text and outbox payload must match verbatim.
+    const approvedText = String(a.final_text ?? a.draft ?? "");
+    if (approvedText.length === 0 || String(ob.payload) !== approvedText) {
+      return blockRetry("bad", "已批准正文与发件箱快照不一致，拒绝重试发送");
+    }
+
+    // Extend send window when expired or < 15 min remaining so user-initiated retry won't immediately expire.
+    const minWindow = now + 15 * 60_000;
+    const origExp = a.expires_at != null ? Number(a.expires_at) : null;
+    const nextSendBy = origExp != null
+      ? (origExp < minWindow ? now + gateConf().send_by_hours * HOUR : origExp)
+      : null;
+    const cycleTs = Math.max(now, Number(ob.ts ?? 0) + 1);
+
+    db.run("UPDATE approvals SET result = NULL, expires_at = ? WHERE id = ?", nextSendBy, id);
+    const updated = Number(db.run(
+      `UPDATE outbox
+          SET status = 'queued',
+              attempts = 0,
+              next_try = NULL,
+              error = NULL,
+              send_by = ?,
+              ts = ?
+        WHERE id = ? AND approval_id = ? AND status IN ('failed', 'unrouted')`,
+      nextSendBy, cycleTs, obId, id,
+    ).changes);
+    if (updated !== 1) return no("decided", "发件箱状态已变化，请刷新后重试");
+
+    recordTrace(db, {
+      trace_id: `approval:${id}`,
+      category: "approval",
+      actor: byText(r.by),
+      stage: "retry",
+      status: "queued",
+      summary: `用户手动重试发送审批 #${id}`,
+      blocker_reason: `已重新排入发件箱 #${obId} 等待投递（上次状态：${prevStatus}）`,
+      refs: [`approval:${id}`, `outbox:${obId}`],
+      detail: { prev_status: prevStatus, channel: String(a.channel ?? ""), as_identity: String(a.as_identity ?? "bot") },
+      ts: now,
+    });
+    log("approvals", "retry queued", { id, outbox_id: obId, prev: prevStatus });
+    return { ok: true, outbox_id: obId };
+  });
+}
+
+function targetDescription(a: Row, row: OutboxRow): string {
+  const ch = channelDisplayName(String(a.channel ?? row.channel ?? ""));
+  const ctx = contextOf(a);
+  const t = row.target ?? {};
+  const to = ctx.chat_name
+    ? `群「${clip(ctx.chat_name, 40)}」${ctx.in_thread ? "（话题内）" : ""}`
+    : String(t.name ?? t.title ?? t.chat_id ?? t.chat ?? t.to ?? t.email ?? a.title ?? "指定会话");
+  const idLabel = String(a.as_identity ?? row.as_identity) === "user" ? "用你的身份" : "用机器人身份";
+  return `${ch} · ${to}（${idLabel}）`;
+}
+
+/**
+ * Outbox settled listener: when an approved `send` ends in `failed`, `unrouted`, or `unknown`,
+ * write an immediate local `run_items` receipt (safe client thread or `console:main` fallback, never external group)
+ * and optionally enqueue a best-effort Feishu owner DM fallback with 4-layer anti-loop guards.
+ */
+export function handleApprovalDeliverySettled(
+  db: Db,
+  blobs: string,
+  row: OutboxRow,
+  status: "sent" | "failed" | "unknown" | "expired" | "unrouted",
+  detail?: string,
+): void {
+  // Guard 1: source isolation — only approved `send` text rows, never delivery notices themselves.
+  if (row.approval_id == null || row.kind !== "text") return;
+  if (row.idem_key.startsWith("delivery-notice:")) return;
+  if (status !== "failed" && status !== "unrouted" && status !== "unknown") return;
+
+  const a = db.one<Row>("SELECT * FROM approvals WHERE id = ?", row.approval_id);
+  if (!a || String(a.kind) !== "send") return;
+
+  const ob = db.one<{ ts: number | null; error: string | null }>("SELECT ts, error FROM outbox WHERE id = ?", row.id);
+  const cycleTs = Number(ob?.ts ?? 0);
+  const rawErr = detail ?? (ob?.error ? String(ob.error) : null);
+
+  // Safe client lane resolution: only personal/work client threads (`general`, `matter`, `task`), never external chats.
+  let clientLane = "console:main";
+  if (typeof a.origin_lane === "string" && a.origin_lane.trim()) {
+    const t = db.one<{ id: string; lane: string; kind: string }>("SELECT id, lane, kind FROM threads WHERE lane = ?", a.origin_lane);
+    if (t && (t.kind === "general" || t.kind === "matter" || t.kind === "task")) {
+      clientLane = String(t.lane);
+    }
+  }
+
+  // Guard 2: per-cycle idempotency lock (prevents duplicate notices within one delivery cycle).
+  const approvalId = Number(a.id);
+  const dup = db.one(
+    `SELECT 1 FROM run_items
+      WHERE lane = ? AND kind = 'notice' AND name = 'approval_delivery_failed'
+        AND json_extract(body_json, '$.approval_id') = ?
+        AND json_extract(body_json, '$.cycle_ts') = ?
+      LIMIT 1`,
+    clientLane, approvalId, cycleTs,
+  );
+  if (dup) return;
+
+  const title = clip(a.title || `审批 #${approvalId}`, 80);
+  const channelId = String(a.channel ?? row.channel ?? "");
+  const reasonDesc = humanizeDeliveryError(channelId, status, rawErr);
+  const targetDesc = targetDescription(a, row);
+  const approvedText = redact(String(a.final_text ?? a.draft ?? ""));
+  const receiptText = status === "unknown"
+    ? [
+        `⚠️ 对外发送回执不明：审批 #${approvalId}「${title}」`,
+        `原因：${reasonDesc}`,
+        `目标：${targetDesc}`,
+        "",
+        "这条消息可能已经发出。为防止重复发两条，系统不会自动重发，也已关闭重试入口。请先到原渠道确认对方是否已收到；若确认未发出，可复制下方已批准原文手动补发：",
+        "—— 已批准原文 ——",
+        approvedText,
+      ].join("\n")
+    : [
+        `⚠️ 对外发送未成功：审批 #${approvalId}「${title}」`,
+        `原因：${reasonDesc}`,
+        `目标：${targetDesc}`,
+        "",
+        "这条消息没有发出。你可以在客户端「办事 → 等你点头」修复连接或权限后点「重试发送」，或直接复制下方已批准原文手动发出：",
+        "—— 已批准原文 ——",
+        approvedText,
+      ].join("\n");
+
+  const now = Date.now();
+  // Guard 3: zero-network local SQLite persistence into `run_items` (never goes through outbox).
+  db.tx(() => {
+    touchThread(db, clientLane, now);
+    itemStart(db, blobs, {
+      lane: clientLane,
+      run_id: a.run_id ? String(a.run_id) : `approval:${approvalId}`,
+      kind: "notice",
+      name: "approval_delivery_failed",
+      body: {
+        text: receiptText,
+        ref: `approval:${approvalId}`,
+        approval_id: approvalId,
+        delivery_status: status,
+        approved_text: approvedText,
+        cycle_ts: cycleTs,
+      },
+      status: "error",
+    });
+  });
+
+  // Guard 4: optional owner-only Feishu DM fallback (short-circuits on channel-wide outage or self-DM target).
+  const dmChat = db.kvGet(OWNER_DM_KEY);
+  const feishuReady = Boolean(channelOf("feishu")) && Boolean(dmChat);
+  const feishuBroken = status === "unrouted" || Boolean(rawErr && /feishu bot identity is not configured/i.test(rawErr));
+  const rowTargetChat = typeof row.target?.chat_id === "string"
+    ? row.target.chat_id
+    : (typeof row.target?.chat === "string" ? row.target.chat : undefined);
+  const isSelfDmTarget = Boolean(
+    dmChat && (rowTargetChat === dmChat || (row.channel === "feishu" && row.target?.to === "dm")),
+  );
+  if (feishuReady && dmChat && !feishuBroken && !isSelfDmTarget) {
+    const noticeIdemKey = `delivery-notice:approval:${approvalId}:cycle:${cycleTs}`;
+    try {
+      enqueue(db, {
+        channel: "feishu",
+        kind: "text",
+        as_identity: "bot",
+        approval_id: null,
+        target: { to: "dm", chat: dmChat, surface: "feishu:dm" },
+        payload: receiptText,
+        lane: OWNER_DM_LANE,
+        idem_key: noticeIdemKey,
+      });
+    } catch (e) {
+      log("approvals", "feishu failure receipt enqueue skipped", { id: approvalId, err: String((e as Error)?.message ?? e).slice(0, 200) });
+    }
+  }
 }

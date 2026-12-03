@@ -36,7 +36,7 @@ import type { Runner } from "./runner/types.ts";
 import { registerBuiltinTools } from "./tools/builtin.ts";
 import { registerKbTools, setKbNodes } from "./tools/kb.ts";
 import { allTools } from "./tools/registry.ts";
-import { invalidateForOwnerMessage, submitApproval, sweepApprovals } from "./approvals.ts";
+import { handleApprovalDeliverySettled, invalidateForOwnerMessage, submitApproval, sweepApprovals } from "./approvals.ts";
 import { kickInbox } from "./inbox.ts";
 import { setDb } from "./db/ambient.ts";
 import { channel, registerChannel, startChannels, stopChannels, unregisterChannel } from "./channels/registry.ts";
@@ -301,6 +301,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     registerKbTools();
 
     const outbox = new Outbox(db);
+    outbox.onSettled((row, st, detail) => handleApprovalDeliverySettled(db, h.blobs, row, st, detail));
     notify.setAdminSink((text) => { toOutlet(db, "admin", text, { lane: "outlet:admin" }); outbox.kick(); });
     const node = new NodeLink(revision().sha);
     const proxy = await startProxy(db, h.blobs, o.proxyPort);

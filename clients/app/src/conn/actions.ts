@@ -96,6 +96,10 @@ export function makeActions(w: Writes, store: Store, me: () => string | null, no
         patches: () => [{ entity: "approval", id, fn: (b) => (b ? { ...(b as Approval), snooze: until } : b) }],
       });
     },
+    /** Re-queue an approved `send` card whose delivery ended in `failed` or `unrouted` (§底3.3: refuses `unknown`). */
+    retryApproval(id: string): Promise<WriteResult> {
+      return w.write({ method: "POST", path: `/api/v1/approvals/${enc(id)}/retry`, body: {}, target: refOf("approval", id) });
+    },
 
     // ── devices ─────────────────────────────────────────────────────────────────────────────────────────────
     renameDevice(id: string, name: string): Promise<WriteResult> {

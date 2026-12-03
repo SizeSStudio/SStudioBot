@@ -37,6 +37,12 @@ import {
 } from '../components/chat/TierSwitcher.tsx'
 import { ToolActionsGroup } from '../components/chat/ToolActionsGroup.tsx'
 import { fmtBytes, prepareDraftAttachments, type DraftAttachment } from '../components/chat/attachments.ts'
+import {
+  compareActiveApprovals,
+  isInFlightDelivery,
+  isRetainedApproval,
+  useDismissedDeliveries,
+} from '../lib/approvals.ts'
 import { BrandMark, Icon } from '../lib/icons.tsx'
 import { usePrefs } from '../lib/prefs.ts'
 import { fmtTime, RefusalBanner, useTarget, useViewing } from '../lib/runtime.tsx'
@@ -567,7 +573,8 @@ export function ChatView({
   const easeOn = ease?.on === true
   const { rows, live } = useTimeline(store, thread?.lane)
   const laneRuns = useList(store, 'run', (r) => r.data.lane === thread?.lane)
-  const allPendingApprovals = useList(store, 'approval', (r) => r.data.status === 'pending')
+  const allApprovals = useList(store, 'approval')
+  const { dismissed: dismissedDeliveries, dismiss: dismissDelivery } = useDismissedDeliveries()
   const [approvalDockOpen, setApprovalDockOpen] = useState(false)
   const crossLanePendingApprovals = useMemo(() => {
     const inTimeline = new Set(
@@ -575,11 +582,11 @@ export function ChatView({
         .filter((r) => r.entity === 'approval')
         .map((r) => (r.rec.data as Approval).id),
     )
-    return allPendingApprovals
+    return allApprovals
       .map((r) => r.data)
-      .filter((a) => !inTimeline.has(a.id))
-      .sort((a, b) => b.ts - a.ts)
-  }, [allPendingApprovals, rows])
+      .filter((a) => isRetainedApproval(a, dismissedDeliveries) && !inTimeline.has(a.id))
+      .sort(compareActiveApprovals)
+  }, [allApprovals, dismissedDeliveries, rows])
   useEffect(() => {
     if (crossLanePendingApprovals.length === 0 && approvalDockOpen) setApprovalDockOpen(false)
   }, [crossLanePendingApprovals.length, approvalDockOpen])
@@ -1023,44 +1030,81 @@ export function ChatView({
       />
 
       {/* Zero-Jump Pending Approval Dock (handle Feishu/node/background approvals without leaving ChatView) */}
-      {crossLanePendingApprovals.length > 0 ? (
-        <div
-          data-testid="chat-pending-approval-dock"
-          className="mx-5 mt-2.5 shrink-0 rounded-[var(--r-card)] border border-[var(--status-warn)]/30 bg-[var(--status-pending-bg)]/75 overflow-hidden"
-        >
-          <div className="px-3.5 py-2 flex items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="w-2 h-2 rounded-full bg-[var(--status-warn)] shrink-0" />
-              <span className="font-medium text-[var(--ink-primary)] shrink-0">
-                等你点头（{crossLanePendingApprovals.length}）
-              </span>
-              <span className="text-[var(--ink-secondary)] truncate">
-                {crossLanePendingApprovals[0]!.title || '待确认事项'}
-              </span>
+      {crossLanePendingApprovals.length > 0 ? (() => {
+        const hasFail = crossLanePendingApprovals.some(
+          (a) => a.status === 'approved' && a.kind === 'send' && (a.delivery?.status === 'failed' || a.delivery?.status === 'unrouted'),
+        )
+        const hasUnknown = crossLanePendingApprovals.some(
+          (a) => a.status === 'approved' && a.kind === 'send' && a.delivery?.status === 'unknown',
+        )
+        const hasPending = crossLanePendingApprovals.some((a) => a.status === 'pending')
+        const onlyInFlight = crossLanePendingApprovals.every((a) => isInFlightDelivery(a))
+        const n = crossLanePendingApprovals.length
+        const dockTitle = hasFail
+          ? (hasPending ? `等你点头 · 含外发异常（${n}）` : `外发失败待处理（${n}）`)
+          : hasUnknown
+            ? (hasPending ? `等你点头 · 含外发异常（${n}）` : `外发回执待核实（${n}）`)
+            : onlyInFlight
+              ? `正在对外发送（${n}）`
+              : `等你点头（${n}）`
+        const dockTone = hasFail
+          ? {
+              box: 'border-[var(--status-danger)]/35 bg-[var(--status-danger-bg)]/85',
+              dot: 'bg-[var(--status-danger)]',
+              sep: 'border-[var(--status-danger)]/20',
+              btn: approvalDockOpen ? '收起' : '立即处理',
+            }
+          : onlyInFlight
+            ? {
+                box: 'border-[var(--accent)]/30 bg-[var(--accent-soft)]/70',
+                dot: 'bg-[var(--accent)] animate-pulse',
+                sep: 'border-[var(--accent)]/20',
+                btn: approvalDockOpen ? '收起' : '查看进度',
+              }
+            : {
+                box: 'border-[var(--status-warn)]/30 bg-[var(--status-pending-bg)]/75',
+                dot: 'bg-[var(--status-warn)]',
+                sep: 'border-[var(--status-warn)]/20',
+                btn: approvalDockOpen ? '收起' : '就地处理',
+              }
+        return (
+          <div
+            data-testid="chat-pending-approval-dock"
+            className={`mx-5 mt-2.5 shrink-0 rounded-[var(--r-card)] border overflow-hidden ${dockTone.box}`}
+          >
+            <div className="px-3.5 py-2 flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className={`w-2 h-2 rounded-full shrink-0 ${dockTone.dot}`} />
+                <span className="font-medium text-[var(--ink-primary)] shrink-0">{dockTitle}</span>
+                <span className="text-[var(--ink-secondary)] truncate">
+                  {crossLanePendingApprovals[0]!.title || '待确认事项'}
+                </span>
+              </div>
+              <button
+                type="button"
+                data-testid="toggle-approval-dock"
+                onClick={() => setApprovalDockOpen((v) => !v)}
+                className="ut-btn-primary px-2.5 py-1 text-[11px] font-medium shrink-0"
+              >
+                {dockTone.btn}
+              </button>
             </div>
-            <button
-              type="button"
-              data-testid="toggle-approval-dock"
-              onClick={() => setApprovalDockOpen((v) => !v)}
-              className="ut-btn-primary px-2.5 py-1 text-[11px] font-medium shrink-0"
-            >
-              {approvalDockOpen ? '收起' : '就地处理'}
-            </button>
+            {approvalDockOpen ? (
+              <div className={`px-3 pb-3 pt-1 max-h-[340px] overflow-y-auto flex flex-col gap-2 border-t ${dockTone.sep} bg-[var(--bg-canvas)]/95`}>
+                {crossLanePendingApprovals.slice(0, 3).map((a) => (
+                  <ApprovalCard
+                    key={a.id}
+                    approval={a}
+                    compact
+                    onInspect={() => onSelect({ kind: 'approval', id: a.id })}
+                    onDismissDelivery={() => dismissDelivery(a)}
+                  />
+                ))}
+              </div>
+            ) : null}
           </div>
-          {approvalDockOpen ? (
-            <div className="px-3 pb-3 pt-1 max-h-[340px] overflow-y-auto flex flex-col gap-2 border-t border-[var(--status-warn)]/20 bg-[var(--bg-canvas)]/95">
-              {crossLanePendingApprovals.slice(0, 3).map((a) => (
-                <ApprovalCard
-                  key={a.id}
-                  approval={a}
-                  compact
-                  onInspect={() => onSelect({ kind: 'approval', id: a.id })}
-                />
-              ))}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+        )
+      })() : null}
 
       {/* Quiet Collapsible Morning Notice (US-03 · zero placeholder when no facts) */}
       <MorningNoticeCard data={morningData} onSelect={onSelect} />
@@ -1146,20 +1190,28 @@ export function ChatView({
               if (row.entity === 'item') {
                 const it = row.rec.data as Item
                 if (it.kind === 'notice') {
-                  const txt = (it.body as { text?: string } | null)?.text ?? ''
-                  const isErr = it.status === 'error' || it.name === 'run_error'
+                  const body = (it.body as { text?: string; approved_text?: string } | null) ?? null
+                  const txt = body?.text ?? ''
+                  const approvedText = typeof body?.approved_text === 'string' ? body.approved_text : ''
+                  const isDeliveryFail = it.name === 'approval_delivery_failed'
+                  const isRunErr = !isDeliveryFail && (it.status === 'error' || it.name === 'run_error')
+                  const isErr = isDeliveryFail || isRunErr
                   return (
                     <div
                       key={`it-${row.id}`}
-                      data-testid={isErr ? 'run-error-notice' : undefined}
+                      data-testid={isDeliveryFail ? 'delivery-failed-notice' : isRunErr ? 'run-error-notice' : undefined}
                       className={`my-2 px-3.5 py-2.5 rounded-[var(--r-inset)] text-xs leading-relaxed flex items-start justify-between gap-3 ${
                         isErr
                           ? 'bg-[var(--status-danger-bg)] border border-[var(--status-danger)]/25 text-[var(--status-danger)]'
                           : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
                       }`}
                     >
-                      <span className="min-w-0 flex-1 break-words">{txt}</span>
-                      {isErr && lastOwnerText ? (
+                      <span className={`min-w-0 flex-1 break-words ${isDeliveryFail ? 'whitespace-pre-wrap select-text' : ''}`}>
+                        {txt}
+                      </span>
+                      {isDeliveryFail && approvedText ? (
+                        <CopyButton text={approvedText} label="复制原文" />
+                      ) : isRunErr && lastOwnerText ? (
                         <button
                           type="button"
                           data-testid="retry-failed-run"

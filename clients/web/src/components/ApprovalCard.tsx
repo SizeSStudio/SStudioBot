@@ -5,10 +5,17 @@ import { actions, conn } from '../../../app/src/conn/client.ts'
 import { pullBlob } from '../../../app/src/html/pull.ts'
 import { isComposingKey } from '../../../app/src/render/ime.ts'
 import { decodeText, DIFF_MAX, shaOf, splitDiff } from '../../../app/src/task/diff.ts'
+import {
+  channelDisplayName,
+  describeDeliveryError,
+  IN_FLIGHT_DELIVERY,
+  parseApprovalView,
+} from '../lib/approvals.ts'
 import { Icon } from '../lib/icons.tsx'
 import { fmtTime, RefusalBanner, useTarget } from '../lib/runtime.tsx'
 import { CodeBlock } from '../render/CodeBlock.tsx'
 import { DiffView } from '../render/DiffView.tsx'
+import { useLinkGate } from '../shell/LinkGate.tsx'
 
 const KIND_LABEL: Record<string, string> = {
   send: '发消息确认',
@@ -33,6 +40,39 @@ const SNOOZE_OPTS: { id: 'tonight' | 'morning' | 'monday'; label: string }[] = [
   { id: 'morning', label: '明早再看' },
   { id: 'monday', label: '下周一' },
 ]
+
+function CopyTextButton({
+  text,
+  label = '复制原文',
+  testId,
+  className = 'ut-btn-ghost px-2 py-1 text-[11px] inline-flex items-center gap-1',
+}: {
+  text: string
+  label?: string
+  testId?: string
+  className?: string
+}) {
+  const [copied, setCopied] = useState(false)
+  const handleCopy = () => {
+    const clip = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
+    if (!clip?.writeText) return
+    void clip.writeText(text).then(() => {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1600)
+    }).catch(() => {})
+  }
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      onClick={handleCopy}
+      className={className}
+    >
+      <Icon name={copied ? 'check' : 'copy'} size={12} className={copied ? 'text-[var(--status-ok)]' : ''} />
+      <span className={copied ? 'text-[var(--status-ok)] font-medium' : ''}>{copied ? '已复制原文' : label}</span>
+    </button>
+  )
+}
 
 function AskQuestions({
   questions,
@@ -99,14 +139,18 @@ export function ApprovalCard({
   approval: a,
   compact = false,
   onInspect,
+  onDismissDelivery,
 }: {
   approval: Approval
   compact?: boolean
   onInspect?: () => void
+  onDismissDelivery?: () => void
 }) {
+  const askLink = useLinkGate()
   const { busy, refusal } = useTarget(`approval:${a.id}`)
   const isPending = a.status === 'pending'
   const detail = useMemo(() => detailOf(a.request), [a.request])
+  const view = useMemo(() => parseApprovalView(a), [a])
   const [editing, setEditing] = useState(false)
   const [draftText, setDraftText] = useState(a.draft ?? '')
   const [mode, setMode] = useState<'none' | 'redraft' | 'reject' | 'snooze'>('none')
@@ -115,6 +159,7 @@ export function ApprovalCard({
   const [fullReq, setFullReq] = useState<string | null>(null)
   const [loadingBlob, setLoadingBlob] = useState(false)
   const [blobErr, setBlobErr] = useState<string | null>(null)
+  const [expandContext, setExpandContext] = useState(false)
 
   // Keep draft editor synced only when draft_version changes and user is not mid-edit
   useEffect(() => {
@@ -124,7 +169,66 @@ export function ApprovalCard({
   const isAsk = a.kind === 'ask' && detail.questions.length > 0
   const askAnswers = useMemo(() => (isAsk ? answersOf(detail.questions, picks) : null), [isAsk, detail.questions, picks])
   const parsedDiff = useMemo(() => (detail.diff ? splitDiff(detail.diff) : null), [detail.diff])
-  const st = STATUS_LABEL[a.status] ?? { text: a.status, tone: 'bg-[var(--bg-subtle)] text-[var(--ink-tertiary)] border-[var(--border-subtle)]' }
+
+  const deliveryStatus = view.isSend && a.status === 'approved' ? a.delivery?.status ?? null : null
+  const isInFlight = deliveryStatus != null && IN_FLIGHT_DELIVERY.has(deliveryStatus)
+  const isFailedDelivery = deliveryStatus === 'failed' || deliveryStatus === 'unrouted'
+  const isUnknownDelivery = deliveryStatus === 'unknown'
+  const isSentDelivery = deliveryStatus === 'sent'
+  const isExpiredDelivery = deliveryStatus === 'expired'
+
+  const headerMeta = useMemo(() => {
+    if (isFailedDelivery) {
+      return {
+        text: '发送失败 · 需处理',
+        tone: 'bg-[var(--status-danger-bg)] text-[var(--status-danger)] border-[var(--status-danger)]/35',
+        dot: 'bg-[var(--status-danger)]',
+        cardBorder: 'border-[var(--status-danger)]/45',
+      }
+    }
+    if (isUnknownDelivery) {
+      return {
+        text: '回执不明 · 请先核实',
+        tone: 'bg-[var(--status-pending-bg)] text-[var(--status-warn)] border-[var(--status-warn)]/35',
+        dot: 'bg-[var(--status-warn)]',
+        cardBorder: 'border-[var(--status-warn)]/45',
+      }
+    }
+    if (isInFlight) {
+      return {
+        text: '已批准 · 正在发出…',
+        tone: 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/30',
+        dot: 'bg-[var(--accent)] animate-pulse',
+        cardBorder: 'border-[var(--accent)]/35',
+      }
+    }
+    if (isSentDelivery) {
+      return {
+        text: '已发出',
+        tone: 'bg-[var(--status-ok)]/12 text-[var(--status-ok)] border-[var(--status-ok)]/25',
+        dot: null as string | null,
+        cardBorder: '',
+      }
+    }
+    if (isExpiredDelivery) {
+      return {
+        text: '超期未发出',
+        tone: 'bg-[var(--bg-subtle)] text-[var(--ink-tertiary)] border-[var(--border-subtle)]',
+        dot: null as string | null,
+        cardBorder: '',
+      }
+    }
+    const base = STATUS_LABEL[a.status] ?? {
+      text: a.status,
+      tone: 'bg-[var(--bg-subtle)] text-[var(--ink-tertiary)] border-[var(--border-subtle)]',
+    }
+    return {
+      text: base.text,
+      tone: base.tone,
+      dot: isPending ? 'bg-[var(--status-warn)]' : null,
+      cardBorder: isPending ? 'border-[var(--status-warn)]/35' : '',
+    }
+  }, [a.status, isExpiredDelivery, isFailedDelivery, isInFlight, isPending, isSentDelivery, isUnknownDelivery])
 
   const loadFullRequest = async () => {
     const sha = shaOf(a.request_blob?.ref)
@@ -141,6 +245,12 @@ export function ApprovalCard({
     if (isAsk) {
       if (!askAnswers) return
       await actions.decide(a, a.draft_version, { action: 'answer', answers: askAnswers })
+      return
+    }
+    if (view.isDowngradedReminder) {
+      const opts = Array.isArray(a.options) ? (a.options as { id?: string }[]) : []
+      const firstId = typeof opts[0]?.id === 'string' ? opts[0].id : 'ok'
+      await actions.decide(a, a.draft_version, { action: 'answer', option_id: firstId })
       return
     }
     if (editing && draftText !== (a.draft ?? '')) {
@@ -185,34 +295,110 @@ export function ApprovalCard({
     if (r.ok) setMode('none')
   }
 
+  const handleRetrySend = async () => {
+    if (busy || !isFailedDelivery) return
+    await actions.retryApproval(a.id)
+  }
+
   const targetSummary = useMemo(() => {
     if (!a.target) return null
     if (typeof a.target === 'string') return a.target
     if (typeof a.target === 'object') {
       const o = a.target as Record<string, unknown>
-      const name = o.name ?? o.title ?? o.chat ?? o.to ?? o.email
+      const name = o.name ?? o.title ?? o.chat_id ?? o.chat ?? o.to ?? o.email
       if (typeof name === 'string') return name
     }
     return null
   }, [a.target])
 
+  const defaultRecentCount = compact ? 2 : 3
+  const shownRecentLines = expandContext
+    ? view.contextSection.recentLines
+    : view.contextSection.recentLines.slice(-defaultRecentCount)
+  const hasHiddenRecent = view.contextSection.recentLines.length > defaultRecentCount
+  const activeCopyText = editing ? draftText : view.payloadSection.text
+
+  const renderContextBlock = () => {
+    if (!view.contextSection.hasContent) return null
+    const { channelName, place, sender, triggerText, recentLines, linkVerdict } = view.contextSection
+    const sourceLabel = [channelName, place, sender].filter(Boolean).join(' · ')
+    return (
+      <div
+        data-testid={`approval-sec-context-${a.id}`}
+        className={`rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 flex flex-col gap-2 ${
+          compact ? 'p-2.5 text-xs' : 'p-3 text-[12.5px]'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 min-w-0 flex-wrap">
+            <span className="text-[11px] font-semibold text-[var(--ink-secondary)]">背景上下文</span>
+            {sourceLabel ? (
+              <span className="text-[11px] px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--ink-secondary)] truncate max-w-[360px]">
+                {sourceLabel}
+              </span>
+            ) : null}
+          </div>
+          {linkVerdict ? (
+            <button
+              type="button"
+              data-testid={`approval-origin-link-${a.id}`}
+              onClick={() => askLink(linkVerdict, '查看原消息')}
+              className="ut-btn-ghost px-2 py-0.5 text-[11px] text-[var(--accent)] inline-flex items-center gap-1 shrink-0"
+            >
+              <span>查看原消息</span>
+              <Icon name="external" size={11} />
+            </button>
+          ) : null}
+        </div>
+
+        {triggerText ? (
+          <div className="border-l-2 border-[var(--accent)]/55 pl-2.5 py-0.5 text-[var(--ink-primary)] leading-relaxed whitespace-pre-wrap break-words select-text">
+            {triggerText}
+          </div>
+        ) : null}
+
+        {shownRecentLines.length > 0 ? (
+          <div className="flex flex-col gap-1 pt-0.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-[var(--ink-tertiary)]">近期语境</span>
+              {hasHiddenRecent ? (
+                <button
+                  type="button"
+                  onClick={() => setExpandContext((v) => !v)}
+                  className="text-[11px] text-[var(--accent)] hover:underline"
+                >
+                  {expandContext ? '收起' : `展开更多语境（共 ${recentLines.length} 条）`}
+                </button>
+              ) : null}
+            </div>
+            <div className="flex flex-col gap-0.5 text-[11.5px] text-[var(--ink-secondary)] leading-relaxed">
+              {shownRecentLines.map((line, idx) => (
+                <div key={`${idx}-${line.slice(0, 24)}`} className="whitespace-pre-wrap break-words">
+                  · {line}
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    )
+  }
+
   return (
     <div
       data-testid={`approval-card-${a.id}`}
-      className={`ut-card flex flex-col gap-2.5 ${compact ? 'p-3.5' : 'p-4'} ${
-        isPending ? 'border-[var(--status-warn)]/35' : ''
-      }`}
+      className={`ut-card flex flex-col gap-2.5 ${compact ? 'p-3.5' : 'p-4'} ${headerMeta.cardBorder}`}
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--r-micro)] border text-[11px] font-medium ${st.tone}`}>
-              {isPending ? <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-warn)]" /> : null}
-              {st.text}
+            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--r-micro)] border text-[11px] font-medium ${headerMeta.tone}`}>
+              {headerMeta.dot ? <span className={`w-1.5 h-1.5 rounded-full ${headerMeta.dot}`} /> : null}
+              {headerMeta.text}
             </span>
             <span className="text-[11px] text-[var(--ink-tertiary)] font-medium">
-              {KIND_LABEL[a.kind] ?? a.kind}
+              {view.isDowngradedReminder ? '要你自己回 · 提醒' : KIND_LABEL[a.kind] ?? a.kind}
             </span>
             {a.channel ? (
               <span className="text-[11px] text-[var(--ink-tertiary)] font-mono">{a.channel}</span>
@@ -226,8 +412,11 @@ export function ApprovalCard({
           <div className="mt-1.5 text-[14px] font-semibold text-[var(--ink-primary)] leading-snug break-words">
             {a.title || targetSummary || `审批 #${a.id}`}
           </div>
-          {targetSummary && a.title && targetSummary !== a.title ? (
+          {!view.isSend && targetSummary && a.title && targetSummary !== a.title ? (
             <div className="text-xs text-[var(--ink-tertiary)] mt-0.5 truncate">对象：{targetSummary}</div>
+          ) : null}
+          {view.isSend && !view.contextSection.hasContent && view.contextSection.originHint ? (
+            <div className="text-[11.5px] text-[var(--ink-tertiary)] mt-0.5">{view.contextSection.originHint}</div>
           ) : null}
         </div>
         <div className="flex items-center gap-1 shrink-0">
@@ -245,80 +434,315 @@ export function ApprovalCard({
         </div>
       </div>
 
-      {/* Draft (untrusted plain text only) */}
-      {a.draft !== null && a.draft !== undefined ? (
-        editing ? (
-          <div className="flex flex-col gap-2">
-            <textarea
-              value={draftText}
-              onChange={(e) => setDraftText(e.target.value)}
-              rows={5}
-              className="w-full p-2.5 rounded-[var(--r-inset)] border border-[var(--accent)] bg-[var(--bg-surface)] text-[13px] leading-relaxed text-[var(--ink-primary)] focus:outline-none resize-y"
-            />
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] text-[var(--ink-tertiary)]">版本 v{a.draft_version} · 保存后会更新草稿版本</span>
-              <div className="flex gap-1.5">
-                <button type="button" onClick={() => { setEditing(false); setDraftText(a.draft ?? '') }} className="ut-btn-ghost px-2.5 py-1 text-xs">
-                  取消
-                </button>
-                <button type="button" disabled={Boolean(busy)} onClick={() => void handleSaveDraft()} className="ut-btn-primary px-3 py-1 text-xs font-medium">
-                  保存草稿
-                </button>
+      {/* Send card: 3-section structured layout */}
+      {view.isSend ? (
+        <div className="flex flex-col gap-2.5">
+          {/* Section 1: Context (omitted cleanly when historical card has no context) */}
+          {renderContextBlock()}
+
+          {/* Section 2: Recipient, Identity, Draft/Final Payload, Copy & Checks */}
+          <div
+            data-testid={`approval-sec-payload-${a.id}`}
+            className={`rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/35 flex flex-col gap-2 ${
+              compact ? 'p-2.5' : 'p-3'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                <span className="text-[12px] font-medium text-[var(--ink-primary)] break-words">
+                  发给：{view.payloadSection.recipientLabel}
+                </span>
+                <span
+                  className={`inline-flex items-center px-1.5 py-0.5 rounded-[var(--r-micro)] border text-[10.5px] font-medium ${
+                    view.payloadSection.identity === 'user'
+                      ? 'bg-[var(--status-pending-bg)] text-[var(--status-warn)] border-[var(--status-warn)]/25'
+                      : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)] border-[var(--border-subtle)]'
+                  }`}
+                >
+                  {view.payloadSection.identityLabel}
+                </span>
+              </div>
+              {activeCopyText ? (
+                <CopyTextButton text={activeCopyText} label="复制原文" testId={`copy-draft-${a.id}`} />
+              ) : null}
+            </div>
+
+            {editing ? (
+              <div className="flex flex-col gap-2">
+                <textarea
+                  value={draftText}
+                  onChange={(e) => setDraftText(e.target.value)}
+                  rows={5}
+                  className="w-full p-2.5 rounded-[var(--r-inset)] border border-[var(--accent)] bg-[var(--bg-surface)] text-[13px] leading-relaxed text-[var(--ink-primary)] focus:outline-none resize-y"
+                />
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-[var(--ink-tertiary)]">版本 v{a.draft_version} · 保存后会更新草稿版本</span>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditing(false)
+                        setDraftText(a.draft ?? '')
+                      }}
+                      className="ut-btn-ghost px-2.5 py-1 text-xs"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busy)}
+                      onClick={() => void handleSaveDraft()}
+                      className="ut-btn-primary px-3 py-1 text-xs font-medium"
+                    >
+                      保存草稿
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2.5 text-[13px] leading-relaxed text-[var(--ink-primary)] whitespace-pre-wrap break-words select-text">
+                {view.payloadSection.text || '（无正文）'}
+              </div>
+            )}
+
+            {view.payloadSection.checkHits.length > 0 ? (
+              <div
+                data-testid={`approval-checks-${a.id}`}
+                className="rounded-[var(--r-inset)] border border-[var(--status-warn)]/30 bg-[var(--status-pending-bg)] px-2.5 py-2 text-[11.5px] text-[var(--status-warn)] flex items-start gap-1.5 leading-relaxed"
+              >
+                <Icon name="alert" size={13} className="mt-0.5 shrink-0" />
+                <span className="break-words">承诺与边界提醒：{view.payloadSection.checkHits.join('；')}</span>
+              </div>
+            ) : null}
+          </div>
+
+          {/* Section 3: Follow-up on Approve / Reject / Timeout (shown while pending) */}
+          {isPending ? (
+            <div
+              data-testid={`approval-sec-followup-${a.id}`}
+              className="rounded-[var(--r-inset)] border border-[var(--border-subtle)]/80 bg-[var(--bg-subtle)]/30 px-3 py-2 flex flex-col gap-1 text-[11.5px] text-[var(--ink-secondary)] leading-relaxed"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[11px] font-semibold text-[var(--ink-secondary)]">批准或不批的后续</span>
+                {view.followUpSection.matterLabel ? (
+                  <span className="text-[10.5px] px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)]">
+                    关联：{view.followUpSection.matterLabel}
+                  </span>
+                ) : null}
+              </div>
+              <div className="break-words">· {view.followUpSection.onApprove}</div>
+              <div className="break-words">· {view.followUpSection.onTimeoutOrReject}</div>
+            </div>
+          ) : null}
+        </div>
+      ) : (
+        <>
+          {/* #105 Downgraded reminder card: reuse context block + clear reason banner */}
+          {view.isDowngradedReminder ? (
+            <div className="flex flex-col gap-2">
+              {renderContextBlock()}
+              <div className="rounded-[var(--r-inset)] border border-[var(--status-warn)]/30 bg-[var(--status-pending-bg)] px-3 py-2 text-xs text-[var(--status-warn)] flex items-start gap-1.5 leading-relaxed">
+                <Icon name="alert" size={13} className="mt-0.5 shrink-0" />
+                <span className="break-words">
+                  未自动起草原因：{view.contextSection.notDraftedReason}（请到原处自行回复）
+                </span>
               </div>
             </div>
-          </div>
-        ) : (
-          <div className="rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-3 py-2.5 text-[13px] leading-relaxed text-[var(--ink-primary)] whitespace-pre-wrap break-words select-text">
-            {a.draft}
-          </div>
-        )
-      ) : null}
+          ) : null}
 
-      {/* Node Permission Request Detail (plain text + DiffView) */}
-      {detail.tool || detail.command || detail.path || detail.raw || detail.args ? (
-        <div className="flex flex-col gap-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-3 text-xs">
-          {detail.tool ? (
-            <div className="flex items-center gap-2">
-              <span className="text-[var(--ink-tertiary)] shrink-0">工具</span>
-              <span className="font-mono font-medium text-[var(--ink-primary)]">{detail.tool}</span>
-              {detail.cwd ? <span className="font-mono text-[11px] text-[var(--ink-tertiary)] truncate">({detail.cwd})</span> : null}
+          {/* Non-send Draft (untrusted plain text only) */}
+          {a.draft !== null && a.draft !== undefined ? (
+            editing ? (
+              <div className="flex flex-col gap-2">
+                <textarea
+                  value={draftText}
+                  onChange={(e) => setDraftText(e.target.value)}
+                  rows={5}
+                  className="w-full p-2.5 rounded-[var(--r-inset)] border border-[var(--accent)] bg-[var(--bg-surface)] text-[13px] leading-relaxed text-[var(--ink-primary)] focus:outline-none resize-y"
+                />
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-[var(--ink-tertiary)]">版本 v{a.draft_version} · 保存后会更新草稿版本</span>
+                  <div className="flex gap-1.5">
+                    <button type="button" onClick={() => { setEditing(false); setDraftText(a.draft ?? '') }} className="ut-btn-ghost px-2.5 py-1 text-xs">
+                      取消
+                    </button>
+                    <button type="button" disabled={Boolean(busy)} onClick={() => void handleSaveDraft()} className="ut-btn-primary px-3 py-1 text-xs font-medium">
+                      保存草稿
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-3 py-2.5 text-[13px] leading-relaxed text-[var(--ink-primary)] whitespace-pre-wrap break-words select-text">
+                {a.draft}
+              </div>
+            )
+          ) : null}
+
+          {/* Node Permission Request Detail (plain text + DiffView) */}
+          {detail.tool || detail.command || detail.path || detail.raw || detail.args ? (
+            <div className="flex flex-col gap-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-3 text-xs">
+              {detail.tool ? (
+                <div className="flex items-center gap-2">
+                  <span className="text-[var(--ink-tertiary)] shrink-0">工具</span>
+                  <span className="font-mono font-medium text-[var(--ink-primary)]">{detail.tool}</span>
+                  {detail.cwd ? <span className="font-mono text-[11px] text-[var(--ink-tertiary)] truncate">({detail.cwd})</span> : null}
+                </div>
+              ) : null}
+              {detail.path ? (
+                <div className="flex items-center gap-2">
+                  <span className="text-[var(--ink-tertiary)] shrink-0">路径</span>
+                  <span className="font-mono text-[var(--ink-primary)] break-all">{detail.path}</span>
+                </div>
+              ) : null}
+              {detail.command ? <CodeBlock text={detail.command} lang="bash" /> : null}
+              {detail.args && !detail.command ? <CodeBlock text={detail.args} lang="json" /> : null}
+              {detail.raw ? <CodeBlock text={detail.raw} lang="text" /> : null}
+              {a.request_blob && !fullReq ? (
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={loadingBlob}
+                    onClick={() => void loadFullRequest()}
+                    className="ut-btn-ghost px-2.5 py-1 text-[11px]"
+                  >
+                    {loadingBlob ? '正在拉取完整内容…' : `查看完整请求（${Math.ceil(a.request_blob.size / 1024)} KB）`}
+                  </button>
+                  {blobErr ? <span className="text-[11px] text-[var(--status-danger)]">{blobErr}</span> : null}
+                </div>
+              ) : null}
+              {fullReq ? <CodeBlock text={fullReq} lang="text" /> : null}
             </div>
           ) : null}
-          {detail.path ? (
-            <div className="flex items-center gap-2">
-              <span className="text-[var(--ink-tertiary)] shrink-0">路径</span>
-              <span className="font-mono text-[var(--ink-primary)] break-all">{detail.path}</span>
-            </div>
+
+          {parsedDiff ? <DiffView diff={parsedDiff} /> : null}
+
+          {/* AskUserQuestion */}
+          {isAsk && isPending ? (
+            <AskQuestions questions={detail.questions} picks={picks} onChange={setPicks} disabled={Boolean(busy)} />
           ) : null}
-          {detail.command ? <CodeBlock text={detail.command} lang="bash" /> : null}
-          {detail.args && !detail.command ? <CodeBlock text={detail.args} lang="json" /> : null}
-          {detail.raw ? <CodeBlock text={detail.raw} lang="text" /> : null}
-          {a.request_blob && !fullReq ? (
-            <div className="flex items-center gap-2 pt-1">
+        </>
+      )}
+
+      {/* Delivery status banners (5 states for approved send cards) */}
+      {view.isSend && a.status === 'approved' && a.delivery ? (
+        isInFlight ? (
+          <div
+            data-testid={`delivery-banner-${a.id}`}
+            className="rounded-[var(--r-inset)] border border-[var(--accent)]/30 bg-[var(--accent-soft)]/50 px-3 py-2 flex items-center justify-between gap-2 text-xs text-[var(--accent)]"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-[var(--accent)] animate-pulse shrink-0" />
+              <span className="break-words">
+                已进入发件箱，正在通过 {channelDisplayName(a.channel)} 投递…
+              </span>
+            </div>
+            <CopyTextButton text={view.payloadSection.text} label="复制原文" testId={`copy-approved-${a.id}`} />
+          </div>
+        ) : isFailedDelivery ? (
+          <div
+            data-testid={`delivery-banner-${a.id}`}
+            className="rounded-[var(--r-inset)] border border-[var(--status-danger)]/35 bg-[var(--status-danger-bg)] px-3 py-2.5 flex flex-col gap-2 text-xs text-[var(--status-danger)]"
+          >
+            <div className="flex items-start gap-2 leading-relaxed">
+              <Icon name="alert" size={14} className="mt-0.5 shrink-0" />
+              <div className="min-w-0 flex-1 flex flex-col gap-1">
+                <div className="font-medium break-words">
+                  {describeDeliveryError(a.channel, a.delivery.status, a.delivery.error)}
+                </div>
+                {a.delivery.error &&
+                a.delivery.error.trim() &&
+                describeDeliveryError(a.channel, a.delivery.status, a.delivery.error) !== a.delivery.error.trim() ? (
+                  <div className="font-mono text-[11px] opacity-85 break-all">{a.delivery.error}</div>
+                ) : null}
+              </div>
+            </div>
+            <div className="flex items-center flex-wrap gap-1.5 pt-0.5">
               <button
                 type="button"
-                disabled={loadingBlob}
-                onClick={() => void loadFullRequest()}
-                className="ut-btn-ghost px-2.5 py-1 text-[11px]"
+                data-testid={`retry-send-${a.id}`}
+                disabled={Boolean(busy)}
+                onClick={() => void handleRetrySend()}
+                className="ut-btn-primary px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1"
               >
-                {loadingBlob ? '正在拉取完整内容…' : `查看完整请求（${Math.ceil(a.request_blob.size / 1024)} KB）`}
+                <Icon name="refresh" size={12} />
+                <span>{busy ? '正在重入队…' : '重试发送'}</span>
               </button>
-              {blobErr ? <span className="text-[11px] text-[var(--status-danger)]">{blobErr}</span> : null}
+              <CopyTextButton
+                text={view.payloadSection.text}
+                label="一键复制原文"
+                testId={`copy-approved-${a.id}`}
+                className="ut-btn-sec px-2.5 py-1.5 text-xs text-[var(--ink-primary)] inline-flex items-center gap-1"
+              />
+              {onDismissDelivery ? (
+                <button
+                  type="button"
+                  data-testid={`dismiss-delivery-${a.id}`}
+                  onClick={onDismissDelivery}
+                  className="ut-btn-ghost px-2.5 py-1.5 text-xs text-[var(--ink-secondary)] ml-auto"
+                >
+                  已手动处理，收起
+                </button>
+              ) : null}
             </div>
-          ) : null}
-          {fullReq ? <CodeBlock text={fullReq} lang="text" /> : null}
-        </div>
-      ) : null}
-
-      {parsedDiff ? <DiffView diff={parsedDiff} /> : null}
-
-      {/* AskUserQuestion */}
-      {isAsk && isPending ? (
-        <AskQuestions questions={detail.questions} picks={picks} onChange={setPicks} disabled={Boolean(busy)} />
-      ) : null}
-
-      {/* Delivery status */}
-      {a.delivery ? (
+          </div>
+        ) : isUnknownDelivery ? (
+          <div
+            data-testid={`delivery-banner-${a.id}`}
+            className="rounded-[var(--r-inset)] border border-[var(--status-warn)]/35 bg-[var(--status-pending-bg)] px-3 py-2.5 flex flex-col gap-2 text-xs text-[var(--status-warn)]"
+          >
+            <div className="flex items-start gap-2 leading-relaxed">
+              <Icon name="alert" size={14} className="mt-0.5 shrink-0" />
+              <div className="min-w-0 flex-1 flex flex-col gap-1">
+                <div className="font-medium break-words">
+                  发信回执不明（消息可能已发出）。为防重复发送两条，系统不自动重发且不提供重试按钮；请先到原渠道确认对方是否已收到，确认未发再复制补发。
+                </div>
+                {a.delivery.error ? (
+                  <div className="font-mono text-[11px] opacity-85 break-all">{a.delivery.error}</div>
+                ) : null}
+              </div>
+            </div>
+            <div className="flex items-center flex-wrap gap-1.5 pt-0.5">
+              <CopyTextButton
+                text={view.payloadSection.text}
+                label="一键复制原文"
+                testId={`copy-approved-${a.id}`}
+                className="ut-btn-sec px-2.5 py-1.5 text-xs text-[var(--ink-primary)] inline-flex items-center gap-1"
+              />
+              {onDismissDelivery ? (
+                <button
+                  type="button"
+                  data-testid={`dismiss-delivery-${a.id}`}
+                  onClick={onDismissDelivery}
+                  className="ut-btn-ghost px-2.5 py-1.5 text-xs text-[var(--ink-secondary)] ml-auto"
+                >
+                  已确认，收起
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ) : isSentDelivery ? (
+          <div
+            data-testid={`delivery-banner-${a.id}`}
+            className="text-[11.5px] text-[var(--status-ok)] flex items-center gap-1.5"
+          >
+            <Icon name="check" size={12} />
+            <span>已于 {fmtTime(a.delivery.ts)} 送达</span>
+          </div>
+        ) : isExpiredDelivery ? (
+          <div
+            data-testid={`delivery-banner-${a.id}`}
+            className="rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-3 py-2 flex items-center justify-between gap-2 text-xs text-[var(--ink-secondary)]"
+          >
+            <span>超过发送时限未发出，已自动作废</span>
+            <CopyTextButton
+              text={view.payloadSection.text}
+              label="一键复制原文"
+              testId={`copy-approved-${a.id}`}
+            />
+          </div>
+        ) : null
+      ) : a.delivery ? (
         <div className="text-[11px] text-[var(--ink-tertiary)] flex items-center gap-2">
           <span>投递状态：{a.delivery.status}</span>
           {a.delivery.error ? <span className="text-[var(--status-danger)]">{a.delivery.error}</span> : null}
@@ -343,7 +767,17 @@ export function ApprovalCard({
               className="ut-btn-primary px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1.5"
             >
               <Icon name="check" size={13} />
-              <span>{busy ? '处理中…' : isAsk ? '提交回答' : editing && draftText !== (a.draft ?? '') ? '保存并批准' : '批准通过'}</span>
+              <span>
+                {busy
+                  ? '处理中…'
+                  : isAsk
+                    ? '提交回答'
+                    : view.isDowngradedReminder
+                      ? '知道了'
+                      : editing && draftText !== (a.draft ?? '')
+                        ? '保存并批准'
+                        : '批准通过'}
+              </span>
             </button>
 
             {a.draft != null && !editing ? (
@@ -369,24 +803,28 @@ export function ApprovalCard({
               </button>
             ) : null}
 
-            <button
-              type="button"
-              disabled={Boolean(busy)}
-              onClick={() => setMode(mode === 'snooze' ? 'none' : 'snooze')}
-              className="ut-btn-ghost px-2.5 py-1.5 text-xs"
-            >
-              暂缓
-            </button>
+            {!view.isDowngradedReminder ? (
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                onClick={() => setMode(mode === 'snooze' ? 'none' : 'snooze')}
+                className="ut-btn-ghost px-2.5 py-1.5 text-xs"
+              >
+                暂缓
+              </button>
+            ) : null}
 
-            <button
-              type="button"
-              data-testid={`reject-${a.id}`}
-              disabled={Boolean(busy)}
-              onClick={() => setMode(mode === 'reject' ? 'none' : 'reject')}
-              className="ut-btn-ghost px-2.5 py-1.5 text-xs text-[var(--status-danger)] hover:bg-[var(--status-danger)]/8 ml-auto"
-            >
-              拒绝
-            </button>
+            {!view.isDowngradedReminder ? (
+              <button
+                type="button"
+                data-testid={`reject-${a.id}`}
+                disabled={Boolean(busy)}
+                onClick={() => setMode(mode === 'reject' ? 'none' : 'reject')}
+                className="ut-btn-ghost px-2.5 py-1.5 text-xs text-[var(--status-danger)] hover:bg-[var(--status-danger)]/8 ml-auto"
+              >
+                拒绝
+              </button>
+            ) : null}
           </div>
 
           {mode === 'redraft' || mode === 'reject' ? (

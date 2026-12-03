@@ -116,6 +116,9 @@ export function ChatComposer({
     ta.style.height = `${Math.min(180, Math.max(40, ta.scrollHeight))}px`
   }, [draft, taRef])
 
+  const canSend = Boolean(draft.trim() || attachments.length > 0)
+  const sendTooltip = prefs.sendKey === 'enter' ? '发送 (Enter)' : '发送 (⌘Enter)'
+
   return (
     <div className="absolute bottom-0 inset-x-0 px-5 pb-4 pt-6 pointer-events-none bg-gradient-to-t from-[var(--bg-canvas)] via-[var(--bg-canvas)]/92 to-transparent">
       <div className="mx-auto w-full max-w-[780px] pointer-events-auto relative">
@@ -123,7 +126,7 @@ export function ChatComposer({
           <div className="mb-2 px-3 py-2 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] border border-[var(--status-danger)]/25 text-xs text-[var(--status-danger)] flex items-center justify-between gap-2">
             <span>{sendErr}</span>
             <button type="button" aria-label="关闭错误提示" onClick={onClearSendErr} className="opacity-70 hover:opacity-100">
-              <Icon name="close" size={11} />
+              <Icon name="close" size={12} />
             </button>
           </div>
         ) : null}
@@ -145,7 +148,7 @@ export function ChatComposer({
         ) : null}
         <RefusalBanner op={refusal} className="mb-2" />
 
-        {/* Cindy-style Slash Command Popover */}
+        {/* Slash Command Popover */}
         <SlashPopover
           open={slashMatch !== null}
           query={slashMatch ?? ''}
@@ -187,8 +190,8 @@ export function ChatComposer({
             const dropped = Array.from(e.dataTransfer?.files ?? [])
             if (dropped.length > 0) onAddAttachmentFiles(dropped)
           }}
-          className={`ut-composer px-3.5 py-2.5 flex flex-col gap-2 transition-shadow ${
-            dragActive ? 'ring-2 ring-[var(--accent)]/60 border-[var(--accent)]' : ''
+          className={`ut-composer px-4 pt-3.5 pb-2.5 flex flex-col gap-2.5 ${
+            dragActive ? 'ring-2 ring-[var(--accent)]/50 border-[var(--accent)]' : ''
           }`}
         >
           <input
@@ -231,7 +234,7 @@ export function ChatComposer({
                     onClick={() => onRemoveAttachment(att.id)}
                     className="p-0.5 rounded-[var(--r-micro)] text-[var(--ink-tertiary)] hover:text-[var(--status-danger)] shrink-0"
                   >
-                    <Icon name="close" size={11} />
+                    <Icon name="close" size={12} />
                   </button>
                 </div>
               ))}
@@ -280,35 +283,60 @@ export function ChatComposer({
               }
             }}
             rows={1}
-            placeholder="说一句当下要办的事、粘贴截图或拖入文件，输入 / 呼出快捷命令…"
-            className="w-full bg-transparent text-[length:var(--text-body-size)] leading-[1.55] text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none resize-none max-h-[180px]"
+            placeholder="说一句当下要办的事，粘贴截图或输入 / …"
+            className="w-full bg-transparent text-[length:var(--text-body-size)] leading-[1.55] text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none resize-none min-h-[40px] max-h-[180px]"
           />
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs text-[var(--ink-tertiary)] select-none flex-wrap">
+          <div data-testid="composer-toolbar" className="flex items-center justify-between gap-2 flex-nowrap">
+            {/* Left: borderless ghost input tools (zero pill clutter) */}
+            <div className="flex items-center gap-0.5 min-w-0">
               <button
                 type="button"
                 data-testid="composer-attach"
                 onClick={() => fileInputRef.current?.click()}
-                title="附加图片或文本文件（也支持直接粘贴截图 / 拖入）"
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--accent)]/40 transition-colors"
+                aria-label="添加附件"
+                title="添加图片或文件（支持直接粘贴截图 / 拖入）"
+                className={`h-8 rounded-lg inline-flex items-center justify-center gap-1 text-[13px] transition-colors shrink-0 ${
+                  attachments.length > 0
+                    ? 'px-2 bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                    : 'w-8 text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]'
+                }`}
               >
-                <Icon name="paperclip" size={11} />
-                <span>{attachments.length > 0 ? `附件 (${attachments.length})` : '附件'}</span>
+                <Icon name="paperclip" size={16} />
+                {attachments.length > 0 ? <span className="text-xs ut-num">{attachments.length}</span> : null}
               </button>
               <button
                 type="button"
                 data-testid="composer-dispatch-toggle"
                 onClick={onToggleDispatchBar}
                 title="派活给在线节点与执行器（或输入 /task）"
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border transition-colors ${
+                className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-[13px] whitespace-nowrap shrink-0 transition-colors ${
                   dispatchBarOpen
-                    ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:border-[var(--accent)]/40'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                    : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]'
                 }`}
               >
-                <Icon name="tasks" size={11} />
+                <Icon name="tasks" size={15} />
                 <span>派给节点</span>
               </button>
+              <button
+                type="button"
+                data-testid="thinking-toggle"
+                aria-pressed={thinking}
+                onClick={() => onToggleThinking(!thinking)}
+                title={thinking ? '深度思考已开启（点击关闭）' : '点击开启深度思考'}
+                className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-[13px] whitespace-nowrap shrink-0 transition-colors ${
+                  thinking
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                    : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                <Icon name="sparkle" size={15} />
+                <span>思考</span>
+              </button>
+            </div>
+
+            {/* Right: quiet model selector + unified circular Send/Stop action */}
+            <div className="flex items-center gap-1.5 shrink-0">
               <TierSwitcher
                 tier={selectedTier}
                 onChangeTier={onChangeTier}
@@ -316,61 +344,50 @@ export function ChatComposer({
                 thinking={thinking}
                 onToggleThinking={onToggleThinking}
                 onOpenModels={() => onOpenSettings('models')}
+                isAgyHarness={isAgyHarness}
+                easeOn={easeOn}
+                easeBusy={Boolean(easeBusy)}
+                onToggleEase={() => void actions.setEase(!easeOn)}
+                hideThinkingToggle
               />
-              {isAgyHarness ? (
-                <button
-                  type="button"
-                  onClick={() => onOpenSettings('models')}
-                  title="主对话由本机 Antigravity (agy acp) 订阅驱动，点击切换引擎或模型"
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--accent)]/30 bg-[var(--accent-soft)]/50 text-[var(--accent)] text-xs font-medium hover:bg-[var(--accent-soft)] transition-colors"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
-                  <span>agy 订阅</span>
-                </button>
-              ) : null}
-              <button
-                type="button"
-                disabled={Boolean(easeBusy)}
-                onClick={() => void actions.setEase(!easeOn)}
-                title="省心模式：只推必须你决定的，减少主动打扰"
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs transition-colors ${
-                  easeOn
-                    ? 'bg-[var(--status-online-bg)] border-[var(--status-ok)]/30 text-[var(--status-ok)] font-medium'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                <span className={`w-1.5 h-1.5 rounded-full ${easeOn ? 'bg-[var(--status-ok)]' : 'bg-[var(--ink-tertiary)]'}`} />
-                <span>{easeOn ? '省心已开' : '省心'}</span>
-              </button>
-              <span className="hidden md:inline">{prefs.sendKey === 'enter' ? '↵ 发送' : '⌘↵ 发送'}</span>
-              {thread?.domain === 'personal' ? (
-                <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)]">
-                  私人对话
-                </span>
-              ) : null}
-            </div>
-            <div className="flex items-center gap-1.5">
-              {activeRun ? (
+              {activeRun && !canSend ? (
                 <button
                   type="button"
                   data-testid="stop-run"
+                  aria-label="停止生成"
+                  title="停止生成"
                   onClick={() => void actions.stopRun(activeRun.id)}
-                  className="ut-btn-ghost px-2.5 py-1 text-xs inline-flex items-center gap-1 text-[var(--status-danger)]"
+                  className="w-8 h-8 rounded-full bg-[var(--ink-primary)] text-[var(--bg-surface)] hover:opacity-85 active:scale-[0.97] transition-[opacity,transform] inline-flex items-center justify-center shrink-0"
                 >
-                  <Icon name="stop" size={12} />
-                  <span>停止</span>
+                  <span className="w-2.5 h-2.5 rounded-[2px] bg-current" />
                 </button>
-              ) : null}
-              <button
-                type="button"
-                data-testid="chat-send"
-                disabled={!draft.trim() && attachments.length === 0}
-                onClick={onSend}
-                className="ut-btn-primary w-8 h-8 rounded-[var(--r-inset)] flex items-center justify-center"
-                title="发送"
-              >
-                <Icon name="send" size={14} />
-              </button>
+              ) : (
+                <>
+                  {activeRun ? (
+                    <button
+                      type="button"
+                      data-testid="stop-run"
+                      aria-label="停止当前生成"
+                      title="停止当前生成"
+                      onClick={() => void actions.stopRun(activeRun.id)}
+                      className="w-8 h-8 rounded-full border border-[var(--border-strong)] text-[var(--status-danger)] hover:bg-[var(--status-danger-bg)] transition-colors inline-flex items-center justify-center shrink-0"
+                    >
+                      <span className="w-2.5 h-2.5 rounded-[2px] bg-current" />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    data-testid="chat-send"
+                    aria-label={activeRun ? '排队发送' : '发送'}
+                    disabled={!canSend}
+                    onClick={onSend}
+                    className="ut-btn-primary w-8 h-8 !rounded-full flex items-center justify-center shrink-0"
+                    title={activeRun ? `排队发送 (${prefs.sendKey === 'enter' ? 'Enter' : '⌘Enter'})` : sendTooltip}
+                  >
+                    <Icon name="send" size={15} />
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>

@@ -242,8 +242,19 @@ describe('Field-level error matching & React.memo subtree signatures', () => {
 })
 
 describe('Static security, PD-02, testid, and zero-app-dependency guards', () => {
+  const readModuleTree = (entryFile: string, subDir: string): string => {
+    const parts = [readFileSync(path.join(webRoot, entryFile), 'utf8')]
+    const dirPath = path.join(webRoot, subDir)
+    for (const ent of readdirSync(dirPath, { withFileTypes: true })) {
+      if (ent.isFile() && /\.(ts|tsx)$/.test(ent.name)) {
+        parts.push(readFileSync(path.join(dirPath, ent.name), 'utf8'))
+      }
+    }
+    return parts.join('\n')
+  }
+
   const rendererSrc = readFileSync(path.join(webRoot, 'src/views/settings/system/FormFieldRenderer.tsx'), 'utf8')
-  const connectorsSrc = readFileSync(path.join(webRoot, 'src/views/settings/ConnectorsPane.tsx'), 'utf8')
+  const connectorsSrc = readModuleTree('src/views/settings/ConnectorsPane.tsx', 'src/views/settings/connectors')
   const configSrc = readFileSync(path.join(webRoot, 'src/views/settings/system/ConfigPane.tsx'), 'utf8')
   const profileSrc = readFileSync(path.join(webRoot, 'src/views/settings/ProfilePane.tsx'), 'utf8')
   const libSrc = readFileSync(path.join(webRoot, 'src/lib/form-renderer.ts'), 'utf8')

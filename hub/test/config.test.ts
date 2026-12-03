@@ -66,6 +66,11 @@ test("defaults: every entry and permission is off; nothing wider than before", (
   assert.equal(c.mcp_open, false);
   assert.equal(c.fcm.enabled, false);
   assert.equal(sourcesConf().feishu.dm, false);
+  assert.deepEqual(sourcesConf().feishu.reaction_ack, {
+    enabled: true,
+    emojis: [...DEFAULTS.sources.feishu.reaction_ack.emojis],
+    levels: ["reply"],
+  });
   assert.deepEqual(sourcesConf().sources, []);
   assert.deepEqual(dreamConf(), DEFAULTS.dream);
   assert.equal(alertLines().tier_daily.expert, 20);
@@ -143,6 +148,22 @@ test("widening: the checks fire on loosening and stay quiet otherwise", () => {
   assert.equal(w("console.yaml", { mcp_open: true }, { mcp_open: true, mcp_local: true }).length, 0, "already open to all");
   assert.ok(w("channels.yaml", {}, { feishu: { workbench_private: true } }).length);
   assert.equal(w("channels.yaml", { feishu: { workbench_private: true } }, { feishu: { workbench_private: false } }).length, 0);
+});
+
+test("#118 sources.yaml feishu.reaction_ack parses, rejects invalid values, and preserves explicit empty lists", () => {
+  assert.equal(parseConfig("sources.yaml", { feishu: { reaction_ack: { enabled: true, emojis: ["OK", "Get", "LGTM"], levels: ["reply", "decide"] } } }).success, true);
+  assert.equal(parseConfig("sources.yaml", { feishu: { reaction_ack: { enabled: false, emojis: [], levels: [] } } }).success, true);
+  assert.equal(parseConfig("sources.yaml", { feishu: { reaction_ack: { enabled: "yes" } } }).success, false);
+  assert.equal(parseConfig("sources.yaml", { feishu: { reaction_ack: { emojis: [""] } } }).success, false);
+  assert.equal(parseConfig("sources.yaml", { feishu: { reaction_ack: { levels: ["fyi"] } } }).success, false);
+  const h = tempHome("cfg118");
+  useConfigDir(h.config);
+  writeFileSync(join(h.config, "sources.yaml"), "feishu:\n  reaction_ack:\n    enabled: false\n    emojis:\n      - LGTM\n    levels:\n      - reply\n      - decide\n");
+  loadAll();
+  assert.deepEqual(sourcesConf().feishu.reaction_ack, { enabled: false, emojis: ["LGTM"], levels: ["reply", "decide"] });
+  writeFileSync(join(h.config, "sources.yaml"), "feishu:\n  reaction_ack:\n    emojis: []\n    levels: []\n# padding\n");
+  assert.deepEqual(sourcesConf().feishu.reaction_ack, { enabled: true, emojis: [], levels: [] });
+  useConfigDir(undefined);
 });
 
 test("form specs and schemas are in step, both directions", () => {

@@ -2,6 +2,9 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 飞书表情回应（Reaction）纳入「已回」自动关闭信号（#118，2026-12-03）
+更新 §读2.2 与 §读2.5：飞书 `Observer.poll()` 在消息轮询后新增 `pollOpenReactions()`，对近期 14 天内 `state='open'` 且级别命中配置的飞书事件关联消息批量调用 `lark-cli im reactions batch_query --as user`（每批最多 20 条，支持分页，无待回事件时不调用，缺权限或失败时降级记日志不阻断消息轮询），同时兼容消息行自带的 `reactions` 字段。配置收敛至 `sources.yaml` 的 `feishu.reaction_ack`（`enabled` 默认 `true`、`emojis` 默认 `OK`/`Get`/`THUMBSUP`/`DONE`/`APPLAUSE`/`CHECK`/`JIAYI`/`ROGER` 大小写不敏感、`levels` 默认仅 `["reply"]` 对 `decide` 保守不关、暴露至配置表单）。仅操作者精确匹配本人飞书 ID 且表情命中配置时由 `markRepliedByReaction` 标为 `done`（`done_by='reaction'`），在 `matter_ops` 与日志留下含表情名的可撤销审计留痕，并通过 `observerHooks.ownerMessage(..., { triggerOnly: true })` 精准作废关联消息的待审批草稿；他人点表情或非确认表情绝不误关。未放宽任何权限或 D 级红线。
+
 ### 定时对话尊重活跃静默窗口，消除插队串台（#119，2026-12-03）
 更新 §底4.1 与 §触1.1（同步记入 `tech/03-hub.md`、`tech/04-schema.md`）：`Scheduler` 触发非紧急定时对话事件（`review_day`、`review_week`、`review_month`、`morning` 及未显式标 `urgent: true` 的 `event` 任务，不含后台代码 `handlers`）前，复用 `gate.yaml` `push.quiet_minutes`（默认 5 分钟）、`push.max_delay_minutes`（默认 30 分钟）与 `push.night` 规则，检查目标 lane 及用户主会话是否有运行中的 run 或近期刚结束的 run / 用户发言。活跃期内不硬插队也不跳过至下一周期，而是在 `kv` `job.<name>.deferred` 记录原定触发点并将 `timers.due_at` 顺延至静默窗口满后（顺延窗口内不因超过 15 分钟 `GRACE_MS` 误判 `missed`）；静默满后自动补发并在事件文本与 payload 注入话题边界提示避免串台；到达 `max_delay_minutes` 上限时若目标 lane 空闲则按上限补发、若仍有运行中 run 则记 `deferred_expired` 跳过，顺延跨入夜间静默边界则记 `deferred_night` 跳过（均触发 `notRun` 让复盘落档不留空洞）。每次顺延与收口写入 `job.<name>.last` 与结构化 `log("timer", ...)`，全程可观测可审计。未放宽任何权限与 D 级红线。
 

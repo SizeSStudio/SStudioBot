@@ -153,8 +153,10 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
     const ch = channel("feishu");
     return ch instanceof FeishuChannel ? ch : undefined;
   };
-  // a message I sent myself in a chat voids the pending drafts there (§触2.4, 03 作废)
-  observerHooks.ownerMessage = (chat, ts) => { invalidateForOwnerMessage(db, { chat, after_ts: ts }); };
+  // a message (or confirmation reaction) from the user voids pending drafts (§触2.4, §读2.5, 03 作废)
+  observerHooks.ownerMessage = (chat, ts, msgId, opts) => {
+    invalidateForOwnerMessage(db, opts?.triggerOnly ? { trigger_msg_id: msgId } : { chat, after_ts: ts });
+  };
   await startChannels(host);
   const f = feishu();
   const fallbackLark = larkCli(undefined, larkHomeEnv() ?? join(h.root, "lark"));

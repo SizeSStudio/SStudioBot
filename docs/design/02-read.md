@@ -177,7 +177,7 @@ sources:
    - 搜索会把**话题里的回复也作为独立的行**返回，在话题里的消息带 `thread_id` 和 `thread_message_position`（不在话题里就没有这个键）。搜索的行没有 `mentions` / `reply_to`。Triage 需要 `mentions` 时，按 `chat_id` 打包后用 `+chat-messages-list` 补一次。注意 `chat-messages-list` 里话题回复**不是独立的行**，只嵌在根消息的 `thread_replies` 里。
    - 搜索必须同时给 `--start` 和 `--end`，只给 `--start` 会静默返回 0 行。
    - 群成员变动、群改名这类不是消息的动静，每天用 `+chat-list` 全量对一次。
-2. **写入 `messages`（`triage_status=pending`），然后推进游标**。拉取和 Triage 解耦，Triage 崩了不会漏消息，也不会重复拉。游标回退 2 分钟做重叠，靠 `message_id` 去重。
+2. **写入 `messages`（`triage_status=pending`），然后推进游标**。拉取和 Triage 解耦，Triage 崩了不会漏消息，也不会重复拉。游标回退 2 分钟做重叠，靠 `message_id` 去重。每轮推进游标后，若存在近期（14 天内）仍为 `open` 且级别命中配置的飞书待处理事件，按每批最多 20 条调用 `lark-cli im reactions batch_query --as user` 检查事后补点的本人确认表情（无待处理事件时不调用；缺少 `im:message.reactions:read` 权限或 CLI 失败时降级记日志，不阻断消息轮询）。
 3. **过滤回环**：
    - 我本人发的消息：不进 Triage。同时把这个群里 `trigger_msg_id` 早于它的待审批草稿**作废**，因为我已经亲自回了；这里早于它的「要你回 / 拍板」事件也一起算处理了（回复的是某条具体消息时，只关那一条对应的事件，§读2.5）。
    - bot 发的消息，以及 `outbox` 里记录过的消息 ID：直接标 `triage_status=skipped`。
@@ -260,6 +260,9 @@ attention:
   - 群里一句没指向的话 → 只关紧跟在问题后面的最新一件，中间别人说了超过 3 句就算话题已经过去；一句话不能同时回应几件事。@ 了提问的人算，@ 了别人不算。
   - 没有 `where` 的信息源是一条流，只认 `reply_to` / `thread`。
   - 飞书的「已读」不算回应：读了没回正是要提醒的。
+- **用户本人的飞书表情回应（Reaction，#118）**：
+  - `config/sources.yaml` 的 `feishu.reaction_ack` 可配置：`enabled`（默认 `true`）、`emojis`（默认 `OK`、`Get`、`THUMBSUP`、`DONE`、`APPLAUSE`、`CHECK`、`JIAYI`、`ROGER`，匹配不区分大小写）、`levels`（默认仅 `["reply"]`「要你回」；需要实质拍板的 `decide` 默认保守不关，可显式加入）。
+  - 仅当操作者精确等于 `people.yaml` 中登记的本人飞书 ID 且表情命中配置列表时，代码将对应 `open` 事件标为 `done`（`done_by: reaction`），同步精准作废该消息关联的待审批草稿，并在 `matter_ops` 记录可回溯、可撤销的审计条目（注明「已由本人表情回应 `<emoji>` 自动关闭」）。他人点同款确认表情或本人点非确认类表情绝不误关。
 - 草稿以我的名义发出 → done；我拒了草稿 → dropped（我觉得不用回）。
 - 分拣之前我已经回过 → 按同样的规则，记下来就是 done；已经用来关掉别的事件的那句话不再算。
 - 我在控制台或用 `event_update` 手动改。我改 level 时，state 跟着变（改成 fyi 就不再等我）。

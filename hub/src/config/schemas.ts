@@ -25,6 +25,8 @@ export const PUSH_CATS = [
   "tidy", "fyi", "suggestion", "reflect", "task", "due_ask",
 ] as const;
 export const DEFAULT_SENSITIVE_WORDS = ["HR", "人事", "薪酬", "绩效", "财务", "法务", "董事会"];
+export const DEFAULT_REACTION_ACK_EMOJIS = ["OK", "Get", "THUMBSUP", "DONE", "APPLAUSE", "CHECK", "JIAYI", "ROGER"];
+export const REACTION_ACK_LEVELS = ["reply", "decide"] as const;
 
 /**
  * Defaults as the code reads them; never wider than what ran before (docs/tech 「底线」: entries and permissions off).
@@ -67,7 +69,16 @@ export const DEFAULTS = {
     ease_flip: 2, infer_min_convs: 2, dismiss_window: 50, breaker: 3, stuck_minutes: 20, tidy_wait_minutes: 30,
   },
   console: { relay: { enabled: false }, mcp_open: false, mcp_local: false, fcm: { enabled: false } },
-  sources: { feishu: { dm: false } },
+  sources: {
+    feishu: {
+      dm: false,
+      reaction_ack: {
+        enabled: true,
+        emojis: DEFAULT_REACTION_ACK_EMOJIS,
+        levels: ["reply"] as ("reply" | "decide")[],
+      },
+    },
+  },
   channels: { outlets: { main: ["client", "feishu:dm"], admin: ["client", "feishu:chat:admin"] } },
 };
 
@@ -211,7 +222,14 @@ export const SCHEMAS: Record<string, z.ZodType> = {
   }).passthrough().nullable(),
   // §读2.1 信息源
   "sources.yaml": z.object({
-    feishu: z.object({ dm: z.boolean().optional() }).passthrough().nullable().optional(),
+    feishu: z.object({
+      dm: z.boolean().optional(),
+      reaction_ack: z.object({
+        enabled: z.boolean().optional(),
+        emojis: z.array(z.string().min(1)).optional(),
+        levels: z.array(z.enum(REACTION_ACK_LEVELS)).optional(),
+      }).passthrough().nullable().optional(),
+    }).passthrough().nullable().optional(),
     sources: z.array(z.object({
       id: z.string().regex(/^[a-z][a-z0-9_-]{1,31}$/, "小写字母开头，字母数字 _ -，2～32 个字符"), kind: z.enum(["git", "fetch", "command", "feishu-mail"]),
       every: z.string().regex(/^\d+[mhd]$/, "像 15m、2h、1d").optional(), domain: z.enum(["work", "personal"]).optional(), enabled: z.boolean().optional(),

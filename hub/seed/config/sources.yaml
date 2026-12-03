@@ -3,6 +3,9 @@
 #
 # feishu.dm: true → other people's DMs to the owner are read too (events only, never drafts). The owner↔bot DM is
 #   never read this way. Turning it on is a widening: the admin group is told.
+# feishu.reaction_ack: owner confirmation emoji reactions on Feishu messages close matching open events (§读2.5):
+#   enabled: true (default)  emojis: [OK, Get, THUMBSUP, DONE, APPLAUSE, CHECK, JIAYI, ROGER] (case-insensitive)
+#   levels: [reply] (default; add `decide` explicitly if you also want reactions to close decision asks)
 #
 # sources: one entry per place to read.
 #   id:      lowercase name, used in kv keys and the console     kind: git | fetch | command | feishu-mail

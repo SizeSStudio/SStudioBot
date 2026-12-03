@@ -10,8 +10,10 @@
 // or by him (console, event_update), never guessed by a model. When unsure it stays open: an extra reminder is cheap,
 // a silently closed ask is not.
 
+import { sourcesConf } from "../config/load.ts";
 import { all, one, run, tx } from "../db/ambient.ts";
 type Row = Record<string, any>;
+import { log } from "../log.ts";
 import { localStamp } from "../time.ts";
 import { matterReviewConf } from "./conf.ts";
 import { MAIN_OPEN, OPEN_MATTER, familyIds, inList, liveId, rootId } from "./matters.ts";
@@ -115,7 +117,139 @@ export function markReplied(placeId: string, ts: number, replyTo?: unknown, more
   return n;
 }
 
-/** New events: weigh what he already said there (his word can land before Triage gets to the ask). */
+export interface ReactionCloseResult {
+  eventId: number;
+  matterId: number | null;
+  placeId: string | null;
+  level: string;
+  emoji: string;
+  reason: string;
+  opId: number;
+  msgIds: string[];
+}
+
+export interface OpenFeishuMessageTarget {
+  messageId: string;
+  chatId: string | null;
+  eventIds: number[];
+}
+
+function parseMsgIds(raw: unknown): string[] {
+  if (typeof raw !== "string" || !raw) return [];
+  try {
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? [...new Set(arr.filter((x): x is string => typeof x === "string" && x.trim().length > 0))] : [];
+  } catch {
+    return [];
+  }
+}
+
+function eventMsgIds(e: Row): string[] {
+  const ids = new Set<string>(parseMsgIds(e.msg_ids_json));
+  for (const r of all("SELECT id FROM messages WHERE event_id=?", e.id)) {
+    if (typeof r.id === "string" && r.id) ids.add(r.id);
+  }
+  if (e.source === "feishu" && typeof e.ref === "string") {
+    const base = e.ref.replace(/#\d+$/, "").trim();
+    if (base.startsWith("om_")) ids.add(base);
+  }
+  return [...ids];
+}
+
+/** Recent open Feishu events' message IDs eligible for reaction-ack polling (§读2.5). */
+export function openFeishuEventMessages(o: { days?: number; levels?: readonly string[]; limit?: number } = {}): OpenFeishuMessageTarget[] {
+  const days = o.days ?? 14;
+  const limit = o.limit ?? 200;
+  const levels = [...new Set((o.levels ?? ["reply"]).filter((l) => (LEVELS as readonly string[]).includes(l)))];
+  if (!levels.length) return [];
+  const rows = all(
+    `SELECT id, source, ref, place_id, msg_ids_json FROM events
+     WHERE state='open' AND source='feishu' AND ts>=? AND level IN (${levels.map(() => "?").join(",")})
+     ORDER BY ts DESC, id DESC LIMIT ?`,
+    Date.now() - days * DAY, ...levels, limit,
+  );
+  const byMsg = new Map<string, OpenFeishuMessageTarget>();
+  for (const e of rows) {
+    for (const mid of eventMsgIds(e)) {
+      if (!mid.startsWith("om_")) continue;
+      const cur = byMsg.get(mid);
+      if (cur) {
+        if (!cur.eventIds.includes(Number(e.id))) cur.eventIds.push(Number(e.id));
+        if (!cur.chatId && e.place_id) cur.chatId = String(e.place_id);
+      } else {
+        byMsg.set(mid, { messageId: mid, chatId: e.place_id ? String(e.place_id) : null, eventIds: [Number(e.id)] });
+      }
+    }
+  }
+  return [...byMsg.values()];
+}
+
+/**
+ * The user reacted to `msgId` with an acknowledged confirmation emoji (§读2.5): close matching open events whose level
+ * is allowed by config, record an undoable audit trail in `matter_ops`, and return the closed events so callers can
+ * void any pending draft cards tied to those messages.
+ */
+export function markRepliedByReaction(msgId: string, emoji: string, ts: number, o: { levels?: readonly string[] } = {}): ReactionCloseResult[] {
+  const cleanMsgId = String(msgId ?? "").trim();
+  const cleanEmoji = String(emoji ?? "").trim();
+  const levels = [...new Set((o.levels ?? ["reply"]).filter((l) => (LEVELS as readonly string[]).includes(l)))];
+  if (!cleanMsgId || !cleanEmoji || !levels.length) return [];
+
+  const candidates = new Map<number, Row>();
+  const linked = one("SELECT event_id FROM messages WHERE id=? AND event_id IS NOT NULL", cleanMsgId);
+  if (linked?.event_id != null) {
+    const e = one("SELECT * FROM events WHERE id=? AND state='open'", linked.event_id);
+    if (e && levels.includes(String(e.level))) candidates.set(Number(e.id), e);
+  }
+  for (const e of all(
+    `SELECT * FROM events WHERE state='open' AND level IN (${levels.map(() => "?").join(",")}) AND (ref=? OR ref LIKE ? OR msg_ids_json LIKE ?) ORDER BY ts DESC, id DESC`,
+    ...levels, cleanMsgId, `${cleanMsgId}#%`, `%"${cleanMsgId}"%`,
+  )) {
+    const ref = String(e.ref ?? "");
+    const matches = ref === cleanMsgId || ref.startsWith(`${cleanMsgId}#`) || parseMsgIds(e.msg_ids_json).includes(cleanMsgId);
+    if (matches) candidates.set(Number(e.id), e);
+  }
+  if (!candidates.size) return [];
+
+  const doneAt = Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : Date.now();
+  const reason = `已由本人表情回应 ${cleanEmoji} 自动关闭`;
+  const closed = tx(() => {
+    const out: ReactionCloseResult[] = [];
+    for (const e of candidates.values()) {
+      const changed = Number(run("UPDATE events SET state='done', done_at=?, done_by='reaction' WHERE id=? AND state='open'", doneAt, e.id).changes);
+      if (!changed) continue;
+      const touches = e.matter_id != null ? [`e${e.id}`, `m${e.matter_id}`] : [`e${e.id}`];
+      const undo = {
+        id: Number(e.id), state: String(e.state), level: String(e.level),
+        done_at: e.done_at ?? null, done_by: e.done_by ?? null,
+        after: { state: "done", level: String(e.level) },
+      };
+      const opId = Number(run(
+        "INSERT INTO matter_ops(ts, kind, summary, why, by, review_id, touches_json, undo_json) VALUES(?,?,?,?,?,?,?,?)",
+        Date.now(), "event", `事件 #${e.id}：${reason}`.slice(0, 300), `${reason}（消息 ${cleanMsgId}）`.slice(0, 500),
+        "reaction", null, JSON.stringify(touches), JSON.stringify(undo),
+      ).lastInsertRowid);
+      const msgIds = [...new Set([cleanMsgId, ...eventMsgIds(e)])];
+      out.push({
+        eventId: Number(e.id),
+        matterId: e.matter_id != null ? Number(e.matter_id) : null,
+        placeId: e.place_id ? String(e.place_id) : null,
+        level: String(e.level),
+        emoji: cleanEmoji,
+        reason,
+        opId,
+        msgIds,
+      });
+    }
+    return out;
+  });
+  for (const r of closed) {
+    log("events", "closed by reaction", { event_id: r.eventId, msg_id: cleanMsgId, emoji: r.emoji, level: r.level, op_id: r.opId, reason: r.reason });
+  }
+  return closed;
+}
+
+/** New events: weigh what the user already said or reacted with there (word/reaction can land before Triage gets to the ask). */
 export function closeAnswered(placeId: string, ids: number[]): number {
   if (!ids.length) return 0;
   const from = Math.min(...ids.flatMap((id) => { const e = one("SELECT * FROM events WHERE id=?", id); return e ? eventSaid(e).map((m) => m.ts) : []; }));
@@ -123,6 +257,23 @@ export function closeAnswered(placeId: string, ids: number[]): number {
   for (const m of all("SELECT * FROM messages WHERE chat_id=? AND sender_kind='owner' AND ts>=? ORDER BY ts, id", placeId, from)) {
     const { ts, replyTo, ...more } = wordOf(m);
     n += markReplied(placeId, ts, replyTo, more, ids);
+  }
+  const ack = sourcesConf().feishu.reaction_ack;
+  if (ack.enabled && ack.emojis.length && ack.levels.length) {
+    const allowed = new Set(ack.emojis.map((x) => x.trim().toLowerCase()).filter(Boolean));
+    for (const id of ids) {
+      const e = one("SELECT * FROM events WHERE id=? AND state='open'", id);
+      if (!e || !ack.levels.includes(String(e.level) as "reply" | "decide")) continue;
+      for (const mid of eventMsgIds(e)) {
+        const m = one("SELECT raw_json FROM messages WHERE id=?", mid);
+        const rx = m ? rawOf(m).owner_ack_reaction : undefined;
+        const emoji = typeof rx?.emoji === "string" ? rx.emoji.trim() : "";
+        if (emoji && allowed.has(emoji.toLowerCase())) {
+          n += markRepliedByReaction(mid, emoji, Number(rx.ts) || Date.now(), { levels: ack.levels }).length;
+          break;
+        }
+      }
+    }
   }
   return n;
 }

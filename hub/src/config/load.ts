@@ -273,11 +273,29 @@ export function backupConf() {
 }
 
 export interface SourceSpec { id: string; kind: string; every?: string; domain?: "work" | "personal"; enabled?: boolean; env?: string[]; [k: string]: unknown }
+export type ReactionAckLevel = "reply" | "decide";
+export interface ReactionAckConf { enabled: boolean; emojis: string[]; levels: ReactionAckLevel[] }
 export function sourcesConf() {
   const s = obj("sources.yaml"), x: Obj = isObj(s.exclude) ? s.exclude : {};
+  const f: Obj = isObj(s.feishu) ? s.feishu : {};
+  const ra: Obj = isObj(f.reaction_ack) ? f.reaction_ack : {};
+  const d = DEFAULTS.sources.feishu.reaction_ack;
   const list = (v: unknown) => (Array.isArray(v) ? (v as string[]) : []);
+  const emojis = Array.isArray(ra.emojis)
+    ? ra.emojis.filter((v): v is string => typeof v === "string").map((v) => v.trim()).filter(Boolean)
+    : [...d.emojis];
+  const levels = Array.isArray(ra.levels)
+    ? [...new Set(ra.levels.filter((v): v is ReactionAckLevel => v === "reply" || v === "decide"))]
+    : [...d.levels];
   return {
-    feishu: { dm: s.feishu?.dm === true },
+    feishu: {
+      dm: f.dm === true,
+      reaction_ack: {
+        enabled: typeof ra.enabled === "boolean" ? ra.enabled : d.enabled,
+        emojis,
+        levels,
+      } as ReactionAckConf,
+    },
     sources: (Array.isArray(s.sources) ? s.sources : []).filter((v: Obj) => v?.id && v?.kind) as SourceSpec[],
     exclude: { chats: list(x.chats), persons: list(x.persons), mails: list(x.mails) },
   };

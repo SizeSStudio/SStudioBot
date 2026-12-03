@@ -35,7 +35,7 @@ export function buildCsp(o: CspOptions): string {
     "default-src 'self'",
     "script-src 'self'",
     `style-src 'self'${o.unsafeInlineStyle ? " 'unsafe-inline'" : ''}`,
-    "img-src 'self' data:",
+    "img-src 'self' data: blob:",
     "media-src 'none'",
     "object-src 'none'",
     "frame-src 'none'",

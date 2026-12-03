@@ -30,3 +30,14 @@ test('DisagreementsSection and ReflectView wire /api/v1/disagreements safely wit
     assert.equal(/https?:\/\//.test(src), false, `${name} must not embed remote URLs`)
   }
 })
+
+test('LocalMarkdownImage only binds blob: object URLs and never injects HTML or fetches directly', () => {
+  const webSrc = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src')
+  const src = readFileSync(path.join(webSrc, 'components/LocalMarkdownImage.tsx'), 'utf8')
+  assert.equal(/dangerouslySetInnerHTML|\.innerHTML\b/.test(src), false, 'must not inject raw HTML')
+  assert.equal(/<a[\s>]/.test(src), false, 'must not render raw <a>')
+  assert.equal(/<(?:iframe|object|embed)[\s>]/i.test(src), false, 'must not embed active frames/objects')
+  assert.equal(/\bfetch\s*\(/.test(src), false, 'must not call fetch() directly')
+  assert.equal(/https?:\/\//.test(src), false, 'must not embed remote URLs')
+  assert.ok(src.includes("startsWith('blob:')"), 'must enforce startsWith(\'blob:\') before rendering <img>')
+})

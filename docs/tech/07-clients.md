@@ -95,7 +95,7 @@ clients/                 npm workspace，自己的 lockfile；Node 24 构建（E
 agent 输出、消息、邮件、diff、工具结果一律当不可信：
 
 - markdown-it 开 `html: false`、`linkify: true`；渲染器只认白名单 token：段落、标题、强调、加粗、删除线、行内代码、代码块、引用、列表、表格、分隔线、链接、图片、换行、文本。别的 token 按纯文本显示。
-- 图片、视频、HTML 不发任何网络请求：图片显示占位框和地址，点了按链接处理。`data:` 图片也不显示 ※（理由：省一条解码路径；要看就交给浏览器）。
+- 图片、视频、HTML 不发任何网络请求：远程 `http(s)`、协议相对与内联 `data:` 图片一律不加载，显示占位框和地址，点了按链接处理（`data:` 图片不显示 ※，理由：省一条解码路径）。Web/桌面端对 Markdown 中的本机绝对路径或本地 `file://` 图片（PNG / JPEG / WebP / GIF / SVG），在流式块闭合后经已认证 Noise NK 连接分片拉取 `GET /api/v1/local-image` 并以同源内存 `blob:` URL 受控渲染，失败或受限路径渲染纯 React 占位卡片（含原因、原始路径与重试按钮，#143）。
 - 点链接先弹确认，显示完整地址（标出和链接文字不一致的情况）；只放行 `http`、`https`、`mailto` ※；确认后交给系统浏览器（安卓 `Linking.openURL`，桌面经 bridge 的 `shell.openExternal`）。
 - 流式时 remend 补出来的半截链接、图片是死的：不可点，等这段写完再变成链接。
 - 验证：P11 抓包，渲染一组恶意样本（远程图片、`<img>`、`<script>`、iframe、CSS url、`javascript:` 链接、超长 URL）时外部请求数必须为 0，不过就挡住这一波（08）。
@@ -224,7 +224,7 @@ agent 输出、消息、邮件、diff、工具结果一律当不可信：
 
 - `BrowserWindow`：`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`、`webSecurity: true`。`will-navigate` 一律拦；`setWindowOpenHandler` 一律拒，链接走 bridge；`session.setPermissionRequestHandler` 全拒 ※（桌面不扫码、不用摄像头和麦克风）。
 - **自定义协议**：`sbot-app://app/`，第一次发版前定死 ※。`protocol.registerSchemesAsPrivileged` 设 `standard`、`secure`、`supportFetchAPI`；`protocol.handle` 只从包内 `web/` 目录读：解码后 `path.normalize`，不在 `web/` 里就 404；没有扩展名的请求回 `index.html`。网页产物用 `expo export -p web`，`web.output = "single"`，网页上关异步路由。
-- **CSP** 由 `protocol.handle` 的响应头给（不写在 HTML 里）：`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'none'; object-src 'none'; frame-src 'none'; connect-src 'self' wss://<配对时存的中继主机>`。中继主机来自主进程存的配对信息，包里没有任何实例地址。`style-src 'unsafe-inline'` 去不掉（P3）：RN Web 运行时往 `<style id="react-native-stylesheet">` 里 `insertRule`，Uniwind 也注入 `<style>`，没有它布局全坏。`public/index.html` 用自定义模板，不带内联 `<style>`（Expo 默认那段根重置挪进 `global.css`）。
+- **CSP** 由 `protocol.handle` 的响应头给（不写在 HTML 里）：`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'none'; object-src 'none'; frame-src 'none'; connect-src 'self' wss://<配对时存的中继主机>`。中继主机来自主进程存的配对信息，包里没有任何实例地址。`style-src 'unsafe-inline'` 去不掉（P3）：RN Web 运行时往 `<style id="react-native-stylesheet">` 里 `insertRule`，Uniwind 也注入 `<style>`，没有它布局全坏。`public/index.html` 用自定义模板，不带内联 `<style>`（Expo 默认那段根重置挪进 `global.css`）。
 - **密钥**：`keys.ts` 在主进程用 `node:crypto` 生成 Ed25519，`safeStorage.encryptStringAsync` 后存 `userData/device.key`（同步版 Electron 45 起废弃）；后端 Mac 是钥匙串、Windows 是 DPAPI，Linux 看 `safeStorage.getSelectedStorageBackend()`，是 `basic_text` 就拒绝配对并说明（06）。
 - **bridge**（`preload.cjs` 的 `contextBridge`，就这几个；主进程只认自己窗口里 `sbot-app://app/` 发来的调用）：
   - `device.publicKey()`、`device.sign(handshakeHash, challenge, purpose)`：`purpose` 是 `auth` 或 `pair`，主进程按它加 `AUTH_PREFIX` / `PAIR_PREFIX`（`protocol/pair.ts`），页面拿不到别的签名用途
@@ -234,7 +234,7 @@ agent 输出、消息、邮件、diff、工具结果一律当不可信：
   - `link.open(url)`：主进程再查一遍协议白名单，`shell.openExternal`
   - `html.open(sha, bytes)`：主进程核对 64 位小写 hex、非空且 ≤ 20 MiB、sha256 吻合后原子写 `<temp>/sbot-html/<sha>.html` 并 `shell.openPath`（同 `fromApp` 校验，不改 CSP 与 `webRequest`）
   - `notify(title, body, ref)`：桌面通知那一波再加
-- 出站：`webRequest` 再拦一层，不是 `sbot-app://` 的请求只放行连配对中继的 WebSocket ※。权限请求、权限检查一律否。
+- 出站：`webRequest` 再拦一层，不是 `ut-app://app/` 或同源内存 `blob:ut-app://app/` 的请求只放行连配对中继的 WebSocket ※。权限请求、权限检查一律否。
 - `--selftest`：一次性的 userData 里加载 `/selftest`（27 个 P11 ③ 恶意样本，加 4 个恶意 diff：行里的 HTML 和脚本、文件名里的 HTML、bidi 和零宽文件名、代码里的 CSS `url()`），记所有非 `sbot-app://` 请求和 CSP 报错。恶意 diff 必须真的经 `@pierre/diffs` 渲染出来（`diffs-container` 的 shadow root 里有行，不是退路），shadow root 里不许出现 `img`、`script`、`iframe`、`a` 这类元素。最后页面自己 `fetch` 一个 `.invalid` 地址当金丝雀，必须被 CSP 拦下并被看到，否则前面的「零外部请求」不作数；都对才退出 0。
 - 只在本机构建、自用，不签名不公证（D10）；Mac 先，Windows 同一个包。发布工作流只出 unsigned macOS DMG；它是测试下载包，不是生产发布。
 

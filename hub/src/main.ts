@@ -347,7 +347,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     // FCM stays off unless console.yaml fcm.enabled and the service account is in secrets.env (Push.fcmEnabled)
     const push = new Push({ db, fcm: httpFcm(o.fcmFetch), replying: (l) => !!late.d?.activeRun(l) });
     const api = createApi({ push,
-      db, blobs: h.blobs, hubSha: () => revision().sha, status: () => statusOf({ db, startedAt, hubKey, link }), authorize,
+      db, blobs: h.blobs, home: h, hubSha: () => revision().sha, status: () => statusOf({ db, startedAt, hubKey, link }), authorize,
       runs: { activeRun: (l) => late.d?.activeRun(l), stopLane: (l) => late.d?.stopLane(l) ?? false },
       devices: link, redraftTriage, tasks, kbNodes: kbTransport,
       node: nodeRoutes({ blobs: h.blobs, nodes, engine: tasks }),

@@ -63,7 +63,8 @@ function buildFtsQuery(query: string): string {
       } else {
         const bgs: string[] = [];
         for (let i = 0; i < tok.length - 1; i++) bgs.push(`"${tok.slice(i, i + 2)}"`);
-        clauses.push(`(${bgs.join(" OR ")})`);
+        const uniq = [...new Set(bgs)].slice(0, 28);
+        clauses.push(`(${uniq.join(" OR ")})`);
       }
     } else {
       clauses.push(`"${tok.replace(/"/g, '""')}"`);
@@ -289,12 +290,15 @@ interface BrowseViewRow {
 }
 
 export function browseTarget(db: DatabaseSync, target: string, scope: AccessScope = "owner") {
-  const ent = db
-    .prepare(`SELECT * FROM entities WHERE (id = ? OR LOWER(name) LIKE ?) AND ${entityScopeClause("", scope)} LIMIT 1`)
-    .get(target, `%${target.toLowerCase()}%`) as unknown as EntityRecord | undefined;
+  const cleanTarget = target.trim();
+  const ent = cleanTarget
+    ? (db
+        .prepare(`SELECT * FROM entities WHERE (id = ? OR LOWER(name) LIKE ?) AND ${entityScopeClause("", scope)} LIMIT 1`)
+        .get(cleanTarget, `%${cleanTarget.toLowerCase()}%`) as unknown as EntityRecord | undefined)
+    : undefined;
   const byDomain = !ent;
   const where = byDomain ? "domain = ?" : "entity_id = ?";
-  const arg = byDomain ? target : ent.id;
+  const arg = byDomain ? cleanTarget : ent.id;
   const sc = scopeClause("", scope);
 
   const artifacts = db
@@ -333,8 +337,12 @@ export function browseTarget(db: DatabaseSync, target: string, scope: AccessScop
           `- \`${a.id}\` [${a.category}/${a.kind}] **${a.title}** (${Math.round(a.parsed_chars / 100) / 10}k字) — ${String(a.summary).slice(0, 70)}`,
       ),
   ];
-  if (!ent && artifacts.length === 0 && events.length === 0 && claims.length === 0 && views.length === 0 && scope !== "owner") {
-    lines.push(`- （当前权限域 \`${scope}\` 下无可见内容）`);
+  if (!ent && artifacts.length === 0 && events.length === 0 && claims.length === 0 && views.length === 0) {
+    lines.push(
+      scope !== "owner"
+        ? `- （当前权限域 \`${scope}\` 下无可见内容）`
+        : `- （未找到匹配的实体或域，请先调用 \`kb_overview\` 查看可用目录）`,
+    );
   }
   if (claims.length) {
     lines.push(
@@ -398,7 +406,7 @@ export function getRecentDocs(
   const rows = db
     .prepare(`
       SELECT a.id, a.kind, a.category, a.domain, a.entity_id, e.name AS entity_name, a.title, a.summary, a.uri, a.mtime, a.parsed_chars
-      FROM artifacts a LEFT JOIN entities e ON e.id = a.entity_id
+      FROM artifacts a LEFT JOIN entities e ON e.id = a.entity_id AND ${entityScopeClause("e", opts.scope ?? "owner")}
       WHERE ${where.join(" AND ")}
       ORDER BY a.mtime DESC
       LIMIT ?
@@ -714,7 +722,7 @@ export function searchKb(
 
   const getArt = db.prepare(`
     SELECT a.id, a.title, a.kind, a.category, a.domain, a.entity_id, a.uri, a.parsed_chars, a.sensitivity, e.name AS entity_name
-    FROM artifacts a LEFT JOIN entities e ON e.id = a.entity_id
+    FROM artifacts a LEFT JOIN entities e ON e.id = a.entity_id AND ${entityScopeClause("e", scope)}
     WHERE a.id = ? AND ${scopeClause("a", scope)}
   `);
   const getChunk = db.prepare(`SELECT heading, raw_text, est_tokens FROM chunks WHERE cid = ?`);
@@ -885,7 +893,7 @@ export function queryClaims(
   return db
     .prepare(`
       SELECT c.id, c.domain, c.entity_id, e.name AS entity_name, c.topic, c.text, c.status, c.doc_date, c.superseded_by, c.source_artifact, c.human_locked, c.sensitivity, c.updated_at
-      FROM claims c LEFT JOIN entities e ON e.id = c.entity_id
+      FROM claims c LEFT JOIN entities e ON e.id = c.entity_id AND ${entityScopeClause("e", opts.scope ?? "owner")}
       WHERE ${where.join(" AND ")}
       ORDER BY CASE c.status WHEN 'disputed' THEN 0 WHEN 'superseded' THEN 1 WHEN 'active' THEN 2 WHEN 'hypothesis' THEN 3 ELSE 4 END, c.doc_date DESC, c.id DESC
       LIMIT ?
@@ -930,7 +938,7 @@ export function queryViews(
   return db
     .prepare(`
       SELECT v.*, e.name AS entity_name
-      FROM views v LEFT JOIN entities e ON e.id = v.entity_id
+      FROM views v LEFT JOIN entities e ON e.id = v.entity_id AND ${entityScopeClause("e", opts.scope ?? "owner")}
       WHERE ${where.join(" AND ")}
       ORDER BY v.id DESC LIMIT ?
     `)
@@ -991,11 +999,13 @@ export function getTimeline(
     args.push(like, like, like);
   }
   const lim = Math.max(1, Math.min(opts.limit ?? 150, 500));
+  const entSc = entityScopeClause("e", opts.scope ?? "owner");
+  const artSc = scopeClause("a", opts.scope ?? "owner");
   const total = Number(
     (
       db
         .prepare(
-          `SELECT COUNT(*) AS n FROM events ev LEFT JOIN entities e ON e.id = ev.entity_id WHERE ${where.join(" AND ")}`,
+          `SELECT COUNT(*) AS n FROM events ev LEFT JOIN entities e ON e.id = ev.entity_id AND ${entSc} WHERE ${where.join(" AND ")}`,
         )
         .get(...args) as unknown as CountRow | undefined
     )?.n ?? 0,
@@ -1004,8 +1014,8 @@ export function getTimeline(
     .prepare(`
       SELECT ev.*, e.name AS entity_name, a.title AS artifact_title
       FROM events ev
-      LEFT JOIN entities e ON e.id = ev.entity_id
-      LEFT JOIN artifacts a ON a.id = ev.artifact_id
+      LEFT JOIN entities e ON e.id = ev.entity_id AND ${entSc}
+      LEFT JOIN artifacts a ON a.id = ev.artifact_id AND ${artSc}
       WHERE ${where.join(" AND ")}
       ORDER BY ev.ts DESC, ev.id DESC
       LIMIT ?
@@ -1144,6 +1154,16 @@ export function saveHumanOverride(
         ent.domain,
         aid,
       );
+      // Keep derived claims/views/events aligned with the reassigned artifact's boundary (never downgrading private_self).
+      db.prepare(
+        `UPDATE claims SET entity_id = ?, domain = ?, sensitivity = CASE WHEN sensitivity = 'private_self' THEN 'private_self' ELSE ? END WHERE source_artifact = ?`,
+      ).run(o.reassignEntity, ent.domain, nextSens, aid);
+      db.prepare(
+        `UPDATE views SET entity_id = ?, domain = ?, sensitivity = CASE WHEN sensitivity = 'private_self' THEN 'private_self' ELSE ? END WHERE source_artifact = ?`,
+      ).run(o.reassignEntity, ent.domain, nextSens, aid);
+      db.prepare(
+        `UPDATE events SET entity_id = ?, domain = ?, sensitivity = CASE WHEN sensitivity = 'private_self' OR kind = 'feishu_dm' THEN 'private_self' ELSE ? END WHERE artifact_id = ?`,
+      ).run(o.reassignEntity, ent.domain, nextSens, aid);
     }
   }
   if (o.targetKey.startsWith("claim:")) {
@@ -1159,19 +1179,45 @@ export function saveHumanOverride(
       }
     }
   }
+  let evDomain = "work:untread";
   let evSens = "public_work";
   if (o.targetKey.startsWith("doc:") || o.targetKey.startsWith("artifact:")) {
     const aid = o.targetKey.replace(/^(doc|artifact):/, "");
-    const aRow = db.prepare("SELECT kind, sensitivity FROM artifacts WHERE id = ?").get(aid) as unknown as
-      | { kind: string; sensitivity: string }
+    const aRow = db.prepare("SELECT kind, domain, sensitivity FROM artifacts WHERE id = ?").get(aid) as unknown as
+      | { kind: string; domain: string; sensitivity: string }
       | undefined;
-    if (aRow?.kind === "feishu_dm" || aRow?.sensitivity === "private_self") evSens = "private_self";
+    if (aRow) {
+      if (aRow.kind === "feishu_dm" || aRow.sensitivity === "private_self") {
+        evDomain = aRow.domain;
+        evSens = "private_self";
+      } else if (!String(aRow.domain).startsWith("work:")) {
+        evDomain = aRow.domain;
+        evSens = aRow.sensitivity || domainDefaultSensitivity(aRow.domain);
+      }
+    }
+  } else if (o.targetKey.startsWith("claim:")) {
+    const cid = Number(o.targetKey.slice(6));
+    if (Number.isFinite(cid)) {
+      const cRow = db.prepare("SELECT domain, sensitivity FROM claims WHERE id = ?").get(cid) as unknown as
+        | { domain: string; sensitivity: string }
+        | undefined;
+      if (cRow) {
+        if (cRow.sensitivity === "private_self" || cRow.domain === "study:personal") {
+          evDomain = cRow.domain;
+          evSens = "private_self";
+        } else if (!String(cRow.domain).startsWith("work:")) {
+          evDomain = cRow.domain;
+          evSens = cRow.sensitivity || domainDefaultSensitivity(cRow.domain);
+        }
+      }
+    }
   }
   db.prepare(`
     INSERT OR IGNORE INTO events(event_key, kind, domain, entity_id, ts, agent, summary, artifact_id, decision_cues, sensitivity)
-    VALUES(?, 'decision', 'work:untread', NULL, ?, 'human', ?, NULL, 1, ?)
+    VALUES(?, 'decision', ?, NULL, ?, 'human', ?, NULL, 1, ?)
   `).run(
     `override:${o.targetKey}:${now}`,
+    evDomain,
     now.slice(0, 16).replace("T", " "),
     `人工核验 ${o.targetKey} -> ${o.verdict}${o.note ? ` (${o.note})` : ""}`,
     evSens,

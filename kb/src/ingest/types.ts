@@ -70,6 +70,7 @@ export interface ExistingArtifactRow {
   content_sha256: string;
   parse_status: string;
   parse_note: string;
+  sensitivity: string;
 }
 
 export interface ParseCacheRow {

@@ -147,9 +147,12 @@ export function upsertArtifactFull(ctx: IngestContext, o: ArtifactInput): void {
     insertFts,
   } = ctx.st;
   const resolved = applyHumanOverride(ctx, o.id, o.domain, o.entityId);
-  const sensitivity: SensitivityLevel =
-    o.kind === "feishu_dm" ? "private_self" : (o.sensitivity ?? domainDefaultSensitivity(resolved.domain));
   const prev = existingById.get(o.id);
+  // Never downgrade an already-private_self artifact, feishu_dm, or study:personal source via entity reassignment.
+  const sensitivity: SensitivityLevel =
+    o.kind === "feishu_dm" || o.domain === "study:personal" || prev?.sensitivity === "private_self"
+      ? "private_self"
+      : (o.sensitivity ?? domainDefaultSensitivity(resolved.domain));
 
   const contentSha = o.text.length >= 80 ? sha256Short(o.text.slice(0, 8000)) : "";
   let duplicateOf: string | null = null;
@@ -219,6 +222,7 @@ export function upsertArtifactFull(ctx: IngestContext, o: ArtifactInput): void {
       text: o.text,
     });
     for (const c of extracted.claims) {
+      const claimSens = sensitivity === "private_self" ? "private_self" : domainDefaultSensitivity(c.domain);
       upsertClaim.run(
         c.claimKey,
         c.domain,
@@ -231,7 +235,7 @@ export function upsertArtifactFull(ctx: IngestContext, o: ArtifactInput): void {
         c.docDate,
         c.confidence,
         nowIso,
-        domainDefaultSensitivity(c.domain),
+        claimSens,
       );
     }
     for (const v of extracted.views) {

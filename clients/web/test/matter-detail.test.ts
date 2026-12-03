@@ -1,6 +1,6 @@
 // Unit & static guardrail tests for Issue #124 (US-21 single-matter wide canvas & sidebar grouping).
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -249,19 +249,29 @@ test('matter approvals, related threads, and PD-03 dual-dimension reflection hel
   assert.equal(matterStatusMeta('paused').label, '先放一放')
 })
 
+function readTree(entry: string, subdir?: string): string {
+  const parts = [readFileSync(entry, 'utf8')]
+  if (subdir && existsSync(subdir)) {
+    for (const f of readdirSync(subdir).sort()) {
+      if (f.endsWith('.ts') || f.endsWith('.tsx')) parts.push(readFileSync(path.join(subdir, f), 'utf8'))
+    }
+  }
+  return parts.join('\n')
+}
+
 test('static guardrails: all #124 data-testids, PD-03 Vision calibration, 4-tab nav, and zero unsafe HTML/banned terms', () => {
-  const files = [
+  const files: readonly (readonly [string, string, string?])[] = [
     ['matter-detail.ts', path.join(webSrc, 'lib/matter-detail.ts')],
     ['CompactDispatchBar.tsx', path.join(webSrc, 'components/CompactDispatchBar.tsx')],
     ['MatterDetailView.tsx', path.join(webSrc, 'components/MatterDetailView.tsx')],
     ['MatterTimeline.tsx', path.join(webSrc, 'components/MatterTimeline.tsx')],
-    ['WorkbenchShell.tsx', path.join(webSrc, 'shell/WorkbenchShell.tsx')],
-    ['InspectorPane.tsx', path.join(webSrc, 'shell/InspectorPane.tsx')],
+    ['WorkbenchShell.tsx', path.join(webSrc, 'shell/WorkbenchShell.tsx'), path.join(webSrc, 'shell/workbench')],
+    ['InspectorPane.tsx', path.join(webSrc, 'shell/InspectorPane.tsx'), path.join(webSrc, 'shell/inspector')],
     ['App.tsx', path.join(webSrc, 'App.tsx')],
-    ['WorkView.tsx', path.join(webSrc, 'views/WorkView.tsx')],
-  ] as const
+    ['WorkView.tsx', path.join(webSrc, 'views/WorkView.tsx'), path.join(webSrc, 'views/work')],
+  ]
 
-  const sources = new Map<string, string>(files.map(([name, file]) => [name, readFileSync(file, 'utf8')]))
+  const sources = new Map<string, string>(files.map(([name, file, subdir]) => [name, readTree(file, subdir)]))
 
   // 1. Strict 4-tab foreground nav invariant in WorkbenchShell.tsx
   const shellSrc = sources.get('WorkbenchShell.tsx')!
@@ -414,7 +424,7 @@ test('Issue #136: formatMatterFollowupMeta formats wait counts, wait duration, a
 })
 
 test('Issue #136: WorkView & MatterDetailView include all new data-testids and obey PD-02/PD-03 guardrails', () => {
-  const workSrc = readFileSync(path.join(webSrc, 'views/WorkView.tsx'), 'utf8')
+  const workSrc = readTree(path.join(webSrc, 'views/WorkView.tsx'), path.join(webSrc, 'views/work'))
   const detailSrc = readFileSync(path.join(webSrc, 'components/MatterDetailView.tsx'), 'utf8')
 
   for (const tid of [

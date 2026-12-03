@@ -1,6 +1,6 @@
 // Unit & static guardrail tests for Issue #126 (US-22: lightweight chat dispatch & task/Issue status capsules).
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -213,17 +213,27 @@ test('parseTaskSlashInput intercepts /task with optional goal without misclassif
   assert.deepEqual(parseTaskSlashInput('请帮我看看 /task 命令怎么用'), { matched: false })
 })
 
+function readTree(entry: string, subdir?: string): string {
+  const parts = [readFileSync(entry, 'utf8')]
+  if (subdir && existsSync(subdir)) {
+    for (const f of readdirSync(subdir).sort()) {
+      if (f.endsWith('.ts') || f.endsWith('.tsx')) parts.push(readFileSync(path.join(subdir, f), 'utf8'))
+    }
+  }
+  return parts.join('\n')
+}
+
 test('static guardrails: #126 data-testids, /task slash command, light coding UI, LinkGate, and zero regressions', () => {
-  const files = [
+  const files: readonly (readonly [string, string, string?])[] = [
     ['task-capsule.ts', path.join(webSrc, 'lib/task-capsule.ts')],
     ['TaskStatusCapsule.tsx', path.join(webSrc, 'components/TaskStatusCapsule.tsx')],
     ['SlashPopover.tsx', path.join(webSrc, 'components/chat/SlashPopover.tsx')],
-    ['ChatView.tsx', path.join(webSrc, 'views/ChatView.tsx')],
-    ['WorkView.tsx', path.join(webSrc, 'views/WorkView.tsx')],
-    ['WorkbenchShell.tsx', path.join(webSrc, 'shell/WorkbenchShell.tsx')],
-  ] as const
+    ['ChatView.tsx', path.join(webSrc, 'views/ChatView.tsx'), path.join(webSrc, 'views/chat')],
+    ['WorkView.tsx', path.join(webSrc, 'views/WorkView.tsx'), path.join(webSrc, 'views/work')],
+    ['WorkbenchShell.tsx', path.join(webSrc, 'shell/WorkbenchShell.tsx'), path.join(webSrc, 'shell/workbench')],
+  ]
 
-  const sources = new Map<string, string>(files.map(([name, file]) => [name, readFileSync(file, 'utf8')]))
+  const sources = new Map<string, string>(files.map(([name, file, subdir]) => [name, readTree(file, subdir)]))
 
   // 1. SlashPopover registers /task under 会话控制 with data-testid="slash-cmd-task" pattern
   const slashSrc = sources.get('SlashPopover.tsx')!

@@ -1,6 +1,6 @@
 // Unit & static render-safety tests for #125 (US-24) 3-section send approval cards & delivery retention/recovery UI.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -202,10 +202,20 @@ test('isRetainedApproval, compareActiveApprovals, and signature-scoped dismissal
   }
 })
 
+function readTree(entry: string, subdir?: string): string {
+  const parts = [readFileSync(entry, 'utf8')]
+  if (subdir && existsSync(subdir)) {
+    for (const f of readdirSync(subdir).sort()) {
+      if (f.endsWith('.ts') || f.endsWith('.tsx')) parts.push(readFileSync(path.join(subdir, f), 'utf8'))
+    }
+  }
+  return parts.join('\n')
+}
+
 test('ApprovalCard, WorkView, ChatView, and lib/approvals enforce render safety, PD-02 tone, and required testids', () => {
   const cardSrc = readFileSync(path.join(webSrc, 'components/ApprovalCard.tsx'), 'utf8')
-  const workSrc = readFileSync(path.join(webSrc, 'views/WorkView.tsx'), 'utf8')
-  const chatSrc = readFileSync(path.join(webSrc, 'views/ChatView.tsx'), 'utf8')
+  const workSrc = readTree(path.join(webSrc, 'views/WorkView.tsx'), path.join(webSrc, 'views/work'))
+  const chatSrc = readTree(path.join(webSrc, 'views/ChatView.tsx'), path.join(webSrc, 'views/chat'))
   const libSrc = readFileSync(path.join(webSrc, 'lib/approvals.ts'), 'utf8')
 
   // Required testids and LinkGate wiring

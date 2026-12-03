@@ -86,6 +86,8 @@ export class Sessions {
   #seqs: Record<string, number> = {};
   /** permissions the hub hasn't got yet (it was away): sent again after the next hello */
   readonly #unsent = new Map<string, { s: Sess; r: PermissionRequest }>();
+  /** session refs currently inside turn() to prevent concurrent #revive/startTurn races (BUG-07) */
+  readonly #turnInFlight = new Set<string>();
   quotas: Record<string, unknown> = {};
   draining = false;
 
@@ -295,28 +297,41 @@ export class Sessions {
       return { status: 422, body: { error: "断网镜头会话禁止挂载任何外部 MCP" } };
     }
     if (s.live && (s.state === "running" || s.state === "waiting")) return { status: 409, body: { error: "这一轮还没完" } };
-    // #145: update raw MCP specs (sanitized, never containing resolved secrets) before #revive().
-    if (!s.offline) {
-      if (b.data.mcp_servers !== undefined) s.mcpServers = sanitizeMcpSpecsForStorage(b.data.mcp_servers);
-      if (b.data.mcp_conflict_policy !== undefined) s.mcpConflictPolicy = b.data.mcp_conflict_policy;
-      if (b.data.review_patterns !== undefined) s.reviewPatterns = b.data.review_patterns;
-      if (b.data.inject_untread_mcp !== undefined) s.injectUntreadMcp = b.data.inject_untread_mcp;
-    } else {
-      s.mcpServers = undefined;
-    }
-    let a: AgentAdapter;
-    try { a = await this.#revive(s); }
-    catch (e) {
-      s.state = "released";
+    if (this.#turnInFlight.has(ref)) return { status: 409, body: { error: "这一轮正在启动" } };
+    this.#turnInFlight.add(ref);
+    try {
+      // #145: update raw MCP specs (sanitized, never containing resolved secrets) before #revive().
+      if (!s.offline) {
+        if (b.data.mcp_servers !== undefined) s.mcpServers = sanitizeMcpSpecsForStorage(b.data.mcp_servers);
+        if (b.data.mcp_conflict_policy !== undefined) s.mcpConflictPolicy = b.data.mcp_conflict_policy;
+        if (b.data.review_patterns !== undefined) s.reviewPatterns = b.data.review_patterns;
+        if (b.data.inject_untread_mcp !== undefined) s.injectUntreadMcp = b.data.inject_untread_mcp;
+      } else {
+        s.mcpServers = undefined;
+      }
+      let a: AgentAdapter;
+      try { a = await this.#revive(s); }
+      catch (e) {
+        s.state = "released";
+        this.#save();
+        return { status: 410, body: { error: `session 续不上：${String((e as Error)?.message ?? e).slice(0, 300)}` } };
+      }
+      if (b.data.attempt && b.data.attempt !== s.attempt) s.attempt = b.data.attempt;
+      const prevState = s.state;
+      s.base = (await headOf(s.cwd)) ?? s.base;
+      s.state = "running";
       this.#save();
-      return { status: 410, body: { error: `session 续不上：${String((e as Error)?.message ?? e).slice(0, 300)}` } };
+      try {
+        await a.startTurn(ref, b.data.text);
+      } catch (e) {
+        s.state = prevState;
+        this.#save();
+        throw e;
+      }
+      return { status: 200, body: {} };
+    } finally {
+      this.#turnInFlight.delete(ref);
     }
-    if (b.data.attempt && b.data.attempt !== s.attempt) s.attempt = b.data.attempt;
-    s.state = "running";
-    s.base = (await headOf(s.cwd)) ?? s.base;
-    this.#save();
-    await a.startTurn(ref, b.data.text);
-    return { status: 200, body: {} };
   }
 
   /** POST /node/v1/sessions/:ref/steer — applied:false is honest: the hub sends it as the next turn (ACP). */
@@ -469,7 +484,12 @@ export class Sessions {
     this.#unsent.delete(r.id);
     if ((res.body as { stale?: boolean } | undefined)?.stale) {
       // an old attempt: nobody will be asked, so the agent hears no
-      await this.#adapters.get(s.agent)?.respondToPermission(s.ref, r.id, { option_id: "reject" }).catch(() => {});
+      const a = this.#adapters.get(s.agent);
+      await a?.respondToPermission(s.ref, r.id, { option_id: "reject" }).catch(() => {});
+      if (s.state === "waiting" && a && !a.getPendingPermissions(s.ref).length) {
+        s.state = "running";
+        this.#save();
+      }
     }
   }
 

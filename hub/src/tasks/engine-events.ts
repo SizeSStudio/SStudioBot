@@ -348,14 +348,28 @@ export async function deliverApprovalAnswer(
   const open = db.one("SELECT 1 FROM approvals WHERE task_id = ? AND attempt = ? AND status = 'pending' AND kind IN ('glance','ask')", String(t.id), Number(t.attempt));
   if (res.gone) {
     // the node lost the request (restarted): resume the same session and let it ask again (§办3.3)
-    db.tx(() => { db.run("UPDATE tasks SET status = 'interrupted' WHERE id = ?", String(t.id)); });
-    ingest(db, {
-      lane: lane(String(t.id)), kind: "task", source: "approval", source_msg_id: `${approvalId}:reask`,
-      payload: { op: "turn", text: `（刚才的请求「${String(a.title ?? "")}」在你那边没了；我的回答是「${a.status === "approved" ? "可以" : "不行"}」，需要的话再问一次）` },
+    const changed = db.tx(() => {
+      const r = db.run(
+        "UPDATE tasks SET status = 'interrupted' WHERE id = ? AND status NOT IN ('cancelled','done','failed')",
+        String(t.id),
+      );
+      if (Number(r.changes) === 1) db.emit("task", String(t.id));
+      return Number(r.changes);
     });
+    if (changed === 1) {
+      ingest(db, {
+        lane: lane(String(t.id)), kind: "task", source: "approval", source_msg_id: `${approvalId}:reask`,
+        payload: { op: "turn", text: `（刚才的请求「${String(a.title ?? "")}」在你那边没了；我的回答是「${a.status === "approved" ? "可以" : "不行"}」，需要的话再问一次）` },
+      });
+    }
     return;
   }
-  if (!open && t.status === "waiting") setTaskStatus(db, String(t.id), "running");
+  if (!open) {
+    db.tx(() => {
+      const r = db.run("UPDATE tasks SET status = 'running' WHERE id = ? AND status = 'waiting'", String(t.id));
+      if (Number(r.changes) === 1) db.emit("task", String(t.id));
+    });
+  }
 }
 
 /** Refuse this task's open cards (§办3.4: user message while it waits), telling the node each was refused. */

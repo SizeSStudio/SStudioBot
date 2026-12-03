@@ -148,9 +148,19 @@ export async function cleanupTaskWorktree(ctx: EngineContext, node: string, path
   const { db, nodes } = ctx.d;
   const w = db.one<Row>("SELECT * FROM worktrees WHERE node = ? AND path = ?", node, path);
   if (!w) throw new TaskError(404, "没有这个 worktree");
-  if (w.state === "deleted") return w;
-  if (!["cleanable", "kept", "deleting"].includes(String(w.state))) throw new TaskError(409, "这个 worktree 还在用");
-  db.tx(() => { db.run("UPDATE worktrees SET state = 'deleting' WHERE node = ? AND path = ?", node, path); db.emit("task", String(w.task_id)); });
+  const prevState = String(w.state);
+  if (prevState === "deleted") return w;
+  if (prevState === "deleting") throw new TaskError(409, "这个 worktree 正在清理中");
+  if (prevState !== "cleanable" && prevState !== "kept") throw new TaskError(409, "这个 worktree 还在用");
+  const claimed = db.tx(() => {
+    const res = db.run(
+      "UPDATE worktrees SET state = 'deleting' WHERE node = ? AND path = ? AND state IN ('cleanable', 'kept')",
+      node, path,
+    );
+    if (Number(res.changes) === 1) db.emit("task", String(w.task_id));
+    return Number(res.changes);
+  });
+  if (claimed !== 1) throw new TaskError(409, "这个 worktree 正在清理中");
   try {
     const r = await expectNodeResponse(nodes.request(node, "POST", "/node/v1/worktrees/cleanup", { path }), WorktreeCleanupRes, "清理 worktree");
     if (!r.removed) throw new TaskError(502, `没删掉：${redact(r.error ?? "节点没说为什么").slice(0, 200)}`);
@@ -159,7 +169,11 @@ export async function cleanupTaskWorktree(ctx: EngineContext, node: string, path
       db.emit("task", String(w.task_id));
     });
   } catch (e) {
-    db.tx(() => { db.run("UPDATE worktrees SET state = ? WHERE node = ? AND path = ? AND state = 'deleting'", String(w.state), node, path); db.emit("task", String(w.task_id)); });
+    // Restore to the pre-delete cleanable/kept state so failed cleanup never deadlocks in 'deleting' (BUG-03)
+    db.tx(() => {
+      db.run("UPDATE worktrees SET state = ? WHERE node = ? AND path = ? AND state = 'deleting'", prevState, node, path);
+      db.emit("task", String(w.task_id));
+    });
     throw e instanceof TaskError ? e : new TaskError(e instanceof NodeOffline ? 409 : 502, errText(e));
   }
   return db.one<Row>("SELECT * FROM worktrees WHERE node = ? AND path = ?", node, path)!;
@@ -199,13 +213,16 @@ export function handleNodeReconcile(ctx: EngineContext, device: string, hello: H
   db.tx(() => {
     for (const t of db.all<Row>("SELECT * FROM tasks WHERE node = ? AND status IN ('running','waiting','waiting_node')", device)) {
       const id = String(t.id);
+      // BUG-05B: skip tasks with an in-flight openSession/sendTurn RPC; let that RPC's commit/error path finalize state
+      if (ctx.inFlightOps.has(id)) continue;
       const was = db.kvGet(`task.was:${id}`) ?? (t.status === "waiting_node" ? "running" : String(t.status));
       db.run("DELETE FROM kv WHERE k = ?", `task.was:${id}`);
       // a session that waited for this node to be opened (move, resume, quota): reopenPending does it
       if (db.kvGet(`task.reopen:${id}`) || !t.session_ref) { db.run("UPDATE tasks SET status = 'queued' WHERE id = ?", id); continue; }
       const s = held?.get(String(t.session_ref));
       if (held && (!s || s.state === "released")) { lost.push(t); continue; }
-      const st = s?.state === "waiting" || was === "waiting" ? "waiting" : s?.state === "idle" ? "done" : "running";
+      // BUG-05A: when the node explicitly reports live session state, trust s.state over stale `was`
+      const st = s ? (s.state === "waiting" ? "waiting" : s.state === "idle" ? "done" : "running") : was;
       db.run("UPDATE tasks SET status = ? WHERE id = ?", st, id);
     }
   });
@@ -224,7 +241,7 @@ export function handleNodeReconcile(ctx: EngineContext, device: string, hello: H
 
 export interface TimerSessionOps {
   openSession: (id: string, o?: OpenSessionOpts) => Promise<void>;
-  sendTurn: (t: Row, text: string) => Promise<boolean>;
+  sendTurn: (t: Row, text: string, opts?: { rollbackStatus?: string }) => Promise<boolean>;
 }
 
 /** Handle scheduled task timer ops: quota `resume`, idle `release`, and PR `ci` polling. */
@@ -247,9 +264,9 @@ export async function handleTimerOp(
       return done();
     }
     done();
-    db.tx(() => db.run("UPDATE tasks SET quota_until = NULL, status = 'done' WHERE id = ?", id));
+    db.tx(() => db.run("UPDATE tasks SET quota_until = NULL WHERE id = ?", id));
     const cur = mustTask(db, id);
-    if (cur.session_ref) await ops.sendTurn(cur, "（额度恢复了，接着做刚才没做完的）");
+    if (cur.session_ref) await ops.sendTurn(cur, "（额度恢复了，接着做刚才没做完的）", { rollbackStatus: "interrupted" });
     else await ops.openSession(id);
     pushNotice(db, `task:${id}:resumed:${Number(t.quota_until)}`, lane(id), `任务 ${id} 额度恢复，接着跑了`);
     return;

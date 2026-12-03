@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { z } from 'zod'
 import type { Body, Crosscheck, Outlook, Reading, Review, SelfItem } from '../../../../protocol/api/entities.ts'
 import type {
@@ -12,10 +12,27 @@ import type {
 import { store, w5 } from '../../../app/src/conn/client.ts'
 import { isComposingKey } from '../../../app/src/render/ime.ts'
 import { useList } from '../../../app/src/store/hooks.ts'
+import { DailyCompareCard } from '../components/DailyCompareCard.tsx'
 import { DisagreementsSection } from '../components/DisagreementsSection.tsx'
 import { KbWorkbenchPanel } from '../components/KbWorkbenchPanel.tsx'
 import { Icon } from '../lib/icons.tsx'
 import { MotionIndicator } from '../lib/motion.ts'
+import {
+  BODY_KIND_LABELS,
+  buildDailyCompareModel,
+  buildDayStrip,
+  buildReflectFactSummary,
+  consumeReflectCompareDate,
+  countWindowReferences,
+  diffLocalDays,
+  formatBodyMetricChips,
+  formatSleepDuration,
+  isLocalDateStr,
+  REFLECT_NAVIGATE_EVENT,
+  REFLECT_WINDOWS,
+  TIMELINE_KIND_LABELS,
+  type ReflectWindowDays,
+} from '../lib/reflect-compare.ts'
 import { fmtTime, RefusalBanner, useTarget, useViewing } from '../lib/runtime.tsx'
 import { localDateStr, useHubGet, type InspectorSelection, type SettingsPane } from '../lib/workbench.ts'
 
@@ -35,58 +52,19 @@ const REVIEW_KIND_ZH: Record<string, string> = {
   matter: '事项复盘',
 }
 
-const BODY_KIND_ZH: Record<string, string> = {
-  daily_summary: '每日指标',
-  checkup: '体检报告',
-  symptom: '不适症状',
-  note: '身体状态',
-}
-
-function fmtSleepMin(v: unknown): string | null {
-  if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return null
-  const h = Math.floor(v / 60)
-  const m = Math.round(v % 60)
-  return m > 0 ? `${h}h ${m}m` : `${h}h`
-}
-
-function formatBodyMetrics(metrics: Record<string, unknown> | null): string[] {
-  if (!metrics) return []
-  const out: string[] = []
-  const sleep = fmtSleepMin(metrics.sleep_min)
-  if (sleep) out.push(`睡眠 ${sleep}`)
-  if (typeof metrics.steps === 'number' && Number.isFinite(metrics.steps)) {
-    out.push(`步数 ${Math.round(metrics.steps).toLocaleString()}`)
-  }
-  if (typeof metrics.hr_rest === 'number' && Number.isFinite(metrics.hr_rest)) {
-    out.push(`静息心率 ${Math.round(metrics.hr_rest)} bpm`)
-  }
-  for (const [k, v] of Object.entries(metrics)) {
-    if (k === 'sleep_min' || k === 'steps' || k === 'hr_rest') continue
-    if (typeof v === 'number' || typeof v === 'string') out.push(`${k}: ${v}`)
-    if (out.length >= 5) break
-  }
-  return out
-}
-
-const KIND_ZH: Record<string, string> = {
-  said: '我说',
-  note: '随手记',
-  sent: '发出',
-  approval: '审批',
-  task: '任务',
-  matter: '事项',
-  event: '事件',
-  outlook: '前瞻',
-  revisit: '回看',
-  review: '复盘',
-}
-
 const SOURCE_SLOT_ZH: Record<string, string> = {
   facts: '事实痕迹',
   lens: '镜头读盘',
   body: '身体节律',
   others: '他人反馈',
   mine: '我的原话',
+}
+
+function windowForTargetDate(target: string, today: string, current: ReflectWindowDays): ReflectWindowDays {
+  const age = Math.max(0, diffLocalDays(today, target))
+  if (age >= 14) return 30
+  if (age >= 7 && current < 14) return 14
+  return current
 }
 
 export function ReflectView({
@@ -102,7 +80,12 @@ export function ReflectView({
   const [reflectTab, setReflectTab] = useState<'overview' | 'kb'>('overview')
   const [horizon, setHorizon] = useState<'all' | 'day' | 'week' | 'month'>('all')
   const [reviewKind, setReviewKind] = useState<'all' | 'day' | 'week' | 'month' | 'matter'>('all')
-  const [days, setDays] = useState<7 | 14 | 30>(7)
+  const [initialTarget] = useState<string | null>(() => consumeReflectCompareDate())
+  const [days, setDays] = useState<ReflectWindowDays>(() => {
+    const today = localDateStr(0)
+    return initialTarget ? windowForTargetDate(initialTarget, today, 7) : 7
+  })
+  const [selectedDate, setSelectedDate] = useState<string>(() => initialTarget ?? localDateStr(0))
   const [kindFilter, setKindFilter] = useState<string>('all')
   const [askOpen, setAskOpen] = useState(false)
   const [askLens, setAskLens] = useState('')
@@ -118,12 +101,42 @@ export function ReflectView({
   const fromDate = localDateStr(-(days - 1))
   const toDate = localDateStr(0)
 
+  // Handle cross-view jump events (e.g. MorningNoticeCard -> ReflectView while already mounted).
+  useEffect(() => {
+    const onNavigate = (e: Event) => {
+      const detail = (e as CustomEvent<{ tab?: string; date?: string }>).detail
+      if (detail?.tab !== 'reflect') return
+      const consumed = consumeReflectCompareDate()
+      const target = isLocalDateStr(detail.date) ? detail.date : consumed
+      setReflectTab('overview')
+      if (target) {
+        setSelectedDate(target)
+        setDays((prev) => windowForTargetDate(target, localDateStr(0), prev))
+      }
+    }
+    window.addEventListener(REFLECT_NAVIGATE_EVENT, onNavigate)
+    return () => window.removeEventListener(REFLECT_NAVIGATE_EVENT, onNavigate)
+  }, [])
+
+  const handleChangeWindow = useCallback(
+    (nextDays: ReflectWindowDays) => {
+      setDays(nextDays)
+      const nextFrom = localDateStr(-(nextDays - 1))
+      const today = localDateStr(0)
+      setSelectedDate((cur) => (cur < nextFrom || cur > today ? today : cur))
+    },
+    [],
+  )
+
   const { data: reviewsRes } = useHubGet<ReviewsRes>('/api/v1/reviews')
   const { data: bodyRes, reload: reloadBody } = useHubGet<BodyRes>('/api/v1/body', {
     from: fromDate,
     to: toDate,
   })
-  const { data: outlooksRes } = useHubGet<OutlooksRes>('/api/v1/outlooks')
+  const { data: outlooksRes, reload: reloadOutlooks } = useHubGet<OutlooksRes>('/api/v1/outlooks')
+  const { data: dayOutlooksRes, reload: reloadDayOutlooks } = useHubGet<OutlooksRes>('/api/v1/outlooks', {
+    horizon: 'day',
+  })
   const { data: crosschecksRes } = useHubGet<CrosschecksRes>('/api/v1/crosschecks')
   const { data: disagreementsRes, reload: reloadDisagreements } = useHubGet<DisagreementsRes>('/api/v1/disagreements')
   const { data: endorsedSelfItemsRes } = useHubGet<SelfItemsRes>('/api/v1/self/items', { status: 'endorsed' })
@@ -143,6 +156,11 @@ export function ReflectView({
   useEffect(() => {
     if (outlooksRes?.outlooks) for (const o of outlooksRes.outlooks) store.current('outlook', o, outlooksRes.seq)
   }, [outlooksRes])
+  useEffect(() => {
+    if (dayOutlooksRes?.outlooks) {
+      for (const o of dayOutlooksRes.outlooks) store.current('outlook', o, dayOutlooksRes.seq)
+    }
+  }, [dayOutlooksRes])
   useEffect(() => {
     if (crosschecksRes?.crosschecks) for (const c of crosschecksRes.crosschecks) store.current('crosscheck', c, crosschecksRes.seq)
   }, [crosschecksRes])
@@ -174,6 +192,8 @@ export function ReflectView({
     for (const s of endorsedSelfItemsRes?.items ?? []) m.set(s.id, s)
     return m
   }, [storeSelfItems, endorsedSelfItemsRes])
+
+  const endorsedSelfItems = useMemo(() => [...endorsedById.values()], [endorsedById])
 
   const liveDisagreements = useMemo<DisagreementsRes | null>(() => {
     if (!disagreementsRes) return null
@@ -225,12 +245,18 @@ export function ReflectView({
     return { sleepMin, steps, hrRest }
   }, [bodyEntries])
 
-  const outlooks = useMemo(() => {
-    const list = storeOutlooks.map((r) => r.data)
-    return list
-      .filter((o) => horizon === 'all' || o.horizon === horizon)
-      .sort((a, b) => b.ts - a.ts)
-  }, [storeOutlooks, horizon])
+  const allOutlooks = useMemo(() => {
+    const byId = new Map<string, Outlook>()
+    for (const o of dayOutlooksRes?.outlooks ?? []) byId.set(o.id, o)
+    for (const o of outlooksRes?.outlooks ?? []) byId.set(o.id, o)
+    for (const r of storeOutlooks) byId.set(r.data.id, r.data)
+    return [...byId.values()].sort((a, b) => b.ts - a.ts)
+  }, [dayOutlooksRes, outlooksRes, storeOutlooks])
+
+  const outlooks = useMemo(
+    () => allOutlooks.filter((o) => horizon === 'all' || o.horizon === horizon),
+    [allOutlooks, horizon],
+  )
 
   const crosschecks = useMemo(
     () => [...storeCrosschecks.map((r) => r.data)].sort((a, b) => b.ts - a.ts),
@@ -243,10 +269,55 @@ export function ReflectView({
 
   const lenses = lensesRes?.lenses ?? []
   const enabledLenses = useMemo(() => lenses.filter((l) => l.on && !l.unavailable), [lenses])
-  const timelineLines = useMemo(() => {
-    const all = timelineRes?.lines ?? []
-    return kindFilter === 'all' ? all : all.filter((l) => l.kind === kindFilter)
-  }, [timelineRes, kindFilter])
+  const allTimelineLines = timelineRes?.lines ?? []
+  const timelineLines = useMemo(
+    () => (kindFilter === 'all' ? allTimelineLines : allTimelineLines.filter((l) => l.kind === kindFilter)),
+    [allTimelineLines, kindFilter],
+  )
+
+  const dailyCompareModel = useMemo(
+    () =>
+      buildDailyCompareModel({
+        date: selectedDate,
+        outlooks: allOutlooks,
+        readings,
+        crosschecks,
+        bodyEntries,
+        timelineLines: allTimelineLines,
+      }),
+    [selectedDate, allOutlooks, readings, crosschecks, bodyEntries, allTimelineLines],
+  )
+
+  const dayStrip = useMemo(
+    () =>
+      buildDayStrip(toDate, days, {
+        outlooks: allOutlooks,
+        readings,
+        crosschecks,
+        bodyEntries,
+        timelineLines: allTimelineLines,
+      }),
+    [toDate, days, allOutlooks, readings, crosschecks, bodyEntries, allTimelineLines],
+  )
+
+  const factSummary = useMemo(() => {
+    const refCount = countWindowReferences(fromDate, toDate, allOutlooks, readings, crosschecks)
+    return buildReflectFactSummary({
+      days,
+      timelineCount: allTimelineLines.length,
+      bodyCount: bodyEntries.length,
+      recentSleep: formatSleepDuration(bodyStats.sleepMin),
+      refCount,
+      openReviewCount: openReviews.length,
+    })
+  }, [days, fromDate, toDate, allOutlooks, readings, crosschecks, allTimelineLines.length, bodyEntries.length, bodyStats.sleepMin, openReviews.length])
+
+  const handleCompareRecorded = useCallback(() => {
+    reloadTimeline()
+    reloadOutlooks()
+    reloadDayOutlooks()
+    reloadReadings()
+  }, [reloadTimeline, reloadOutlooks, reloadDayOutlooks, reloadReadings])
 
   const { busy: askBusy, refusal: askRefusal } = useTarget('reading-ask')
   const { busy: noteBusy, refusal: noteRefusal } = useTarget('notes')
@@ -354,39 +425,45 @@ export function ReflectView({
         ) : (
           <>
 
-        {/* Truthful KPI Strip (100% real data from Hub) */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="ut-card p-3.5">
-            <div className="text-[11px] text-[var(--ink-tertiary)]">复盘留档</div>
-            <div className="text-[20px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">{storeReviews.length}</div>
-            <div className="text-[11px] text-[var(--ink-tertiary)] mt-0.5">
-              {openReviews.length > 0 ? `待聊 ${openReviews.length} 份` : '每日 / 每周复盘'}
-            </div>
-          </div>
-          <div className="ut-card p-3.5">
-            <div className="text-[11px] text-[var(--ink-tertiary)]">身体与精力</div>
-            <div className="text-[20px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">{bodyEntries.length}</div>
-            <div className="text-[11px] text-[var(--ink-tertiary)] mt-0.5">
-              {bodyStats.sleepMin ? `最近睡眠 ${fmtSleepMin(bodyStats.sleepMin)}` : `近 ${days} 天记录`}
-            </div>
-          </div>
-          <div className="ut-card p-3.5">
-            <div className="text-[11px] text-[var(--ink-tertiary)]">前瞻 & 互参</div>
-            <div className="text-[20px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">
-              {storeOutlooks.length + crosschecks.length}
-            </div>
-            <div className="text-[11px] text-[var(--ink-tertiary)] mt-0.5">
-              读盘 {readings.length} · 视角 {enabledLenses.length}/{lenses.length}
-            </div>
-          </div>
-          <div className="ut-card p-3.5">
-            <div className="text-[11px] text-[var(--ink-tertiary)]">近 {days} 天轨迹</div>
-            <div className="text-[20px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">
-              {timelineRes?.lines.length ?? 0}
-            </div>
-            <div className="text-[11px] text-[var(--ink-tertiary)] mt-0.5">事实与随手记</div>
+        {/* Restrained Single-Line Factual Summary + Window Switcher (US-26, replaces 4-card KPI wall) */}
+        <div
+          data-testid="reflect-fact-strip"
+          className="px-3.5 py-2.5 rounded-[var(--r-card)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-3 flex-wrap"
+        >
+          <p className="text-xs text-[var(--ink-secondary)] leading-relaxed ut-num">{factSummary}</p>
+          <div className="flex items-center gap-1 shrink-0" role="group" aria-label="回看时间窗口">
+            {REFLECT_WINDOWS.map((d) => (
+              <button
+                key={d}
+                type="button"
+                data-testid={`reflect-window-${d}`}
+                aria-pressed={days === d}
+                onClick={() => handleChangeWindow(d)}
+                className={`px-2.5 py-1 rounded-[var(--r-inset)] text-xs border transition-colors ${
+                  days === d
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
+                    : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
+                }`}
+              >
+                近 {d} 天
+              </button>
+            ))}
           </div>
         </div>
+
+        {/* Primary Focal Area: Daily Compare (Frozen Morning Outlooks/Readings <-> Actual Daily Trajectory) */}
+        <DailyCompareCard
+          today={toDate}
+          days={days}
+          selectedDate={selectedDate}
+          onSelectDate={setSelectedDate}
+          strip={dayStrip}
+          model={dailyCompareModel}
+          selection={selection}
+          onSelect={onSelect}
+          endorsedSelfItems={endorsedSelfItems}
+          onRecorded={handleCompareRecorded}
+        />
 
         {/* Ask a Lens inline drawer */}
         {askOpen ? (
@@ -579,7 +656,7 @@ export function ReflectView({
             <div className="ut-card p-3.5">
               <div className="text-[11px] text-[var(--ink-tertiary)]">最近睡眠</div>
               <div className="text-[18px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">
-                {fmtSleepMin(bodyStats.sleepMin) ?? '—'}
+                {formatSleepDuration(bodyStats.sleepMin) ?? '—'}
               </div>
               <div className="text-[11px] text-[var(--ink-tertiary)]">来自近期身体指标</div>
             </div>
@@ -647,7 +724,7 @@ export function ReflectView({
           ) : (
             <div className="ut-card divide-y divide-[var(--border-subtle)]">
               {bodyEntries.slice(0, 8).map((entry) => {
-                const metricChips = formatBodyMetrics(entry.metrics)
+                const metricChips = formatBodyMetricChips(entry.metrics)
                 return (
                   <div key={entry.id} className="px-4 py-2.5 flex items-start gap-3 text-xs">
                     <span
@@ -657,7 +734,7 @@ export function ReflectView({
                           : 'bg-[var(--accent-soft)] text-[var(--accent)]'
                       }`}
                     >
-                      {BODY_KIND_ZH[entry.kind] ?? entry.kind}
+                      {BODY_KIND_LABELS[entry.kind] ?? entry.kind}
                     </span>
                     <div className="flex-1 min-w-0 flex flex-col gap-1">
                       <div className="text-[var(--ink-primary)] leading-relaxed break-words">{entry.summary}</div>
@@ -858,22 +935,7 @@ export function ReflectView({
         <section className="flex flex-col gap-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <h2 className="text-[14px] font-semibold text-[var(--ink-primary)]">近期事实时间线</h2>
-            <div className="flex items-center gap-1.5">
-              {([7, 14, 30] as const).map((d) => (
-                <button
-                  key={d}
-                  type="button"
-                  onClick={() => setDays(d)}
-                  className={`px-2.5 py-1 rounded-[var(--r-inset)] text-xs border transition-colors ${
-                    days === d
-                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
-                      : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
-                  }`}
-                >
-                  近 {d} 天
-                </button>
-              ))}
-            </div>
+            <span className="text-[11px] text-[var(--ink-tertiary)] ut-num">当前窗口：近 {days} 天</span>
           </div>
 
           {/* Quick Life Note */}
@@ -936,7 +998,7 @@ export function ReflectView({
                       : 'border-[var(--border-subtle)] text-[var(--ink-tertiary)]'
                   }`}
                 >
-                  {KIND_ZH[k] ?? k} ({count})
+                  {TIMELINE_KIND_LABELS[k] ?? k} ({count})
                 </button>
               ))}
             </div>
@@ -949,7 +1011,7 @@ export function ReflectView({
               {timelineLines.slice(0, 40).map((line, i) => (
                 <div key={`${line.ref}-${i}`} className="px-4 py-2.5 flex items-start gap-3 text-xs">
                   <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-[10.5px] text-[var(--ink-secondary)] shrink-0 mt-0.5">
-                    {KIND_ZH[line.kind] ?? line.kind}
+                    {TIMELINE_KIND_LABELS[line.kind] ?? line.kind}
                   </span>
                   <div className="flex-1 min-w-0 text-[var(--ink-primary)] leading-relaxed break-words">
                     {line.text}

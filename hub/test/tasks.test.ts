@@ -16,7 +16,7 @@ import { NodeRegistry } from "../src/tasks/nodes.ts";
 import { TaskEngine } from "../src/tasks/engine.ts";
 import { nodeRoutes } from "../src/tasks/node-api.ts";
 import { nodeTools } from "../src/tasks/tools.ts";
-import { taskView } from "../src/api/views.ts";
+import { taskView, view } from "../src/api/views.ts";
 import { decide } from "../src/approvals.ts";
 import { allTools } from "../src/tools/registry.ts";
 import { registerBuiltinTools as registerTools } from "../src/tools/builtin.ts";
@@ -671,4 +671,80 @@ test("#124: task start binds explicit matter_id, degrades missing matter_id safe
   assert.equal(task3.matter_id, m2);
   const m2After = s.db.one<any>("SELECT last_activity_at FROM matters WHERE id = ?", m2)!;
   assert.ok(Number(m2After.last_activity_at) > baseTs, "inherited matter_id bumps matters.last_activity_at");
+});
+
+test("#126: base taskView, GET /api/v1/tasks, and stream view include prs and diff_stat while keeping sessions/worktrees detail-only", async () => {
+  const s = await setup();
+  await s.fake.hello();
+  const id = await s.started("为示例仓库补齐状态胶囊单测", { repo: "/home/demo/demo-repo" });
+
+  // While running with no diff_ref: diff_stat is null (zero disk IO), prs is [], sessions/worktrees omitted
+  const runningBase = taskView(s.h.blobs, s.task(id), s.db);
+  assert.equal(runningBase.diff_stat, null);
+  assert.deepEqual(runningBase.prs, []);
+  assert.equal(runningBase.sessions, undefined);
+  assert.equal(runningBase.worktrees, undefined);
+
+  // Attach a PR row and finish with a unified diff
+  const now = Date.now();
+  s.db.run(
+    "INSERT INTO task_prs(task_id, node, url, repo, number, branch, state, ci, head_sha, red_streak, checked_at, opened_at) VALUES (?, 'local', ?, ?, ?, ?, 'open', 'green', 'abc1234', 0, ?, ?)",
+    id,
+    "https://github.com/demo-org/demo-repo/pull/128",
+    "demo-org/demo-repo",
+    128,
+    "ut/issue-126",
+    now,
+    now,
+  );
+  await s.fake.events(id, 1, [
+    {
+      k: "diff",
+      text: [
+        "diff --git a/src/a.ts b/src/a.ts",
+        "--- a/src/a.ts",
+        "+++ b/src/a.ts",
+        "-old1",
+        "+new1",
+        "+new2",
+        "diff --git a/src/b.ts b/src/b.ts",
+        "--- a/src/b.ts",
+        "+++ b/src/b.ts",
+        "+addedLine",
+      ].join("\n") + "\n",
+    },
+    { k: "turn_end", stop: "done" },
+  ]);
+
+  // 1) Stream / change_log view() carries prs and diff_stat directly without detail flag
+  const streamTask = view(s.db, s.h.blobs, "task", id) as any;
+  assert.equal(streamTask.diff_stat?.files?.length, 2);
+  assert.equal(streamTask.diff_stat?.added, 3);
+  assert.equal(streamTask.diff_stat?.removed, 1);
+  assert.equal(streamTask.prs?.length, 1);
+  assert.equal(streamTask.prs[0].number, 128);
+  assert.equal(streamTask.prs[0].ci, "green");
+  assert.equal(streamTask.prs[0].url, "https://github.com/demo-org/demo-repo/pull/128");
+  assert.equal(streamTask.sessions, undefined);
+  assert.equal(streamTask.worktrees, undefined);
+
+  // 2) GET /api/v1/tasks?status=all carries prs and diff_stat directly
+  const listRes = await s.api.dispatch({ t: "req", id: 210, method: "GET", path: "/api/v1/tasks", query: { status: "all" } } as Req, s.cli);
+  assert.equal(listRes.status, 200);
+  const listed = ((listRes.body as any).tasks as any[]).find((t) => t.id === id);
+  assert.ok(listed);
+  assert.equal(listed.diff_stat?.added, 3);
+  assert.equal(listed.diff_stat?.removed, 1);
+  assert.equal(listed.prs?.[0]?.number, 128);
+  assert.equal(listed.sessions, undefined);
+  assert.equal(listed.worktrees, undefined);
+
+  // 3) GET /api/v1/tasks/:id (detail: true) still adds sessions and worktrees
+  const detailRes = await s.api.dispatch({ t: "req", id: 211, method: "GET", path: `/api/v1/tasks/${id}` } as Req, s.cli);
+  assert.equal(detailRes.status, 200);
+  const detailed = (detailRes.body as any).task;
+  assert.equal(detailed.prs?.[0]?.number, 128);
+  assert.equal(detailed.diff_stat?.files?.length, 2);
+  assert.ok(Array.isArray(detailed.sessions) && detailed.sessions.length >= 1);
+  assert.ok(Array.isArray(detailed.worktrees));
 });

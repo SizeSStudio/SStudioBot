@@ -159,8 +159,10 @@ export function approvalView(db: Db, blobs: string, r: Row): Approval {
 
 /**
  * A task. With `db` (every path that has one) the W4 fields too: needs_you is computed here (04 §4: interrupted, or
- * running with no output for measure.stuck_minutes and not waiting out a quota), never stored. `detail` (GET
- * /tasks/:id) adds its sessions, worktrees, PRs and the finished diff's file list.
+ * running with no output for measure.stuck_minutes and not waiting out a quota), never stored. `prs` (indexed by
+ * task_prs_task) and `diff_stat` (only when `diff_ref` is finalized, zero disk IO while running) are included on the
+ * base view so task lists and stream events can render status capsules without N+1 fetches. `detail` (GET /tasks/:id)
+ * adds `sessions` and `worktrees`.
  */
 export function taskView(blobs: string, r: Row, db?: Db, o: { detail?: boolean; now?: number } = {}): Task {
   const base: Task = {
@@ -179,15 +181,15 @@ export function taskView(blobs: string, r: Row, db?: Db, o: { detail?: boolean; 
     needs_you: r.status === "interrupted" || stuck,
     waiting_approval: waiting ? String(waiting.id) : null,
     queued_steers: Number(db.one<{ n: number }>("SELECT COUNT(*) AS n FROM inbox WHERE lane = ? AND status = 'received' AND kind = 'user'", `task:${id}`)?.n ?? 0),
+    diff_stat: r.diff_ref ? diffStat(blobs, r.diff_ref) : null,
+    prs: db.all<Row>("SELECT * FROM task_prs WHERE task_id = ? ORDER BY id", id).map(prView),
     ...(caps && typeof caps === "object" ? { caps: Object.fromEntries(Object.entries(caps).filter(([, v]) => typeof v === "boolean")) as Record<string, boolean> } : {}),
   };
   if (!o.detail) return t;
   return {
     ...t,
-    diff_stat: diffStat(blobs, r.diff_ref),
     sessions: db.all<Row>("SELECT * FROM task_sessions WHERE task_id = ? ORDER BY opened_at", id).map((s) => sessionView(blobs, s)),
     worktrees: db.all<Row>("SELECT * FROM worktrees WHERE task_id = ? ORDER BY created_at", id).map(worktreeView),
-    prs: db.all<Row>("SELECT * FROM task_prs WHERE task_id = ? ORDER BY id", id).map(prView),
   };
 }
 

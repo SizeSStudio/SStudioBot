@@ -12,6 +12,8 @@ import type { VerifiedStoriesModel } from "./living/stories-model.ts";
 
 export type VisionAnchor = { id: string; title: string; rule: string };
 
+export type LivedStatus = "lived" | "untested" | "friction";
+
 export type CodeRef = { file: string; symbol?: string; note: string };
 export type TestRef = { file: string; note: string };
 
@@ -24,6 +26,8 @@ export type StoryEntry = {
   expectedResponse: string;
   toneAndMeasure: string;
   status: "verified" | "partial" | "gap" | "idea";
+  livedStatus?: LivedStatus;
+  livedNote?: string;
   platforms: string[];
   verifiedSha: string;
   codeRefs: CodeRef[];
@@ -44,6 +48,8 @@ export type CheckedRef = {
 };
 
 export type CheckedStory = StoryEntry & {
+  livedStatus: LivedStatus;
+  livedNote: string;
   health: "fresh" | "drifted" | "broken" | "unmapped";
   checkedCodeRefs: CheckedRef[];
   checkedTestRefs: CheckedRef[];
@@ -61,6 +67,9 @@ export type StoriesReport = {
     partial: number;
     gap: number;
     idea: number;
+    lived: number;
+    untested: number;
+    friction: number;
     fresh: number;
     drifted: number;
     broken: number;
@@ -70,6 +79,11 @@ export type StoriesReport = {
   stories: CheckedStory[];
   model: VerifiedStoriesModel;
 };
+
+export function normalizeLivedStatus(value: unknown): LivedStatus {
+  if (value === "lived" || value === "untested" || value === "friction") return value;
+  return "untested";
+}
 
 function runGit(cwd: string, args: string[]): string {
   try {
@@ -189,6 +203,8 @@ export function checkStories(codeDir: string, livingDir: string, opts?: CheckSto
 
     return {
       ...s,
+      livedStatus: normalizeLivedStatus(s.livedStatus),
+      livedNote: typeof s.livedNote === "string" ? s.livedNote : "",
       health,
       checkedCodeRefs,
       checkedTestRefs,
@@ -208,6 +224,9 @@ export function checkStories(codeDir: string, livingDir: string, opts?: CheckSto
       partial: count((s) => s.status === "partial"),
       gap: count((s) => s.status === "gap"),
       idea: count((s) => s.status === "idea"),
+      lived: count((s) => s.livedStatus === "lived"),
+      untested: count((s) => s.livedStatus === "untested"),
+      friction: count((s) => s.livedStatus === "friction"),
       fresh: count((s) => s.health === "fresh"),
       drifted: count((s) => s.health === "drifted"),
       broken: count((s) => s.health === "broken"),
@@ -239,9 +258,10 @@ if (import.meta.main) {
   const html = renderStoriesHtml(report);
   writeFileSync(join(livingDir, "stories.html"), html, "utf8");
   console.log(
-    `stories-check: ${report.git.branch}@${report.git.shortSha} | stories ${report.summary.total} ` +
-    `(verified ${report.summary.verified}, partial ${report.summary.partial}, gap ${report.summary.gap}) | ` +
-    `health: fresh ${report.summary.fresh}, drifted ${report.summary.drifted}, broken ${report.summary.broken} -> ${join(livingDir, "stories.html")}`,
+    `stories-check: ${report.git.branch}@${report.git.shortSha} | stories ${report.summary.total} | ` +
+    `code(verified ${report.summary.verified}, partial ${report.summary.partial}, gap ${report.summary.gap}) | ` +
+    `lived(lived ${report.summary.lived}, untested ${report.summary.untested}, friction ${report.summary.friction}) | ` +
+    `health(fresh ${report.summary.fresh}, drifted ${report.summary.drifted}, broken ${report.summary.broken}) -> ${join(livingDir, "stories.html")}`,
   );
   if (report.summary.broken > 0) {
     for (const s of report.stories.filter((x) => x.health === "broken")) {

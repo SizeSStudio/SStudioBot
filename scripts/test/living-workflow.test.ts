@@ -158,17 +158,26 @@ test("stories-check resolves real symbols and flags broken references", () => {
     );
     const report = checkStories(REPO, tmp);
     assert.equal(report.summary.total, 2);
+    assert.equal(report.summary.verified, 2);
+    assert.equal(report.summary.lived, 0, "missing livedStatus must default to untested");
+    assert.equal(report.summary.untested, 2);
+    assert.equal(report.summary.friction, 0);
     assert.equal(report.summary.fresh, 1);
     assert.equal(report.summary.broken, 1);
     assert.equal(report.model.surfaces.length, 5, "expected 5 product surfaces");
     assert.equal(report.model.rings.length, 7, "expected 7 ring/crosscut dimensions");
+    assert.equal(report.model.understandingSources.length, 5, "expected 5 §0.3 understanding sources");
+    assert.equal(report.model.driftChecks.length, 4, "expected 4 anti-drift self-check questions");
     assert.equal(report.model.matrix.length, 35, "expected 5x7 surface-by-ring matrix");
     assert.equal(report.model.journeys.length, 5, "expected 5 core user journeys");
+    assert.equal(report.model.journeys[0]?.id, "self-cultivation-mainline", "first journey must be self-cultivation mainline");
     assert.equal(report.model.decisions.sourceExists, true);
     assert.equal(report.model.decisions.productDecisions[0]?.id, "PD-01");
     assert.equal(report.model.decisions.workflowDecisions[0]?.id, "WF-01");
     assert.equal(report.model.decisions.redLines.length, 1);
     const okStory = report.stories.find((s) => s.id === "US-OK")!;
+    assert.equal(okStory.livedStatus, "untested");
+    assert.equal(okStory.livedNote, "");
     assert.equal(okStory.checkedCodeRefs[0]?.symbolFound, true);
     assert.ok((okStory.checkedCodeRefs[0]?.line ?? 0) > 1);
     const badStory = report.stories.find((s) => s.id === "US-BAD")!;
@@ -176,14 +185,128 @@ test("stories-check resolves real symbols and flags broken references", () => {
 
     const html = renderStoriesHtml(report);
     assert.ok(html.includes("UnTread 用户故事与调性工作台"));
-    assert.ok(html.includes("五环闭环 × 四分区体验全景"));
+    assert.ok(html.includes("00-why 愿景对照台"));
+    assert.ok(html.includes("离苦得乐，红尘里修 · 谁先看见"));
+    assert.ok(html.includes("五环双轨全景"));
+    assert.ok(html.includes("00-why.md §0.3 五类「读懂我」来源通断盘"));
+    assert.ok(html.includes("防走偏 4 问自检"));
     assert.ok(html.includes("分区 × 五环矩阵"));
     assert.ok(html.includes("核心用户旅程"));
     assert.ok(html.includes("愿景、红线与拍板决策"));
+    assert.ok(html.includes('id="f-lived"'));
+    assert.ok(html.includes("lived-select"));
     assert.ok(html.includes("US-OK"));
     assert.ok(html.includes("PD-01"));
     assert.ok(html.includes("storage-banner"));
     assert.ok(html.includes('closedby="any"'));
+    const PD02_FORBIDDEN = "\u4e3b\u4eba";
+    assert.ok(!html.includes(PD02_FORBIDDEN), "PD-02: rendered stories HTML must never contain forbidden term");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("stories-check dual-track livedStatus, §0.3 sources, gravity balance, XSS escaping, and full US-01..US-27 mapping", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "ut-stories-dual-"));
+  try {
+    const ringMap: Record<number, "办" | "读" | "参" | "觉" | "改" | "分寸" | "底座"> = {
+      1: "办", 2: "分寸", 3: "觉", 4: "读", 5: "办", 6: "办", 7: "读", 8: "参", 9: "读",
+      10: "觉", 11: "改", 12: "读", 13: "底座", 14: "底座", 15: "办", 16: "分寸", 17: "参",
+      18: "分寸", 19: "读", 20: "办", 21: "办", 22: "办", 23: "读", 24: "分寸", 25: "底座",
+      26: "参", 27: "办",
+    };
+    const surfaceMap: Record<number, "对话" | "办事" | "回看" | "自己" | "系统与渠道"> = {
+      1: "对话", 2: "对话", 3: "对话", 4: "办事", 5: "办事", 6: "办事", 7: "回看", 8: "回看", 9: "回看",
+      10: "回看", 11: "自己", 12: "自己", 13: "系统与渠道", 14: "系统与渠道", 15: "系统与渠道", 16: "对话", 17: "回看",
+      18: "自己", 19: "回看", 20: "对话", 21: "办事", 22: "对话", 23: "系统与渠道", 24: "办事", 25: "系统与渠道",
+      26: "回看", 27: "办事",
+    };
+
+    const makeStories = (allLived: boolean) =>
+      Array.from({ length: 27 }, (_, idx) => {
+        const n = idx + 1;
+        const id = `US-${String(n).padStart(2, "0")}`;
+        return {
+          id,
+          surface: surfaceMap[n]!,
+          ring: ringMap[n]!,
+          title: `故事 ${id}`,
+          scenario: "真实日常场景",
+          expectedResponse: "克制可靠响应",
+          toneAndMeasure: "对齐 00-why.md",
+          status: n === 27 ? "gap" : "verified",
+          ...(allLived
+            ? { livedStatus: "lived" as const, livedNote: "真实日常已跑顺" }
+            : n === 1
+              ? { livedStatus: "lived" as const, livedNote: "主对话已跑通" }
+              : n === 8
+                ? { livedStatus: "friction" as const, livedNote: '读盘卡住 <script>alert("xss")</script>' }
+                : {}),
+          platforms: ["desktop"],
+          verifiedSha: "",
+          codeRefs: [{ file: "scripts/import-check.ts", symbol: "checkTree", note: "校验锚点" }],
+          testRefs: [],
+          feedback: "",
+          issue: "",
+        };
+      });
+
+    // Case 1: Skewed reality (high work+base share, low inner-ring lived, plus XSS payload in livedNote)
+    writeFileSync(
+      join(tmp, "stories.json"),
+      JSON.stringify({ version: 1, visionAnchors: [{ id: "V1", title: "北极星", rule: "离苦得乐" }], stories: makeStories(false) }),
+    );
+    const skewed = checkStories(REPO, tmp);
+    assert.equal(skewed.summary.total, 27);
+    assert.equal(skewed.summary.verified, 26);
+    assert.equal(skewed.summary.gap, 1);
+    assert.equal(skewed.summary.lived, 1);
+    assert.equal(skewed.summary.friction, 1);
+    assert.equal(skewed.summary.untested, 25);
+    assert.equal(skewed.summary.broken, 0);
+
+    // 100% journey and §0.3 source coverage for US-01..US-27
+    assert.equal(skewed.model.journeys[0]?.id, "self-cultivation-mainline");
+    assert.equal(skewed.model.journeys[0]?.category, "self-cultivation");
+    assert.ok(skewed.model.journeys.some((j) => j.category === "relieve-burden" && j.title.includes("减苦基本功")));
+    assert.deepEqual(skewed.model.verification.missingStoryIds, [], "all journey steps must link real stories");
+    assert.deepEqual(skewed.model.verification.uncoveredStoryIds, [], "all US-01..US-27 must be covered by journeys");
+    assert.deepEqual(skewed.model.verification.missingSourceStoryIds, [], "all §0.3 source stories must exist");
+    assert.equal(skewed.model.verification.coveredStoryIds.length, 27);
+
+    // Gravity balance must flag skewed when work+base >= 40% and inner rings lived == 0
+    assert.equal(skewed.model.gravity.level, "skewed");
+    assert.equal(skewed.model.gravity.workBaseCount, 11);
+    assert.equal(skewed.model.gravity.innerRingsCount, 12);
+    assert.equal(skewed.model.gravity.innerRingsLived, 0);
+    assert.equal(skewed.model.gravity.innerRingsFriction, 1);
+
+    // §0.3 sources must accurately report code vs lived states
+    const lensSrc = skewed.model.understandingSources.find((x) => x.id === "offline-lens")!;
+    assert.equal(lensSrc.codeState, "ready");
+    assert.equal(lensSrc.livedState, "friction");
+    const workSrc = skewed.model.understandingSources.find((x) => x.id === "work-traces")!;
+    assert.equal(workSrc.codeState, "partial");
+    assert.equal(workSrc.livedState, "untested");
+
+    const html = renderStoriesHtml(skewed);
+    assert.ok(!html.includes('<script>alert("xss")</script>'), "XSS payload in livedNote must be escaped");
+    const PD02_FORBIDDEN = "\u4e3b\u4eba";
+    assert.ok(!html.includes(PD02_FORBIDDEN), "PD-02: must not contain forbidden term");
+    assert.ok(!/<(?:script|link|img)[^>]+https?:\/\//i.test(html), "HTML must not reference external CDN resources");
+
+    // Case 2: Balanced/watch state when all stories are lived
+    writeFileSync(
+      join(tmp, "stories.json"),
+      JSON.stringify({ version: 1, visionAnchors: [{ id: "V1", title: "北极星", rule: "离苦得乐" }], stories: makeStories(true) }),
+    );
+    const livedAll = checkStories(REPO, tmp);
+    assert.equal(livedAll.summary.lived, 27);
+    assert.equal(livedAll.model.gravity.innerRingsLived, 12);
+    assert.equal(livedAll.model.gravity.innerRingsLivedRate, 1);
+    assert.notEqual(livedAll.model.gravity.level, "skewed");
+    const lensReady = livedAll.model.understandingSources.find((x) => x.id === "offline-lens")!;
+    assert.equal(lensReady.livedState, "flowing");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

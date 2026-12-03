@@ -248,6 +248,119 @@ code.inline-code {
 .matrix-story-pill.is-active .pill-rect { stroke: var(--accent) !important; stroke-width: 2.2px !important; stroke-opacity: 1 !important; }
 .journey-step-node.is-selected .step-rect { stroke: var(--accent) !important; stroke-width: 2.4px !important; }
 
+/* North Star Vision Hero & Dual-Track Metrics (Tab 1) */
+.northstar-hero {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--accent);
+  border-radius: var(--r-card);
+  padding: 15px 18px;
+  box-shadow: var(--shadow), var(--specular);
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+}
+@media (max-width: 960px) { .northstar-hero { grid-template-columns: 1fr; } }
+.ns-eyebrow {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11px; font-weight: 700; color: var(--accent);
+  letter-spacing: 0.02em; margin-bottom: 4px;
+}
+.ns-motto {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 750;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+  color: var(--ink-primary);
+}
+.ns-sub {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+.dual-track-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 560px) { .dual-track-cards { grid-template-columns: 1fr; } }
+.track-card {
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+  border-radius: var(--r-inset);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.track-card.tone-ok { border-left: 3px solid var(--ok); }
+.track-card.tone-warn { border-left: 3px solid var(--warn); }
+.track-card.tone-danger { border-left: 3px solid var(--danger); }
+.track-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  font-size: 11.5px; font-weight: 700; color: var(--ink-secondary);
+}
+.track-num {
+  font-family: var(--font-mono);
+  font-size: 21px;
+  font-weight: 750;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.track-sub {
+  font-size: 11.2px;
+  color: var(--ink-secondary);
+  line-height: 1.4;
+}
+
+/* Compact 4-Question Anti-Drift Self-Check Grid (Tab 1) */
+.drift-grid-wrap { container-type: inline-size; }
+.drift-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+@media (min-width: 720px) { .drift-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1140px) { .drift-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@supports (container-type: inline-size) {
+  .drift-grid { grid-template-columns: 1fr; }
+  @container (min-width: 600px) { .drift-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @container (min-width: 1020px) { .drift-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+}
+.drift-card {
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+  border-radius: var(--r-inset);
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.drift-card.tone-ok { border-top: 2.5px solid var(--ok); }
+.drift-card.tone-warn { border-top: 2.5px solid var(--warn); }
+.drift-card.tone-danger { border-top: 2.5px solid var(--danger); }
+.drift-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.drift-title { font-size: 12.5px; font-weight: 700; color: var(--ink-primary); }
+.drift-q { font-size: 12px; color: var(--ink-secondary); margin: 0; line-height: 1.5; }
+.drift-sig { margin-top: auto; padding-top: 4px; }
+
+/* Dual-Track Progress Bars inside Surface Cards */
+.dual-bars { display: flex; flex-direction: column; gap: 5px; }
+.dual-bar-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 44px;
+  gap: 8px;
+  align-items: center;
+  font-size: 11px;
+}
+.dual-bar-label { color: var(--ink-secondary); font-weight: 650; }
+.dual-bar-val { font-family: var(--font-mono); font-weight: 650; text-align: right; font-variant-numeric: tabular-nums; }
+.seg-lived { background: var(--ok); }
+.seg-fric { background: var(--danger); }
+.seg-untest { background: var(--warn); opacity: 0.42; }
+
 /* Overview Surface Capability Grid (size-aware container query) */
 .sf-grid-wrap { container-type: inline-size; }
 .sf-grid {
@@ -452,16 +565,30 @@ code.inline-code {
 .refs-label { font-size: 11px; color: var(--ink-secondary); font-weight: 650; min-width: 58px; }
 
 .feedback-row {
-  display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end;
+  display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end;
   padding-top: 8px; border-top: 1px dashed var(--border);
 }
-@media (max-width: 720px) { .feedback-row { grid-template-columns: 1fr; } }
+@media (max-width: 920px) { .feedback-row { grid-template-columns: 1fr; } }
 .fb-input {
   width: 100%; padding: 6px 10px; border-radius: var(--r-inset);
   border: 1px solid var(--border); background: var(--bg-page);
   font-size: 12.5px; resize: vertical; min-height: 36px;
 }
 .fb-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.source-filter-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 12px; border-radius: var(--r-inset);
+  background: var(--accent-soft); border: 1px solid var(--accent);
+  font-size: 12px; color: var(--ink-primary);
+}
+.dual-selects { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.select-labeled {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; color: var(--ink-secondary); font-weight: 600;
+}
+.lived-select.val-lived { border-color: var(--ok); color: var(--ok); background: var(--ok-soft); }
+.lived-select.val-friction { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
+.lived-select.val-untested { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
 
 /* Tab 5: Vision Anchors, Red Lines & Decisions */
 .vision-grid {

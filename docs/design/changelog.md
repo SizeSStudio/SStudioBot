@@ -2,6 +2,9 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 定时对话尊重活跃静默窗口，消除插队串台（#119，2026-12-03）
+更新 §底4.1 与 §触1.1（同步记入 `tech/03-hub.md`、`tech/04-schema.md`）：`Scheduler` 触发非紧急定时对话事件（`review_day`、`review_week`、`review_month`、`morning` 及未显式标 `urgent: true` 的 `event` 任务，不含后台代码 `handlers`）前，复用 `gate.yaml` `push.quiet_minutes`（默认 5 分钟）、`push.max_delay_minutes`（默认 30 分钟）与 `push.night` 规则，检查目标 lane 及用户主会话是否有运行中的 run 或近期刚结束的 run / 用户发言。活跃期内不硬插队也不跳过至下一周期，而是在 `kv` `job.<name>.deferred` 记录原定触发点并将 `timers.due_at` 顺延至静默窗口满后（顺延窗口内不因超过 15 分钟 `GRACE_MS` 误判 `missed`）；静默满后自动补发并在事件文本与 payload 注入话题边界提示避免串台；到达 `max_delay_minutes` 上限时若目标 lane 空闲则按上限补发、若仍有运行中 run 则记 `deferred_expired` 跳过，顺延跨入夜间静默边界则记 `deferred_night` 跳过（均触发 `notRun` 让复盘落档不留空洞）。每次顺延与收口写入 `job.<name>.last` 与结构化 `log("timer", ...)`，全程可观测可审计。未放宽任何权限与 D 级红线。
+
 ### 精准收敛 Hub 状态层边界、消除正文误杀与硬拒误导文案（#112，2026-12-03）
 更新 §底3.8 全系统风险表两行（遵循 PD-01 / PD-02）：`commandGuard` 状态层移除对整个 `$UT_HOME/` 根目录前缀的一刀切拉黑，仅精准守住 5 个 Hub 内部状态子目录（`db/`、`config/`、`agent-home/`、`blobs/`、`backup-staging/`）及针对根目录本身的写/递归/通配操作，外围目录（如 `ut-issue-ops/`、`logs/`、`node/`）与只读列根目录直接放行，文案同步去除旧称谓改为「Hub 内部状态目录」。文件类原生工具守卫改为只检查目标路径（不再把 `content` / `new_string` / `replacement` 等正文喂给守卫）；命令行守卫增加 Fail-Closed 词法剥离，对 `gh issue/pr` 的 `--title`/`--body`、`git commit/tag` 的 `-m`、无管道 `echo`/`printf` 及非执行器的单引号 heredoc 中的字面说明文本免误杀，同时补充 `printenv`/`env` 敏感变量窥探硬拒。原生 `bold` 模式下，用户亲手轮次若仅命中 Hub 内部状态子目录写操作，改为发看一眼审批卡（`hub_state:write`）由用户确认，硬红线与非私密场所的 `self/` 隔离继续 100% 硬拒。`agy-acp` 结构化区分硬拒与审批卡拒，不再把原因腰斩截断为 60 字残句，硬拒空回合不再误导提示去点审批卡（非用户亲手轮次照旧按 #105 判错不产正文）。四条硬底线不变。
 

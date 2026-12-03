@@ -199,6 +199,7 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
   });
   const scheduler = new Scheduler({
     onFire: kickInbox, check: nodeCheck(node, h.root),
+    replying: (l) => !!dispatcher.activeRun(l),
     texts: { morning, ...ledgerTexts },
     hooks: {
       ...ledgerHooks,

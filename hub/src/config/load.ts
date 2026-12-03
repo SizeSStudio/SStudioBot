@@ -213,7 +213,7 @@ export function alertLines() {
   };
 }
 
-export interface JobSpec { every: "day" | "week" | "month"; at: string; weekday?: number; day?: number; do: string; lane?: string; text?: string; quota?: boolean; retry_hours?: number; enabled?: boolean; check?: string; [k: string]: unknown }
+export interface JobSpec { every: "day" | "week" | "month"; at: string; weekday?: number; day?: number; do: string; lane?: string; text?: string; quota?: boolean; urgent?: boolean; retry_hours?: number; enabled?: boolean; check?: string; [k: string]: unknown }
 /** jobs.yaml; `enabled: false` = as if the line weren't there. improve's old `min_days` is ignored (Y11). */
 export function jobsConf(): Record<string, JobSpec> {
   const j = obj("jobs.yaml");

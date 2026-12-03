@@ -125,6 +125,25 @@ export type BlobPut = z.infer<typeof BlobPut>;
 export const WorktreeSpec = z.object({ repo: z.string(), branch: z.string().optional() });
 
 /**
+ * #145: External MCP server specification forwarded from Hub to Node.
+ * Hub secrets.env values NEVER cross /node/v1; nodes resolve only static non-secret `env`
+ * and allowlisted node-local `host_env_refs` from the node's own childEnv() at spawn time.
+ */
+export const ExternalMcpServer = z.object({
+  id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,47}$/i),
+  transport: z.enum(["stdio", "http"]),
+  command: z.string().min(1).max(500).optional(),
+  args: z.array(z.string().max(1000)).max(32).optional(),
+  env: z.record(z.string(), z.string()).optional(),
+  host_env_refs: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/)).max(12).optional(),
+  url: z.string().min(1).max(1000).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  bearer_token: z.string().max(8192).optional(),
+  write_capable: z.boolean().optional(),
+});
+export type ExternalMcpServer = z.infer<typeof ExternalMcpServer>;
+
+/**
  * POST /node/v1/sessions — open a session (or resume one: resume_ref). `handoff` is the text the hub assembled when
  * the task changed machine or agent (§办3.4); it goes in front of the prompt. agent: claude | codex | pi | acp:<name>
  */
@@ -145,6 +164,11 @@ export const SessionOpen = z.object({
    * deleting, pushing, sending off the machine and writing outside cwd ask). Absent = the node's own default.
    */
   permission: z.enum(["strict", "workspace-auto"]).optional(),
+  /** #145: compiled external MCP servers from mcp.yaml (memory-only; never written to sessions.json) */
+  mcp_servers: z.array(ExternalMcpServer).max(64).optional(),
+  mcp_conflict_policy: z.enum(["untread", "native"]).optional(),
+  review_patterns: z.array(z.string().min(1).max(300)).max(64).optional(),
+  inject_untread_mcp: z.boolean().optional(),
 });
 export const SessionOpenRes = z.object({
   session_ref: ref,
@@ -158,7 +182,15 @@ export type SessionOpen = z.infer<typeof SessionOpen>;
 export type SessionOpenRes = z.infer<typeof SessionOpenRes>;
 
 /** POST /node/v1/sessions/:ref/turns { text } and /steer { text }; /interrupt has no body. */
-export const TurnReq = z.object({ text: z.string(), attempt: attempt.optional() });
+export const TurnReq = z.object({
+  text: z.string(),
+  attempt: attempt.optional(),
+  /** #145: re-injected on subsequent turns so a revived session after node restart gets fresh MCP config in memory */
+  mcp_servers: z.array(ExternalMcpServer).max(64).optional(),
+  mcp_conflict_policy: z.enum(["untread", "native"]).optional(),
+  review_patterns: z.array(z.string().min(1).max(300)).max(64).optional(),
+  inject_untread_mcp: z.boolean().optional(),
+});
 /** steer: applied = the agent takes it this turn; false = it waits for the next turn (ACP), and the UI says so */
 export const SteerRes = z.object({ applied: z.boolean() });
 export type SteerRes = z.infer<typeof SteerRes>;

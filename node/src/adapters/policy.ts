@@ -45,14 +45,50 @@ const MCP_WRITE = /(^|[_\-.:\s])(send|post|reply|comment|create|update|delete|re
 
 const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.replace(/\/$/, "") + "/");
 
+export interface TaskPolicyOpts {
+  reviewPatterns?: readonly string[];
+  writeCapableMcp?: ReadonlySet<string>;
+}
+
 export class TaskPolicy {
   readonly mode: WorkerPermission;
   readonly cwd: string;
   readonly #allowed = new Set<string>();
+  readonly #reviewPatterns: readonly string[];
+  readonly #writeCapableMcp: ReadonlySet<string> | undefined;
 
-  constructor(mode: WorkerPermission | undefined, cwd: string) {
+  constructor(mode: WorkerPermission | undefined, cwd: string, opts: TaskPolicyOpts = {}) {
     this.mode = mode === "workspace-auto" ? "workspace-auto" : "strict";
     this.cwd = resolve(cwd);
+    this.#reviewPatterns = (opts.reviewPatterns ?? []).map((p) => p.trim()).filter(Boolean);
+    this.#writeCapableMcp = opts.writeCapableMcp;
+  }
+
+  #matchReview(r: WorkerAsk): string | undefined {
+    if (!this.#reviewPatterns.length) return undefined;
+    const haystack = [r.tool, r.name ?? "", r.command ?? "", ...(r.paths ?? [])].join("\n");
+    for (const p of this.#reviewPatterns) {
+      let hit = false;
+      try {
+        const m = /^\/(.+)\/([gimsuy]*)$/.exec(p);
+        const re = m ? new RegExp(m[1]!, m[2] || "i") : new RegExp(p, "i");
+        hit = re.test(haystack);
+      } catch {
+        hit = haystack.toLowerCase().includes(p.toLowerCase());
+      }
+      if (hit) return p;
+    }
+    return undefined;
+  }
+
+  #isWriteCapableMcp(name: string | undefined): boolean {
+    if (!name || !this.#writeCapableMcp?.size) return false;
+    const low = name.toLowerCase();
+    for (const id of this.#writeCapableMcp) {
+      const lid = id.toLowerCase();
+      if (low === lid || low.startsWith(`${lid}__`) || low.startsWith(`${lid}:`) || low.startsWith(`${lid}_`)) return true;
+    }
+    return false;
   }
 
   #out(p: string) { return p.startsWith("~") || !inside(isAbsolute(p) ? resolve(p) : resolve(this.cwd, p), this.cwd); }
@@ -68,6 +104,8 @@ export class TaskPolicy {
 
   /** The class 本任务允许同类 remembers: a risk, not one exact command. */
   classOf(r: WorkerAsk): string {
+    const rev = this.#matchReview(r);
+    if (rev) return `review:${rev}`;
     if (r.tool === "command") {
       const cmd = r.command ?? "";
       const hit = DANGER.find(([re]) => re.test(cmd));
@@ -80,9 +118,10 @@ export class TaskPolicy {
     return `${r.tool}:${r.name ?? ""}`;
   }
 
-  /** workspace-auto: runs without a card. Credentials are never auto, in any mode. */
+  /** workspace-auto: runs without a card. Credentials and explicit review_patterns are never auto, in any mode. */
   auto(r: WorkerAsk): boolean {
     if (this.mode !== "workspace-auto") return false;
+    if (this.#matchReview(r)) return false;
     const all = `${r.command ?? ""} ${(r.paths ?? []).join(" ")}`;
     if (/secrets\.env|\/proc\/[^/\s]+\/environ|(?:^|[\s"'`=:(/])(?:\.lark-cli|\.feishu|\.config\/lark(?:-[a-z0-9]+)?)(?=[/\s"'`),;|&*?]|$)|\.ssh\/|\.aws\//.test(all)) return false;
     if (r.tool === "read") return true;
@@ -91,7 +130,7 @@ export class TaskPolicy {
       const cmd = r.command ?? "";
       return !!cmd.trim() && !DANGER.some(([re]) => re.test(cmd)) && !this.#writesOutside(cmd);
     }
-    if (r.tool === "mcp") return !!r.name && !MCP_WRITE.test(r.name);
+    if (r.tool === "mcp") return !!r.name && !this.#isWriteCapableMcp(r.name) && !MCP_WRITE.test(r.name);
     return false;
   }
 

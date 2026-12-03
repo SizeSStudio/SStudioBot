@@ -8,10 +8,11 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   PermissionAnswer, SessionOpen, TurnReq,
-  type AgentEvent, type PermissionRequest, type SessionOpenRes, type SessionState,
+  type AgentEvent, type ExternalMcpServer, type PermissionRequest, type SessionOpenRes, type SessionState,
 } from "../../protocol/node/v1.ts";
 import type { AgentAdapter, Caps, McpMount } from "./adapters/types.ts";
 import { augmentedPath, type Found } from "./adapters/index.ts";
+import { resolveNodeExternalMcp, sanitizeMcpSpecsForStorage, sweepOrphanMcpTempFiles } from "./adapters/mcp-translate.ts";
 import { Outbox, type Send } from "./outbox.ts";
 import { finalDiff, headOf, makeWorktree, prFrom } from "./git.ts";
 import { newMcpKey, type Tool } from "./mcp.ts";
@@ -26,6 +27,11 @@ export interface Sess {
   offline?: boolean;
   /** #94: the hub's policy for it (adapters/policy.ts); absent = the node's default */
   permission?: "strict" | "workspace-auto";
+  /** #145: memory-only external MCP servers & policy (NEVER persisted in sessions.json) */
+  mcpServers?: ExternalMcpServer[];
+  mcpConflictPolicy?: "untread" | "native";
+  reviewPatterns?: string[];
+  injectUntreadMcp?: boolean;
   state: "running" | "idle" | "waiting" | "released";
   live: boolean; key: string; tools: Tool[]; base?: string; progress?: string;
   unsub?: () => void;
@@ -86,6 +92,8 @@ export class Sessions {
   constructor(d: SessionDeps) {
     this.#d = d;
     this.#file = join(d.stateDir, "sessions.json");
+    // #145: sweep any orphan 0600 Claude --mcp-config temp files left behind by a previous crash.
+    sweepOrphanMcpTempFiles(join(d.stateDir, "mcp-tmp"));
     const saved = this.#load();
     this.#seqs = saved.seqs;
     this.outbox = new Outbox(join(d.stateDir, "spool"), this.#seqs);
@@ -100,7 +108,7 @@ export class Sessions {
 
   // ── state file ──
 
-  #load(): { sessions: Pick<Sess, "ref" | "task_id" | "attempt" | "agent" | "cwd" | "state" | "base" | "mode" | "offline" | "permission">[]; seqs: Record<string, number> } {
+  #load(): { sessions: Pick<Sess, "ref" | "task_id" | "attempt" | "agent" | "cwd" | "state" | "base" | "mode" | "offline" | "permission" | "mcpServers" | "mcpConflictPolicy" | "reviewPatterns" | "injectUntreadMcp">[]; seqs: Record<string, number> } {
     if (!existsSync(this.#file)) return { sessions: [], seqs: {} };
     try {
       const j = JSON.parse(readFileSync(this.#file, "utf8"));
@@ -109,7 +117,21 @@ export class Sessions {
   }
 
   #save() {
-    const sessions = [...this.#byRef.values()].map((s) => ({ ref: s.ref, task_id: s.task_id, attempt: s.attempt, agent: s.agent, cwd: s.cwd, state: s.state, ...(s.base ? { base: s.base } : {}), ...(s.mode ? { mode: s.mode } : {}), ...(s.offline ? { offline: true } : {}), ...(s.permission ? { permission: s.permission } : {}) }));
+    // Only persist sanitized raw MCP specs (static non-secret env + host_env_refs key names; NEVER resolved secret values).
+    const sessions = [...this.#byRef.values()].map((s) => {
+      const safeMcp = s.offline ? undefined : sanitizeMcpSpecsForStorage(s.mcpServers);
+      return {
+        ref: s.ref, task_id: s.task_id, attempt: s.attempt, agent: s.agent, cwd: s.cwd, state: s.state,
+        ...(s.base ? { base: s.base } : {}),
+        ...(s.mode ? { mode: s.mode } : {}),
+        ...(s.offline ? { offline: true } : {}),
+        ...(s.permission ? { permission: s.permission } : {}),
+        ...(safeMcp?.length ? { mcpServers: safeMcp } : {}),
+        ...(s.mcpConflictPolicy ? { mcpConflictPolicy: s.mcpConflictPolicy } : {}),
+        ...(s.reviewPatterns?.length ? { reviewPatterns: s.reviewPatterns } : {}),
+        ...(s.injectUntreadMcp !== undefined ? { injectUntreadMcp: s.injectUntreadMcp } : {}),
+      };
+    });
     const tmp = `${this.#file}.tmp`;
     writeFileSync(tmp, JSON.stringify({ sessions, seqs: this.#seqs }), { mode: 0o600 });
     renameSync(tmp, this.#file);
@@ -167,8 +189,21 @@ export class Sessions {
     const env = childEnv();
     delete env.ELECTRON_RUN_AS_NODE;
     env.PATH = augmentedPath(env);
-    return { cwd: s.cwd, mcp: this.#mount(s), env, ...(s.mode ? { mode: s.mode } : {}), ...(s.offline ? { offline: true } : {}),
-      permission: s.permission ?? this.#d.workerPermission ?? "strict" };
+    // Resolve node-local host_env_refs from this node's own childEnv() at spawn/revive time (never stored on disk).
+    const resolvedMcp = !s.offline && s.mcpServers?.length ? resolveNodeExternalMcp(s.mcpServers, env) : [];
+    return {
+      cwd: s.cwd,
+      mcp: this.#mount(s),
+      env,
+      ...(s.mode ? { mode: s.mode } : {}),
+      ...(s.offline ? { offline: true } : {}),
+      permission: s.permission ?? this.#d.workerPermission ?? "strict",
+      ...(resolvedMcp.length ? { externalMcp: resolvedMcp } : {}),
+      ...(s.mcpConflictPolicy ? { mcpConflictPolicy: s.mcpConflictPolicy } : {}),
+      ...(s.injectUntreadMcp !== undefined ? { injectUntreadMcp: s.injectUntreadMcp } : {}),
+      ...(!s.offline && s.reviewPatterns?.length ? { reviewPatterns: s.reviewPatterns } : {}),
+      mcpTmpDir: join(this.#d.stateDir, "mcp-tmp"),
+    };
   }
 
   /** POST /node/v1/sessions */
@@ -179,8 +214,11 @@ export class Sessions {
     const o = b.data;
     const adapter = this.#adapter(o.agent);
     if (!adapter) return { status: 422, body: { error: `这台节点没有 ${o.agent}` } };
-    // offline (adapters/offline.ts): only agents that can promise no way out; its tools must come from the hub
+    // offline (adapters/offline.ts): only agents that can promise no way out; its tools must come from the hub, and 0 external MCPs
     if (o.offline && (!OFFLINE.has(o.agent) || !o.tools)) return { status: 422, body: { error: `${o.agent} 不能断网跑（只有 ${[...OFFLINE].join("、")} 可以），没开` } };
+    if (o.offline && o.mcp_servers && o.mcp_servers.length > 0) {
+      return { status: 422, body: { error: "断网镜头会话禁止挂载任何外部 MCP" } };
+    }
     let cwd = resolve(o.cwd || this.#d.defaultCwd);
     let worktree: SessionOpenRes["worktree"];
     if (o.worktree) {
@@ -192,6 +230,10 @@ export class Sessions {
     const s: Sess = {
       ref: o.resume_ref ?? "", task_id: o.task_id, attempt: o.attempt, agent: o.agent, cwd, ...(o.mode ? { mode: o.mode } : {}), ...(o.offline ? { offline: true } : {}),
       ...(o.permission ? { permission: o.permission } : {}),
+      ...(!o.offline && o.mcp_servers?.length ? { mcpServers: sanitizeMcpSpecsForStorage(o.mcp_servers) } : {}),
+      ...(o.mcp_conflict_policy ? { mcpConflictPolicy: o.mcp_conflict_policy } : {}),
+      ...(!o.offline && o.review_patterns?.length ? { reviewPatterns: o.review_patterns } : {}),
+      ...(o.inject_untread_mcp !== undefined ? { injectUntreadMcp: o.inject_untread_mcp } : {}),
       state: "running", live: false, key: newMcpKey(), tools: o.tools ?? this.#d.helloTools(), cmds: new Map(), text: new Map(), chain: Promise.resolve(),
       ...(old?.base ? { base: old.base } : {}),
     };
@@ -249,7 +291,19 @@ export class Sessions {
     if (this.draining) return { status: 503, body: { error: "节点在排空" } };
     const s = this.#byRef.get(ref);
     if (!s) return { status: 404, body: { error: "节点上没有这个 session" } };
+    if (s.offline && b.data.mcp_servers && b.data.mcp_servers.length > 0) {
+      return { status: 422, body: { error: "断网镜头会话禁止挂载任何外部 MCP" } };
+    }
     if (s.live && (s.state === "running" || s.state === "waiting")) return { status: 409, body: { error: "这一轮还没完" } };
+    // #145: update raw MCP specs (sanitized, never containing resolved secrets) before #revive().
+    if (!s.offline) {
+      if (b.data.mcp_servers !== undefined) s.mcpServers = sanitizeMcpSpecsForStorage(b.data.mcp_servers);
+      if (b.data.mcp_conflict_policy !== undefined) s.mcpConflictPolicy = b.data.mcp_conflict_policy;
+      if (b.data.review_patterns !== undefined) s.reviewPatterns = b.data.review_patterns;
+      if (b.data.inject_untread_mcp !== undefined) s.injectUntreadMcp = b.data.inject_untread_mcp;
+    } else {
+      s.mcpServers = undefined;
+    }
     let a: AgentAdapter;
     try { a = await this.#revive(s); }
     catch (e) {

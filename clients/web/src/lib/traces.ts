@@ -74,6 +74,8 @@ const STAGE_LABELS: Record<string, string> = {
   ask_card: '看一眼卡',
   deny: '守卫拦截',
   card_result: '审批回执',
+  mcp_inject: 'MCP 下发',
+  storage_prune: '存储清理',
 }
 
 export function categoryLabel(category: string): string {

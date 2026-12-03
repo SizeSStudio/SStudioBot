@@ -20,6 +20,7 @@ import { Channel, Table, errText, toMs, type AgentAdapter, type Answer, type Ope
 import { TaskPolicy, type WorkerAsk } from "./policy.ts";
 import { looksLikeQuota, resetFromText } from "./quota.ts";
 import { CLAUDE_OFFLINE, OFFLINE_DENY } from "./offline.ts";
+import { dedupeExternalMcp, detectNativeMcpNames, writeCapableMcpSet, writeClaudeMcpTempFile } from "./mcp-translate.ts";
 
 type Msg = Record<string, any>;
 /** The slice of the SDK's Query the adapter uses (a fake in tests). */
@@ -45,7 +46,11 @@ class Input implements AsyncIterable<Msg> {
 }
 
 /** owed: messages pushed this turn that Claude Code hasn't answered with a `result` yet */
-type S = { ch: Channel; pol: TaskPolicy; input: Input; q: QueryLike; abort: AbortController; running: boolean; owed: number; interrupting: boolean; released: boolean; pid?: number; item: string };
+type S = {
+  ch: Channel; pol: TaskPolicy; input: Input; q: QueryLike; abort: AbortController;
+  running: boolean; owed: number; interrupting: boolean; released: boolean; pid?: number; item: string;
+  cleanupMcp?: () => void;
+};
 
 export interface ClaudeOpts {
   /** a Claude Code binary; absent = the SDK's bundled one */
@@ -107,6 +112,7 @@ export function claudeAdapter(o: ClaudeOpts = {}): AgentAdapter {
       t.delete(ref);
       s.input.end();
       s.abort.abort();
+      s.cleanupMcp?.();
     },
     pid: (ref) => t.find(ref)?.pid,
   };
@@ -116,7 +122,19 @@ export function claudeAdapter(o: ClaudeOpts = {}): AgentAdapter {
     const ch = new Channel();
     const input = new Input();
     const abort = new AbortController();
-    const s = { ch, pol: new TaskPolicy(x.permission, x.cwd), input, abort, running: false, owed: 0, interrupting: false, released: false, item: "" } as S;
+    const extServers = !x.offline && x.externalMcp?.length
+      ? dedupeExternalMcp(x.externalMcp, detectNativeMcpNames("claude", x.homeDir), x.mcpConflictPolicy ?? "untread")
+      : [];
+    const mcpTmp = extServers.length > 0 ? writeClaudeMcpTempFile(x.mcpTmpDir, extServers) : undefined;
+    const s = {
+      ch,
+      pol: new TaskPolicy(x.permission, x.cwd, {
+        reviewPatterns: x.reviewPatterns,
+        writeCapableMcp: writeCapableMcpSet(extServers),
+      }),
+      input, abort, running: false, owed: 0, interrupting: false, released: false, item: "",
+      cleanupMcp: mcpTmp?.cleanup,
+    } as S;
     const options: Record<string, unknown> = {
       cwd: x.cwd,
       env: x.env,
@@ -130,6 +148,9 @@ export function claudeAdapter(o: ClaudeOpts = {}): AgentAdapter {
       settingSources: ["user", "project", "local"],
       mcpServers: { sbot: { type: "stdio", command: x.mcp.command, args: x.mcp.args, env: x.mcp.env } },
       mcpServersDelivery: "initialize",
+      // External MCP servers go via a 0600 temp --mcp-config file (never argv secrets, no strictMcpConfig so ~/.claude.json stays intact).
+      ...(mcpTmp ? { extraArgs: { "mcp-config": mcpTmp.filePath } } : {}),
+      // External MCP tools are intentionally NOT added to allowedTools so they always flow through canUseTool / TaskPolicy.
       allowedTools: x.mcp.tools.map((n) => `mcp__sbot__${n}`),
       canUseTool: (name: string, input: Record<string, unknown>) => canUse(s, name, input),
       stderr: () => {},   // the CLI's own log is not ours to keep (it may quote the repo)
@@ -137,7 +158,12 @@ export function claudeAdapter(o: ClaudeOpts = {}): AgentAdapter {
       // offline (lens): last, so it overrides tools, settings and permissions above; everything else is denied
       ...(x.offline ? { ...CLAUDE_OFFLINE, canUseTool: async () => OFFLINE_DENY } : {}),
     };
-    s.q = q({ prompt: input, options });
+    try {
+      s.q = q({ prompt: input, options });
+    } catch (e) {
+      mcpTmp?.cleanup();
+      throw e;
+    }
     return s;
   }
 
@@ -163,6 +189,7 @@ export function claudeAdapter(o: ClaudeOpts = {}): AgentAdapter {
       let why = "";
       try { for await (const m of s.q) on(s, m); }
       catch (e) { why = errText(e); }
+      finally { s.cleanupMcp?.(); }
       s.ch.dropPending();
       if (s.released) return;
       // the process ended under a turn: a restart for the hub (cards void, 「需要你处理」, §办3.3)

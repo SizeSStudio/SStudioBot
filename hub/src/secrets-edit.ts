@@ -9,7 +9,7 @@ import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { z } from "zod";
 import { SECRET_NAME, type SecretInfo as SecretInfoSchema, type SecretRes } from "../../protocol/api/itself.ts";
-import { modelsConf, sourcesConf } from "./config/load.ts";
+import { mcpConf, modelsConf, sourcesConf } from "./config/load.ts";
 import type { Db } from "./db/db.ts";
 import { log } from "./log.ts";
 import * as notify from "./notify.ts";
@@ -42,6 +42,13 @@ function usedBy(): Map<string, string[]> {
   for (const [n, who] of Object.entries(BUILTIN)) add(n, who);
   try { for (const [ep, e] of Object.entries(modelsConf().endpoints ?? {})) if (e?.key_ref) add(e.key_ref, `endpoint:${ep}`); } catch { /* bad models.yaml: no refs */ }
   try { for (const s of sourcesConf().sources) for (const n of s.env ?? []) add(n, `source:${s.id}`); } catch { /* same */ }
+  try {
+    for (const s of mcpConf().servers) {
+      for (const n of s.secret_env ?? []) add(n, `mcp:${s.id}`);
+      for (const n of Object.values(s.secret_env_map ?? {})) add(n, `mcp:${s.id}`);
+      if (s.bearer_secret) add(s.bearer_secret, `mcp:${s.id}`);
+    }
+  } catch { /* bad mcp.yaml: skip */ }
   return out;
 }
 

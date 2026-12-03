@@ -16,6 +16,7 @@ import { StreamRedactor } from "../tools/redact.ts";
 import { callTool, type ToolCtx, type ToolDef } from "../tools/registry.ts";
 import { submitApproval, voidCard } from "../approvals.ts";
 import { classifyNative, NATIVE_OPTIONS, recordNativePermissionTrace, type PermissionMode } from "./agy-permission.ts";
+import { compileMcpForAgy, mcpSignature, recordMcpInjectTrace, toAcpMcpServers, type CompiledMcpBundle } from "./mcp-inject.ts";
 import { recordTrace } from "../audit/traces.ts";
 import type { RunAttachment, RunOpts, RunResult, Runner } from "./types.ts";
 
@@ -81,14 +82,46 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const MCP_SHIM = join(HERE, "mcp-shim.ts");
 const SESSION_PREFIX = "agy:";
 const IDLE_RELEASE_MS = 15 * 60_000;
-const OWN_MCP_RE = /(?:^|[\s:])(?:run\s+)?(?:mcp_untread_|untread:|mcp_untread-kb_)/i;
+const OWN_HUB_SERVERS = new Set(["untread", "ut", "sbot", "untread-kb", "ut-kb", "sbot-kb"]);
+const PREFIXED_MCP_RE = /^(?:run\s+)?(?:mcp\s+tool\s+)?(?:mcp__([a-z0-9_-]+?)__|mcp_([a-z0-9_-]+?)_|([a-z0-9_-]+):)(.+)$/i;
 
-function isOwnHubToolTitle(title: string, turn: ActiveTurn | null): boolean {
-  if (OWN_MCP_RE.test(title)) return true;
-  const m = /^(?:run\s+)?mcp\s+tool\s+([a-z0-9_:-]+)$/i.exec(title.trim());
-  if (m && turn) {
-    const name = m[1]!;
-    return turn.tools.some((t) => t.name === name || `mcp_untread_${t.name}` === name);
+/**
+ * Determine whether a tool call title + optional ACP `_meta` belongs to UnTread's own bridged MCP.
+ * Any tool carrying an external server prefix (`<ext>:`, `mcp__<ext>__`, `mcp_<ext>_`) or external
+ * `_meta.serverName` MUST return false immediately and NEVER fall through to bare tool-name matching.
+ */
+export function isOwnHubToolTitle(
+  title: string,
+  turn: Pick<ActiveTurn, "tools"> | null,
+  meta?: Record<string, unknown> | null,
+): boolean {
+  const srvMeta = typeof meta?.serverName === "string"
+    ? meta.serverName.trim()
+    : typeof meta?.server === "string"
+      ? meta.server.trim()
+      : "";
+  if (srvMeta && !OWN_HUB_SERVERS.has(srvMeta.toLowerCase())) return false;
+
+  const trimmed = title.trim();
+  if (!trimmed) return false;
+
+  const pm = PREFIXED_MCP_RE.exec(trimmed);
+  if (pm) {
+    const server = (pm[1] ?? pm[2] ?? pm[3] ?? "").toLowerCase();
+    const bare = (pm[4] ?? "").trim();
+    if (!OWN_HUB_SERVERS.has(server)) return false;
+    // For single-underscore `mcp_<server>_<tool>` syntax, also verify bare matches a declared own tool
+    // when turn context is present so an external server named `untread_evil` cannot slip through.
+    if (pm[2] && turn) {
+      return turn.tools.some((t) => t.name === bare);
+    }
+    return true;
+  }
+
+  const bareMatch = /^(?:run\s+)?mcp\s+tool\s+([a-z0-9_-]+)$/i.exec(trimmed);
+  if (bareMatch && turn) {
+    const name = bareMatch[1]!;
+    return turn.tools.some((t) => t.name === name);
   }
   return false;
 }
@@ -260,6 +293,7 @@ interface ActiveTurn {
   denied: DeniedEntry[];
   mode: PermissionMode;
   reviewPatterns: readonly string[];
+  writeCapableMcpIds: ReadonlySet<string>;
   onItem: RunOpts["onItem"];
   stream: StreamRedactor;
   textBuf: string;
@@ -314,7 +348,12 @@ function mcpSchemaOf(tools: ToolDef[]) {
 }
 
 /** AGENTS.md (#94, PD-01/PD-02): capability-first instructions matching permission_mode, followed by the 4 red lines. */
-export function buildAgentsMd(systemPrompt: string, mode: PermissionMode = "bold", reviewPatterns: readonly string[] = []): string {
+export function buildAgentsMd(
+  systemPrompt: string,
+  mode: PermissionMode = "bold",
+  reviewPatterns: readonly string[] = [],
+  opts: { nativeUntreadKbOverlap?: boolean } = {},
+): string {
   const can = mode === "bold"
     ? [
       "- 用户亲手交代的本机任务默认直接放手去办——像本地 Antigravity / Claude Code 一样，直接读写本机工作目录、跑常规 shell 命令、调用本机已装的 skills / MCP 与已登录 CLI（例如用 `lark-cli docs +fetch` 只读拉取飞书云文档），不用自我设限、不用先请示。",
@@ -335,6 +374,7 @@ export function buildAgentsMd(systemPrompt: string, mode: PermissionMode = "bold
     "## 能做什么（UnTread × Antigravity）",
     ...can,
     "- 记忆、知识库（`kb_*`）、事件 / 事项 / 惯性、对外发消息，用 `untread` MCP 的工具。",
+    ...(opts.nativeUntreadKbOverlap ? ["- 本机另存在裸 `untread-kb`，涉及知识库检索请优先调用内置 `untread` MCP 的 `kb_*` 工具（已按会话域裁剪），避免重复调用。"] : []),
     "- 他人会话、定时任务、审批和系统事件触发的轮次里，只有 `untread` 的工具可用，原生工具一律不放行。",
     "- 被拦下或被用户拒绝时，用一两句话说清楚什么没做成、可以怎么换个做法，别沉默结束。",
     "",
@@ -403,11 +443,20 @@ export class AgyAcpRunner implements Runner {
 
   async run(o: RunOpts): Promise<RunResult> {
     const cfg = harnessConf();
+    const compiledMcp = compileMcpForAgy({
+      col: o.ctx.col,
+      ownToolCount: o.tools.length,
+      includeNativeConfig: cfg.include_default_customizations,
+    });
     const keepWarm = o.role === "main";
     const laneKey = keepWarm ? o.lane : `${o.lane}::ephemeral::${o.ctx.run_id}`;
     const workspaceDir = join(this.#lanesDir, laneSlug(o.lane));
     mkdirSync(workspaceDir, { recursive: true });
-    writeFileSync(join(workspaceDir, "AGENTS.md"), buildAgentsMd(o.system, cfg.permission_mode, cfg.review_patterns), "utf8");
+    writeFileSync(
+      join(workspaceDir, "AGENTS.md"),
+      buildAgentsMd(o.system, cfg.permission_mode, cfg.review_patterns, { nativeUntreadKbOverlap: compiledMcp.nativeUntreadKbOverlap }),
+      "utf8",
+    );
 
     const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     const called: string[] = [];
@@ -415,19 +464,33 @@ export class AgyAcpRunner implements Runner {
       output: "", fullText: "", session_ref: o.session_ref ?? "", stop: "error", error, usage, tools: called, undelivered: [],
     });
 
-    const toolSig = o.tools.map((t) => t.name).sort().join(",");
+    const toolSig = `${o.tools.map((t) => t.name).sort().join(",")}|mcp:${mcpSignature(compiledMcp)}`;
     const existingLane = this.#lanes.get(laneKey);
-    // If a lane's toolset changed (e.g. a system timer opened the lane first and now an owner turn runs),
-    // cycle the warm ACP process and session/resume so agy reloads the exact fresh MCP tools/list.
+    // If a lane's toolset or MCP registry/secrets changed (e.g. col switched or mcp.yaml edited),
+    // cycle the warm ACP process and session/resume so agy reloads the exact fresh MCP servers.
     let resumeRef = keepWarm ? o.session_ref : undefined;
     if (existingLane && !existingLane.closed && existingLane.declaredToolSig !== toolSig) {
       if (existingLane.sessionId) resumeRef = `${SESSION_PREFIX}${existingLane.sessionId}`;
       this.#dropLane(laneKey);
     }
 
+    if (
+      compiledMcp.servers.length > 0
+      || compiledMcp.skippedMissingSecrets.length > 0
+      || compiledMcp.skippedForbiddenSecrets.length > 0
+      || compiledMcp.softLimitExceeded
+      || compiledMcp.nativeUntreadKbOverlap
+    ) {
+      recordMcpInjectTrace(o.ctx.db, {
+        traceId: `mcp:${o.ctx.run_id}`,
+        bundle: compiledMcp,
+        refs: [`run:${o.ctx.run_id}`],
+      });
+    }
+
     let lane: AcpLane;
     try {
-      lane = await this.#ensureLane(laneKey, workspaceDir, cfg, o.tools, toolSig, resumeRef);
+      lane = await this.#ensureLane(laneKey, workspaceDir, cfg, o.tools, toolSig, compiledMcp, o.ctx.col, resumeRef);
     } catch (e) {
       return fail(`Antigravity (agy acp) 启动失败：${String((e as Error)?.message ?? e)}`);
     }
@@ -440,7 +503,23 @@ export class AgyAcpRunner implements Runner {
       try { o.onItem(e); } catch (err) { log("agy-acp", "onItem failed", { err: String((err as Error)?.message ?? err).slice(0, 200) }); }
     };
     const stream = new StreamRedactor((text) => emit({ k: "delta", text }));
-    const turn: ActiveTurn = { tools: o.tools, ctx: o.ctx, signal: o.signal, called, denied: [], mode: cfg.permission_mode, reviewPatterns: cfg.review_patterns, onItem: emit, stream, textBuf: "", fullText: "", lastMessage: "", steered: [], usage };
+    const turn: ActiveTurn = {
+      tools: o.tools,
+      ctx: o.ctx,
+      signal: o.signal,
+      called,
+      denied: [],
+      mode: cfg.permission_mode,
+      reviewPatterns: cfg.review_patterns,
+      writeCapableMcpIds: new Set(compiledMcp.writeCapableIds),
+      onItem: emit,
+      stream,
+      textBuf: "",
+      fullText: "",
+      lastMessage: "",
+      steered: [],
+      usage,
+    };
     lane.turn = turn;
     lane.running = true;
 
@@ -541,7 +620,16 @@ export class AgyAcpRunner implements Runner {
     for (const key of [...this.#lanes.keys()]) this.#dropLane(key);
   }
 
-  async #ensureLane(key: string, workspaceDir: string, cfg: HarnessConf, initialTools: ToolDef[], toolSig: string, prevRef?: string): Promise<AcpLane> {
+  async #ensureLane(
+    key: string,
+    workspaceDir: string,
+    cfg: HarnessConf,
+    initialTools: ToolDef[],
+    toolSig: string,
+    compiledMcp: CompiledMcpBundle,
+    col: ActiveTurn["ctx"]["col"],
+    prevRef?: string,
+  ): Promise<AcpLane> {
     const existing = this.#lanes.get(key);
     if (existing && !existing.closed) return existing;
 
@@ -675,12 +763,20 @@ export class AgyAcpRunner implements Runner {
           ? [{ name: "ELECTRON_RUN_AS_NODE", value: "1" }]
           : []),
       ];
-      const mcpServers = [{
-        name: "untread",
-        command: this.#nodeExec,
-        args: [MCP_SHIM],
-        env: mcpEnv,
-      }];
+      const mcpServers: Record<string, unknown>[] = [];
+      // Always keep UnTread's built-in bridge for non-user turns, and whenever inject_untread is enabled (default true).
+      if (compiledMcp.injectUntread || col !== "typed") {
+        mcpServers.push({
+          name: "untread",
+          command: this.#nodeExec,
+          args: [MCP_SHIM],
+          env: mcpEnv,
+        });
+      }
+      // PD-01 / hard isolation: external MCP servers are injected ONLY on user-typed turns.
+      if (col === "typed" && compiledMcp.servers.length > 0) {
+        mcpServers.push(...toAcpMcpServers(compiledMcp.servers));
+      }
 
       let sessionId = "";
       if (prevRef && prevRef.startsWith(SESSION_PREFIX)) {
@@ -757,12 +853,12 @@ export class AgyAcpRunner implements Runner {
           turn.textBuf = "";
         }
         const title = String(up.title ?? up.name ?? "tool");
-        if (!isOwnHubToolTitle(title, turn)) {
+        if (!isOwnHubToolTitle(title, turn, up._meta)) {
           turn.onItem({ k: "tool_start", name: title, call_id: String(up.toolCallId ?? "agy_tool") });
         }
       } else if (up.sessionUpdate === "tool_call_update" && (up.status === "completed" || up.status === "failed")) {
         const title = String(up.title ?? up.name ?? "tool");
-        if (!isOwnHubToolTitle(title, turn)) {
+        if (!isOwnHubToolTitle(title, turn, up._meta)) {
           turn.onItem({ k: "tool_end", name: title, call_id: String(up.toolCallId ?? "agy_tool"), error: up.status === "failed" });
         }
       }
@@ -805,7 +901,7 @@ export class AgyAcpRunner implements Runner {
     const traceId = `guard:${turn.ctx.run_id}:${String(tc.toolCallId ?? msg.id ?? Date.now())}`;
     const v = classifyNative({ title, kind, rawInput: tc.rawInput, locations: Array.isArray(tc.locations) ? tc.locations : [] }, {
       col: turn.ctx.col, lane: turn.ctx.lane, mode: turn.mode, workspaceDir: lane.workspaceDir, sbotHome: turn.ctx.h.root,
-      ownTool: isOwnHubToolTitle(title, turn), reviewPatterns: turn.reviewPatterns,
+      ownTool: isOwnHubToolTitle(title, turn, tc._meta), reviewPatterns: turn.reviewPatterns, writeCapableMcpIds: turn.writeCapableMcpIds,
     });
     if (v.act === "allow") {
       recordNativePermissionTrace(turn.ctx.db, { traceId, runId: turn.ctx.run_id, kind, mode: turn.mode, col: turn.ctx.col, verdict: v });

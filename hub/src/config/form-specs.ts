@@ -3,7 +3,7 @@
 // enrich), and hub/test/config.test.ts fails if the two drift apart. Ported from core/src/config-form-specs.ts with the
 // Y11 key changes. Public repo: examples here are made up.
 import type { FormField, FormSpec, FieldOption } from "../../../protocol/api/config-form.ts";
-import { DEFAULTS, PUSH_CATS } from "./schemas.ts";
+import { DEFAULTS, MCP_ENGINES, MCP_GROUPS, PUSH_CATS } from "./schemas.ts";
 
 type Extra = Partial<FormField>;
 const text = (key: string, label: string, help: string, o: Extra = {}): FormField => ({ key, type: "text", label, help, ...o });
@@ -427,6 +427,187 @@ export const FORM_SPECS: Record<string, FormSpec> = {
         num("per_event_usd", "每件归事花费", "估算用。默认 0（归事和分拣同一次调用）。", { default: 0, unit: "美元/件" }),
         num("per_raw_import_usd", "每个旧 import 重新整理", "原件不是 JSON 时要用执行档重新整理一遍。默认 0.3。", { default: 0.3, unit: "美元/个" }),
       ])] },
+    ],
+  },
+
+  "mcp.yaml": {
+    file: "mcp.yaml",
+    title: "外部 MCP 清单",
+    summary: "统一维护一套外部生产力 MCP 服务，切换主对话或派活引擎时自动按各家协议下发并保留本机原装 MCP；仅用户亲手轮次生效，他人会话、定时任务与断网镜头始终隔离。",
+    sections: [
+      {
+        title: "全局策略与提醒",
+        help: "控制 UnTread 内置上下文/知识库桥接、与本机原装同名 MCP 的去重策略，以及单轮活跃工具数软提醒线。",
+        fields: [
+          bool("inject_untread", "默认注入 UnTread 上下文与知识库", "默认开启：启动各外部引擎时自动挂载内聚的 UnTread 事项/记忆/受控只读知识库桥接，不额外双挂裸知识库进程。", { default: DEFAULTS.mcp.inject_untread }),
+          {
+            key: "conflict_policy",
+            type: "segment",
+            label: "同名 MCP 冲突优先级",
+            help: "当某引擎本机已装了同名 MCP 时以哪边为准。默认以 UnTread 清单为准，切到「保留本机原装」则跳过下发该同名项。",
+            default: DEFAULTS.mcp.conflict_policy,
+            options: [
+              { value: "untread", label: "UnTread 清单优先" },
+              { value: "native", label: "保留本机原装" },
+            ],
+          },
+          num("soft_tool_limit", "单轮活跃工具软提醒线", `单轮预计暴露工具数超过该值时仅记提醒与轨迹，不阻断运行。默认 ${DEFAULTS.mcp.soft_tool_limit}。`, {
+            default: DEFAULTS.mcp.soft_tool_limit,
+            unit: "个",
+            widen: { when: "up", note: "单轮挂载更多工具才会提示上下文开销。" },
+          }),
+        ],
+      },
+      {
+        title: "外部 MCP 服务清单",
+        help: "凭证只填「模型与密钥」里的密钥名，严禁明文写进 env 或 headers。新增或启用外部 MCP、改动入口或授权新密钥会要求确认。",
+        fields: [{
+          key: "servers",
+          type: "list",
+          label: "外部 MCP 服务",
+          identity: "id",
+          removable: true,
+          titleFrom: "id",
+          inline: ["enabled"],
+          add: {
+            label: "添加 MCP 服务",
+            suggestKey: ["group", "transport"],
+            defaults: { enabled: true, group: "custom", transport: "stdio" },
+            steps: [
+              { title: "标识与传输方式", help: "给这个服务起个简短名称，选 stdio 或 streamable HTTP。", fields: ["id", "group", "transport"] },
+              { title: "连接参数与密钥引用", help: "机密凭证只通过密钥名引用，运行期仅在内存中注入。", fields: ["command", "args", "url", "secret_env", "bearer_secret"] },
+              { title: "适用范围", help: "留空则下发给全部可用引擎；按需标注是否可写。", fields: ["engines", "write_capable"] },
+            ],
+          },
+          fields: [
+            bool("enabled", "启用", "关闭后暂不下发到任何引擎，配置仍保留。默认开。", { default: true, widen: { when: "on", note: "这个外部 MCP 会重新下发到对应引擎。" } }),
+            text("id", "服务名", "用来识别与同名去重，不能使用 untread / ut / sbot / untread-kb / ut-kb / sbot-kb，建好后不能改。", {
+              required: true,
+              createOnly: true,
+              placeholder: "github-work",
+              patternHint: "小写字母开头，可用字母、数字、_ 和 -，2～32 个字符",
+            }),
+            {
+              key: "group",
+              type: "select",
+              label: "分组",
+              help: "便于按日历、邮件、文档、代码或知识库分类管理。",
+              default: "custom",
+              options: MCP_GROUPS.map((g) => ({
+                value: g,
+                label: ({ calendar: "日历", mail: "邮件", docs: "文档", code: "代码", knowledge: "知识", custom: "自定义" })[g],
+              })),
+            },
+            {
+              key: "transport",
+              type: "segment",
+              label: "传输方式",
+              help: "本地命令选 stdio，远程服务选 streamable HTTP。",
+              default: "stdio",
+              options: [
+                { value: "stdio", label: "stdio（本机命令）" },
+                { value: "http", label: "HTTP（远程端点）" },
+              ],
+            },
+            text("command", "启动命令", "stdio MCP 的可执行程序名或绝对路径。", {
+              placeholder: "npx",
+              showIf: { key: "transport", in: ["stdio"] },
+              widen: { when: "change", note: "外部 MCP 的执行命令会变更。" },
+            }),
+            {
+              key: "args",
+              type: "tags",
+              label: "命令参数",
+              help: "按顺序传给启动命令的参数，每项按回车添加。",
+              placeholder: "输入参数后按回车",
+              showIf: { key: "transport", in: ["stdio"] },
+              widen: { when: "change", note: "外部 MCP 的启动参数会变更。" },
+            },
+            text("url", "服务端点 URL", "http(s) 地址；严禁在地址中内嵌账号密码。", {
+              placeholder: "https://mcp.example.invalid/v1",
+              patternHint: "要以 http:// 或 https:// 开头",
+              showIf: { key: "transport", in: ["http"] },
+              widen: { when: "change", note: "外部 MCP 会改连到新的 HTTP 地址。" },
+            }),
+            {
+              key: "bearer_secret",
+              type: "picker",
+              label: "Bearer 鉴权密钥",
+              help: "自动拼成 Authorization: Bearer 请求头；只存密钥名，值在「模型与密钥」填写。",
+              optionsFrom: "plugin_secrets",
+              open: true,
+              patternHint: "大写字母开头，只用大写字母、数字和下划线",
+              showIf: { key: "transport", in: ["http"] },
+              widen: { when: "change", note: "这个 HTTP MCP 会改用新的鉴权密钥。" },
+            },
+            {
+              key: "secret_env",
+              type: "multiselect",
+              label: "注入的密钥环境变量",
+              help: "从「模型与密钥」按名称引用并同名注入子进程环境；系统核心通信密钥不能授权。",
+              optionsFrom: "plugin_secrets",
+              widen: { when: "add", note: "这个外部 MCP 能拿到新勾选的密钥。" },
+            },
+            bool("write_capable", "高权限 / 可写入外部", "仅作为治理标记：在「受控审批」模式下自动对该服务的调用弹出看一眼卡；在默认「放手干活」模式下不额外阻断。", {
+              default: false,
+              widen: { when: "on", note: "开启后标记该外部 MCP 具备高权限/写入能力。" },
+            }),
+            {
+              key: "engines",
+              type: "multiselect",
+              label: "下发到哪些引擎",
+              help: "不选表示下发到全部支持该传输方式的引擎。",
+              options: MCP_ENGINES.map((e) => ({
+                value: e,
+                label: ({ agy: "Antigravity (agy)", claude: "Claude Code (claude)", codex: "Codex (codex)", pi: "Pi (pi · 仅 stdio)", acp: "自定义 ACP (acp)" })[e],
+              })),
+            },
+            {
+              key: "env",
+              type: "kv",
+              label: "非机密环境变量",
+              help: "仅放普通配置键值（如区域、模式）；禁止放任何密钥或令牌。",
+              valueType: "text",
+              advanced: true,
+              showIf: { key: "transport", in: ["stdio"] },
+              keyField: { label: "变量名" },
+            },
+            {
+              key: "headers",
+              type: "kv",
+              label: "非鉴权请求头",
+              help: "仅放普通 HTTP Header；鉴权头请使用上方的 Bearer 鉴权密钥。",
+              valueType: "text",
+              advanced: true,
+              showIf: { key: "transport", in: ["http"] },
+              keyField: { label: "Header 名" },
+            },
+            {
+              key: "secret_env_map",
+              type: "kv",
+              label: "密钥环境变量重命名映射",
+              help: "左填目标环境变量名，右填「模型与密钥」里的密钥名（如 GITHUB_PERSONAL_ACCESS_TOKEN → WORK_GH_PAT）。",
+              valueType: "text",
+              advanced: true,
+              keyField: { label: "目标变量名" },
+            },
+            {
+              key: "host_env_refs",
+              type: "tags",
+              label: "节点本机环境变量白名单",
+              help: "供节点派活时从目标节点自身环境按变量名读取凭证（Hub 的 secrets.env 永不跨网发送给远端节点）。",
+              placeholder: "输入环境变量名后按回车，如 GITHUB_TOKEN",
+              advanced: true,
+              widen: { when: "add", note: "允许该外部 MCP 在目标节点读取新加入的本机环境变量。" },
+            },
+            num("estimated_tools", "预计暴露工具数", "用于估算单轮上下文开销与软提醒线比对。默认 8。", {
+              default: 8,
+              unit: "个",
+              advanced: true,
+            }),
+          ],
+        }],
+      },
     ],
   },
 };

@@ -10,7 +10,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { modelsConf } from "../config/load.ts";
+import { isOwnSecret, ownSecrets } from "../config/own-secrets.ts";
 import { secret } from "../secrets.ts";
 import { home, TZ } from "../home.ts";
 import { log } from "../log.ts";
@@ -32,15 +32,6 @@ export const localPluginRunner: PluginRunner = ({ exe, cwd, stdin }) => new Prom
   ch.stdin.on("error", () => { /* a plugin that doesn't read stdin */ });
   ch.stdin.end(stdin);
 });
-
-/** the hub's own credentials stay with the hub and the proxy, whatever sources.yaml says */
-function ownSecrets(): Set<string> {
-  const own = new Set(["FEISHU_APP_ID", "FEISHU_APP_SECRET", "RELAY_TOKEN"]);
-  try { for (const e of Object.values(modelsConf().endpoints ?? {})) if (e?.key_ref) own.add(String(e.key_ref)); } catch { /* no models.yaml */ }
-  return own;
-}
-
-const isOwnSecret = (name: string, own: Set<string>) => own.has(name) || /^FCM_/.test(name);
 
 export function commandPoll(runner: () => PluginRunner | undefined): Poll {
   return async (s, st, since, cursor) => {

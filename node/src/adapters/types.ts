@@ -3,9 +3,9 @@
 // sends them. A request the agent makes for our own sbot MCP tool is marked `own`: the gate is on the hub, so the node
 // answers it itself (08 P6/P8) and never makes a card of it.
 import { randomUUID } from "node:crypto";
-import type { AgentEvent, PermissionOption, PermissionRequest } from "../../../protocol/node/v1.ts";
+import type { AgentEvent, ExternalMcpServer, PermissionOption, PermissionRequest } from "../../../protocol/node/v1.ts";
 
-export type { AgentEvent, PermissionOption, PermissionRequest };
+export type { AgentEvent, ExternalMcpServer, PermissionOption, PermissionRequest };
 
 export type Caps = { steer: boolean; resume: boolean; rewind: boolean; permissions: boolean; ask: boolean };
 
@@ -20,6 +20,15 @@ export interface OpenOpts {
   permission?: "strict" | "workspace-auto";
   /** an offline session (lens): only the hub's tools, nothing from this machine (offline.ts says what that means) */
   offline?: boolean;
+  /** #145: memory-only external MCP servers from mcp.yaml (ignored when offline=true) */
+  externalMcp?: ExternalMcpServer[];
+  mcpConflictPolicy?: "untread" | "native";
+  injectUntreadMcp?: boolean;
+  reviewPatterns?: string[];
+  /** Controlled 0700 directory for Claude 0600 temp --mcp-config files */
+  mcpTmpDir?: string;
+  /** Optional home directory override for native MCP name detection (tests) */
+  homeDir?: string;
 }
 
 export interface AgentAdapter {

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import { home } from "../home.ts";
 import { log } from "../log.ts";
-import { CONFIG_FILES, DEFAULTS, parseConfig } from "./schemas.ts";
+import { CONFIG_FILES, DEFAULTS, MCP_CONFLICT_POLICIES, MCP_ENGINES, MCP_GROUPS, MCP_TRANSPORTS, parseConfig } from "./schemas.ts";
 
 type Obj = Record<string, any>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
@@ -321,3 +321,88 @@ export type Activation = "always" | "when_mentioned" | "digest" | "disabled";
 export const groupsConf = () => obj("groups.yaml") as { reviewed?: boolean; default?: Activation; groups?: Record<string, { name?: string; activation?: Activation; reply?: string }> };
 export const reposConf = () => obj("repos.yaml") as Record<string, { url: string; branch?: string }>;
 export const peopleConf = () => obj("people.yaml") as { owner?: { name?: string; ids?: { feishu?: string; wechat?: string } }; [slug: string]: unknown };
+
+export type McpGroup = (typeof MCP_GROUPS)[number];
+export type McpTransport = (typeof MCP_TRANSPORTS)[number];
+export type McpEngine = (typeof MCP_ENGINES)[number];
+export type McpConflictPolicy = (typeof MCP_CONFLICT_POLICIES)[number];
+
+export interface McpServerSpec {
+  id: string;
+  enabled: boolean;
+  group: McpGroup;
+  transport: McpTransport;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  url?: string;
+  headers?: Record<string, string>;
+  bearer_secret?: string;
+  secret_env?: string[];
+  secret_env_map?: Record<string, string>;
+  host_env_refs?: string[];
+  write_capable: boolean;
+  engines?: McpEngine[];
+  estimated_tools: number;
+}
+
+export interface McpConf {
+  inject_untread: boolean;
+  conflict_policy: McpConflictPolicy;
+  soft_tool_limit: number;
+  servers: McpServerSpec[];
+}
+
+const isMcpGroup = (v: unknown): v is McpGroup => typeof v === "string" && (MCP_GROUPS as readonly string[]).includes(v);
+const isMcpEngine = (v: unknown): v is McpEngine => typeof v === "string" && (MCP_ENGINES as readonly string[]).includes(v);
+const strRecord = (v: unknown): Record<string, string> | undefined => {
+  if (!isObj(v)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, val] of Object.entries(v)) {
+    if (typeof val === "string") out[k] = val;
+  }
+  return Object.keys(out).length ? out : undefined;
+};
+
+/** #145: single-source-of-truth external MCP registry (`mcp.yaml`). Missing file safely returns defaults. */
+export function mcpConf(): McpConf {
+  const m = obj("mcp.yaml");
+  const d = DEFAULTS.mcp;
+  const rawServers = Array.isArray(m.servers) ? m.servers : [];
+  const servers: McpServerSpec[] = [];
+  for (const raw of rawServers) {
+    if (!isObj(raw) || typeof raw.id !== "string" || !raw.id) continue;
+    const transport: McpTransport = raw.transport === "http" ? "http" : "stdio";
+    const args = Array.isArray(raw.args) ? raw.args.filter((x): x is string => typeof x === "string") : undefined;
+    const secret_env = Array.isArray(raw.secret_env) ? raw.secret_env.filter((x): x is string => typeof x === "string") : undefined;
+    const host_env_refs = Array.isArray(raw.host_env_refs) ? raw.host_env_refs.filter((x): x is string => typeof x === "string") : undefined;
+    const engines = Array.isArray(raw.engines) ? raw.engines.filter(isMcpEngine) : undefined;
+    const env = strRecord(raw.env);
+    const headers = strRecord(raw.headers);
+    const secret_env_map = strRecord(raw.secret_env_map);
+    servers.push({
+      id: raw.id,
+      enabled: raw.enabled !== false,
+      group: isMcpGroup(raw.group) ? raw.group : "custom",
+      transport,
+      ...(typeof raw.command === "string" && raw.command ? { command: raw.command } : {}),
+      ...(args?.length ? { args } : {}),
+      ...(env ? { env } : {}),
+      ...(typeof raw.url === "string" && raw.url ? { url: raw.url } : {}),
+      ...(headers ? { headers } : {}),
+      ...(typeof raw.bearer_secret === "string" && raw.bearer_secret ? { bearer_secret: raw.bearer_secret } : {}),
+      ...(secret_env?.length ? { secret_env } : {}),
+      ...(secret_env_map ? { secret_env_map } : {}),
+      ...(host_env_refs?.length ? { host_env_refs } : {}),
+      write_capable: raw.write_capable === true,
+      ...(engines?.length ? { engines } : {}),
+      estimated_tools: Math.max(1, Math.round(num(raw.estimated_tools, 8))),
+    });
+  }
+  return {
+    inject_untread: typeof m.inject_untread === "boolean" ? m.inject_untread : d.inject_untread,
+    conflict_policy: m.conflict_policy === "native" ? "native" : d.conflict_policy,
+    soft_tool_limit: Math.max(5, Math.round(num(m.soft_tool_limit, d.soft_tool_limit))),
+    servers,
+  };
+}

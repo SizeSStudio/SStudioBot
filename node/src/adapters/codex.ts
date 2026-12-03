@@ -8,6 +8,7 @@ import { Channel, Table, errText, toMs, type AgentAdapter, type Answer, type Ope
 import { TaskPolicy, type WorkerAsk } from "./policy.ts";
 import { JsonRpc, killTree, spawnAgent, type Spawned } from "./rpc.ts";
 import { looksLikeQuota, resetFromText } from "./quota.ts";
+import { dedupeExternalMcp, detectNativeMcpNames, toCodexMcpConfig, writeCapableMcpSet } from "./mcp-translate.ts";
 
 type S = { ch: Channel; pol: TaskPolicy; rpc: JsonRpc; sp: Spawned; turnId?: string; running: boolean; changes: Map<string, unknown>; resetsAt?: number; released: boolean; interrupting: boolean; end(): void };
 
@@ -63,11 +64,29 @@ export function codexAdapter(o: CodexOpts): AgentAdapter {
     pid: (ref) => t.find(ref)?.sp.proc.pid,
   };
 
+  function resolveCodexMcp(x: OpenOpts) {
+    const ext = !x.offline && x.externalMcp?.length
+      ? dedupeExternalMcp(x.externalMcp, detectNativeMcpNames("codex", x.homeDir), x.mcpConflictPolicy ?? "untread")
+      : [];
+    const mapped = toCodexMcpConfig(ext);
+    return { ext, ...mapped };
+  }
+
   async function start(x: OpenOpts): Promise<S> {
-    const sp = spawnAgent(o.bin, [...(o.args ?? []), "app-server"], { cwd: x.cwd, env: x.env });
+    const { ext, extraEnv } = resolveCodexMcp(x);
+    const procEnv = Object.keys(extraEnv).length ? { ...x.env, ...extraEnv } : x.env;
+    const sp = spawnAgent(o.bin, [...(o.args ?? []), "app-server"], { cwd: x.cwd, env: procEnv });
     const rpc = new JsonRpc(sp.proc, false);
     // closing stdin ends app-server; the group kill is for whatever it left running
-    const s: S = { ch: new Channel(), pol: new TaskPolicy(x.permission, x.cwd), rpc, sp, running: false, changes: new Map(), released: false, interrupting: false, end: () => { sp.proc.stdin?.end(); setTimeout(() => killTree(sp.proc), 3000).unref(); } };
+    const s: S = {
+      ch: new Channel(),
+      pol: new TaskPolicy(x.permission, x.cwd, {
+        reviewPatterns: x.reviewPatterns,
+        writeCapableMcp: writeCapableMcpSet(ext),
+      }),
+      rpc, sp, running: false, changes: new Map(), released: false, interrupting: false,
+      end: () => { sp.proc.stdin?.end(); setTimeout(() => killTree(sp.proc), 3000).unref(); },
+    };
     try { await rpc.call("initialize", { clientInfo: { name: "sbot_node", title: "sbot node", version: "1" } }); }
     catch (e) { killTree(sp.proc); throw new Error(`codex app-server 起不来：${errText(e)} ${sp.stderrTail().slice(-500)}`); }
     rpc.notify("initialized", {});
@@ -88,13 +107,19 @@ export function codexAdapter(o: CodexOpts): AgentAdapter {
     });
   }
 
-  const params = (x: OpenOpts) => ({
-    cwd: x.cwd,
-    ...(o.model ? { model: o.model } : {}),
-    approvalPolicy: x.permission === "workspace-auto" ? "on-request" : "untrusted",
-    sandbox: "workspace-write",
-    config: { "mcp_servers.sbot.command": x.mcp.command, "mcp_servers.sbot.args": x.mcp.args, "mcp_servers.sbot.env": x.mcp.env },
-  });
+  const params = (x: OpenOpts) => {
+    const { config: extConfig } = resolveCodexMcp(x);
+    const baseConfig: Record<string, unknown> = x.offline || x.injectUntreadMcp !== false
+      ? { "mcp_servers.sbot.command": x.mcp.command, "mcp_servers.sbot.args": x.mcp.args, "mcp_servers.sbot.env": x.mcp.env }
+      : {};
+    return {
+      cwd: x.cwd,
+      ...(o.model ? { model: o.model } : {}),
+      approvalPolicy: x.permission === "workspace-auto" ? "on-request" : "untrusted",
+      sandbox: "workspace-write",
+      config: { ...baseConfig, ...extConfig },
+    };
+  };
 
   async function turn(ref: string, text: string) {
     const s = t.get(ref);

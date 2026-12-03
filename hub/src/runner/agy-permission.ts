@@ -23,6 +23,8 @@ export interface PermissionEnv {
   ownTool: boolean;
   /** explicit user-configured review patterns (default empty); hits trigger a glance approval card */
   reviewPatterns?: readonly string[];
+  /** #145: external MCP server IDs marked write_capable in mcp.yaml (used in controlled mode; bold follows PD-01) */
+  writeCapableMcpIds?: ReadonlySet<string>;
   /** optional trace sink; records sanitized verdict metadata (never rawInput or private content) */
   trace?: { db: Db; traceId: string; runId?: string };
 }
@@ -284,7 +286,16 @@ function classifyNativeCore(r: NativeRequest, env: PermissionEnv): Verdict {
     return out.length ? { act: "ask", why: `写到工作区外（${out[0]}）`, cls: "edit:outside" } : { act: "allow", why: "工作区内改动" };
   }
   if (mcpName) {
-    return MCP_WRITE.test(mcpName.replace(/^[\w-]+?__/, "")) ? { act: "ask", why: `MCP 往外写（${mcpName}）`, cls: `mcp:${mcpName}` } : { act: "allow", why: "MCP 只读" };
+    const low = mcpName.toLowerCase();
+    const markedWrite = env.writeCapableMcpIds
+      ? [...env.writeCapableMcpIds].some((id) => {
+          const lid = id.toLowerCase();
+          return low === lid || low.startsWith(`${lid}__`) || low.startsWith(`${lid}:`) || low.startsWith(`${lid}_`);
+        })
+      : false;
+    return markedWrite || MCP_WRITE.test(mcpName.replace(/^[\w-]+?__/, ""))
+      ? { act: "ask", why: `MCP 往外写（${mcpName}）`, cls: `mcp:${mcpName}` }
+      : { act: "allow", why: "MCP 只读" };
   }
   // switch_mode (could leave the agent's permission mode) and anything unknown: ask
   return { act: "ask", why: `没见过的操作（${kind || "unknown"}）`, cls: `other:${kind || "unknown"}` };

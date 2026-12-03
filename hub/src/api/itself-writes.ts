@@ -8,6 +8,8 @@
 //   - secrets: secrets-edit.ts writeSecret; the route is in NO_BODY_DIGEST (client_ops keeps neither the value nor a
 //     hash of it), the answer is { name, set, replaced }, and nothing here logs a body
 //   - proposals: approve / reject go through approvals.decide (the card's own path); rollback is improve/proposals.ts
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
 import type { z } from "zod";
 import {
   ConfigChangesQuery, ConfigPutReq, ConfigRollbackReq, FeishuGroupsReviewReq, FeishuQrApplyReq, FeishuSyncLarkReq, FormPreviewReq, FormSaveReq, GroupModeReq, LearnedQuery,
@@ -19,6 +21,7 @@ import { feishuAuthFlows } from "../channels/feishu/auth-flow.ts";
 import { confirmGroupsReview } from "../channels/feishu/observer.ts";
 import { ConfigError } from "../config/write.ts";
 import { configChanges, formPayload, listConfig, previewForm, putRaw, readRaw, rollbackTo, saveForm, setGroupMode, setTierModel, type EditCtx, type Saved } from "../config/edit.ts";
+import { gateConf, groupsConf, peopleConf, reposConf, sourcesConf } from "../config/load.ts";
 import { isOwnSecret, ownSecrets } from "../config/own-secrets.ts";
 import type { Db, Row } from "../db/db.ts";
 import { dismissalView } from "../improve/dismiss.ts";
@@ -26,6 +29,7 @@ import { listLearned, veto } from "../improve/learned.ts";
 import { decideHeldOrRollback } from "../improve/proposals.ts";
 import { kickLens } from "../lens/lens.ts";
 import { listSecrets, SecretRefused, writeSecret } from "../secrets-edit.ts";
+import { pluginsDir } from "../sources/command.ts";
 import type { Caller } from "./authz.ts";
 import { activationIn } from "./itself-status.ts";
 import { withOp, withOpAsync, type Out } from "./ops.ts";
@@ -53,25 +57,197 @@ const CONFIG_FILE = "([a-z][a-z0-9_-]{0,40}\\.yaml)";
 
 export function itselfWriteRoutes(d: ItselfWriteDeps): { method: Req["method"]; path: string; fn: H }[] {
   const { db, blobs } = d;
-  const formContext = (_file: string) => {
+  const formContext = (file: string) => {
+    const safe = <T,>(f: () => T, fallback: T): T => {
+      try { return f(); } catch { return fallback; }
+    };
+    type Opt = { value: string; label: string; help?: string; warn?: boolean };
+
     const all = listSecrets(d.secretsFile);
     const own = ownSecrets();
-    const secretsOpts = all.map((s) => ({
+    const secretsOpts: Opt[] = all.map((s) => ({
       value: s.name,
       label: s.set ? s.name : `${s.name}（未设值）`,
       ...(s.set ? {} : { warn: true }),
     }));
-    const pluginSecretsOpts = all
+    const pluginSecretsOpts: Opt[] = all
       .filter((s) => !isOwnSecret(s.name, own))
       .map((s) => ({
         value: s.name,
         label: s.set ? s.name : `${s.name}（未设值）`,
         ...(s.set ? {} : { warn: true }),
       }));
+
+    // repos: keys from repos.yaml
+    const reposOpts: Opt[] = safe(
+      () => Object.keys(reposConf() ?? {}).sort().map((name) => ({ value: name, label: name })),
+      [],
+    );
+
+    // plugins: valid plugin directories under pluginsDir()/sources (empty array if absent)
+    const pluginsOpts: Opt[] = safe(() => {
+      const dir = join(pluginsDir(), "sources");
+      if (!existsSync(dir)) return [];
+      const names = readdirSync(dir, { withFileTypes: true })
+        .filter((e) => {
+          if (!/^[a-z0-9][a-z0-9_-]*$/.test(e.name)) return false;
+          if (e.isDirectory()) return true;
+          if (e.isSymbolicLink()) {
+            try { return statSync(join(dir, e.name)).isDirectory(); } catch { return false; }
+          }
+          return false;
+        })
+        .map((e) => e.name)
+        .sort();
+      return names.map((name) => {
+        const hasRun = existsSync(join(dir, name, "run"));
+        return hasRun
+          ? { value: name, label: name }
+          : { value: name, label: name, help: "缺少 run 入口", warn: true };
+      });
+    }, []);
+
+    // chats: non-p2p rows from chats table + configured groups.yaml entries not yet seen in DB
+    const chatsOpts: Opt[] = (() => {
+      const out: Opt[] = [];
+      const seen = new Set<string>();
+      const rows = safe(
+        () => db.all<Row>(
+          "SELECT chat_id, name, channel, external, muted FROM chats WHERE COALESCE(chat_mode, '') <> 'p2p' ORDER BY seen_at DESC, name ASC LIMIT 500",
+        ),
+        [],
+      );
+      const grpConf = safe(() => groupsConf().groups ?? {}, {} as Record<string, { name?: string }>);
+      for (const r of rows) {
+        const id = String(r.chat_id ?? "");
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const name = String(r.name || grpConf[id]?.name || "").trim();
+        const ch = String(r.channel ?? "feishu");
+        const help = [
+          Number(r.external) === 1 ? "外部群" : "",
+          Number(r.muted) === 1 ? "免打扰" : "",
+          ch && ch !== "feishu" ? ch : "",
+        ].filter(Boolean).join(" · ");
+        out.push({ value: id, label: name || id, ...(help ? { help } : {}) });
+      }
+      for (const [id, entry] of Object.entries(grpConf)) {
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const name = typeof entry?.name === "string" ? entry.name.trim() : "";
+        out.push({ value: id, label: name || id });
+      }
+      return out;
+    })();
+
+    // persons: active persons from person_aliases/persons + people.yaml (people.yaml picker only offers Feishu ou_ IDs)
+    const personsOpts: Opt[] = (() => {
+      const out: Opt[] = [];
+      const seen = new Set<string>();
+      const feishuOnly = file === "people.yaml";
+      const aliasRows = safe(
+        () => db.all<Row>(
+          feishuOnly
+            ? "SELECT a.alias, a.kind, p.name FROM person_aliases a JOIN persons p ON p.id = a.person_id WHERE a.kind = 'feishu' AND p.status = 'active' ORDER BY p.last_seen DESC, p.id DESC LIMIT 500"
+            : "SELECT a.alias, a.kind, p.name FROM person_aliases a JOIN persons p ON p.id = a.person_id WHERE p.status = 'active' ORDER BY CASE WHEN a.kind = 'feishu' THEN 0 ELSE 1 END, p.last_seen DESC, p.id DESC LIMIT 500",
+        ),
+        [],
+      );
+      for (const r of aliasRows) {
+        const alias = String(r.alias ?? "").trim();
+        if (!alias || seen.has(alias)) continue;
+        if (feishuOnly && !alias.startsWith("ou_")) continue;
+        seen.add(alias);
+        const name = String(r.name ?? "").trim();
+        const kind = String(r.kind ?? "");
+        const help = kind && kind !== "feishu" ? `${kind}: ${alias}` : alias;
+        out.push({ value: alias, label: name || alias, help });
+      }
+      const pConf = safe(() => peopleConf(), {});
+      for (const [slug, raw] of Object.entries(pConf)) {
+        if (slug === "owner" || !raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        const entry = raw as { name?: unknown; relation?: unknown; ids?: { feishu?: unknown; wechat?: unknown } };
+        const name = typeof entry.name === "string" ? entry.name.trim() : "";
+        const rel = typeof entry.relation === "string" ? entry.relation.trim() : "";
+        const ids = entry.ids && typeof entry.ids === "object" ? entry.ids : undefined;
+        const feishuId = typeof ids?.feishu === "string" ? ids.feishu.trim() : "";
+        const wechatId = typeof ids?.wechat === "string" ? ids.wechat.trim() : "";
+        if (feishuId && (!feishuOnly || feishuId.startsWith("ou_")) && !seen.has(feishuId)) {
+          seen.add(feishuId);
+          out.push({ value: feishuId, label: name || slug, ...(rel ? { help: `${rel} · ${feishuId}` } : { help: feishuId }) });
+        } else if (!feishuOnly && wechatId && !seen.has(wechatId)) {
+          seen.add(wechatId);
+          out.push({ value: wechatId, label: name || slug, ...(rel ? { help: `${rel} · wechat` } : { help: `wechat: ${wechatId}` }) });
+        }
+      }
+      if (!feishuOnly) {
+        const bareRows = safe(
+          () => db.all<Row>(
+            "SELECT p.id, p.name, p.slug, p.config_key FROM persons p WHERE p.status = 'active' AND NOT EXISTS (SELECT 1 FROM person_aliases a WHERE a.person_id = p.id) ORDER BY p.last_seen DESC, p.id DESC LIMIT 200",
+          ),
+          [],
+        );
+        for (const r of bareRows) {
+          const val = String(r.config_key || r.slug || `person:${r.id}`).trim();
+          if (!val || seen.has(val)) continue;
+          seen.add(val);
+          const name = String(r.name ?? "").trim();
+          out.push({ value: val, label: name || val });
+        }
+      }
+      return out;
+    })();
+
+    // nodes: online / registered non-removed nodes from nodes + devices
+    const NODE_STATUS_ZH: Record<string, string> = { online: "在线", offline: "离线", draining: "排空中", outdated: "需升级" };
+    const nodesOpts: Opt[] = safe(
+      () => db.all<Row>(
+        "SELECT n.device_id, n.status, n.os, d.name FROM nodes n LEFT JOIN devices d ON d.id = n.device_id WHERE d.removed_at IS NULL ORDER BY CASE WHEN n.status = 'online' THEN 0 ELSE 1 END, n.device_id ASC",
+      ),
+      [],
+    ).map((r) => {
+      const id = String(r.device_id ?? "");
+      const name = String(r.name ?? "").trim();
+      const st = String(r.status ?? "offline");
+      const os = String(r.os ?? "").trim();
+      const help = [NODE_STATUS_ZH[st] ?? st, os].filter(Boolean).join(" · ");
+      return {
+        value: id,
+        label: name || (id === "local" ? "本机节点 (local)" : id),
+        ...(help ? { help } : {}),
+      };
+    });
+
+    // places: common channels + configured sources + known chats + existing gate.yaml attention.places keys
+    const placesOpts: Opt[] = (() => {
+      const out: Opt[] = [];
+      const seen = new Set<string>();
+      const push = (opt: Opt) => {
+        if (!opt.value || seen.has(opt.value)) return;
+        seen.add(opt.value);
+        out.push(opt);
+      };
+      push({ value: "feishu_dm", label: "别人发给我的私聊" });
+      for (const s of safe(() => sourcesConf().sources, [])) {
+        push({ value: s.id, label: `信息源 ${s.id}`, ...(s.kind ? { help: s.kind } : {}) });
+      }
+      for (const c of chatsOpts) push(c);
+      for (const key of Object.keys(safe(() => gateConf().attention.places, {})).sort()) {
+        push({ value: key, label: key });
+      }
+      return out;
+    })();
+
     return {
       options: {
         secrets: secretsOpts,
         plugin_secrets: pluginSecretsOpts,
+        repos: reposOpts,
+        plugins: pluginsOpts,
+        chats: chatsOpts,
+        persons: personsOpts,
+        nodes: nodesOpts,
+        places: placesOpts,
       },
       usage: {},
     };

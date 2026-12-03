@@ -273,11 +273,23 @@ test("codex, acp, and pi translators produce exact native protocol shapes and en
   ]);
   try {
     piExtension({ registerMcpServer: (name, o) => registered.push({ name, o }) });
+    assert.equal("UT_NODE_PI_EXTRA_MCP" in process.env, false, "pi-ext must delete UT_NODE_PI_EXTRA_MCP after valid consumption");
+    assert.equal(process.env.UT_NODE_PI_EXTRA_MCP, undefined);
+
+    // Malformed JSON must still remove UT_NODE_PI_EXTRA_MCP via finally
+    process.env.UT_NODE_PI_EXTRA_MCP = "{malformed-json";
+    piExtension({ registerMcpServer: (name, o) => registered.push({ name, o }) });
+    assert.equal("UT_NODE_PI_EXTRA_MCP" in process.env, false, "pi-ext must delete UT_NODE_PI_EXTRA_MCP even on malformed JSON");
+
+    // Non-array JSON must also remove UT_NODE_PI_EXTRA_MCP via finally
+    process.env.UT_NODE_PI_EXTRA_MCP = JSON.stringify({ not: "array" });
+    piExtension({ registerMcpServer: (name, o) => registered.push({ name, o }) });
+    assert.equal("UT_NODE_PI_EXTRA_MCP" in process.env, false, "pi-ext must delete UT_NODE_PI_EXTRA_MCP on non-array JSON");
   } finally {
     if (prevMain === undefined) delete process.env.SBOT_NODE_PI_MCP; else process.env.SBOT_NODE_PI_MCP = prevMain;
     if (prevExtra === undefined) delete process.env.UT_NODE_PI_EXTRA_MCP; else process.env.UT_NODE_PI_EXTRA_MCP = prevExtra;
   }
-  assert.deepEqual(registered.map((r) => r.name), ["sbot", "github-work"]);
+  assert.deepEqual(registered.map((r) => r.name), ["sbot", "github-work", "sbot", "sbot"]);
   assert.equal(registered[1]?.o.exposure, "direct");
 
   // Direct resolveNodeExternalMcp test: resolves allowed host_env_refs & blocks forbidden ones

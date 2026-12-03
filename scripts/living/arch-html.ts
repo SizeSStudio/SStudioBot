@@ -1,6 +1,6 @@
 // Self-contained single-file HTML renderer for UnTread Reality Architecture Workbench.
 // Organized around 4 Architecture Review questions:
-//   Tab 1: Overall System Architecture & Trust Boundaries + 6-Subsystem Capability Map
+//   Tab 1: Overall System Architecture & Trust Boundaries + Active Subsystem Capability Map
 //   Tab 2: Subsystem Internal Architecture & Module Capabilities (interactive drill-down)
 //   Tab 3: End-to-End Core Data Flows (interactive swimlane/step diagrams + gates)
 //   Tab 4: Live Code Inventory (API routes, SQLite tables, import edges, hotspots)
@@ -114,7 +114,7 @@ export function renderArchHtml(snapshot: ArchSnapshot): string {
           </div>
           <div class="diagram-frame" id="overview-svg-host">${overviewSvg}</div>
         </section>
-        <section class="sub-grid-wrap" aria-label="6 大活跃子系统能力总览">
+        <section class="sub-grid-wrap" aria-label="${snapshot.architecture.subsystems.length} 大活跃子系统能力总览">
           <div class="sub-grid" id="mount-overview-cards"></div>
         </section>
         <details class="acc">

@@ -417,3 +417,148 @@ test("secrets: PUT writes secrets.env 0600 and the value is nowhere else — db,
   assert.ok(db.one("SELECT 1 FROM config_changes WHERE diff = 'cleared FAKE_TEST_KEY'"));
   s.done();
 });
+
+test("config form context.options populates all 8 dynamic option sources (repos, plugins, chats, persons, nodes, places, secrets, plugin_secrets)", async () => {
+  const s = await setup(
+    "itself-form-context",
+    {
+      "models.yaml": [
+        "endpoints:",
+        "  ep1: { base_url: \"https://llm.example.invalid/v1\", auth: bearer, key_ref: FAKE_MODEL_KEY }",
+        "tiers:",
+        "  chat: { endpoint: ep1, model: m }",
+        "  work: { endpoint: ep1, model: m }",
+        "  light: { endpoint: ep1, model: m }",
+      ].join("\n") + "\n",
+      "repos.yaml": [
+        "demo-app: { url: \"https://example.invalid/org/demo-app.git\", branch: main }",
+        "alpha-lib: { url: \"https://example.invalid/org/alpha-lib.git\" }",
+      ].join("\n") + "\n",
+      "groups.yaml": [
+        "default: when_mentioned",
+        "groups:",
+        "  oc_fake_cfg_only: { name: \"仅配置虚构群\", activation: always }",
+      ].join("\n") + "\n",
+      "people.yaml": [
+        "owner:",
+        "  name: \"测试用户\"",
+        "  ids: { feishu: \"ou_fake_owner_00\" }",
+        "lin-er:",
+        "  name: \"林二\"",
+        "  relation: \"同事\"",
+        "  ids: { feishu: \"ou_fake_lin2\" }",
+        "chen-san:",
+        "  name: \"陈三\"",
+        "  relation: \"朋友\"",
+        "  ids: { wechat: \"wx_fake_chen3\" }",
+      ].join("\n") + "\n",
+      "sources.yaml": [
+        "sources:",
+        "  - id: fake-feed",
+        "    kind: fetch",
+        "    url: \"https://news.example.invalid/rss\"",
+        "    every: 30m",
+      ].join("\n") + "\n",
+      "gate.yaml": [
+        "attention:",
+        "  places:",
+        "    custom_place_key: 15",
+      ].join("\n") + "\n",
+    },
+    "FAKE_MODEL_KEY=fictional-model-secret\nFAKE_PLUGIN_KEY=fictional-plugin-secret\n",
+  );
+  const { db, h } = s;
+  const prevPlugins = process.env.UT_PLUGINS;
+  try {
+    // Seed DB: chats (1 group + 1 p2p that should be excluded), persons + aliases, nodes (online, offline, revoked)
+    db.run("INSERT INTO chats(chat_id, channel, name, external, muted, chat_mode, seen_at) VALUES (?, 'feishu', ?, 1, 0, 'group', ?)", "oc_fake_grp1", "项目虚构群", T0 + 1000);
+    db.run("INSERT INTO chats(chat_id, channel, name, external, muted, chat_mode, seen_at) VALUES (?, 'feishu', ?, 0, 0, 'p2p', ?)", "oc_fake_p2p", "私聊不进群表", T0 + 2000);
+
+    const p1 = Number(db.run("INSERT INTO persons(name, slug, status, last_seen, created_at) VALUES (?, ?, 'active', ?, ?)", "张一", "zhang-yi", T0 + 500, T0).lastInsertRowid);
+    db.run("INSERT INTO person_aliases(kind, alias, person_id, src, ts) VALUES ('feishu', ?, ?, 'test', ?)", "ou_fake_zhang1", p1, T0);
+    db.run("INSERT INTO persons(name, slug, status, last_seen, created_at) VALUES (?, ?, 'active', ?, ?)", "无别名人", "bare-person", T0 + 200, T0);
+    const pHidden = Number(db.run("INSERT INTO persons(name, slug, status, last_seen, created_at) VALUES (?, ?, 'hidden', ?, ?)", "已隐藏", "hidden-person", T0, T0).lastInsertRowid);
+    db.run("INSERT INTO person_aliases(kind, alias, person_id, src, ts) VALUES ('feishu', ?, ?, 'test', ?)", "ou_fake_hidden", pHidden, T0);
+
+    const nodeOnlineId = "a".repeat(64);
+    const nodeRevokedId = "b".repeat(64);
+    db.run("INSERT INTO devices(id, role, name, public_key, created_at) VALUES (?, 'node', 'MacStudio-Test', ?, ?)", nodeOnlineId, Buffer.alloc(32, 11), T0);
+    db.run("INSERT INTO devices(id, role, name, public_key, created_at, removed_at) VALUES (?, 'node', 'Removed-Node', ?, ?, ?)", nodeRevokedId, Buffer.alloc(32, 12), T0, T0 + 10);
+    db.run("INSERT INTO nodes(device_id, os, status, status_at) VALUES ('local', 'darwin', 'offline', ?)", T0);
+    db.run("INSERT INTO nodes(device_id, os, status, status_at) VALUES (?, 'darwin', 'online', ?)", nodeOnlineId, T0);
+    db.run("INSERT INTO nodes(device_id, os, status, status_at) VALUES (?, 'linux', 'online', ?)", nodeRevokedId, T0);
+
+    // 1. Missing plugins directory -> plugins returns []
+    process.env.UT_PLUGINS = join(h.root, "no-such-plugins-dir");
+    const rMissing = await s.call("GET", "/api/v1/config/sources.yaml/form");
+    assert.equal(rMissing.status, 200, JSON.stringify(rMissing.body));
+    const optsMissing = (rMissing.body as { context: { options: Record<string, { value: string; label: string; help?: string; warn?: boolean }[]> } }).context.options;
+    assert.deepEqual(optsMissing.plugins, []);
+
+    // 2. Populated plugins directory (valid dir with run, valid dir without run, invalid name, regular file)
+    const pluginsRoot = join(h.root, "plugins");
+    const srcPlugins = join(pluginsRoot, "sources");
+    mkdirSync(join(srcPlugins, "rss-reader"), { recursive: true });
+    writeFileSync(join(srcPlugins, "rss-reader", "run"), "#!/bin/sh\nexit 0\n");
+    mkdirSync(join(srcPlugins, "draft-plugin"), { recursive: true });
+    mkdirSync(join(srcPlugins, ".hidden-dir"), { recursive: true });
+    mkdirSync(join(srcPlugins, "Bad Name"), { recursive: true });
+    writeFileSync(join(srcPlugins, "plain-file"), "not a dir");
+    process.env.UT_PLUGINS = pluginsRoot;
+
+    const rSrc = await s.call("GET", "/api/v1/config/sources.yaml/form");
+    assert.equal(rSrc.status, 200, JSON.stringify(rSrc.body));
+    const opts = (rSrc.body as { context: { options: Record<string, { value: string; label: string; help?: string; warn?: boolean }[]> } }).context.options;
+
+    // secrets & plugin_secrets
+    assert.ok(opts.secrets!.some((o) => o.value === "FAKE_MODEL_KEY"));
+    assert.ok(opts.secrets!.some((o) => o.value === "FAKE_PLUGIN_KEY"));
+    assert.ok(!opts.plugin_secrets!.some((o) => o.value === "FAKE_MODEL_KEY"), "model endpoint key must be excluded from plugin_secrets");
+    assert.ok(opts.plugin_secrets!.some((o) => o.value === "FAKE_PLUGIN_KEY"));
+
+    // repos
+    assert.deepEqual(opts.repos!.map((o) => o.value), ["alpha-lib", "demo-app"]);
+
+    // plugins
+    assert.deepEqual(opts.plugins!.map((o) => o.value), ["draft-plugin", "rss-reader"]);
+    assert.equal(opts.plugins!.find((o) => o.value === "rss-reader")?.warn, undefined);
+    assert.equal(opts.plugins!.find((o) => o.value === "draft-plugin")?.warn, true);
+
+    // chats (DB non-p2p + groups.yaml fallback, excluding p2p)
+    assert.deepEqual(opts.chats!.map((o) => o.value), ["oc_fake_grp1", "oc_fake_cfg_only"]);
+    assert.equal(opts.chats![0]!.label, "项目虚构群");
+    assert.match(opts.chats![0]!.help ?? "", /外部群/);
+    assert.equal(opts.chats![1]!.label, "仅配置虚构群");
+
+    // persons (sources.yaml includes Feishu aliases, people.yaml entries, and bare active persons; excludes hidden/owner)
+    const personVals = opts.persons!.map((o) => o.value);
+    assert.ok(personVals.includes("ou_fake_zhang1"));
+    assert.ok(personVals.includes("ou_fake_lin2"));
+    assert.ok(personVals.includes("wx_fake_chen3"));
+    assert.ok(personVals.includes("bare-person"));
+    assert.ok(!personVals.includes("ou_fake_hidden"));
+    assert.ok(!personVals.includes("ou_fake_owner_00"));
+
+    // people.yaml restricts persons picker to Feishu ou_ IDs
+    const rPeople = await s.call("GET", "/api/v1/config/people.yaml/form");
+    assert.equal(rPeople.status, 200, JSON.stringify(rPeople.body));
+    const peopleOpts = (rPeople.body as { context: { options: Record<string, { value: string; label: string }[]> } }).context.options.persons!;
+    assert.deepEqual(peopleOpts.map((o) => o.value), ["ou_fake_zhang1", "ou_fake_lin2"]);
+
+    // nodes (online first, revoked excluded)
+    assert.deepEqual(opts.nodes!.map((o) => o.value), [nodeOnlineId, "local"]);
+    assert.equal(opts.nodes![0]!.label, "MacStudio-Test");
+    assert.match(opts.nodes![0]!.help ?? "", /在线/);
+    assert.equal(opts.nodes![1]!.label, "本机节点 (local)");
+
+    // places (feishu_dm + sources + chats + existing gate.yaml attention.places keys)
+    const rGate = await s.call("GET", "/api/v1/config/gate.yaml/form");
+    assert.equal(rGate.status, 200, JSON.stringify(rGate.body));
+    const placesVals = (rGate.body as { context: { options: Record<string, { value: string; label: string }[]> } }).context.options.places!.map((o) => o.value);
+    assert.deepEqual(placesVals, ["feishu_dm", "fake-feed", "oc_fake_grp1", "oc_fake_cfg_only", "custom_place_key"]);
+  } finally {
+    if (prevPlugins === undefined) delete process.env.UT_PLUGINS;
+    else process.env.UT_PLUGINS = prevPlugins;
+    s.done();
+  }
+});

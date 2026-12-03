@@ -176,7 +176,7 @@ function buildPolicyRoots(d: LocalImageDeps): PolicyRoots {
   const allowedSet = new Set<string>();
   addBothForms(allowedSet, userHome);
   addBothForms(allowedSet, sysTmp);
-  if (process.platform !== "win32") addBothForms(allowedSet, "/tmp");
+  if (process.platform !== "win32" && d.envDirs?.tmpdir === undefined) addBothForms(allowedSet, "/tmp");
   for (const extra of d.envDirs?.extraAllowedRoots ?? []) addBothForms(allowedSet, extra);
 
   const deniedSet = new Set<string>();

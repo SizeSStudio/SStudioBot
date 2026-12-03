@@ -278,6 +278,22 @@ describe("GET /api/v1/local-image security and chunked proxy", () => {
     assert.equal(serveLocalImage(deps, reqOf({ path: realOutside }), CLI_CALLER).status, 403);
     assert.equal(serveLocalImage(deps, reqOf({ path: join(outsideDir, "missing.png") }), CLI_CALLER).status, 403);
     assert.equal(serveLocalImage(deps, reqOf({ path: "/etc/hosts.png" }), CLI_CALLER).status, 403);
+
+    // Regression: when envDirs.tmpdir is explicitly overridden, an outside dir under POSIX /tmp must NOT inherit /tmp allowlist,
+    // while production default mode (without envDirs.tmpdir override) still serves /tmp cleanly (including macOS /tmp -> /private/tmp).
+    if (process.platform !== "win32") {
+      const tmpOutside = mkdtempSync(join("/tmp", "ut-local-img-tmp-outside-"));
+      try {
+        const tmpOutsidePng = join(tmpOutside, "outside.png");
+        writeFileSync(tmpOutsidePng, PNG_1X1);
+        assert.equal(serveLocalImage(deps, reqOf({ path: tmpOutsidePng }), CLI_CALLER).status, 403);
+        assert.equal(serveLocalImage(deps, reqOf({ path: join(tmpOutside, "missing.png") }), CLI_CALLER).status, 403);
+        const defaultTmpDeps: LocalImageDeps = { ...deps, envDirs: { homedir: fakeUserHome } };
+        assert.equal(serveLocalImage(defaultTmpDeps, reqOf({ path: tmpOutsidePng }), CLI_CALLER).status, 200);
+      } finally {
+        rmSync(tmpOutside, { recursive: true, force: true });
+      }
+    }
   });
 
   it("12. blocks full sensitive directory matrix with 403 (both existing and missing, case-insensitive)", () => {

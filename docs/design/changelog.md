@@ -2,6 +2,12 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### Markdown 受控渲染本机绝对路径图片（#143，2026-12-03）
+更新 `tech/02-protocol.md`、`tech/07-clients.md`：
+- **协议纯加法与 512 KiB 分片契约**：新增 `protocol/api/local-image.ts`（`LocalImageQuery`、`LocalImageRes`、`LOCAL_IMAGE_MAX_BYTES = 10 MiB`、`LOCAL_SVG_MAX_BYTES = 1 MiB`），在 `protocol/schemas.ts` 注册 `GET /api/v1/local-image`（`BLOB_CHUNK = 512 KiB` 分片 + 弱 `etag`/`if_match`，确保单帧 JSON 稳低于 Noise `FRAME_MAX` 1 MiB）。
+- **Hub 7 步纵深防御只读代理**：新增 `hub/src/api/local-image.ts` 并挂载至 `/api/v1`。每次分片请求无状态复核：`client` 角色与生产态 `devices` 存活校验（`node`/未配对/已移除设备一律 403）、扩展名白名单与词法根目录/敏感目录前置拦截（消除 403/404 存在性探测侧信道）、`realpathSync.native` 符号链接解析与大小写不敏感黑名单二次校验（硬拒 `~/.ssh`、`~/.gnupg`、`~/.aws`、`~/.kube`、`~/.lark-cli`、`~/.feishu`、`~/.config/lark*`、`~/.config/gh`、`~/.config/{ut,sbot}/keys`、`~/Library/Application Support/UnTread`、Hub `keys/`、`secrets.env`、`config/`、`db/`、`blobs/`、`agent-home/{self,body,private}/` 及任意 `.env`）、`lstat` + `O_NOFOLLOW | O_NONBLOCK` + `fstat` dev/ino 防 TOCTOU 与 FIFO 阻塞、光栅魔数强校验及 SVG 四重 Fail-Closed 静态审计（零 `<script>`、零事件属性、零 `<!DOCTYPE>/<!ENTITY>`、零外部 URL 与 `<?xml-stylesheet?>`）。
+- **Web/桌面端受控内联渲染与 Electron 同源 `blob:` 放行**：新增纯 TS `clients/web/src/lib/local-image.ts`（路径/本地 `file://` 解析与单次 percent-decoding、分片拉取、并发去重、引用计数与空闲 LRU `revokeObjectURL` 缓存池）及 `clients/web/src/components/LocalMarkdownImage.tsx`（仅渲染 `startsWith('blob:')` 图片，流式未闭合时等待，失败展示纯 React 占位卡片、原路径与重试按钮；远程 `http(s)`、`//`、`data:` 图片继续 100% 保持静态占位零外部请求）。Electron `clients/desktop/protocol.ts` 将 CSP `img-src` 扩充为 `'self' data: blob:`，`clients/desktop/main.ts` `webRequest` 仅放行同源 `blob:ut-app://app/`，保持 `--selftest` `external: []`、`cspErrors: []`。
+
 ### 需要跟进事项的自动整理重构与「等你 / 等对方」活状态追踪（#136，2026-12-03）
 更新 §读2.5、§读3.2（同步更新 `tech/02-protocol.md`）：
 - **打破 0 事项冷启动死锁与两层协同自动整理**：拆除 `hub/src/ledgers/tidy.ts` `if (!matters.size) return 0` 短路并升级签名版本前缀 `v2:auto_tidy`，落地「Layer 1 确定性轻量规则 + Layer 2 模型语义聚类」两层协同引擎与模块级单飞防重入锁。支持 1 次高信号待办或 2 次同话头讨论自动成事、精确/高相似自动归入已有事项及绑定独立桌面话题线程（`console:t:*`，绝不触碰 `console:main` / `feishu:dm:owner` / `task:*`）；自动建事严守只写客观标题、`## 关键人`、`## 事实盘点`，`close_condition` 保持 `null`、`## 发心` 与 `## 方向` 100% 留空；跨已有主线合并与归属歧义仍留 `matter_reviews` 轻问。接入 Hub 启动 6s 存量补跑、Triage 高信号防抖/冷却触发、定时 `matter_review` 与客户端 `POST /api/v1/tidy/run` 四路触发，全链路写入 `action_traces`（`category='triage'`，模型失败降级时终态为 `done` 不误亮红灯）。

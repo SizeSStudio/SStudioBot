@@ -47,4 +47,5 @@ test('CSP: connect-src gets the relay only after pairing (wss anywhere, ws loopb
   assert.equal(relayOrigin('ws://relay.example/v1/peer'), null)
   assert.match(buildCsp({ relayUrl: 'ws://relay.example/v1/peer', unsafeInlineStyle: true }), /connect-src 'self';/)
   assert.doesNotMatch(buildCsp({ unsafeInlineStyle: false }), /unsafe-inline/)
+  assert.match(buildCsp({ unsafeInlineStyle: true }), /img-src 'self' data: blob:;/)
 })

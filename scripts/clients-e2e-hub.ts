@@ -43,7 +43,7 @@ let pumpItem: ((run: string, lane: string, e: never) => void) | null = null;
 const nodes = new NodeRegistry({ db, hubSha: () => "e2esha", tools: nodeTools });
 const engine = new TaskEngine({ db, h, nodes, onItem: (run, lane, e) => pumpItem?.(run, lane, e as never) });
 const api = createApi({
-  db, blobs: h.blobs, hubSha: () => "e2esha", authorize, pump: { tickMs: 20, beatMs: 200 },
+  db, blobs: h.blobs, home: h, hubSha: () => "e2esha", authorize, pump: { tickMs: 20, beatMs: 200 },
   tasks: engine, node: nodeRoutes({ blobs: h.blobs, nodes, engine }),
 });
 pumpItem = (run, lane, e) => api.pump.onItem(run, lane, e);

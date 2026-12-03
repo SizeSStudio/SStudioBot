@@ -5,6 +5,8 @@ import { refusalText, type Op } from '../../../app/src/conn/writes.ts'
 import { device } from '../../../app/src/device/device'
 import { useList, useWrites } from '../../../app/src/store/hooks.ts'
 
+export { conn, useConn }
+
 /** Wire boot(), incoming pair links, and DOM presence (visibilitychange + user activity). */
 export function useAppRuntime(onPairLink?: (link: string) => void) {
   useEffect(() => {

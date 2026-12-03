@@ -520,7 +520,7 @@ app.whenReady().then(async () => {
   ses.setPermissionCheckHandler(() => false)
   const external: string[] = []
   ses.webRequest.onBeforeRequest((d, cb) => {
-    const own = d.url.startsWith(ORIGIN + '/') || d.url.startsWith('devtools:')
+    const own = d.url.startsWith(ORIGIN + '/') || d.url.startsWith('blob:' + ORIGIN + '/') || d.url.startsWith('devtools:')
     if (!own) external.push(`${d.resourceType} ${d.url.slice(0, 120)}`)
     // a connection only to the paired relay's exact scheme + host; everything else is dropped here as well as by the CSP
     const allowed = relayEndpoint()

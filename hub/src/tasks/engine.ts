@@ -19,7 +19,7 @@ import { redact } from "../tools/redact.ts";
 import { log } from "../log.ts";
 import { recordTrace } from "../audit/traces.ts";
 import {
-  CI_RED_NOTIFY, errText, expectNodeResponse, getTask, lane, mustTask, parseJson, setTaskStatus, TaskError, TIMES,
+  CI_RED_NOTIFY, errText, expectNodeResponse, getTask, lane, mustTask, parseJson, TaskError, TIMES,
   type EngineContext, type EngineDeps, type TaskProfile,
 } from "./engine-types.ts";
 import {
@@ -54,6 +54,7 @@ export class TaskEngine {
     this.#ctx = {
       d,
       stopping: new Set(),
+      inFlightOps: new Set(),
       text: new Map(),
       profiles: new Map(),
     };
@@ -196,7 +197,10 @@ export class TaskEngine {
         );
         if (r.applied) {
           db.run("UPDATE inbox SET status = 'done' WHERE id = ? AND status = 'received'", row.id);
-          if (cur.status === "waiting") setTaskStatus(db, id, "running");
+          db.tx(() => {
+            const upd = db.run("UPDATE tasks SET status = 'running' WHERE id = ? AND status = 'waiting'", id);
+            if (Number(upd.changes) === 1) db.emit("task", id);
+          });
           return { applied: true, queued: false };
         }
       } catch (e) { log("tasks", "steer failed", { task: id, err: errText(e) }); }
@@ -308,7 +312,7 @@ export class TaskEngine {
         if (r.kind === "task" && p.op && p.op !== "turn") {
           await handleTimerOp(this.#ctx, t, String(p.op), p, done, {
             openSession: (tid, o) => openTaskSession(this.#ctx, tid, o),
-            sendTurn: (taskRow, text) => sendTaskTurn(this.#ctx, taskRow, text),
+            sendTurn: (taskRow, text, opts) => sendTaskTurn(this.#ctx, taskRow, text, opts),
           });
           continue;
         }

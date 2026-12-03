@@ -67,6 +67,8 @@ export interface EngineContext {
   readonly d: EngineDeps;
   /** tasks the user asked to stop this turn: their `turn_end: interrupted` is intentional, not a restart */
   readonly stopping: Set<string>;
+  /** tasks awaiting an in-flight openSession or sendTurn RPC; skipped by handleNodeReconcile */
+  readonly inFlightOps: Set<string>;
   /** live assistant text per (task, attempt, item) */
   readonly text: Map<string, LiveText>;
   readonly profiles: Map<string, TaskProfile>;

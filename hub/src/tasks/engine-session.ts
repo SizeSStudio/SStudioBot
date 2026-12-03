@@ -11,7 +11,7 @@ import { recordTrace } from "../audit/traces.ts";
 import { compileMcpForNode, recordMcpInjectTrace, type CompiledMcpBundle } from "../runner/mcp-inject.ts";
 import { permissionOf } from "./engine-events.ts";
 import {
-  errText, expectNodeResponse, HANDOFF_MAX, insertRunRow, isOrphanProfile, lane, mustTask, parseJson, profileOf,
+  errText, expectNodeResponse, getTask, HANDOFF_MAX, insertRunRow, isOrphanProfile, lane, mustTask, parseJson, profileOf,
   runId, TIMES, type EngineContext, type OpenSessionOpts,
 } from "./engine-types.ts";
 
@@ -148,6 +148,7 @@ export function buildTaskHandoff(db: Db, t: Row): string {
 export async function openTaskSession(ctx: EngineContext, id: string, o: OpenSessionOpts = {}) {
   const { db, nodes, h } = ctx.d;
   const t = mustTask(db, id);
+  if (t.status === "cancelled") return;
   const node = String(t.node);
   if (!nodes.online(node) || !nodes.acceptsWork(node)) {
     const why = !nodes.online(node)
@@ -245,44 +246,83 @@ export async function openTaskSession(ctx: EngineContext, id: string, o: OpenSes
     // ※ also on a resume: the node uses it only when the old session can't be resumed (res.fresh)
     ...(handoff ? { handoff } : {}),
   };
-  let r;
+  let r: SessionOpenRes;
+  let cancelledInFlight = false;
+  ctx.inFlightOps.add(id);
   try {
-    r = await expectNodeResponse(nodes.request(node, "POST", "/node/v1/sessions", req, TIMES.openTimeoutMs), SessionOpenRes, "开 session");
-  } catch (e) {
-    const off = e instanceof NodeOffline;
-    const err = redact(errText(e));
+    try {
+      r = await expectNodeResponse(nodes.request(node, "POST", "/node/v1/sessions", req, TIMES.openTimeoutMs), SessionOpenRes, "开 session");
+    } catch (e) {
+      const off = e instanceof NodeOffline;
+      const err = redact(errText(e));
+      db.tx(() => {
+        db.run("UPDATE runs SET status = 'failed', error = ?, ended = ? WHERE id = ? AND status = 'running'", err, Date.now(), runId(id, attempt, 1));
+        if (off) {
+          const upd = db.run("UPDATE tasks SET status = 'waiting_node' WHERE id = ? AND status IN ('running', 'waiting_node')", id);
+          if (Number(upd.changes) === 1 && (o.resume || o.handoff)) db.kvSet(`task.reopen:${id}`, JSON.stringify(o));
+        } else {
+          db.run("UPDATE tasks SET status = 'failed', error = ?, ended = ? WHERE id = ? AND status IN ('running', 'waiting_node')", err, Date.now(), id);
+        }
+      });
+      recordTrace(db, {
+        trace_id: `task:${id}`,
+        category: "task",
+        actor: `${agent}@${node}`,
+        stage: off ? "waiting_node" : "open_session",
+        status: off ? "blocked" : "failed",
+        summary: off ? `任务 ${id} 打开会话时节点断连，转入等待节点` : `任务 ${id} 打开执行会话失败`,
+        blocker_reason: off ? `打开会话时节点「${nodes.name(node)}」断连，等待重连` : `打开执行会话失败：${err}`,
+        action_hint: "settings:devices",
+        duration_ms: Date.now() - now,
+        refs: [`task:${id}`],
+      });
+      log("tasks", "open failed", { task: id, err: errText(e) });
+      if (prof && !off) prof.ended(mustTask(db, id), "error", errText(e));
+      return;
+    }
+    const doneAt = Date.now();
     db.tx(() => {
-      db.run("UPDATE runs SET status = 'failed', error = ?, ended = ? WHERE id = ? AND status = 'running'", err, Date.now(), runId(id, attempt, 1));
-      if (off) { db.run("UPDATE tasks SET status = 'waiting_node' WHERE id = ? AND status = 'running'", id); if (o.resume || o.handoff) db.kvSet(`task.reopen:${id}`, JSON.stringify(o)); }
-      else db.run("UPDATE tasks SET status = 'failed', error = ?, ended = ? WHERE id = ? AND status = 'running'", err, Date.now(), id);
+      const latest = getTask(db, id);
+      if (!latest || latest.status === "cancelled") {
+        // BUG-01: cancelled while POST /node/v1/sessions was in flight; keep cancelled, mark session released & worktree kept
+        cancelledInFlight = true;
+        db.run("UPDATE tasks SET session_ref = ?, workdir = ? WHERE id = ?", r.session_ref, r.workdir, id);
+        db.run(
+          `INSERT INTO task_sessions(task_id, node, agent, session_ref, workdir, proc, last_attempt, handoff_ref, opened_at, released_at) VALUES (?,?,?,?,?, 'released', ?,?,?,?)
+           ON CONFLICT(task_id, node, session_ref) DO UPDATE SET proc = 'released', last_attempt = excluded.last_attempt, released_at = excluded.released_at,
+             handoff_ref = COALESCE(excluded.handoff_ref, task_sessions.handoff_ref)`,
+          id, node, agent, r.session_ref, r.workdir, attempt, o.handoff || r.fresh ? handoffRef : null, doneAt, doneAt,
+        );
+        if (r.worktree) {
+          db.run(
+            "INSERT OR IGNORE INTO worktrees(node, path, task_id, repo, branch, state, created_at) VALUES (?,?,?,?,?, 'kept', ?)",
+            node, r.worktree.path, id, r.worktree.repo, r.worktree.branch, doneAt,
+          );
+        }
+        db.run("UPDATE runs SET status = 'aborted', stop_reason = 'cancelled', ended = COALESCE(ended, ?) WHERE id = ? AND status = 'running'", doneAt, runId(id, attempt, 1));
+        db.emit("task", id);
+        return;
+      }
+      db.run("UPDATE tasks SET session_ref = ?, workdir = ? WHERE id = ?", r.session_ref, r.workdir, id);
+      db.run(`INSERT INTO task_sessions(task_id, node, agent, session_ref, workdir, proc, last_attempt, handoff_ref, opened_at) VALUES (?,?,?,?,?, 'live', ?,?,?)
+              ON CONFLICT(task_id, node, session_ref) DO UPDATE SET proc = 'live', last_attempt = excluded.last_attempt, released_at = NULL,
+                handoff_ref = COALESCE(excluded.handoff_ref, task_sessions.handoff_ref)`,
+        id, node, agent, r.session_ref, r.workdir, attempt, o.handoff || r.fresh ? handoffRef : null, doneAt);
+      if (r.worktree) {
+        db.run("INSERT OR IGNORE INTO worktrees(node, path, task_id, repo, branch, created_at) VALUES (?,?,?,?,?,?)", node, r.worktree.path, id, r.worktree.repo, r.worktree.branch, doneAt);
+      }
+      db.emit("task", id);
     });
-    recordTrace(db, {
-      trace_id: `task:${id}`,
-      category: "task",
-      actor: `${agent}@${node}`,
-      stage: off ? "waiting_node" : "open_session",
-      status: off ? "blocked" : "failed",
-      summary: off ? `任务 ${id} 打开会话时节点断连，转入等待节点` : `任务 ${id} 打开执行会话失败`,
-      blocker_reason: off ? `打开会话时节点「${nodes.name(node)}」断连，等待重连` : `打开执行会话失败：${err}`,
-      action_hint: "settings:devices",
-      duration_ms: Date.now() - now,
-      refs: [`task:${id}`],
-    });
-    log("tasks", "open failed", { task: id, err: errText(e) });
-    if (prof && !off) prof.ended(mustTask(db, id), "error", errText(e));
+  } finally {
+    ctx.inFlightOps.delete(id);
+  }
+  if (cancelledInFlight) {
+    const enc = encodeURIComponent(r.session_ref);
+    await nodes.request(node, "POST", `/node/v1/sessions/${enc}/interrupt`, {}).catch(() => {});
+    await nodes.request(node, "DELETE", `/node/v1/sessions/${enc}`, undefined).catch(() => {});
+    log("tasks", "session open cancelled in flight", { task: id, attempt });
     return;
   }
-  db.tx(() => {
-    db.run("UPDATE tasks SET session_ref = ?, workdir = ? WHERE id = ?", r.session_ref, r.workdir, id);
-    db.run(`INSERT INTO task_sessions(task_id, node, agent, session_ref, workdir, proc, last_attempt, handoff_ref, opened_at) VALUES (?,?,?,?,?, 'live', ?,?,?)
-            ON CONFLICT(task_id, node, session_ref) DO UPDATE SET proc = 'live', last_attempt = excluded.last_attempt, released_at = NULL,
-              handoff_ref = COALESCE(excluded.handoff_ref, task_sessions.handoff_ref)`,
-      id, node, agent, r.session_ref, r.workdir, attempt, o.handoff || r.fresh ? handoffRef : null, Date.now());
-    if (r.worktree) {
-      db.run("INSERT OR IGNORE INTO worktrees(node, path, task_id, repo, branch, created_at) VALUES (?,?,?,?,?,?)", node, r.worktree.path, id, r.worktree.repo, r.worktree.branch, Date.now());
-    }
-    db.emit("task", id);
-  });
   recordTrace(db, {
     trace_id: `task:${id}`,
     category: "task",
@@ -298,7 +338,12 @@ export async function openTaskSession(ctx: EngineContext, id: string, o: OpenSes
 }
 
 /** One turn into the current session (user message, CI wake-up, quota resume). */
-export async function sendTaskTurn(ctx: EngineContext, t: Row, text: string): Promise<boolean> {
+export async function sendTaskTurn(
+  ctx: EngineContext,
+  t: Row,
+  text: string,
+  opts?: { rollbackStatus?: string },
+): Promise<boolean> {
   const { db, nodes } = ctx.d;
   const id = String(t.id), turn = Number(t.turn) + 1, attempt = Number(t.attempt);
   db.tx(() => {
@@ -306,6 +351,7 @@ export async function sendTaskTurn(ctx: EngineContext, t: Row, text: string): Pr
     insertRunRow(db, id, attempt, turn, String(t.agent ?? ""));
     db.run("UPDATE timers SET status = 'cancelled' WHERE task_id = ? AND kind = 'task' AND status = 'pending' AND json_extract(payload_json, '$.op') = 'release'", id);
   });
+  ctx.inFlightOps.add(id);
   try {
     const prof = profileOf(ctx, id);
     const externalMcps = buildNodeExternalMcps({
@@ -321,14 +367,22 @@ export async function sendTaskTurn(ctx: EngineContext, t: Row, text: string): Pr
     if (r.status === 200) return true;
     throw new Error(`节点回 ${r.status}`);
   } catch (e) {
-    // back to where it was; the row stays for the next try (offline) or the task says why (refused)
+    // back to where it was; guard status so cancelled/done tasks are never resurrected (BUG-02/04/05B)
     const off = e instanceof NodeOffline;
+    const rollback = off && !nodes.online(String(t.node))
+      ? "waiting_node"
+      : (opts?.rollbackStatus ?? String(t.status));
     db.tx(() => {
-      db.run("UPDATE tasks SET status = ?, turn = ? WHERE id = ?", off ? "waiting_node" : String(t.status), Number(t.turn), id);
+      db.run(
+        "UPDATE tasks SET status = ?, turn = ? WHERE id = ? AND status IN ('running', 'waiting_node')",
+        rollback, Number(t.turn), id,
+      );
       db.run("DELETE FROM runs WHERE id = ? AND status = 'running'", runId(id, attempt, turn));
     });
     log("tasks", "turn failed", { task: id, err: errText(e) });
     return false;
+  } finally {
+    ctx.inFlightOps.delete(id);
   }
 }
 
@@ -363,8 +417,7 @@ export function reopenPendingTasks(ctx: EngineContext, device: string) {
     const o = parseJson(v);
     const cur = mustTask(db, t.id);
     if (o.quota && cur.session_ref) {
-      db.tx(() => db.run("UPDATE tasks SET status = 'done' WHERE id = ?", t.id));
-      void sendTaskTurn(ctx, mustTask(db, t.id), "（额度恢复了，接着做刚才没做完的）");
+      void sendTaskTurn(ctx, cur, "（额度恢复了，接着做刚才没做完的）", { rollbackStatus: "interrupted" });
       continue;
     }
     void openTaskSession(ctx, t.id, {

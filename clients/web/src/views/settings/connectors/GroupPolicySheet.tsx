@@ -130,7 +130,7 @@ export function GroupPolicySheet({
             placeholder="按群名筛选…"
             className="flex-1 bg-transparent text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none"
           />
-          <span className="text-[11px] text-[var(--ink-tertiary)] ut-num">{sheetGroups.length} 个群</span>
+          <span className="text-xs text-[var(--ink-tertiary)] ut-num">{sheetGroups.length} 个群</span>
         </div>
 
         {sheetGroups.length === 0 ? (

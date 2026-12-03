@@ -1,10 +1,14 @@
 // Single-source-of-truth external MCP registry compiler & audit helper (#145, AR-05, PD-01).
 // - Reuses shared ownSecrets() / isOwnSecret() to block ALL Hub-owned secrets (channel, relay, FCM_*, model endpoint key_refs).
 // - Enforces strict channel separation:
-//     * Hub-local (`agy-acp`): may resolve non-own secrets from secrets.env in memory ONLY on user-typed turns.
+//     * Hub-local (`agy-acp`): may resolve non-own secrets from secrets.env in memory on `typed` turns and on `system`
+//       turns ONLY for explicitly `allow_in_jobs: true && !write_capable` read-only MCPs (#162, AR-07).
 //     * Node-wire (`/node/v1/sessions`): NEVER transmits Hub secrets.env plaintext across the network; forwards only
 //       static non-secret `env` / `headers` and node-local `host_env_refs` key names resolved on the target node.
-// - Enforces strict isolation: non-user turns (others / system) and offline lens sessions always receive 0 external MCPs.
+// - Enforces three-tier isolation (AR-07):
+//     * `typed`: all enabled external MCPs
+//     * `system`: ONLY enabled + `allow_in_jobs: true` + `!write_capable` read-only external MCPs
+//     * `others` or `offline: true`: ALWAYS 0 external MCPs.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -53,7 +57,7 @@ export interface CompileMcpOpts {
    * "node-wire" = /node/v1/sessions dispatch (NEVER resolves or sends Hub secrets.env plaintext; uses host_env_refs only).
    */
   channel?: "hub-local" | "node-wire";
-  /** Main conversation column: only `typed` receives external MCPs. */
+  /** Main conversation column: `typed` gets all enabled MCPs; `system` gets only `allow_in_jobs && !write_capable`; `others` gets 0. */
   col?: Col;
   /** Offline (lens) task: always 0 external MCPs and forces built-in bridge on. */
   offline?: boolean;
@@ -111,8 +115,8 @@ export function compileMcpBundle(opts: CompileMcpOpts): CompiledMcpBundle {
   const own = opts.ownSecretNames ?? ownSecrets();
   const ownToolCount = Math.max(0, Math.round(opts.ownToolCount ?? 0));
 
-  // Hard isolation: offline sessions and non-user turns (others / system) never receive external MCP servers.
-  if (opts.offline || (opts.col !== undefined && opts.col !== "typed")) {
+  // Hard isolation: offline sessions and external `others` turns ALWAYS receive 0 external MCP servers.
+  if (opts.offline || opts.col === "others") {
     return {
       engine: opts.engine,
       injectUntread: true,
@@ -130,6 +134,8 @@ export function compileMcpBundle(opts: CompileMcpOpts): CompiledMcpBundle {
     };
   }
 
+  const isSystemCol = opts.col === "system";
+  const injectUntread = isSystemCol ? true : cfg.inject_untread;
   const servers: ExternalMcpServer[] = [];
   const writeCapableIds: string[] = [];
   const skippedMissingSecrets: SkippedMissingSecret[] = [];
@@ -137,10 +143,12 @@ export function compileMcpBundle(opts: CompileMcpOpts): CompiledMcpBundle {
   const skippedHubSecrets: string[] = [];
   const skippedNativeConflict: string[] = [];
   const seen = new Set<string>();
-  let estimatedTools = cfg.inject_untread ? ownToolCount : 0;
+  let estimatedTools = injectUntread ? ownToolCount : 0;
 
   for (const s of cfg.servers) {
     if (!s.enabled) continue;
+    // #162 (AR-07): system / job@ turns ONLY receive explicitly job-allowed, non-write-capable external MCPs.
+    if (isSystemCol && (!s.allow_in_jobs || s.write_capable)) continue;
     const lowId = s.id.toLowerCase();
     if (!MCP_ID_RE.test(s.id) || RESERVED_MCP_IDS.has(lowId) || seen.has(lowId)) continue;
     if (s.engines?.length && !s.engines.includes(opts.engine)) continue;
@@ -252,7 +260,7 @@ export function compileMcpBundle(opts: CompileMcpOpts): CompiledMcpBundle {
 
   return {
     engine: opts.engine,
-    injectUntread: cfg.inject_untread,
+    injectUntread,
     conflictPolicy: cfg.conflict_policy,
     servers,
     writeCapableIds,
@@ -263,7 +271,7 @@ export function compileMcpBundle(opts: CompileMcpOpts): CompiledMcpBundle {
     estimatedTools,
     softToolLimit: cfg.soft_tool_limit,
     softLimitExceeded: estimatedTools > cfg.soft_tool_limit,
-    nativeUntreadKbOverlap: cfg.inject_untread && Boolean(opts.nativeNames?.has("untread-kb")),
+    nativeUntreadKbOverlap: !isSystemCol && cfg.inject_untread && Boolean(opts.nativeNames?.has("untread-kb")),
   };
 }
 
@@ -278,7 +286,10 @@ export function compileMcpForAgy(opts: {
   hostEnv?: Readonly<Record<string, string | undefined>>;
   ownSecretNames?: ReadonlySet<string>;
 }): CompiledMcpBundle {
-  const nativeNames = opts.includeNativeConfig !== false ? detectNativeAgyMcpNames(opts.homeDir) : undefined;
+  // Non-typed turns force `--include-default-customizations=false`, so host `~/.gemini` MCPs are never loaded there.
+  const nativeNames = opts.col === "typed" && opts.includeNativeConfig !== false
+    ? detectNativeAgyMcpNames(opts.homeDir)
+    : undefined;
   return compileMcpBundle({
     engine: "agy",
     channel: "hub-local",

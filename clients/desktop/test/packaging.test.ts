@@ -123,4 +123,25 @@ describe('stage-desktop shared workspace layout', () => {
     assert.equal(typeof links.classifyLink, 'function')
     assert.equal('bridge' in bridge, true)
   })
+
+  it('ships valid UnTread Logo E3 desktop icons and passes --icon to electron-packager', () => {
+    const icnsPath = path.join(clientsDir, 'desktop/assets/icon.icns')
+    const pngPath = path.join(clientsDir, 'desktop/assets/icon.png')
+    assert.equal(existsSync(icnsPath), true, 'clients/desktop/assets/icon.icns must exist')
+    assert.equal(existsSync(pngPath), true, 'clients/desktop/assets/icon.png must exist')
+    const icnsHead = readFileSync(icnsPath).subarray(0, 4).toString('ascii')
+    const pngHead = readFileSync(pngPath).subarray(0, 8)
+    assert.equal(icnsHead, 'icns', 'icon.icns must have valid Apple ICNS header')
+    assert.deepEqual(
+      [...pngHead],
+      [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+      'icon.png must have valid PNG header',
+    )
+    const pkg = JSON.parse(readFileSync(path.join(clientsDir, 'desktop/package.json'), 'utf8')) as {
+      scripts?: Record<string, string>
+    }
+    assert.match(pkg.scripts?.['package:mac'] ?? '', /--icon=assets\/icon\.icns/, 'package:mac must pass --icon=assets/icon.icns')
+    const stageSrc = readFileSync(path.join(clientsDir, 'scripts/stage-desktop.ts'), 'utf8')
+    assert.equal(stageSrc.includes("copyDir('clients/desktop/assets')"), true, 'stage-desktop.ts must stage desktop assets')
+  })
 })

@@ -94,9 +94,9 @@ export function TasksTab({
                 <div className="flex items-center gap-2">
                   <span className={`w-2 h-2 rounded-full ${online ? 'bg-[var(--status-ok)]' : 'bg-[var(--ink-tertiary)]'}`} />
                   <span className="text-xs font-semibold text-[var(--ink-primary)] truncate">{nd.name}</span>
-                  <span className="ml-auto text-[10.5px] text-[var(--ink-tertiary)]">{nodeStatusText(nd.status)}</span>
+                  <span className="ml-auto text-xs text-[var(--ink-tertiary)]">{nodeStatusText(nd.status)}</span>
                 </div>
-                <div className="text-[11px] text-[var(--ink-secondary)] flex flex-wrap gap-1.5">
+                <div className="text-xs text-[var(--ink-secondary)] flex flex-wrap gap-1.5">
                   <span>运行中 {nd.running}</span>
                   {nd.cleanable > 0 ? <span>· 可清理 {nd.cleanable}</span> : null}
                 </div>
@@ -106,7 +106,7 @@ export function TasksTab({
                       <span
                         key={p.kind}
                         title={p.reason ?? p.bin ?? undefined}
-                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--r-micro)] font-mono text-[10px] border ${
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--r-micro)] font-mono text-xs border ${
                           p.available
                             ? 'border-[var(--status-ok)]/25 bg-[var(--status-online-bg)]/55 text-[var(--ink-primary)]'
                             : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 text-[var(--ink-tertiary)]'
@@ -114,18 +114,18 @@ export function TasksTab({
                       >
                         <span className={`w-1 h-1 rounded-full ${p.available ? 'bg-[var(--status-ok)]' : 'bg-[var(--status-warn)]'}`} />
                         <span>{p.kind}</span>
-                        {!p.available ? <span className="font-sans text-[9.5px] text-[var(--status-warn)]">未就绪</span> : null}
+                        {!p.available ? <span className="font-sans text-xs text-[var(--status-warn)]">未就绪</span> : null}
                       </span>
                     ))}
                   </div>
                 ) : null}
                 {unavailable.length > 0 ? (
-                  <div className="text-[10.5px] text-[var(--ink-tertiary)] line-clamp-2 leading-snug" title={unavailable.map((p) => `${p.kind}：${p.reason}`).join('\n')}>
+                  <div className="text-xs text-[var(--ink-tertiary)] line-clamp-2 leading-snug" title={unavailable.map((p) => `${p.kind}：${p.reason}`).join('\n')}>
                     {unavailable[0]!.kind}：{unavailable[0]!.reason}
                   </div>
                 ) : null}
                 {quotas.length > 0 ? (
-                  <div className="text-[10.5px] text-[var(--ink-tertiary)]">{quotas[0]}</div>
+                  <div className="text-xs text-[var(--ink-tertiary)]">{quotas[0]}</div>
                 ) : null}
               </div>
             )

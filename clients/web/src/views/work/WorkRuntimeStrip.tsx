@@ -39,7 +39,7 @@ export function WorkRuntimeStrip({
   return (
     <div
       data-testid="work-runtime-strip"
-      className="mt-3 flex items-center gap-2 flex-wrap text-[11.5px]"
+      className="mt-3 flex items-center gap-2 flex-wrap text-xs"
     >
       <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)]">
         <span className={`w-1.5 h-1.5 rounded-full ${connState.s === 'live' ? 'bg-[var(--status-ok)]' : 'bg-[var(--status-warn)] animate-pulse'}`} />
@@ -50,7 +50,7 @@ export function WorkRuntimeStrip({
               ? '本机内置后端'
               : '主节点'}
         </span>
-        {localStatus?.port ? <span className="font-mono text-[10.5px] text-[var(--ink-tertiary)]">:{localStatus.port}</span> : null}
+        {localStatus?.port ? <span className="font-mono text-xs text-[var(--ink-tertiary)]">:{localStatus.port}</span> : null}
       </span>
       <button
         type="button"
@@ -59,7 +59,7 @@ export function WorkRuntimeStrip({
       >
         <Icon name="server" size={11} className={onlineNodesCount > 0 ? 'text-[var(--status-ok)]' : 'text-[var(--ink-tertiary)]'} />
         <span>节点 {onlineNodesCount}/{totalNodesCount} 在线</span>
-        {localKbOnline ? <span className="text-[10.5px] text-[var(--accent)]">· KB 已挂载</span> : null}
+        {localKbOnline ? <span className="text-xs text-[var(--accent)]">· KB 已挂载</span> : null}
       </button>
       <button
         type="button"
@@ -83,7 +83,7 @@ export function WorkRuntimeStrip({
             : '飞书未接入'}
         </span>
         {feishuEventCount > 0 ? (
-          <span className="px-1.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[10px] ut-num">
+          <span className="px-1.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-xs ut-num">
             {feishuEventCount}
           </span>
         ) : null}
@@ -112,11 +112,11 @@ export function WorkRuntimeStrip({
         />
         <span>{issues > 0 ? `行为轨迹 · ${issues} 处异常` : '行为轨迹'}</span>
         {issues > 0 ? (
-          <span className="px-1.5 rounded-full bg-[var(--status-warn)] text-white text-[10px] ut-num">
+          <span className="px-1.5 rounded-full bg-[var(--status-warn)] text-white text-xs ut-num">
             {issues}
           </span>
         ) : total > 0 ? (
-          <span className="text-[10.5px] text-[var(--ink-tertiary)] ut-num">{total}</span>
+          <span className="text-xs text-[var(--ink-tertiary)] ut-num">{total}</span>
         ) : null}
       </button>
     </div>

@@ -59,7 +59,7 @@ function TraceRow({
             : ''
       }`}
     >
-      <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+      <div className="flex items-center gap-1.5 flex-wrap text-xs">
         <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] font-medium text-[var(--ink-secondary)]">
           {categoryLabel(trace.category)}
         </span>
@@ -68,24 +68,24 @@ function TraceRow({
         </StatusPill>
         <span className="text-[var(--ink-tertiary)]">{stageLabel(trace.stage)}</span>
         {trace.actor ? (
-          <span className="font-mono text-[10.5px] px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)]/80 text-[var(--ink-secondary)]">
+          <span className="font-mono text-xs px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)]/80 text-[var(--ink-secondary)]">
             {trace.actor}
           </span>
         ) : null}
-        <span className="ml-auto flex items-center gap-2 text-[10.5px] text-[var(--ink-tertiary)] ut-num shrink-0">
+        <span className="ml-auto flex items-center gap-2 text-xs text-[var(--ink-tertiary)] ut-num shrink-0">
           {dur ? <span>{dur}</span> : null}
           <span>{trace.step_count} 步</span>
           <span>{fmtTime(trace.updated_at)}</span>
         </span>
       </div>
 
-      <div className="text-[12.5px] font-medium text-[var(--ink-primary)] leading-snug break-words">
+      <div className="text-[13px] font-medium text-[var(--ink-primary)] leading-snug break-words">
         {trace.summary}
       </div>
 
       {trace.blocker_reason ? (
         <div
-          className={`mt-0.5 px-2.5 py-1.5 rounded-[var(--r-inset)] text-[11.5px] leading-relaxed flex items-start justify-between gap-2 flex-wrap ${
+          className={`mt-0.5 px-2.5 py-1.5 rounded-[var(--r-inset)] text-xs leading-relaxed flex items-start justify-between gap-2 flex-wrap ${
             trace.status === 'failed'
               ? 'bg-[var(--status-danger-bg)] text-[var(--status-danger)] border border-[var(--status-danger)]/20'
               : issue
@@ -102,7 +102,7 @@ function TraceRow({
                 e.stopPropagation()
                 onOpenSettings(hint.pane, hint.configFile ? { configFile: hint.configFile } : undefined)
               }}
-              className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-surface)] border border-current/25 text-[11px] font-medium hover:opacity-90 shrink-0"
+              className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-surface)] border border-current/25 text-xs font-medium hover:opacity-90 shrink-0"
             >
               {hint.label} →
             </button>
@@ -166,7 +166,7 @@ export function ActionTracePanel({
               </span>
             </div>
             {topIssue?.blocker_reason ? (
-              <div className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed break-words">
+              <div className="text-xs text-[var(--ink-secondary)] leading-relaxed break-words">
                 最近阻断（{categoryLabel(topIssue.category)}）：{topIssue.blocker_reason}
               </div>
             ) : null}
@@ -176,7 +176,7 @@ export function ActionTracePanel({
               <button
                 type="button"
                 onClick={() => onOpenSettings(topHint.pane, topHint.configFile ? { configFile: topHint.configFile } : undefined)}
-                className="ut-btn-primary px-2.5 py-1 text-[11px] font-medium"
+                className="ut-btn-primary px-2.5 py-1 text-xs font-medium"
               >
                 去处理（{topHint.label}）
               </button>
@@ -185,7 +185,7 @@ export function ActionTracePanel({
               <button
                 type="button"
                 onClick={() => setStatusFilter('issues')}
-                className="ut-btn-sec px-2.5 py-1 text-[11px]"
+                className="ut-btn-sec px-2.5 py-1 text-xs"
               >
                 仅看异常
               </button>
@@ -206,7 +206,7 @@ export function ActionTracePanel({
                 type="button"
                 aria-pressed={activeCat}
                 onClick={() => setCategory(c.id)}
-                className={`px-2 py-1 rounded-[var(--r-inset)] text-[11.5px] border transition-colors inline-flex items-center gap-1 ${
+                className={`px-2 py-1 rounded-[var(--r-inset)] text-xs border transition-colors inline-flex items-center gap-1 ${
                   activeCat
                     ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
                     : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
@@ -214,7 +214,7 @@ export function ActionTracePanel({
               >
                 <span>{c.label}</span>
                 {catCount != null && catCount > 0 ? (
-                  <span className="text-[10px] opacity-75 ut-num">{catCount}</span>
+                  <span className="text-xs opacity-75 ut-num">{catCount}</span>
                 ) : null}
               </button>
             )
@@ -234,7 +234,7 @@ export function ActionTracePanel({
                   type="button"
                   aria-pressed={activeSt}
                   onClick={() => setStatusFilter(s.id)}
-                  className={`px-2 py-0.5 rounded-[6px] text-[11px] font-medium transition-colors inline-flex items-center gap-1 ${
+                  className={`px-2 py-0.5 rounded-[6px] text-xs font-medium transition-colors inline-flex items-center gap-1 ${
                     activeSt
                       ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] shadow-[var(--shadow-sm)]'
                       : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
@@ -242,7 +242,7 @@ export function ActionTracePanel({
                 >
                   <span>{s.label}</span>
                   {s.id === 'issues' && totalIssues > 0 ? (
-                    <span className="px-1 rounded-full text-[10px] bg-[var(--status-warn)] text-white ut-num">
+                    <span className="px-1 rounded-full text-xs bg-[var(--status-warn)] text-white ut-num">
                       {totalIssues}
                     </span>
                   ) : null}
@@ -254,7 +254,7 @@ export function ActionTracePanel({
             type="button"
             onClick={reload}
             title="刷新行为轨迹"
-            className="ut-btn-ghost px-2 py-1 text-[11px] inline-flex items-center gap-1"
+            className="ut-btn-ghost px-2 py-1 text-xs inline-flex items-center gap-1"
           >
             <Icon name="refresh" size={11} />
             <span>刷新</span>
@@ -280,7 +280,7 @@ export function ActionTracePanel({
           {/* Blocked & Failed Priority Section */}
           {issues.length > 0 ? (
             <div className="flex flex-col gap-2">
-              <div className="text-[11px] font-semibold text-[var(--status-warn)]">
+              <div className="text-xs font-semibold text-[var(--status-warn)]">
                 需要关注 · 阻塞与失败（{issues.length}）
               </div>
               {issues.map((t) => (
@@ -298,7 +298,7 @@ export function ActionTracePanel({
           {/* Running / Queued Section */}
           {active.length > 0 ? (
             <div className="flex flex-col gap-2">
-              <div className="text-[11px] font-medium text-[var(--ink-secondary)]">
+              <div className="text-xs font-medium text-[var(--ink-secondary)]">
                 进行中与排队（{active.length}）
               </div>
               {active.map((t) => (
@@ -321,18 +321,18 @@ export function ActionTracePanel({
                   type="button"
                   data-testid="trace-toggle-done"
                   onClick={() => setShowDone((v) => !v)}
-                  className="w-full px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 hover:bg-[var(--bg-subtle)] text-[11.5px] text-[var(--ink-secondary)] flex items-center justify-between gap-2 transition-colors"
+                  className="w-full px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 hover:bg-[var(--bg-subtle)] text-xs text-[var(--ink-secondary)] flex items-center justify-between gap-2 transition-colors"
                 >
                   <span className="inline-flex items-center gap-1.5">
                     <Icon name={doneVisible ? 'chevronDown' : 'chevron'} size={12} />
                     <span>正常已完成轨迹（{done.length}）</span>
                   </span>
-                  <span className="text-[10.5px] text-[var(--ink-tertiary)]">
+                  <span className="text-xs text-[var(--ink-tertiary)]">
                     {doneVisible ? '点击折叠' : '默认折叠 · 点击展开'}
                   </span>
                 </button>
               ) : (
-                <div className="text-[11px] font-medium text-[var(--ink-tertiary)]">
+                <div className="text-xs font-medium text-[var(--ink-tertiary)]">
                   已完成（{done.length}）
                 </div>
               )}
@@ -361,7 +361,7 @@ function StepDetailKv({ detail }: { detail: Record<string, unknown> }) {
   const entries = Object.entries(detail).filter(([, v]) => v !== null && v !== undefined && v !== '')
   if (entries.length === 0) return null
   return (
-    <div className="mt-1.5 pt-1.5 border-t border-[var(--border-subtle)]/70 flex flex-wrap gap-x-3 gap-y-1 text-[10.5px] text-[var(--ink-tertiary)]">
+    <div className="mt-1.5 pt-1.5 border-t border-[var(--border-subtle)]/70 flex flex-wrap gap-x-3 gap-y-1 text-xs text-[var(--ink-tertiary)]">
       {entries.map(([k, v]) => (
         <span key={k} className="font-mono break-all">
           {k}={typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : JSON.stringify(v)}
@@ -407,17 +407,17 @@ function TraceTimelineStep({
       >
         <Icon name={expanded ? 'chevronDown' : 'chevron'} size={12} className="mt-0.5 text-[var(--ink-tertiary)] shrink-0" />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
-            <span className="font-mono text-[10px] text-[var(--ink-tertiary)] ut-num">#{index + 1}</span>
+          <div className="flex items-center gap-1.5 flex-wrap text-xs">
+            <span className="font-mono text-xs text-[var(--ink-tertiary)] ut-num">#{index + 1}</span>
             <span className="font-medium text-[var(--ink-primary)]">{stageLabel(step.stage)}</span>
             <StatusPill tone={st.tone}>{st.label}</StatusPill>
-            {step.actor ? <span className="font-mono text-[10.5px] text-[var(--ink-tertiary)]">{step.actor}</span> : null}
-            <span className="ml-auto flex items-center gap-1.5 text-[10px] text-[var(--ink-tertiary)] ut-num shrink-0">
+            {step.actor ? <span className="font-mono text-xs text-[var(--ink-tertiary)]">{step.actor}</span> : null}
+            <span className="ml-auto flex items-center gap-1.5 text-xs text-[var(--ink-tertiary)] ut-num shrink-0">
               {dur ? <span>{dur}</span> : null}
               <span>{fmtTime(step.ts)}</span>
             </span>
           </div>
-          <div className="text-[12px] text-[var(--ink-primary)] mt-1 leading-snug break-words">{step.summary}</div>
+          <div className="text-xs text-[var(--ink-primary)] mt-1 leading-snug break-words">{step.summary}</div>
         </div>
       </button>
 
@@ -425,7 +425,7 @@ function TraceTimelineStep({
         <div className="mt-2 pl-5 flex flex-col gap-1.5">
           {step.blocker_reason ? (
             <div
-              className={`px-2.5 py-1.5 rounded-[var(--r-micro)] text-[11.5px] leading-relaxed break-words ${
+              className={`px-2.5 py-1.5 rounded-[var(--r-micro)] text-xs leading-relaxed break-words ${
                 step.status === 'failed'
                   ? 'bg-[var(--status-danger-bg)] text-[var(--status-danger)]'
                   : issue
@@ -437,7 +437,7 @@ function TraceTimelineStep({
             </div>
           ) : null}
           {step.reason && step.reason !== step.blocker_reason ? (
-            <div className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed break-words">
+            <div className="text-xs text-[var(--ink-secondary)] leading-relaxed break-words">
               依据：{step.reason}
             </div>
           ) : null}
@@ -446,7 +446,7 @@ function TraceTimelineStep({
               <button
                 type="button"
                 onClick={() => onOpenSettings(hint.pane, hint.configFile ? { configFile: hint.configFile } : undefined)}
-                className="ut-btn-sec px-2 py-0.5 text-[11px]"
+                className="ut-btn-sec px-2 py-0.5 text-xs"
               >
                 前往处理：{hint.label} →
               </button>
@@ -495,13 +495,13 @@ export function TraceInspector({
       {/* Header */}
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] font-medium bg-[var(--bg-subtle)] text-[var(--ink-secondary)]">
+          <span className="px-2 py-0.5 rounded-[var(--r-micro)] text-xs font-medium bg-[var(--bg-subtle)] text-[var(--ink-secondary)]">
             {categoryLabel(trace.category)}
           </span>
           <StatusPill tone={st.tone} dot>
             {st.label}
           </StatusPill>
-          {totalDur ? <span className="text-[11px] font-mono text-[var(--ink-tertiary)] ut-num">{totalDur}</span> : null}
+          {totalDur ? <span className="text-xs font-mono text-[var(--ink-tertiary)] ut-num">{totalDur}</span> : null}
           <button
             type="button"
             onClick={reload}
@@ -514,7 +514,7 @@ export function TraceInspector({
         <h3 className="text-[14px] font-semibold leading-snug text-[var(--ink-primary)] break-words">
           {trace.summary}
         </h3>
-        <div className="font-mono text-[10.5px] text-[var(--ink-tertiary)] break-all">{trace.trace_id}</div>
+        <div className="font-mono text-xs text-[var(--ink-tertiary)] break-all">{trace.trace_id}</div>
       </div>
 
       {/* Blocker Callout */}
@@ -536,7 +536,7 @@ export function TraceInspector({
               <button
                 type="button"
                 onClick={() => onOpenSettings(hint.pane, hint.configFile ? { configFile: hint.configFile } : undefined)}
-                className="ut-btn-primary px-2.5 py-1 text-[11px] font-medium"
+                className="ut-btn-primary px-2.5 py-1 text-xs font-medium"
               >
                 前往处理：{hint.label} →
               </button>
@@ -548,17 +548,17 @@ export function TraceInspector({
       {/* Structured 3-Part Flow Summary: Input -> Route/Executor -> Receipt */}
       <div className="rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 flex flex-col gap-2 text-xs">
         <div>
-          <div className="text-[10.5px] font-medium text-[var(--ink-tertiary)]">输入摘要</div>
+          <div className="text-xs font-medium text-[var(--ink-tertiary)]">输入摘要</div>
           <div className="text-[var(--ink-primary)] mt-0.5 break-words">{trace.input_summary || trace.summary}</div>
         </div>
         <div className="pt-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
           <div>
-            <div className="text-[10.5px] font-medium text-[var(--ink-tertiary)]">路由 / 执行器</div>
-            <div className="font-mono text-[11.5px] text-[var(--ink-primary)] mt-0.5">{trace.actor || 'hub'}</div>
+            <div className="text-xs font-medium text-[var(--ink-tertiary)]">路由 / 执行器</div>
+            <div className="font-mono text-xs text-[var(--ink-primary)] mt-0.5">{trace.actor || 'hub'}</div>
           </div>
           <div className="text-right">
-            <div className="text-[10.5px] font-medium text-[var(--ink-tertiary)]">当前阶段 / 回执</div>
-            <div className="text-[11.5px] text-[var(--ink-primary)] mt-0.5">
+            <div className="text-xs font-medium text-[var(--ink-tertiary)]">当前阶段 / 回执</div>
+            <div className="text-xs text-[var(--ink-primary)] mt-0.5">
               {stageLabel(trace.stage)} · {st.label}
             </div>
           </div>
@@ -568,7 +568,7 @@ export function TraceInspector({
       {/* Related Entities */}
       {trace.refs.length > 0 ? (
         <div>
-          <div className="text-[11px] font-medium text-[var(--ink-tertiary)] mb-1.5">关联条目 ({trace.refs.length})</div>
+          <div className="text-xs font-medium text-[var(--ink-tertiary)] mb-1.5">关联条目 ({trace.refs.length})</div>
           <div className="flex flex-wrap gap-1.5">
             {trace.refs.map((ref) => {
               const target = refToInspectorSelection(ref)
@@ -577,14 +577,14 @@ export function TraceInspector({
                   key={ref}
                   type="button"
                   onClick={() => onSelect(target)}
-                  className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] font-mono text-[11px] hover:underline"
+                  className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] font-mono text-xs hover:underline"
                 >
                   {ref}
                 </button>
               ) : (
                 <span
                   key={ref}
-                  className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)] font-mono text-[11px] break-all"
+                  className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)] font-mono text-xs break-all"
                 >
                   {ref}
                 </span>
@@ -597,13 +597,13 @@ export function TraceInspector({
       {/* Ordered Step Timeline */}
       <div>
         <div className="flex items-center justify-between gap-2 mb-2">
-          <span className="text-[11px] font-medium text-[var(--ink-tertiary)]">
+          <span className="text-xs font-medium text-[var(--ink-tertiary)]">
             过程时间线（{steps.length} 步）
           </span>
           <button
             type="button"
             onClick={() => setExpandAll((v) => (v === true ? false : true))}
-            className="text-[11px] text-[var(--accent)] hover:underline"
+            className="text-xs text-[var(--accent)] hover:underline"
           >
             {expandAll === true ? '折叠正常步骤' : '展开全部步骤'}
           </button>

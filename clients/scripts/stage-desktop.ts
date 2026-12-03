@@ -129,9 +129,12 @@ export function stageDesktop(): void {
   copyDir('clients/shared/src')
   copyFile('clients/shared/package.json')
 
-  // 3) Desktop main/preload sources (no tests, no tsconfig) + built web assets
+  // 3) Desktop main/preload sources (no tests, no tsconfig), app icons, + built web assets
   for (const name of readdirSync(desktopDir)) {
     if (name.endsWith('.ts') || name === 'preload.cjs') copyFile(`clients/desktop/${name}`)
+  }
+  if (existsSync(path.join(desktopDir, 'assets'))) {
+    copyDir('clients/desktop/assets')
   }
   cpSync(webDir, path.join(stageDir, 'clients/desktop/web'), { recursive: true })
 

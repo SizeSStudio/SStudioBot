@@ -112,7 +112,7 @@ export function DailyCompareCard({
           className="rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 px-3 py-2.5 flex flex-col gap-2"
         >
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ink-secondary)]">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ink-secondary)]">
               <Icon name="heart" size={12} className="text-[var(--accent)]" />
               <span>身体节律</span>
             </span>
@@ -121,7 +121,7 @@ export function DailyCompareCard({
                 {model.bodyMetrics.map((chip) => (
                   <span
                     key={chip}
-                    className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10.5px] font-mono text-[var(--ink-secondary)] ut-num"
+                    className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-mono text-[var(--ink-secondary)] ut-num"
                   >
                     {chip}
                   </span>
@@ -133,7 +133,7 @@ export function DailyCompareCard({
             {model.bodyEntries.map((entry) => (
               <div key={entry.id} className="flex items-baseline gap-2 text-xs">
                 <span
-                  className={`px-1.5 py-0.5 rounded-[var(--r-micro)] text-[10px] font-medium shrink-0 ${
+                  className={`px-1.5 py-0.5 rounded-[var(--r-micro)] text-xs font-medium shrink-0 ${
                     entry.kind === 'symptom'
                       ? 'bg-[var(--status-warn)]/12 text-[var(--status-warn)]'
                       : 'bg-[var(--bg-surface)] text-[var(--ink-secondary)] border border-[var(--border-subtle)]'
@@ -144,7 +144,7 @@ export function DailyCompareCard({
                 <span className="text-[var(--ink-primary)] leading-relaxed break-words flex-1 min-w-0">
                   {entry.summary}
                 </span>
-                <span className="text-[10.5px] font-mono text-[var(--ink-tertiary)] ut-num shrink-0">
+                <span className="text-xs font-mono text-[var(--ink-tertiary)] ut-num shrink-0">
                   {entry.timeLabel}
                 </span>
               </div>
@@ -167,16 +167,16 @@ export function DailyCompareCard({
             }`
             const body = (
               <>
-                <span className="text-[10.5px] font-mono text-[var(--ink-tertiary)] ut-num shrink-0 mt-0.5 w-[38px]">
+                <span className="text-xs font-mono text-[var(--ink-tertiary)] ut-num shrink-0 mt-0.5 w-[38px]">
                   {item.timeLabel}
                 </span>
-                <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-[10px] text-[var(--ink-secondary)] shrink-0 mt-0.5">
+                <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-xs text-[var(--ink-secondary)] shrink-0 mt-0.5">
                   {item.kindLabel}
                 </span>
                 <div className="flex-1 min-w-0 flex flex-col gap-0.5">
                   <span className="text-[var(--ink-primary)] leading-relaxed break-words">{item.text}</span>
                   {item.place || item.people.length > 0 ? (
-                    <span className="text-[10.5px] text-[var(--ink-tertiary)] truncate">
+                    <span className="text-xs text-[var(--ink-tertiary)] truncate">
                       {[item.place, item.people.length > 0 ? item.people.join('、') : null]
                         .filter(Boolean)
                         .join(' · ')}
@@ -237,7 +237,7 @@ export function DailyCompareCard({
               <span className="text-xs text-[var(--ink-secondary)]">{dayHeader.weekday}</span>
             ) : null}
             {dayHeader.relative ? (
-              <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] text-[10.5px] font-medium">
+              <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-medium">
                 {dayHeader.relative}
               </span>
             ) : null}
@@ -283,14 +283,14 @@ export function DailyCompareCard({
                 data-testid={`daily-strip-day-${d.date}`}
                 aria-pressed={active}
                 onClick={() => onSelectDate(d.date)}
-                className={`px-2 py-1 rounded-[var(--r-inset)] border text-[11px] flex flex-col items-center gap-0.5 transition-colors min-w-[46px] ${
+                className={`px-2 py-1 rounded-[var(--r-inset)] border text-xs flex flex-col items-center gap-0.5 transition-colors min-w-[46px] ${
                   active
                     ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
                     : 'bg-[var(--bg-surface)]/80 border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)]'
                 }`}
               >
                 <span className="font-mono ut-num leading-tight">{d.monthDay}</span>
-                <span className="text-[10px] opacity-80 leading-tight">{d.isToday ? '今天' : `周${d.weekdayShort}`}</span>
+                <span className="text-xs opacity-80 leading-tight">{d.isToday ? '今天' : `周${d.weekdayShort}`}</span>
                 <span
                   aria-hidden="true"
                   className={`w-1 h-1 rounded-full ${
@@ -323,7 +323,7 @@ export function DailyCompareCard({
                 <Icon name="sun" size={13} className="text-[var(--accent)]" />
                 <h2 className="text-xs font-semibold text-[var(--ink-primary)]">早间前瞻与参考视角</h2>
               </div>
-              <span className="text-[10.5px] text-[var(--ink-tertiary)] ut-num">
+              <span className="text-xs text-[var(--ink-tertiary)] ut-num">
                 {model.outlooks.length + model.readings.length + model.crosschecks.length} 条冻结参考
               </span>
             </div>
@@ -342,7 +342,7 @@ export function DailyCompareCard({
                         : 'border-[var(--border-subtle)]'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                    <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium">
                         {o.sourceLabel}
                       </span>
@@ -352,12 +352,12 @@ export function DailyCompareCard({
                       {o.text}
                     </p>
                     {o.lookFor ? (
-                      <p className="text-[11px] text-[var(--ink-secondary)] leading-relaxed break-words">
+                      <p className="text-xs text-[var(--ink-secondary)] leading-relaxed break-words">
                         留意信号：{o.lookFor}
                       </p>
                     ) : null}
                     {o.revisitsCount > 0 ? (
-                      <div className="pt-1 border-t border-[var(--border-subtle)]/70 flex items-center justify-between gap-2 text-[10.5px] text-[var(--ink-tertiary)]">
+                      <div className="pt-1 border-t border-[var(--border-subtle)]/70 flex items-center justify-between gap-2 text-xs text-[var(--ink-tertiary)]">
                         <span className="truncate">
                           {o.latestRevisitText ? `已附回看：${o.latestRevisitText}` : `已附回看 ${o.revisitsCount} 条`}
                         </span>
@@ -381,7 +381,7 @@ export function DailyCompareCard({
                         : 'border-[var(--border-subtle)]'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                    <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)] font-medium">
                         {r.sourceLabel}
                       </span>
@@ -400,7 +400,7 @@ export function DailyCompareCard({
                         {r.claims.map((claim, idx) => (
                           <li
                             key={idx}
-                            className="text-[11px] text-[var(--ink-secondary)] leading-relaxed flex items-start gap-1.5"
+                            className="text-xs text-[var(--ink-secondary)] leading-relaxed flex items-start gap-1.5"
                           >
                             <span className="text-[var(--ink-tertiary)] shrink-0">·</span>
                             <span className="break-words">{claim}</span>
@@ -425,7 +425,7 @@ export function DailyCompareCard({
                         : 'border-[var(--border-subtle)]'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                    <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium">
                         {c.sourceLabel}
                       </span>
@@ -444,7 +444,7 @@ export function DailyCompareCard({
               })}
             </div>
 
-            <p className="text-[11px] text-[var(--ink-tertiary)] leading-relaxed pt-1 border-t border-[var(--border-subtle)]/70">
+            <p className="text-xs text-[var(--ink-tertiary)] leading-relaxed pt-1 border-t border-[var(--border-subtle)]/70">
               并排仅作互参，不自动打分、不判准否，以当天真实发生与你的感受为准
             </p>
           </div>
@@ -456,7 +456,7 @@ export function DailyCompareCard({
                 <Icon name="clock" size={13} className="text-[var(--ink-secondary)]" />
                 <h2 className="text-xs font-semibold text-[var(--ink-primary)]">当日真实轨迹</h2>
               </div>
-              <span className="text-[10.5px] text-[var(--ink-tertiary)] ut-num">
+              <span className="text-xs text-[var(--ink-tertiary)] ut-num">
                 {model.timelineItems.length + model.bodyEntries.length} 条记录
               </span>
             </div>
@@ -467,10 +467,10 @@ export function DailyCompareCard({
         /* Quiet day: zero left-column placeholder, reality column spans full card width naturally */
         <div data-testid="daily-compare-right" className="p-4 flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <p data-testid="daily-compare-quiet-note" className="text-[11px] text-[var(--ink-tertiary)]">
+            <p data-testid="daily-compare-quiet-note" className="text-xs text-[var(--ink-tertiary)]">
               当日无冻结前瞻或读盘记录，以下为真实发生轨迹
             </p>
-            <span className="text-[10.5px] text-[var(--ink-tertiary)] ut-num">
+            <span className="text-xs text-[var(--ink-tertiary)] ut-num">
               {model.timelineItems.length + model.bodyEntries.length} 条记录
             </span>
           </div>
@@ -484,13 +484,13 @@ export function DailyCompareCard({
         className="px-4 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/35 flex flex-col gap-2"
       >
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <span className="text-[11.5px] font-medium text-[var(--ink-secondary)]">
+          <span className="text-xs font-medium text-[var(--ink-secondary)]">
             {isToday ? '写下今天的事后感受' : `补记 ${selectedDate} 的事后感受`}
           </span>
 
           {model.hasReference ? (
             <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="可选回验感受">
-              <span className="text-[10.5px] text-[var(--ink-tertiary)]">可选标记：</span>
+              <span className="text-xs text-[var(--ink-tertiary)]">可选标记：</span>
               {REVISIT_FEELING_OPTIONS.map((opt) => {
                 const active = feeling === opt.id
                 return (
@@ -499,7 +499,7 @@ export function DailyCompareCard({
                     type="button"
                     aria-pressed={active}
                     onClick={() => setFeeling((prev) => (prev === opt.id ? null : opt.id))}
-                    className={`px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] border transition-colors ${
+                    className={`px-2 py-0.5 rounded-[var(--r-micro)] text-xs border transition-colors ${
                       active
                         ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
                         : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
@@ -520,7 +520,7 @@ export function DailyCompareCard({
                     type="button"
                     aria-pressed={active}
                     onClick={() => setNoteDomain(opt.id)}
-                    className={`px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] border transition-colors ${
+                    className={`px-2 py-0.5 rounded-[var(--r-micro)] text-xs border transition-colors ${
                       active
                         ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
                         : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
@@ -541,7 +541,7 @@ export function DailyCompareCard({
               data-testid="daily-afterthought-self-item"
               value={linkedSelfItemId}
               onChange={(e) => setLinkedSelfItemId(e.target.value)}
-              className="max-w-[200px] px-2 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11.5px] text-[var(--ink-secondary)]"
+              className="max-w-[200px] px-2 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--ink-secondary)]"
             >
               <option value="">不关联习气/节律</option>
               {endorsedSelfItems.map((item) => (

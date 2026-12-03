@@ -39,7 +39,7 @@ export function TimelineSection({
     <section className="flex flex-col gap-3">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <h2 className="text-[14px] font-semibold text-[var(--ink-primary)]">近期事实时间线</h2>
-        <span className="text-[11px] text-[var(--ink-tertiary)] ut-num">当前窗口：近 {days} 天</span>
+        <span className="text-xs text-[var(--ink-tertiary)] ut-num">当前窗口：近 {days} 天</span>
       </div>
 
       {/* Quick Life Note */}
@@ -83,7 +83,7 @@ export function TimelineSection({
           <button
             type="button"
             onClick={() => setKindFilter('all')}
-            className={`px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] border ${
+            className={`px-2 py-0.5 rounded-[var(--r-micro)] text-xs border ${
               kindFilter === 'all'
                 ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
                 : 'border-[var(--border-subtle)] text-[var(--ink-tertiary)]'
@@ -96,7 +96,7 @@ export function TimelineSection({
               key={k}
               type="button"
               onClick={() => setKindFilter(k)}
-              className={`px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] border ${
+              className={`px-2 py-0.5 rounded-[var(--r-micro)] text-xs border ${
                 kindFilter === k
                   ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
                   : 'border-[var(--border-subtle)] text-[var(--ink-tertiary)]'
@@ -114,13 +114,13 @@ export function TimelineSection({
         <div className="ut-card divide-y divide-[var(--border-subtle)]">
           {timelineLines.slice(0, 40).map((line, i) => (
             <div key={`${line.ref}-${i}`} className="px-4 py-2.5 flex items-start gap-3 text-xs">
-              <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-[10.5px] text-[var(--ink-secondary)] shrink-0 mt-0.5">
+              <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-xs text-[var(--ink-secondary)] shrink-0 mt-0.5">
                 {TIMELINE_KIND_LABELS[line.kind] ?? line.kind}
               </span>
               <div className="flex-1 min-w-0 text-[var(--ink-primary)] leading-relaxed break-words">
                 {line.text}
               </div>
-              <span className="text-[11px] text-[var(--ink-tertiary)] ut-num shrink-0">{fmtTime(line.ts)}</span>
+              <span className="text-xs text-[var(--ink-tertiary)] ut-num shrink-0">{fmtTime(line.ts)}</span>
             </div>
           ))}
         </div>

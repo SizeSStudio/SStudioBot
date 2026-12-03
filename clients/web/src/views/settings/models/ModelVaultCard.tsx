@@ -65,7 +65,7 @@ export function ModelVaultCard({
             </button>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--ink-secondary)]">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--ink-secondary)]">
           {top.endpoints.map((ep) => (
             <span
               key={ep.name}
@@ -119,11 +119,11 @@ export function ModelVaultCard({
                 <div className="min-w-0 flex flex-col gap-0.5">
                   <div className="font-medium text-[var(--ink-primary)] flex items-center gap-2 flex-wrap">
                     <span>{p.label}</span>
-                    <span className="text-[11px] font-normal text-[var(--ink-tertiary)]">
+                    <span className="text-xs font-normal text-[var(--ink-tertiary)]">
                       {p.endpoints.length} 端点 · {tierCount} 档 · 更新于 {fmtTime(p.savedAt)}
                     </span>
                   </div>
-                  <div className="text-[11px] font-mono text-[var(--ink-tertiary)] truncate">
+                  <div className="text-xs font-mono text-[var(--ink-tertiary)] truncate">
                     {p.endpoints.map((ep) => `${ep.name} (${ep.base_url})`).join(' · ')}
                   </div>
                 </div>
@@ -132,7 +132,7 @@ export function ModelVaultCard({
                     type="button"
                     disabled={vaultBusy || saving}
                     onClick={() => onRestore(p.id)}
-                    className="ut-btn-sec px-2.5 py-1 text-[11px]"
+                    className="ut-btn-sec px-2.5 py-1 text-xs"
                   >
                     覆盖恢复
                   </button>
@@ -140,7 +140,7 @@ export function ModelVaultCard({
                     type="button"
                     disabled={vaultBusy}
                     onClick={() => onRemove(p.id)}
-                    className="ut-btn-ghost px-2 py-1 text-[11px] text-[var(--status-danger)]"
+                    className="ut-btn-ghost px-2 py-1 text-xs text-[var(--status-danger)]"
                   >
                     删除
                   </button>

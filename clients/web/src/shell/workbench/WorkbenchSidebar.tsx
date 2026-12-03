@@ -153,7 +153,7 @@ export function WorkbenchSidebar({
       <div
         key={t.id}
         data-testid={`thread-row-${t.id}`}
-        className={`group flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--r-inset)] text-[12.5px] transition-colors cursor-pointer ${
+        className={`group flex items-center gap-2 px-2.5 py-2 rounded-[var(--r-inset)] text-[13.5px] transition-colors cursor-pointer ${
           isSelected
             ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] font-medium shadow-[var(--shadow-sm)] border border-[var(--border-subtle)]'
             : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] border border-transparent'
@@ -264,21 +264,21 @@ export function WorkbenchSidebar({
   return (
     <div className="h-full flex flex-col bg-[var(--bg-rail)] select-none">
       {/* Search / Command trigger */}
-      <div className="p-2.5 pb-2">
+      <div className="p-3 pb-2">
         <button
           type="button"
           data-testid="open-cmd-palette"
           onClick={onOpenCommandPalette}
-          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 hover:border-[var(--border-strong)] text-xs text-[var(--ink-tertiary)] transition-colors"
+          className="w-full flex items-center gap-2 px-3 py-2 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 hover:border-[var(--border-strong)] text-[13px] text-[var(--ink-secondary)] transition-colors"
         >
-          <Icon name="search" size={13} />
+          <Icon name="search" size={15} />
           <span className="flex-1 text-left">快速跳转…</span>
           <kbd className="ut-kbd">⌘K</kbd>
         </button>
       </div>
 
       {/* Primary 4-Tab Nav */}
-      <nav data-motion-group className="px-2 flex flex-col gap-0.5" aria-label="主导航">
+      <nav data-motion-group className="px-2.5 flex flex-col gap-1" aria-label="主导航">
         {NAV_ITEMS.map((item) => {
           const active = activeTab === item.id
           const badge = item.id === 'work' ? pendingApprovals.length : 0
@@ -289,21 +289,21 @@ export function WorkbenchSidebar({
               data-testid={`nav-${item.id}`}
               aria-current={active ? 'page' : undefined}
               onClick={() => { onNavigate(item.id); onDismissPeek() }}
-              className={`group relative isolate w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[var(--r-inset)] text-[13px] transition-colors ${
+              className={`group relative isolate w-full flex items-center gap-2.5 px-3 py-2 rounded-[var(--r-inset)] text-sm transition-colors ${
                 active
                   ? 'text-[var(--accent)] font-semibold'
                   : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]'
               }`}
             >
               {active ? <MotionIndicator className="rounded-[var(--r-inset)] bg-[var(--accent-soft)]" /> : null}
-              <Icon name={item.icon} size={15} />
+              <Icon name={item.icon} size={16} />
               <span className="flex-1 text-left">{item.label}</span>
               {badge > 0 ? (
-                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold ut-num bg-[var(--status-warn)] text-white">
+                <span className="px-2 py-0.5 rounded-full text-xs font-medium ut-num bg-[var(--status-warn)] text-white">
                   {badge}
                 </span>
               ) : (
-                <span className="text-[10px] text-[var(--ink-tertiary)] font-mono opacity-0 group-hover:opacity-100">
+                <span className="text-xs text-[var(--ink-tertiary)] font-mono opacity-0 group-hover:opacity-100">
                   {item.shortcut}
                 </span>
               )}
@@ -314,8 +314,8 @@ export function WorkbenchSidebar({
 
       {/* Threads List with Search, Domain Picker & Collapsible Archived Section */}
       <div className="mt-3 pt-3 border-t border-[var(--border-subtle)] flex-1 min-h-0 flex flex-col">
-        <div className="px-3 pb-1.5 flex items-center justify-between gap-1">
-          <span className="text-[11px] font-medium text-[var(--ink-tertiary)]">最近对话</span>
+        <div className="px-3 pb-2 flex items-center justify-between gap-1">
+          <span className="text-xs font-medium text-[var(--ink-tertiary)]">最近对话</span>
           <div ref={newMenuRef} className="relative flex items-center gap-0.5">
             <button
               type="button"
@@ -324,7 +324,7 @@ export function WorkbenchSidebar({
               title="新建工作对话 (⌘N)"
               className="p-1 rounded-[var(--r-micro)] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
             >
-              <Icon name="plus" size={13} />
+              <Icon name="plus" size={15} />
             </button>
             <button
               type="button"
@@ -333,27 +333,27 @@ export function WorkbenchSidebar({
               title="选择新建工作或私人对话"
               className="p-1 rounded-[var(--r-micro)] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]"
             >
-              <Icon name="chevronDown" size={11} />
+              <Icon name="chevronDown" size={13} />
             </button>
             {newMenuOpen ? (
-              <div className="ut-pop origin-top-right absolute right-0 top-full mt-1 z-30 w-44 ut-card shadow-[var(--shadow-lg)] py-1 text-xs">
+              <div className="ut-pop origin-top-right absolute right-0 top-full mt-1 z-30 w-48 ut-card shadow-[var(--shadow-lg)] py-1 text-[13px]">
                 <button
                   type="button"
                   data-testid="new-thread-work"
                   onClick={() => { setNewMenuOpen(false); onNewThread('work'); onDismissPeek() }}
-                  className="w-full px-3 py-1.5 text-left flex items-center justify-between hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)]"
+                  className="w-full px-3 py-2 text-left flex items-center justify-between hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)]"
                 >
                   <span>新建工作对话</span>
-                  <span className="font-mono text-[10px] text-[var(--ink-tertiary)]">⌘N</span>
+                  <span className="font-mono text-xs text-[var(--ink-tertiary)]">⌘N</span>
                 </button>
                 <button
                   type="button"
                   data-testid="new-thread-personal"
                   onClick={() => { setNewMenuOpen(false); onNewThread('personal'); onDismissPeek() }}
-                  className="w-full px-3 py-1.5 text-left flex items-center justify-between hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)]"
+                  className="w-full px-3 py-2 text-left flex items-center justify-between hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)]"
                 >
                   <span>新建私人对话</span>
-                  <span className="font-mono text-[10px] text-[var(--ink-tertiary)]">⌘⇧N</span>
+                  <span className="font-mono text-xs text-[var(--ink-tertiary)]">⌘⇧N</span>
                 </button>
               </div>
             ) : null}
@@ -362,16 +362,16 @@ export function WorkbenchSidebar({
 
         {/* Compact Sidebar Thread Search + Group Mode Toggle (superset-compatible with e8d2014) */}
         {pairing && allThreads.length > 0 ? (
-          <div className="px-2.5 pb-1.5 flex items-center gap-1.5">
-            <div className="flex-1 min-w-0 flex items-center gap-1.5 px-2 py-1 rounded-[var(--r-micro)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 focus-within:border-[var(--accent)]">
-              <Icon name="search" size={11} className="text-[var(--ink-tertiary)] shrink-0" />
+          <div className="px-2.5 pb-2 flex items-center gap-1.5">
+            <div className="flex-1 min-w-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--r-micro)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 focus-within:border-[var(--accent)]">
+              <Icon name="search" size={13} className="text-[var(--ink-tertiary)] shrink-0" />
               <input
                 type="text"
                 data-testid="sidebar-thread-search"
                 value={threadQuery}
                 onChange={(e) => setThreadQuery(e.target.value)}
                 placeholder="筛选对话…"
-                className="flex-1 min-w-0 bg-transparent text-[11.5px] text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none"
+                className="flex-1 min-w-0 bg-transparent text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none"
               />
               {threadQuery ? (
                 <button
@@ -380,7 +380,7 @@ export function WorkbenchSidebar({
                   onClick={() => setThreadQuery('')}
                   className="text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]"
                 >
-                  <Icon name="close" size={10} />
+                  <Icon name="close" size={12} />
                 </button>
               ) : null}
             </div>
@@ -390,10 +390,10 @@ export function WorkbenchSidebar({
               aria-pressed={groupByMatter}
               onClick={() => setGroupByMatter((v) => !v)}
               title={groupByMatter ? '当前按主线（Project）分组，点击切回按时间' : '当前按时间排序，点击按主线（Project）分组'}
-              className={`shrink-0 px-1.5 py-1 rounded-[var(--r-micro)] border text-[10.5px] transition-colors ${
+              className={`shrink-0 px-2 py-1.5 rounded-[var(--r-micro)] border text-xs transition-colors ${
                 groupByMatter
                   ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
-                  : 'border-[var(--border-subtle)] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]'
+                  : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
               }`}
             >
               {groupByMatter ? '按主线' : '按时间'}
@@ -444,7 +444,7 @@ export function WorkbenchSidebar({
                                 onOpenMatter?.(String(g.matterId))
                                 onDismissPeek()
                               }}
-                              className={`flex-1 min-w-0 py-0.5 text-left text-[11px] font-medium truncate transition-colors ${
+                              className={`flex-1 min-w-0 py-1 text-left text-xs font-medium truncate transition-colors ${
                                 isActiveMatter
                                   ? 'text-[var(--accent)]'
                                   : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
@@ -452,7 +452,7 @@ export function WorkbenchSidebar({
                             >
                               {g.label}
                             </button>
-                            <span className="text-[10px] text-[var(--ink-tertiary)] font-mono ut-num px-1 shrink-0">
+                            <span className="text-xs text-[var(--ink-tertiary)] font-mono ut-num px-1 shrink-0">
                               {g.items.length}
                             </span>
                             <button
@@ -483,11 +483,11 @@ export function WorkbenchSidebar({
                         <button
                           type="button"
                           onClick={() => setCollapsedGroups((prev) => ({ ...prev, ungrouped: !prev.ungrouped }))}
-                          className="w-full px-2 py-1 flex items-center gap-1.5 text-[11px] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] transition-colors"
+                          className="w-full px-2 py-1 flex items-center gap-1.5 text-xs text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] transition-colors"
                         >
                           <Icon name={collapsedGroups.ungrouped ? 'chevron' : 'chevronDown'} size={10} className="shrink-0" />
                           <span className="truncate flex-1 text-left">日常对话</span>
-                          <span className="text-[10px] font-mono ut-num">{groupedOpenThreads.ungrouped.length}</span>
+                          <span className="text-xs font-mono ut-num">{groupedOpenThreads.ungrouped.length}</span>
                         </button>
                         {!collapsedGroups.ungrouped ? (
                           <div className="flex flex-col gap-0.5 pl-1.5">
@@ -501,7 +501,7 @@ export function WorkbenchSidebar({
                   <>
                     <div
                       data-testid="sidebar-matter-group-empty-hint"
-                      className="px-2.5 py-1 text-[11px] text-[var(--ink-tertiary)]"
+                      className="px-2.5 py-1 text-xs text-[var(--ink-tertiary)]"
                     >
                       暂无归属主线的对话，可在办事视图发起，或在对话顶部挂到主线
                     </div>
@@ -518,7 +518,7 @@ export function WorkbenchSidebar({
                     type="button"
                     data-testid="toggle-archived-threads"
                     onClick={() => setShowArchived((v) => !v)}
-                    className="w-full px-2 py-1 flex items-center gap-1.5 text-[11px] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] transition-colors"
+                    className="w-full px-2 py-1 flex items-center gap-1.5 text-xs text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] transition-colors"
                   >
                     <Icon name={showArchived ? 'chevronDown' : 'chevron'} size={11} />
                     <span>已归档（{archivedThreads.length}）</span>
@@ -548,7 +548,7 @@ export function WorkbenchSidebar({
             title="查看本机后端、常驻服务与节点在线状态"
             className="w-full px-2.5 py-2 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 hover:border-[var(--accent)]/40 text-left flex flex-col gap-1 transition-colors"
           >
-            <div className="flex items-center justify-between gap-1.5 text-[11px]">
+            <div className="flex items-center justify-between gap-1.5 text-xs">
               <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ink-primary)] truncate">
                 <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${connMeta.dot}`} />
                 <span className="truncate">
@@ -559,11 +559,11 @@ export function WorkbenchSidebar({
                     : '远端常驻主节点'}
                 </span>
               </span>
-              <span className="text-[10px] font-mono ut-num text-[var(--ink-tertiary)] shrink-0">
+              <span className="text-xs font-mono ut-num text-[var(--ink-tertiary)] shrink-0">
                 {onlineNodesCount}/{nodes.length} 节点
               </span>
             </div>
-            <div className="text-[10.5px] text-[var(--ink-tertiary)] truncate">
+            <div className="text-xs text-[var(--ink-secondary)] truncate">
               {pairMeta?.mode === 'local' && localStatus?.managedBy === 'launchd'
                 ? '后台 7×24 独立运行 · 关窗不断线'
                 : nodes.some((n) => n.data.id === 'local' && n.data.status === 'online')
@@ -578,15 +578,15 @@ export function WorkbenchSidebar({
           type="button"
           data-testid="nav-settings"
           onClick={() => { onNavigate('settings'); onDismissPeek() }}
-          className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--r-inset)] text-xs transition-colors ${
+          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-[var(--r-inset)] text-sm transition-colors ${
             activeTab === 'settings'
               ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
               : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]'
           }`}
         >
-          <Icon name="settings" size={14} />
+          <Icon name="settings" size={16} />
           <span>设置</span>
-          <span className="ml-auto text-[10px] text-[var(--ink-tertiary)] font-mono">⌘,</span>
+          <span className="ml-auto text-xs text-[var(--ink-tertiary)] font-mono">⌘,</span>
         </button>
       </div>
     </div>

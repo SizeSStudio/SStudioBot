@@ -89,18 +89,18 @@ export function SettingsView({
 
   return (
     <div className="h-full flex overflow-hidden bg-[var(--bg-canvas)]">
-      {/* Grouped Left Settings Nav + Live Search (Cindy / Paseo pattern) */}
-      <aside className="w-[238px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-rail)]/55 flex flex-col overflow-hidden select-none">
+      {/* Grouped Left Settings Nav + Live Search */}
+      <aside className="w-[248px] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-rail)]/55 flex flex-col overflow-hidden select-none">
         <div className="p-3 pb-2 shrink-0">
-          <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] focus-within:border-[var(--accent)] transition-colors">
-            <Icon name="search" size={13} className="text-[var(--ink-tertiary)]" />
+          <div className="flex items-center gap-2 px-3 py-2 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] focus-within:border-[var(--accent)] transition-colors">
+            <Icon name="search" size={15} className="text-[var(--ink-tertiary)]" />
             <input
               type="text"
               data-testid="settings-search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜索设置项（如 飞书、模型）…"
-              className="flex-1 min-w-0 bg-transparent text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none"
+              placeholder="搜索设置项…"
+              className="flex-1 min-w-0 bg-transparent text-[13px] text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none"
             />
             {search ? (
               <button
@@ -109,22 +109,22 @@ export function SettingsView({
                 onClick={() => setSearch('')}
                 className="text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]"
               >
-                <Icon name="close" size={11} />
+                <Icon name="close" size={14} />
               </button>
             ) : null}
           </div>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-2.5 pb-4 flex flex-col gap-3" aria-label="设置导航">
+        <nav className="flex-1 overflow-y-auto px-2.5 pb-4 flex flex-col gap-4" aria-label="设置导航">
           {filtered.length === 0 ? (
-            <div className="px-2.5 py-4 text-xs text-[var(--ink-tertiary)] text-center">无匹配设置项</div>
+            <div className="px-2.5 py-4 text-[13px] text-[var(--ink-tertiary)] text-center">无匹配设置项</div>
           ) : (
             GROUPS.map((group) => {
               const items = filtered.filter((p) => p.group === group)
               if (items.length === 0) return null
               return (
-                <div key={group} className="flex flex-col gap-0.5">
-                  <div className="px-2.5 pt-1 pb-1 text-[10.5px] font-semibold text-[var(--ink-tertiary)] tracking-wide">
+                <div key={group} className="flex flex-col gap-1">
+                  <div className="px-2.5 pt-2 pb-1 text-xs font-medium text-[var(--ink-tertiary)]">
                     {group}
                   </div>
                   {items.map((p) => {
@@ -135,7 +135,7 @@ export function SettingsView({
                         type="button"
                         data-testid={`settings-pane-${p.id}`}
                         onClick={() => onSelectPane(p.id)}
-                        className={`w-full text-left px-2.5 py-1.5 rounded-[var(--r-inset)] transition-colors flex items-center gap-2.5 text-[13px] ${
+                        className={`w-full text-left px-3 py-2 rounded-[var(--r-inset)] transition-colors flex items-center gap-2.5 text-sm ${
                           active
                             ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] font-medium shadow-[var(--shadow-sm)] border border-[var(--border-subtle)]'
                             : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] border border-transparent'
@@ -143,7 +143,7 @@ export function SettingsView({
                       >
                         <Icon
                           name={p.icon}
-                          size={14}
+                          size={16}
                           className={active ? 'text-[var(--accent)]' : 'text-[var(--ink-tertiary)]'}
                         />
                         <span className="truncate">{p.label}</span>
@@ -159,7 +159,7 @@ export function SettingsView({
 
       {/* Spacious Single-Focus Settings Stage (never squished by right Inspector!) */}
       <div className="flex-1 min-w-0 overflow-y-auto px-8 py-6">
-        <div className="max-w-[820px] mx-auto pb-8">
+        <div className="max-w-[860px] mx-auto pb-8">
           {activePane === 'profile' ? (
             <ProfilePane onSelectPane={onSelectPane} onJumpConfig={jumpToConfig} />
           ) : null}

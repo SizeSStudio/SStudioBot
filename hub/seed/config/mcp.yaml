@@ -5,8 +5,10 @@
 # - 凭证严禁明文写入此文件：
 #   - 主对话（同机 agy-acp）：在「设置 › 模型与密钥」存入密钥名，再通过 secret_env / secret_env_map / bearer_secret 按名称引用；
 #   - 节点派活（/node/v1）：Hub secrets.env 永不跨网发送给远端节点，请使用 host_env_refs 白名单从节点自身环境变量按名读取。
-# - 安全隔离：仅用户亲手发起的轮次（typed）与非断网任务下发外部 MCP；
-#   他人会话、无人值守定时/系统轮次与断网镜头（六爻/紫微）始终 0 外部 MCP。
+# - 三层权限隔离（AR-07）：
+#   - 用户亲手轮次（typed）与非断网任务：下发全部已启用的外部 MCP；
+#   - 定时任务与系统轮次（system / job@）：仅下发显式标记 allow_in_jobs: true 且 write_capable: false 的只读外部 MCP；
+#   - 他人会话、外部群起草（others）与断网镜头（六爻/紫微）：始终 0 外部 MCP。
 
 # 默认向各引擎注入 UnTread 上下文与受控只读知识库桥接（主对话 untread / 节点任务 sbot）
 inject_untread: true
@@ -42,4 +44,5 @@ servers: []
 #    url: https://mcp.example.invalid/calendar
 #    bearer_secret: CALENDAR_MCP_TOKEN
 #    write_capable: false
+#    allow_in_jobs: false
 #    estimated_tools: 6

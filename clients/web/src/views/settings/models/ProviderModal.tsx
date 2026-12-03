@@ -192,7 +192,7 @@ export function ProviderModal({
                   value={presetSearch}
                   onChange={(e) => setPresetSearch(e.target.value)}
                   placeholder="搜索预设…"
-                  className="w-28 px-2 py-1 rounded-[var(--r-micro)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] focus:outline-none focus:border-[var(--accent)]"
+                  className="w-28 px-2 py-1 rounded-[var(--r-micro)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs focus:outline-none focus:border-[var(--accent)]"
                 />
               </div>
             </div>
@@ -214,7 +214,7 @@ export function ProviderModal({
               ))}
             </div>
             {activePreset?.docsUrl ? (
-              <div className="flex items-center justify-between text-[11px] text-[var(--ink-tertiary)]">
+              <div className="flex items-center justify-between text-xs text-[var(--ink-tertiary)]">
                 <span>
                   推荐主力：<code className="font-mono">{activePreset.defaultModel || '自定义'}</code>
                 </span>
@@ -325,7 +325,7 @@ export function ProviderModal({
                         key={m.id}
                         type="button"
                         onClick={() => setInitDefaultModel(m.id)}
-                        className={`px-2 py-0.5 rounded-[var(--r-micro)] font-mono text-[10.5px] border ${
+                        className={`px-2 py-0.5 rounded-[var(--r-micro)] font-mono text-xs border ${
                           initDefaultModel === m.id
                             ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-transparent'
                             : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--accent)]'
@@ -363,7 +363,7 @@ export function ProviderModal({
             {initTiers || needsInitialTiers ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
-                  <div className="text-[10.5px] text-[var(--ink-tertiary)] mb-1">主力模型（chat / work）</div>
+                  <div className="text-xs text-[var(--ink-tertiary)] mb-1">主力模型（chat / work）</div>
                   <input
                     type="text"
                     value={initDefaultModel}
@@ -373,7 +373,7 @@ export function ProviderModal({
                   />
                 </div>
                 <div>
-                  <div className="text-[10.5px] text-[var(--ink-tertiary)] mb-1">轻量模型（light 分拣）</div>
+                  <div className="text-xs text-[var(--ink-tertiary)] mb-1">轻量模型（light 分拣）</div>
                   <input
                     type="text"
                     value={initLightModel}

@@ -135,11 +135,11 @@ export function TierSwitcher({
           }
         }}
         title={`当前档位：${active.label} (${active.tier})${active.model ? ` · ${active.model}` : ''}`}
-        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 hover:border-[var(--border-strong)] text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors disabled:opacity-50"
+        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 hover:border-[var(--border-strong)] text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors disabled:opacity-50"
       >
         <Icon name="cpu" size={11} className="text-[var(--accent)]" />
         <span className="font-medium text-[var(--ink-primary)]">{active.label}</span>
-        <span className="font-mono text-[10.5px] text-[var(--ink-tertiary)] max-w-[140px] truncate">
+        <span className="font-mono text-xs text-[var(--ink-tertiary)] max-w-[140px] truncate">
           {shortModelLabel(active.model)}
         </span>
         <Icon name="chevronDown" size={11} className={`ut-chevron text-[var(--ink-tertiary)] transition-transform duration-150 ease-[var(--ease-ui)] ${open ? 'rotate-180' : ''}`} />
@@ -152,7 +152,7 @@ export function TierSwitcher({
         aria-pressed={thinking}
         onClick={() => onToggleThinking(!thinking)}
         title={thinking ? '深度思考已开启（消耗更多推理 Token）' : '点击开启深度思考'}
-        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] transition-colors disabled:opacity-50 ${
+        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs transition-colors disabled:opacity-50 ${
           thinking
             ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)] font-medium'
             : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
@@ -172,7 +172,7 @@ export function TierSwitcher({
           onKeyDown={onMenuKeyDown}
           className="ut-pop ut-pop-up origin-bottom-left absolute left-0 bottom-full mb-2 z-30 w-[290px] ut-card shadow-[var(--shadow-lg)] overflow-hidden py-1"
         >
-          <div className="px-3 py-1.5 text-[10.5px] font-medium text-[var(--ink-tertiary)] border-b border-[var(--border-subtle)] flex items-center justify-between">
+          <div className="px-3 py-1.5 text-xs font-medium text-[var(--ink-tertiary)] border-b border-[var(--border-subtle)] flex items-center justify-between">
             <span>本轮对话档位</span>
             <span className="font-mono">tier</span>
           </div>
@@ -203,9 +203,9 @@ export function TierSwitcher({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-medium">{opt.label}</span>
-                      <span className="font-mono text-[10.5px] text-[var(--ink-tertiary)]">{opt.tier}</span>
+                      <span className="font-mono text-xs text-[var(--ink-tertiary)]">{opt.tier}</span>
                     </div>
-                    <div className="text-[11px] text-[var(--ink-tertiary)] truncate mt-0.5">
+                    <div className="text-xs text-[var(--ink-tertiary)] truncate mt-0.5">
                       {unconfigured ? `${opt.hint} · 尚未配置模型` : `${opt.endpoint ? `${opt.endpoint} / ` : ''}${opt.model}`}
                     </div>
                   </div>
@@ -222,7 +222,7 @@ export function TierSwitcher({
                   setOpen(false)
                   onOpenModels()
                 }}
-                className="w-full px-2 py-1 rounded-[var(--r-micro)] text-left text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-surface)] inline-flex items-center justify-between transition-colors"
+                className="w-full px-2 py-1 rounded-[var(--r-micro)] text-left text-xs text-[var(--ink-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-surface)] inline-flex items-center justify-between transition-colors"
               >
                 <span>管理供应商与分档模型…</span>
                 <Icon name="chevron" size={12} />

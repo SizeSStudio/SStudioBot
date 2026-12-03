@@ -130,13 +130,13 @@ export function ChatComposer({
         {queuedCount > 0 ? (
           <div
             data-testid="queued-msg-badge"
-            className="mb-2 px-3 py-1.5 rounded-[var(--r-inset)] bg-[var(--accent-soft)] border border-[var(--accent)]/25 text-[11.5px] text-[var(--accent)] flex items-center justify-between gap-2"
+            className="mb-2 px-3 py-1.5 rounded-[var(--r-inset)] bg-[var(--accent-soft)] border border-[var(--accent)]/25 text-xs text-[var(--accent)] flex items-center justify-between gap-2"
           >
             <span>已有 {queuedCount} 条消息排队中，当前回复结束后自动处理。</span>
           </div>
         ) : null}
         {connState.s !== 'live' && connState.s !== 'sync' && connState.s !== 'connecting' && connState.s !== 'handshake' && connState.s !== 'auth' ? (
-          <div className="mb-2 px-3 py-1.5 rounded-[var(--r-inset)] bg-[var(--status-pending-bg)] border border-[var(--status-warn)]/25 text-[11.5px] text-[var(--status-warn)] flex items-center justify-between gap-2">
+          <div className="mb-2 px-3 py-1.5 rounded-[var(--r-inset)] bg-[var(--status-pending-bg)] border border-[var(--status-warn)]/25 text-xs text-[var(--status-warn)] flex items-center justify-between gap-2">
             <span>主节点暂未连上，发送的消息会先排队，重连后自动送达。</span>
             <button type="button" onClick={() => conn.retryNow()} className="underline underline-offset-2 shrink-0">
               立即重连
@@ -222,8 +222,8 @@ export function ChatComposer({
                     </div>
                   )}
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[11.5px] font-medium text-[var(--ink-primary)]">{att.name}</div>
-                    <div className="text-[10px] text-[var(--ink-tertiary)] ut-num">{fmtBytes(att.size)}</div>
+                    <div className="truncate text-xs font-medium text-[var(--ink-primary)]">{att.name}</div>
+                    <div className="text-xs text-[var(--ink-tertiary)] ut-num">{fmtBytes(att.size)}</div>
                   </div>
                   <button
                     type="button"
@@ -284,7 +284,7 @@ export function ChatComposer({
             className="w-full bg-transparent text-[length:var(--text-body-size)] leading-[1.55] text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none resize-none max-h-[180px]"
           />
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-tertiary)] select-none flex-wrap">
+            <div className="flex items-center gap-1.5 text-xs text-[var(--ink-tertiary)] select-none flex-wrap">
               <button
                 type="button"
                 data-testid="composer-attach"
@@ -322,7 +322,7 @@ export function ChatComposer({
                   type="button"
                   onClick={() => onOpenSettings('models')}
                   title="主对话由本机 Antigravity (agy acp) 订阅驱动，点击切换引擎或模型"
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--accent)]/30 bg-[var(--accent-soft)]/50 text-[var(--accent)] text-[11px] font-medium hover:bg-[var(--accent-soft)] transition-colors"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--accent)]/30 bg-[var(--accent-soft)]/50 text-[var(--accent)] text-xs font-medium hover:bg-[var(--accent-soft)] transition-colors"
                 >
                   <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
                   <span>agy 订阅</span>
@@ -333,7 +333,7 @@ export function ChatComposer({
                 disabled={Boolean(easeBusy)}
                 onClick={() => void actions.setEase(!easeOn)}
                 title="省心模式：只推必须你决定的，减少主动打扰"
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] transition-colors ${
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs transition-colors ${
                   easeOn
                     ? 'bg-[var(--status-online-bg)] border-[var(--status-ok)]/30 text-[var(--status-ok)] font-medium'
                     : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'

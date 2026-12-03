@@ -36,7 +36,7 @@ export function DefaultFocusSummary({
                 onClick={() => onSelect({ kind: 'approval', id: r.data.id })}
                 className="w-full text-left px-3 py-2 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)]/40 transition-colors"
               >
-                <div className="flex items-center gap-1.5 text-[11px] text-[var(--status-warn)] font-medium">
+                <div className="flex items-center gap-1.5 text-xs text-[var(--status-warn)] font-medium">
                   <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-warn)]" />
                   <span>{r.data.kind}</span>
                   <span className="ml-auto text-[var(--ink-tertiary)] font-normal ut-num">{fmtTime(r.data.ts)}</span>
@@ -54,7 +54,7 @@ export function DefaultFocusSummary({
         <div className="flex items-center justify-between mb-1.5">
           <SectionLabel>运行中任务 ({tasks.length})</SectionLabel>
           {tasks.length > 0 ? (
-            <button type="button" onClick={() => onNavigate('work')} className="text-[11px] text-[var(--accent)] hover:underline">
+            <button type="button" onClick={() => onNavigate('work')} className="text-xs text-[var(--accent)] hover:underline">
               全部
             </button>
           ) : null}
@@ -74,7 +74,7 @@ export function DefaultFocusSummary({
                   onClick={() => onSelect({ kind: 'task', id: r.data.id })}
                   className="w-full text-left px-3 py-2 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)]/40 transition-colors"
                 >
-                  <div className="flex items-center justify-between text-[11px]">
+                  <div className="flex items-center justify-between text-xs">
                     <span className="text-[var(--accent)] font-medium">{tl.label}</span>
                     <span className="font-mono text-[var(--ink-tertiary)]">{r.data.agent || 'agent'}</span>
                   </div>
@@ -112,7 +112,7 @@ export function DefaultFocusSummary({
         )}
       </div>
 
-      <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-col gap-1.5 text-[11px] text-[var(--ink-tertiary)]">
+      <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-col gap-1.5 text-xs text-[var(--ink-tertiary)]">
         <div className="flex items-center justify-between"><span>命令面板</span><kbd className="ut-kbd">⌘K</kbd></div>
         <div className="flex items-center justify-between"><span>新建对话</span><kbd className="ut-kbd">⌘N</kbd></div>
         <div className="flex items-center justify-between"><span>折叠侧栏</span><kbd className="ut-kbd">⌘B</kbd></div>

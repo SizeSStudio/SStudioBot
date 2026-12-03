@@ -19,6 +19,7 @@ import {
   commitWizardEntry,
   deleteMapEntry,
   directErrorForPath,
+  hasSubtreeErrors,
   pathKey,
   readKvEntries,
   readStringArray,
@@ -28,6 +29,7 @@ import {
   resolveFieldOptions,
   subtreeErrorsSignature,
   suggestWizardKey,
+  summarizeStructuredEntry,
   toggleMultiSelectValue,
   upsertKvEntry,
   validateMapKey,
@@ -36,7 +38,7 @@ import {
 } from '../../../lib/form-renderer.ts'
 import { Icon } from '../../../lib/icons.tsx'
 
-// ── Full Structured Config Editor (supports scalar, multiselect, tags, kv, group, list, map, AddWizard & 422 errors) ──
+// ── Flat Structured Config Editor (scalar, multiselect, tags, kv, flat group, collapsible list/map, AddWizard & 422 errors) ──
 
 export interface FormFieldRendererProps {
   field: FormField
@@ -49,6 +51,9 @@ export interface FormFieldRendererProps {
   showAdvanced?: boolean
   isNewEntry?: boolean
   openWizardSignal?: number
+  depth?: number
+  hideHeader?: boolean
+  collapsibleGroup?: boolean
 }
 
 // A field renders only from the subtree at `path` plus any errors in that subtree. Comparing subtreeErrorsSignature
@@ -61,7 +66,10 @@ function sameField(a: FormFieldRendererProps, b: FormFieldRendererProps): boolea
     a.readonly !== b.readonly ||
     a.showAdvanced !== b.showAdvanced ||
     a.isNewEntry !== b.isNewEntry ||
-    a.openWizardSignal !== b.openWizardSignal
+    a.openWizardSignal !== b.openWizardSignal ||
+    a.depth !== b.depth ||
+    a.hideHeader !== b.hideHeader ||
+    a.collapsibleGroup !== b.collapsibleGroup
   ) {
     return false
   }
@@ -75,7 +83,7 @@ export const FormFieldRenderer = memo(FormFieldRendererImpl, sameField)
 function FieldErrorBanner({ pk, message }: { pk: string; message: string | null }) {
   if (!message) return null
   return (
-    <div data-testid={`ff-error-${pk}`} className="text-xs text-[var(--status-danger)] leading-snug">
+    <div data-testid={`ff-error-${pk}`} className="text-[13px] text-[var(--status-danger)] leading-snug">
       ✗ {message}
     </div>
   )
@@ -363,7 +371,7 @@ function TagsControl({
     <div data-testid={`ff-tags-${pk}`} className="flex flex-col gap-2 w-full">
       <div className="flex flex-wrap gap-1.5">
         {tags.length === 0 ? (
-          <span className="text-[11px] text-[var(--ink-tertiary)]">暂无标签</span>
+          <span className="text-xs text-[var(--ink-tertiary)]">暂无标签</span>
         ) : (
           tags.map((tag) => {
             const label = opts?.find((o) => String(o.value) === tag)?.label
@@ -371,7 +379,7 @@ function TagsControl({
               <span
                 key={tag}
                 data-testid={`ff-tag-chip-${pk}-${tag}`}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-subtle)] text-xs text-[var(--ink-primary)]"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[13px] text-[var(--ink-primary)]"
               >
                 <span className="font-mono">{label && label !== tag ? `${label} (${tag})` : tag}</span>
                 {!disabled ? (
@@ -391,7 +399,7 @@ function TagsControl({
         )}
       </div>
       {!disabled ? (
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           <input
             type="text"
             data-testid={`ff-tags-input-${pk}`}
@@ -404,7 +412,7 @@ function TagsControl({
                 commitDraft()
               }
             }}
-            className={`flex-1 min-w-[160px] px-2.5 py-1.5 rounded-[var(--r-inset)] border bg-[var(--bg-surface)] text-xs text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent)] ${
+            className={`flex-1 min-w-[160px] px-3 py-1.5 rounded-[var(--r-inset)] border bg-[var(--bg-surface)] text-[13px] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent)] ${
               hasError ? 'border-[var(--status-danger)]' : 'border-[var(--border-subtle)]'
             }`}
           />
@@ -413,7 +421,7 @@ function TagsControl({
             data-testid={`ff-tags-add-${pk}`}
             disabled={!draft.trim()}
             onClick={commitDraft}
-            className="ut-btn-sec px-2.5 py-1.5 text-xs shrink-0"
+            className="ut-btn-sec px-3 py-1.5 text-[13px] shrink-0"
           >
             添加
           </button>
@@ -486,23 +494,23 @@ function KvControl({
   return (
     <div data-testid={`ff-kv-${pk}`} className="flex flex-col gap-2 w-full">
       {entries.length > 0 ? (
-        <div className="flex flex-col gap-1">
+        <div className="divide-y divide-[var(--border-subtle)] rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/30">
           {entries.map(([k, v]) => (
             <div
               key={k}
-              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 text-xs"
+              className="flex items-center justify-between gap-2 px-3 py-2 text-[13px]"
             >
               <div className="flex items-center gap-2 min-w-0 font-mono">
                 <span className="text-[var(--ink-primary)] font-medium truncate">{k}</span>
                 <span className="text-[var(--ink-tertiary)]">=</span>
                 <span className="text-[var(--ink-secondary)] truncate">{String(v)}</span>
-                {field.unit ? <span className="text-[11px] text-[var(--ink-tertiary)]">{field.unit}</span> : null}
+                {field.unit ? <span className="text-xs text-[var(--ink-tertiary)]">{field.unit}</span> : null}
               </div>
               {!disabled ? (
                 <button
                   type="button"
                   onClick={() => onChange(removeKvEntry(val, k))}
-                  className="text-[11px] text-[var(--status-danger)] hover:underline shrink-0"
+                  className="text-xs text-[var(--status-danger)] hover:underline shrink-0"
                 >
                   移除
                 </button>
@@ -511,18 +519,18 @@ function KvControl({
           ))}
         </div>
       ) : (
-        <div className="text-[11px] text-[var(--ink-tertiary)]">暂无键值项</div>
+        <div className="text-xs text-[var(--ink-tertiary)]">暂无键值项</div>
       )}
 
       {!disabled ? (
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center gap-2 flex-wrap">
             {keyOpts?.length ? (
               <SelectField
                 ariaLabel={field.keyField?.label || '参数名'}
                 value={keyOpts.some((o) => String(o.value) === draftKey) ? draftKey : ''}
                 onChange={(next) => { if (next) setDraftKey(next) }}
-                className="w-40"
+                className="w-44"
               >
                 <option value="">选择{field.keyField?.label || '键'}…</option>
                 {keyOpts.map((o) => (
@@ -544,7 +552,7 @@ function KvControl({
                   handleAdd()
                 }
               }}
-              className={`w-36 px-2.5 py-1.5 rounded-[var(--r-inset)] border bg-[var(--bg-surface)] font-mono text-xs text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent)] ${
+              className={`w-40 px-3 py-1.5 rounded-[var(--r-inset)] border bg-[var(--bg-surface)] font-mono text-[13px] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent)] ${
                 hasError || kvErr ? 'border-[var(--status-danger)]' : 'border-[var(--border-subtle)]'
               }`}
             />
@@ -560,19 +568,19 @@ function KvControl({
                   handleAdd()
                 }
               }}
-              className="flex-1 min-w-[120px] px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-xs text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent)]"
+              className="flex-1 min-w-[120px] px-3 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-[13px] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent)]"
             />
             <button
               type="button"
               data-testid={`ff-kv-add-${pk}`}
               disabled={!draftKey.trim()}
               onClick={handleAdd}
-              className="ut-btn-sec px-2.5 py-1.5 text-xs shrink-0"
+              className="ut-btn-sec px-3 py-1.5 text-[13px] shrink-0"
             >
               添加
             </button>
           </div>
-          {kvErr ? <div className="text-[11px] text-[var(--status-danger)]">✗ {kvErr}</div> : null}
+          {kvErr ? <div className="text-xs text-[var(--status-danger)]">✗ {kvErr}</div> : null}
         </div>
       ) : null}
     </div>
@@ -590,6 +598,9 @@ function FormFieldRendererImpl({
   showAdvanced = false,
   isNewEntry = false,
   openWizardSignal = 0,
+  depth = 0,
+  hideHeader = false,
+  collapsibleGroup = false,
 }: FormFieldRendererProps) {
   const val = getAt(rootValues, path)
   const pk = pathKey(path)
@@ -599,9 +610,11 @@ function FormFieldRendererImpl({
   const effectiveReadonly = Boolean(readonly || field.readonly || (field.createOnly && !isNewEntry))
   const datalistId = useId()
 
-  // Wizard & Map inline-add local state (declared unconditionally to satisfy Rules of Hooks)
+  // Wizard, Map inline-add, and collapsible entry state (declared unconditionally to satisfy Rules of Hooks)
   const [wizardOpen, setWizardOpen] = useState(false)
   const [newEntryKeys, setNewEntryKeys] = useState<Set<string>>(() => new Set())
+  const [expandedEntries, setExpandedEntries] = useState<Set<string>>(() => new Set())
+  const [groupOpen, setGroupOpen] = useState(false)
   const [inlineMapKey, setInlineMapKey] = useState('')
   const [inlineMapErr, setInlineMapErr] = useState<string | null>(null)
   const prevSignalRef = useRef(openWizardSignal)
@@ -613,38 +626,157 @@ function FormFieldRendererImpl({
     prevSignalRef.current = openWizardSignal
   }, [openWizardSignal, field.add?.steps?.length, effectiveReadonly])
 
-  // 1. Nested group
+  const toggleExpanded = (key: string) => {
+    setExpandedEntries((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+
+  // 1. Flat Nested Group (zero card-inside-card nesting; unwraps sole section-root groups; collapses sibling group arrays)
   if (field.type === 'group' && field.fields) {
-    return (
-      <div data-testid={`ff-field-${pk}`} className="px-4 py-3 flex flex-col gap-2.5 bg-[var(--bg-subtle)]/25">
-        <div>
-          <div className="text-xs font-semibold text-[var(--ink-primary)]">{field.label}</div>
-          {field.help ? <div className="text-[11px] text-[var(--ink-tertiary)]">{field.help}</div> : null}
+    const visibleChildren = field.fields.filter((child) => (showAdvanced || !child.advanced) && visible(child, val, field.fields))
+    const allGroupChildren = visibleChildren.length >= 3 && visibleChildren.every((c) => c.type === 'group')
+
+    // 1A. Section-root group (sole field inside a SettingsSection): unwrap directly so there is no redundant wrapper layer
+    if (hideHeader && depth === 0) {
+      return (
+        <div data-testid={`ff-field-${pk}`} className="divide-y divide-[var(--border-subtle)]">
+          {directErr ? (
+            <div className="px-4 py-2">
+              <FieldErrorBanner pk={pk} message={directErr} />
+            </div>
+          ) : null}
+          {visibleChildren.map((child) => (
+            <FormFieldRenderer
+              key={child.key}
+              field={child}
+              path={[...path, ...keyPath(child)]}
+              rootValues={rootValues}
+              setRootValues={setRootValues}
+              contextOptions={contextOptions}
+              errors={errors}
+              readonly={effectiveReadonly}
+              showAdvanced={showAdvanced}
+              isNewEntry={isNewEntry}
+              depth={0}
+              collapsibleGroup={allGroupChildren}
+            />
+          ))}
         </div>
-        <FieldErrorBanner pk={pk} message={directErr} />
-        <div className="ut-card divide-y divide-[var(--border-subtle)]">
-          {field.fields
-            .filter((child) => (showAdvanced || !child.advanced) && visible(child, val, field.fields))
-            .map((child) => (
-              <FormFieldRenderer
-                key={child.key}
-                field={child}
-                path={[...path, ...keyPath(child)]}
-                rootValues={rootValues}
-                setRootValues={setRootValues}
-                contextOptions={contextOptions}
-                errors={errors}
-                readonly={effectiveReadonly}
-                showAdvanced={showAdvanced}
-                isNewEntry={isNewEntry}
+      )
+    }
+
+    // 1B. Collapsible disclosure group (e.g. chat/work/light/expert/bulk tiers, or heavy sub-groups with child groups)
+    const hasChildGroups = visibleChildren.some((c) => c.type === 'group' || c.type === 'map' || c.type === 'list')
+    const useDisclosure = collapsibleGroup || (depth === 0 && hasChildGroups && visibleChildren.length >= 4)
+    if (useDisclosure) {
+      const hasErr = hasSubtreeErrors(errors, path)
+      const isOpen = groupOpen || hasErr
+      const summaryParts = summarizeStructuredEntry(field.fields, val, 3)
+      return (
+        <div data-testid={`ff-field-${pk}`}>
+          <div className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[var(--bg-surface-hover)] transition-colors">
+            <button
+              type="button"
+              data-testid={`ff-group-toggle-${pk}`}
+              aria-expanded={isOpen}
+              onClick={() => setGroupOpen((v) => !v)}
+              className="flex-1 min-w-0 flex items-center gap-2.5 text-left"
+            >
+              <Icon
+                name="chevron"
+                size={14}
+                className={`ut-chevron shrink-0 text-[var(--ink-tertiary)] transition-transform duration-150 ${isOpen ? 'rotate-90 text-[var(--accent)]' : ''}`}
               />
-            ))}
+              <span className="text-sm font-medium text-[var(--ink-primary)] shrink-0">{field.label}</span>
+              {!isOpen && summaryParts.length > 0 ? (
+                <span className="text-[13px] text-[var(--ink-secondary)] truncate">
+                  {summaryParts.join(' · ')}
+                </span>
+              ) : !isOpen && field.help ? (
+                <span className="text-[13px] text-[var(--ink-tertiary)] truncate">{field.help}</span>
+              ) : null}
+              {hasErr ? (
+                <span className="text-xs font-medium text-[var(--status-danger)] shrink-0">需修正</span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              onClick={() => setGroupOpen((v) => !v)}
+              className="text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] shrink-0"
+            >
+              {isOpen ? '收起' : '展开'}
+            </button>
+          </div>
+          {isOpen ? (
+            <div className="bg-[var(--bg-subtle)]/25 border-t border-[var(--border-subtle)]/70 pl-4 pr-1 py-1">
+              <div className="border-l-2 border-[var(--accent)]/35 divide-y divide-[var(--border-subtle)]/70">
+                {directErr ? (
+                  <div className="px-3.5 py-2">
+                    <FieldErrorBanner pk={pk} message={directErr} />
+                  </div>
+                ) : null}
+                {visibleChildren.map((child) => (
+                  <FormFieldRenderer
+                    key={child.key}
+                    field={child}
+                    path={[...path, ...keyPath(child)]}
+                    rootValues={rootValues}
+                    setRootValues={setRootValues}
+                    contextOptions={contextOptions}
+                    errors={errors}
+                    readonly={effectiveReadonly}
+                    showAdvanced={showAdvanced}
+                    isNewEntry={isNewEntry}
+                    depth={depth + 1}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      )
+    }
+
+    // 1C. Flat inline sub-group (zero nested card, zero cumulative left-rail stacking)
+    return (
+      <div data-testid={`ff-field-${pk}`} className="flex flex-col">
+        <div
+          className={
+            depth > 0
+              ? 'px-3.5 pt-3 pb-1 flex flex-col gap-0.5'
+              : 'px-4 pt-3.5 pb-1.5 bg-[var(--bg-subtle)]/35 border-b border-[var(--border-subtle)]/60 flex flex-col gap-0.5'
+          }
+        >
+          <div className="text-[13px] font-semibold text-[var(--ink-secondary)]">{field.label}</div>
+          {field.help ? <div className="text-xs text-[var(--ink-tertiary)] leading-relaxed">{field.help}</div> : null}
+          <FieldErrorBanner pk={pk} message={directErr} />
+        </div>
+        <div className="divide-y divide-[var(--border-subtle)]/70">
+          {visibleChildren.map((child) => (
+            <FormFieldRenderer
+              key={child.key}
+              field={child}
+              path={[...path, ...keyPath(child)]}
+              rootValues={rootValues}
+              setRootValues={setRootValues}
+              contextOptions={contextOptions}
+              errors={errors}
+              readonly={effectiveReadonly}
+              showAdvanced={showAdvanced}
+              isNewEntry={isNewEntry}
+              depth={depth + 1}
+            />
+          ))}
         </div>
       </div>
     )
   }
 
-  // 2. Structured List (e.g. sources.yaml `sources` array)
+  // 2. Structured List (collapsible single-line summary rows; auto-expands newly added or errored items)
   if (field.type === 'list') {
     const arr = Array.isArray(val) ? val : []
     const hasWizard = Boolean(field.add?.steps?.length)
@@ -657,37 +789,62 @@ function FormFieldRendererImpl({
       )
       .filter(Boolean)
 
+    const allRowKeys = arr.map((item, idx) => {
+      const obj = item && typeof item === 'object' ? (item as Record<string, unknown>) : null
+      const idVal = obj && idKey in obj ? String(obj[idKey] ?? '') : ''
+      return idVal || String(idx)
+    })
+    const allExpanded = allRowKeys.length > 0 && allRowKeys.every((k) => expandedEntries.has(k) || newEntryKeys.has(k))
+
     const addBlank = () => {
       const defaults = field.add?.defaults ? { ...field.add.defaults } : {}
+      const nextKey = String(arr.length)
+      setExpandedEntries((prev) => new Set(prev).add(nextKey))
       setRootValues((prev) => setAt(prev, path, [...arr, defaults]))
     }
 
     return (
-      <div data-testid={`ff-list-${pk}`} className="px-4 py-3.5 flex flex-col gap-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <div className="text-[13px] font-semibold text-[var(--ink-primary)]">
-              {field.label} <span className="text-[11px] font-normal text-[var(--ink-tertiary)]">({arr.length})</span>
+      <div data-testid={`ff-list-${pk}`} className="flex flex-col">
+        <div className="px-4 py-3 flex items-center justify-between gap-2 flex-wrap">
+          {!hideHeader ? (
+            <div>
+              <div className="text-sm font-semibold text-[var(--ink-primary)]">
+                {field.label} <span className="text-xs font-normal text-[var(--ink-tertiary)] ut-num">({arr.length})</span>
+              </div>
+              {field.help ? <div className="text-[13px] text-[var(--ink-secondary)] mt-0.5">{field.help}</div> : null}
             </div>
-            {field.help ? <div className="text-[11.5px] text-[var(--ink-tertiary)]">{field.help}</div> : null}
+          ) : (
+            <div className="text-[13px] text-[var(--ink-secondary)] ut-num">共 {arr.length} 项 · 点击任意条目展开编辑</div>
+          )}
+          <div className="flex items-center gap-2 ml-auto">
+            {arr.length > 1 ? (
+              <button
+                type="button"
+                data-testid={`ff-list-toggle-all-${pk}`}
+                onClick={() => setExpandedEntries(allExpanded ? new Set() : new Set(allRowKeys))}
+                className="ut-btn-ghost px-2.5 py-1 text-xs"
+              >
+                {allExpanded ? '全部收起' : '全部展开'}
+              </button>
+            ) : null}
+            {!effectiveReadonly ? (
+              <button
+                type="button"
+                data-testid={`ff-list-add-${pk}`}
+                onClick={() => (hasWizard ? setWizardOpen(true) : addBlank())}
+                className="ut-btn-sec px-3 py-1.5 text-[13px] inline-flex items-center gap-1.5"
+              >
+                <Icon name="plus" size={14} />
+                <span>{field.add?.label || '新增一项'}</span>
+              </button>
+            ) : null}
           </div>
-          {!effectiveReadonly ? (
-            <button
-              type="button"
-              data-testid={`ff-list-add-${pk}`}
-              onClick={() => (hasWizard ? setWizardOpen(true) : addBlank())}
-              className="ut-btn-sec px-2.5 py-1 text-xs inline-flex items-center gap-1"
-            >
-              <Icon name="plus" size={11} />
-              <span>{field.add?.label || '新增一项'}</span>
-            </button>
-          ) : null}
         </div>
-        <FieldErrorBanner pk={pk} message={directErr} />
+        {directErr ? <div className="px-4 pb-2"><FieldErrorBanner pk={pk} message={directErr} /></div> : null}
         {arr.length === 0 ? (
-          <div className="text-xs text-[var(--ink-tertiary)] py-1">暂无条目</div>
+          <div className="px-4 pb-3.5 text-[13px] text-[var(--ink-tertiary)]">暂无条目</div>
         ) : (
-          <div className="flex flex-col gap-2">
+          <div className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
             {arr.map((item, idx) => {
               const obj = item && typeof item === 'object' ? (item as Record<string, unknown>) : null
               const idVal = obj && idKey in obj ? String(obj[idKey] ?? '') : ''
@@ -697,45 +854,83 @@ function FormFieldRendererImpl({
                 idVal && rawTitle && idVal !== rawTitle
                   ? `${idVal} · ${rawTitle}`
                   : idVal || rawTitle || `条目 #${idx + 1}`
+              const rowKey = idVal || String(idx)
               const itemIsNew = Boolean(idVal && newEntryKeys.has(idVal))
+              const entryPath = [...path, idx]
+              const hasErr = hasSubtreeErrors(errors, entryPath)
+              const isOpen = expandedEntries.has(rowKey) || itemIsNew || hasErr
+              const summaryParts = summarizeStructuredEntry(field.fields, item, 3)
+
               return (
                 <div
-                  key={idVal || idx}
+                  key={rowKey}
                   data-testid={`ff-list-item-${pk}-${idx}`}
                   data-entry-id={idVal || undefined}
-                  className="rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden"
                 >
-                  <div className="px-3 py-2 bg-[var(--bg-subtle)]/60 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
-                    <span className="font-mono text-xs font-medium text-[var(--ink-primary)]">{itemTitle}</span>
-                    {field.removable !== false && !effectiveReadonly ? (
+                  <div className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[var(--bg-surface-hover)] transition-colors">
+                    <button
+                      type="button"
+                      data-testid={`ff-list-toggle-${pk}-${idx}`}
+                      aria-expanded={isOpen}
+                      onClick={() => toggleExpanded(rowKey)}
+                      className="flex-1 min-w-0 flex items-center gap-2.5 text-left"
+                    >
+                      <Icon
+                        name="chevron"
+                        size={14}
+                        className={`ut-chevron shrink-0 text-[var(--ink-tertiary)] transition-transform duration-150 ${isOpen ? 'rotate-90 text-[var(--accent)]' : ''}`}
+                      />
+                      <span className="font-mono text-sm font-medium text-[var(--ink-primary)] shrink-0">{itemTitle}</span>
+                      {!isOpen && summaryParts.length > 0 ? (
+                        <span className="text-[13px] text-[var(--ink-secondary)] truncate">
+                          {summaryParts.join(' · ')}
+                        </span>
+                      ) : null}
+                      {hasErr ? (
+                        <span className="text-xs font-medium text-[var(--status-danger)] shrink-0">需修正</span>
+                      ) : null}
+                    </button>
+                    <div className="flex items-center gap-3 shrink-0">
                       <button
                         type="button"
-                        data-testid={`ff-list-del-${pk}-${idx}`}
-                        onClick={() => setRootValues((prev) => setAt(prev, [...path, idx], undefined))}
-                        className="text-[11px] text-[var(--status-danger)] hover:underline"
+                        onClick={() => toggleExpanded(rowKey)}
+                        className="text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                       >
-                        移除
+                        {isOpen ? '收起' : '展开'}
                       </button>
-                    ) : null}
+                      {field.removable !== false && !effectiveReadonly ? (
+                        <button
+                          type="button"
+                          data-testid={`ff-list-del-${pk}-${idx}`}
+                          onClick={() => setRootValues((prev) => setAt(prev, [...path, idx], undefined))}
+                          className="text-xs text-[var(--status-danger)] hover:underline"
+                        >
+                          移除
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
-                  {field.fields ? (
-                    <div className="divide-y divide-[var(--border-subtle)]">
-                      {field.fields
-                        .filter((sub) => (showAdvanced || !sub.advanced) && visible(sub, item, field.fields))
-                        .map((sub) => (
-                          <FormFieldRenderer
-                            key={sub.key}
-                            field={sub}
-                            path={[...path, idx, ...keyPath(sub)]}
-                            rootValues={rootValues}
-                            setRootValues={setRootValues}
-                            contextOptions={contextOptions}
-                            errors={errors}
-                            readonly={effectiveReadonly}
-                            showAdvanced={showAdvanced}
-                            isNewEntry={itemIsNew}
-                          />
-                        ))}
+                  {isOpen && field.fields ? (
+                    <div className="bg-[var(--bg-subtle)]/25 border-t border-[var(--border-subtle)]/70 pl-5 pr-2 py-1">
+                      <div className="border-l-2 border-[var(--accent)]/35 divide-y divide-[var(--border-subtle)]/70">
+                        {field.fields
+                          .filter((sub) => (showAdvanced || !sub.advanced) && visible(sub, item, field.fields))
+                          .map((sub) => (
+                            <FormFieldRenderer
+                              key={sub.key}
+                              field={sub}
+                              path={[...path, idx, ...keyPath(sub)]}
+                              rootValues={rootValues}
+                              setRootValues={setRootValues}
+                              contextOptions={contextOptions}
+                              errors={errors}
+                              readonly={effectiveReadonly}
+                              showAdvanced={showAdvanced}
+                              isNewEntry={itemIsNew}
+                              depth={depth + 1}
+                            />
+                          ))}
+                      </div>
                     </div>
                   ) : null}
                 </div>
@@ -757,6 +952,7 @@ function FormFieldRendererImpl({
                 const cur = getAt(prev, path)
                 const { nextValue, entryKey } = commitWizardEntry(field, cur, draft, mapKey)
                 setNewEntryKeys((s) => new Set(s).add(entryKey))
+                setExpandedEntries((s) => new Set(s).add(entryKey))
                 return setAt(prev, path, nextValue)
               })
             }}
@@ -766,7 +962,7 @@ function FormFieldRendererImpl({
     )
   }
 
-  // 3. Structured Map (e.g. models.yaml endpoints / jobs.yaml / groups.yaml / people.yaml / repos.yaml)
+  // 3. Structured Map (collapsible single-line summary rows; auto-expands newly added or errored keys)
   if (field.type === 'map') {
     const obj = val && typeof val === 'object' && !Array.isArray(val) ? (val as Record<string, unknown>) : {}
     const entries = visibleMapEntries(obj, field.excludeKeys)
@@ -779,6 +975,8 @@ function FormFieldRendererImpl({
           (o) => !existingKeys.includes(String(o.value)),
         )
       : []
+    const allMapKeys = entries.map(([k]) => k)
+    const allExpanded = allMapKeys.length > 0 && allMapKeys.every((k) => expandedEntries.has(k) || newEntryKeys.has(k))
 
     const commitInlineMapKey = () => {
       const check = validateMapKey(field, inlineMapKey, obj)
@@ -793,37 +991,54 @@ function FormFieldRendererImpl({
         if (hit && hit.label) defaults.name = hit.label
       }
       setNewEntryKeys((s) => new Set(s).add(check.key))
+      setExpandedEntries((s) => new Set(s).add(check.key))
       setRootValues((prev) => setAt(prev, [...path, check.key], defaults))
       setInlineMapKey('')
     }
 
     return (
-      <div data-testid={`ff-map-${pk}`} className="px-4 py-3.5 flex flex-col gap-2.5">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div>
-            <div className="text-[13px] font-semibold text-[var(--ink-primary)]">
-              {field.label} <span className="text-[11px] font-normal text-[var(--ink-tertiary)]">({entries.length})</span>
+      <div data-testid={`ff-map-${pk}`} className="flex flex-col">
+        <div className="px-4 py-3 flex items-center justify-between gap-2 flex-wrap">
+          {!hideHeader ? (
+            <div>
+              <div className="text-sm font-semibold text-[var(--ink-primary)]">
+                {field.label} <span className="text-xs font-normal text-[var(--ink-tertiary)] ut-num">({entries.length})</span>
+              </div>
+              {field.help ? <div className="text-[13px] text-[var(--ink-secondary)] mt-0.5">{field.help}</div> : null}
             </div>
-            {field.help ? <div className="text-[11.5px] text-[var(--ink-tertiary)]">{field.help}</div> : null}
+          ) : (
+            <div className="text-[13px] text-[var(--ink-secondary)] ut-num">共 {entries.length} 项 · 点击任意条目展开编辑</div>
+          )}
+          <div className="flex items-center gap-2 ml-auto">
+            {entries.length > 1 ? (
+              <button
+                type="button"
+                data-testid={`ff-map-toggle-all-${pk}`}
+                onClick={() => setExpandedEntries(allExpanded ? new Set() : new Set(allMapKeys))}
+                className="ut-btn-ghost px-2.5 py-1 text-xs"
+              >
+                {allExpanded ? '全部收起' : '全部展开'}
+              </button>
+            ) : null}
+            {!effectiveReadonly && hasWizard ? (
+              <button
+                type="button"
+                data-testid={`ff-map-add-${pk}`}
+                onClick={() => setWizardOpen(true)}
+                className="ut-btn-sec px-3 py-1.5 text-[13px] inline-flex items-center gap-1.5"
+              >
+                <Icon name="plus" size={14} />
+                <span>{field.add?.label || `添加${field.label}`}</span>
+              </button>
+            ) : null}
           </div>
-          {!effectiveReadonly && hasWizard ? (
-            <button
-              type="button"
-              data-testid={`ff-map-add-${pk}`}
-              onClick={() => setWizardOpen(true)}
-              className="ut-btn-sec px-2.5 py-1 text-xs inline-flex items-center gap-1"
-            >
-              <Icon name="plus" size={11} />
-              <span>{field.add?.label || `添加${field.label}`}</span>
-            </button>
-          ) : null}
         </div>
-        <FieldErrorBanner pk={pk} message={directErr} />
+        {directErr ? <div className="px-4 pb-2"><FieldErrorBanner pk={pk} message={directErr} /></div> : null}
 
         {/* Inline add bar for maps without add.steps (e.g. groups.yaml) */}
         {!effectiveReadonly && !hasWizard ? (
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="px-4 pb-3 flex flex-col gap-1.5">
+            <div className="flex items-center gap-2 flex-wrap">
               {keysFromOpts.length > 0 ? (
                 <SelectField
                   ariaLabel={`选择${field.keyField?.label || field.label}`}
@@ -834,7 +1049,7 @@ function FormFieldRendererImpl({
                       setInlineMapErr(null)
                     }
                   }}
-                  className="w-48"
+                  className="w-52"
                 >
                   <option value="">从已有列表选…</option>
                   {keysFromOpts.map((o) => (
@@ -856,7 +1071,7 @@ function FormFieldRendererImpl({
                     commitInlineMapKey()
                   }
                 }}
-                className={`flex-1 min-w-[180px] px-2.5 py-1.5 rounded-[var(--r-inset)] border bg-[var(--bg-surface)] font-mono text-xs text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent)] ${
+                className={`flex-1 min-w-[180px] px-3 py-1.5 rounded-[var(--r-inset)] border bg-[var(--bg-surface)] font-mono text-[13px] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent)] ${
                   inlineMapErr ? 'border-[var(--status-danger)]' : 'border-[var(--border-subtle)]'
                 }`}
               />
@@ -865,61 +1080,100 @@ function FormFieldRendererImpl({
                 data-testid={`ff-map-add-${pk}`}
                 disabled={!inlineMapKey.trim()}
                 onClick={commitInlineMapKey}
-                className="ut-btn-sec px-2.5 py-1.5 text-xs shrink-0 inline-flex items-center gap-1"
+                className="ut-btn-sec px-3 py-1.5 text-[13px] shrink-0 inline-flex items-center gap-1.5"
               >
-                <Icon name="plus" size={11} />
+                <Icon name="plus" size={14} />
                 <span>添加</span>
               </button>
             </div>
-            {inlineMapErr ? <div className="text-[11px] text-[var(--status-danger)]">✗ {inlineMapErr}</div> : null}
+            {inlineMapErr ? <div className="text-xs text-[var(--status-danger)]">✗ {inlineMapErr}</div> : null}
           </div>
         ) : null}
 
         {entries.length === 0 ? (
-          <div className="text-xs text-[var(--ink-tertiary)]">暂无配置项</div>
+          <div className="px-4 pb-3.5 text-[13px] text-[var(--ink-tertiary)]">暂无配置项</div>
         ) : (
-          <div className="flex flex-col gap-2">
-            {entries.map(([k, entryVal]) => (
-              <div
-                key={k}
-                data-testid={`ff-map-entry-${pk}-${k}`}
-                className="rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden"
-              >
-                <div className="px-3 py-2 bg-[var(--bg-subtle)]/60 border-b border-[var(--border-subtle)] flex items-center justify-between">
-                  <span className="font-mono text-xs font-semibold text-[var(--ink-primary)]">{k}</span>
-                  {field.removable !== false && !effectiveReadonly ? (
+          <div className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
+            {entries.map(([k, entryVal]) => {
+              const entryPath = [...path, k]
+              const hasErr = hasSubtreeErrors(errors, entryPath)
+              const isOpen = expandedEntries.has(k) || newEntryKeys.has(k) || hasErr
+              const summaryParts = summarizeStructuredEntry(field.fields, entryVal, 3)
+
+              return (
+                <div
+                  key={k}
+                  data-testid={`ff-map-entry-${pk}-${k}`}
+                >
+                  <div className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[var(--bg-surface-hover)] transition-colors">
                     <button
                       type="button"
-                      data-testid={`ff-map-del-${pk}-${k}`}
-                      onClick={() => setRootValues((prev) => deleteMapEntry(prev, path, k))}
-                      className="text-[11px] text-[var(--status-danger)] hover:underline"
+                      data-testid={`ff-map-toggle-${pk}-${k}`}
+                      aria-expanded={isOpen}
+                      onClick={() => toggleExpanded(k)}
+                      className="flex-1 min-w-0 flex items-center gap-2.5 text-left"
                     >
-                      删除
+                      <Icon
+                        name="chevron"
+                        size={14}
+                        className={`ut-chevron shrink-0 text-[var(--ink-tertiary)] transition-transform duration-150 ${isOpen ? 'rotate-90 text-[var(--accent)]' : ''}`}
+                      />
+                      <span className="font-mono text-sm font-medium text-[var(--ink-primary)] shrink-0">{k}</span>
+                      {!isOpen && summaryParts.length > 0 ? (
+                        <span className="text-[13px] text-[var(--ink-secondary)] truncate">
+                          {summaryParts.join(' · ')}
+                        </span>
+                      ) : null}
+                      {hasErr ? (
+                        <span className="text-xs font-medium text-[var(--status-danger)] shrink-0">需修正</span>
+                      ) : null}
                     </button>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleExpanded(k)}
+                        className="text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                      >
+                        {isOpen ? '收起' : '展开'}
+                      </button>
+                      {field.removable !== false && !effectiveReadonly ? (
+                        <button
+                          type="button"
+                          data-testid={`ff-map-del-${pk}-${k}`}
+                          onClick={() => setRootValues((prev) => deleteMapEntry(prev, path, k))}
+                          className="text-xs text-[var(--status-danger)] hover:underline"
+                        >
+                          删除
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                  {isOpen && field.fields ? (
+                    <div className="bg-[var(--bg-subtle)]/25 border-t border-[var(--border-subtle)]/70 pl-5 pr-2 py-1">
+                      <div className="border-l-2 border-[var(--accent)]/35 divide-y divide-[var(--border-subtle)]/70">
+                        {field.fields
+                          .filter((sub) => (showAdvanced || !sub.advanced) && visible(sub, entryVal, field.fields))
+                          .map((sub) => (
+                            <FormFieldRenderer
+                              key={sub.key}
+                              field={sub}
+                              path={[...path, k, ...keyPath(sub)]}
+                              rootValues={rootValues}
+                              setRootValues={setRootValues}
+                              contextOptions={contextOptions}
+                              errors={errors}
+                              readonly={effectiveReadonly}
+                              showAdvanced={showAdvanced}
+                              isNewEntry={newEntryKeys.has(k)}
+                              depth={depth + 1}
+                            />
+                          ))}
+                      </div>
+                    </div>
                   ) : null}
                 </div>
-                {field.fields ? (
-                  <div className="divide-y divide-[var(--border-subtle)]">
-                    {field.fields
-                      .filter((sub) => (showAdvanced || !sub.advanced) && visible(sub, entryVal, field.fields))
-                      .map((sub) => (
-                        <FormFieldRenderer
-                          key={sub.key}
-                          field={sub}
-                          path={[...path, k, ...keyPath(sub)]}
-                          rootValues={rootValues}
-                          setRootValues={setRootValues}
-                          contextOptions={contextOptions}
-                          errors={errors}
-                          readonly={effectiveReadonly}
-                          showAdvanced={showAdvanced}
-                          isNewEntry={newEntryKeys.has(k)}
-                        />
-                      ))}
-                  </div>
-                ) : null}
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
         {hasWizard ? (
@@ -936,6 +1190,7 @@ function FormFieldRendererImpl({
                 const cur = getAt(prev, path)
                 const { nextValue, entryKey } = commitWizardEntry(field, cur, draft, mapKey)
                 setNewEntryKeys((s) => new Set(s).add(entryKey))
+                setExpandedEntries((s) => new Set(s).add(entryKey))
                 return setAt(prev, path, nextValue)
               })
             }}
@@ -981,7 +1236,7 @@ function FormFieldRendererImpl({
                         setAt(prev, path, toggleMultiSelectValue(readStringArray(getAt(prev, path), field.default), o.value)),
                       )
                     }
-                    className={`px-2.5 py-1 rounded-full border text-xs transition-colors ${
+                    className={`px-3 py-1 rounded-full border text-[13px] transition-colors ${
                       active
                         ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
                         : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--border-strong)]'
@@ -992,12 +1247,12 @@ function FormFieldRendererImpl({
                 )
               })
             ) : (
-              <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--ink-tertiary)]">
+              <div className="flex flex-wrap items-center gap-1.5 text-[13px] text-[var(--ink-tertiary)]">
                 <span>暂无可选项</span>
                 {selected.map((item) => (
                   <span
                     key={item}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] font-mono text-[var(--ink-primary)]"
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] font-mono text-[var(--ink-primary)]"
                   >
                     <span>{item}</span>
                     {!effectiveReadonly ? (
@@ -1048,7 +1303,7 @@ function FormFieldRendererImpl({
       case 'segment':
         return (
           <SegmentedControl
-            size="xs"
+            size="sm"
             disabled={effectiveReadonly}
             value={String(val ?? field.default ?? '')}
             options={(opts ?? []).map((o) => ({ value: String(o.value), label: o.label }))}
@@ -1060,13 +1315,13 @@ function FormFieldRendererImpl({
         const curStr = val === undefined || val === null ? '' : String(val)
         const matchesPreset = (opts ?? []).some((o) => String(o.value) === curStr)
         return (
-          <div className="flex items-center gap-1.5 flex-wrap justify-end">
+          <div className="flex items-center gap-2 flex-wrap justify-end">
             <SelectField
               ariaLabel={field.label}
               disabled={effectiveReadonly}
               value={matchesPreset ? curStr : ''}
               onChange={(next) => setRootValues((prev) => setAt(prev, path, coerceSelectOption(opts, next)))}
-              className="w-40"
+              className="w-44"
             >
               <option value="">（预设项 / 自填）</option>
               {(opts ?? []).map((o) => (
@@ -1084,7 +1339,7 @@ function FormFieldRendererImpl({
                 const t = e.target.value
                 setRootValues((prev) => setAt(prev, path, t.trim() === '' ? undefined : t))
               }}
-              className={`w-40 px-2.5 py-1.5 rounded-[var(--r-inset)] border bg-[var(--bg-surface)] font-mono text-xs text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent)] disabled:opacity-50 ${
+              className={`w-44 px-3 py-1.5 rounded-[var(--r-inset)] border bg-[var(--bg-surface)] font-mono text-[13px] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent)] disabled:opacity-50 ${
                 directErr ? 'border-[var(--status-danger)]' : 'border-[var(--border-subtle)]'
               }`}
             />
@@ -1099,7 +1354,7 @@ function FormFieldRendererImpl({
             disabled={effectiveReadonly}
             value={val === undefined || val === null ? '' : String(val)}
             onChange={(next) => setRootValues((prev) => setAt(prev, path, coerceSelectOption(opts, next)))}
-            className="w-52"
+            className="w-56"
           >
             <option value="">（未设置）</option>
             {(opts ?? []).map((o) => (
@@ -1125,7 +1380,7 @@ function FormFieldRendererImpl({
                 const parsed = parseInput(field, e.target.value)
                 if ('value' in parsed) setRootValues((prev) => setAt(prev, path, parsed.value))
               }}
-              className={`w-60 px-2.5 py-1.5 rounded-[var(--r-inset)] border bg-[var(--bg-surface)] text-xs text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent)] disabled:opacity-50 ${
+              className={`w-64 px-3 py-1.5 rounded-[var(--r-inset)] border bg-[var(--bg-surface)] text-[13px] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent)] disabled:opacity-50 ${
                 directErr ? 'border-[var(--status-danger)]' : 'border-[var(--border-subtle)]'
               }`}
             />
@@ -1144,19 +1399,22 @@ function FormFieldRendererImpl({
   return (
     <div data-testid={`ff-field-${pk}`}>
       <SettingsRow
+        className={depth > 0 ? 'px-3.5 py-2.5' : undefined}
         title={field.label}
         badge={
           <div className="flex items-center gap-1.5">
-            {field.unit ? <span className="text-[11px] text-[var(--ink-tertiary)]">({field.unit})</span> : null}
-            {field.required ? <span className="text-[11px] text-[var(--status-danger)]">*</span> : null}
+            {field.unit ? <span className="text-xs text-[var(--ink-tertiary)]">({field.unit})</span> : null}
+            {field.required ? <span className="text-xs text-[var(--status-danger)]">*</span> : null}
             {widen ? <StatusPill tone="warn">放宽提示</StatusPill> : null}
           </div>
         }
         description={
-          <span>
-            {field.help || ''}
-            {widen ? (field.help ? ` · ${widen}` : widen) : ''}
-          </span>
+          field.help || widen ? (
+            <span>
+              {field.help || ''}
+              {widen ? (field.help ? ` · ${widen}` : widen) : ''}
+            </span>
+          ) : undefined
         }
         control={isStacked ? undefined : renderControl()}
       >

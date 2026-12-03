@@ -146,11 +146,6 @@ rl.on("line", async (line) => {
     send({ jsonrpc: "2.0", id: msg.id, result: {} });
   } else if (msg.method === "session/prompt") {
     const txt = msg.params?.prompt?.[0]?.text || "";
-    if (resumed) {
-      send({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "RESUMED_OK" } } } });
-      send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
-      return;
-    }
     if (txt.startsWith("PERMS:")) {
       // ask each native permission in turn; answer with the chosen option ids
       const got = [];
@@ -162,6 +157,11 @@ rl.on("line", async (line) => {
         got.push(r?.outcome?.optionId ?? "cancelled");
       }
       send({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: got.join(",") } } } });
+      send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+      return;
+    }
+    if (resumed) {
+      send({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "RESUMED_OK" } } } });
       send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
       return;
     }
@@ -294,8 +294,9 @@ rl.on("line", async (line) => {
   assert.match(rHardOnly.output, /§底3\.8 硬红线\).*换个不碰它的做法。|§底3\.8 硬红线）.*换个不碰它的做法。/);
   assert.ok(!rHardOnly.output.includes("\n"), "multiline command title collapsed cleanly to single line");
 
-  // A draft / others / system turn: the same denial is an error, never body text that could become a draft (#105)
+  // A draft / others / system turn: the same denial is an error, never body text that could become a draft (#105, #162)
   const cardsBeforeNonTyped = cards.length;
+  const spawnsBeforeDraft = spawned.length;
   const draftItems: string[] = [];
   const rDraft = await runner.run({
     lane: "draft:oc_fakechat01", role: "draft", tier: "work", system: "SOUL TEST", input: "deny-only", tools: [demoTool],
@@ -303,11 +304,15 @@ rl.on("line", async (line) => {
     signal: new AbortController().signal, onItem: (e) => { if (e.k === "message" || e.k === "delta") draftItems.push(e.text); },
   });
   assert.equal(rDraft.stop, "error");
-  assert.match(rDraft.error ?? "", /没放行：rm -rf \/tmp\/demo（只有用户亲手发的一轮能用原生工具）/);
+  assert.match(rDraft.error ?? "", /没放行：rm -rf \/tmp\/demo（他人会话与外部群起草不可使用原生工具）/);
   assert.equal(rDraft.output, "");
   assert.equal(rDraft.fullText, "");
   assert.deepEqual(draftItems, []);
+  // #162 (AR-07): non-typed turns MUST pass --include-default-customizations=false even when models.yaml has it true
+  assert.equal(spawned.length, spawnsBeforeDraft + 1);
+  assert.ok(spawned.at(-1)?.includes("--include-default-customizations=false"), "draft/others must disable default customizations");
 
+  const spawnsBeforeSys = spawned.length;
   const sysItems: string[] = [];
   const rSysDeny = await runner.run({
     lane: "job:morning", role: "main", tier: "chat", system: "SOUL TEST", input: "deny-only", tools: [demoTool],
@@ -315,11 +320,13 @@ rl.on("line", async (line) => {
     signal: new AbortController().signal, onItem: (e) => { if (e.k === "message" || e.k === "delta") sysItems.push(e.text); },
   });
   assert.equal(rSysDeny.stop, "error");
-  assert.match(rSysDeny.error ?? "", /没放行：rm -rf \/tmp\/demo（只有用户亲手发的一轮能用原生工具）/);
+  assert.match(rSysDeny.error ?? "", /没放行：rm -rf \/tmp\/demo（定时任务\/系统轮次禁止危险命令/);
   assert.equal(rSysDeny.output, "");
   assert.equal(rSysDeny.fullText, "");
   assert.deepEqual(sysItems, []);
   assert.equal(cards.length, cardsBeforeNonTyped, "non-typed denials never create approval cards");
+  assert.equal(spawned.length, spawnsBeforeSys + 1);
+  assert.ok(spawned.at(-1)?.includes("--include-default-customizations=false"), "system/job turns must disable default customizations");
 
   const perms = (tcs: unknown[], c: ToolCtx = ctx) => runner.run({
     lane: c.lane, role: "main", tier: "chat", session_ref: r1.session_ref, system: "SOUL TEST", input: "PERMS:" + JSON.stringify(tcs),
@@ -361,17 +368,28 @@ rl.on("line", async (line) => {
   assert.equal(rState.output, "allow,allow");
   assert.equal(cards.length, before + 2);
   assert.match(cards[cards.length - 1]!.title, /修改 Hub 内部状态目录/);
-  // red line 4: a system turn on the same warm lane gets no native tools — not even what 本会话允许 covered
+  // #162 (AR-07): switching col on the same warm lane MUST drop & respawn with --include-default-customizations=false
+  // (never reusing a typed process with ~/.gemini customizations or sessionAllow), allow read-only native/command,
+  // and fail-fast deny mutating commands/writes/secrets/self without any approval card.
+  const spawnsBeforeColSwitch = spawned.length;
   const sysCtx: ToolCtx = { ...ctx, run_id: "r-sys", src: "job@morning", col: "system" };
   const rSys = await perms([
     { title: "Read notes.md", kind: "read", locations: [{ path: join(ws, "notes.md") }] },
+    { title: "git status", kind: "execute", rawInput: { command: "git status" } },
     { title: "rm old.log", kind: "execute", rawInput: { command: "rm old.log" } },
+    { title: "Read secrets", kind: "read", locations: [{ path: join(h.root, "secrets.env") }] },
+    { title: "Read self", kind: "read", locations: [{ path: join(h.root, "agent-home", "self", "rhythm.md") }] },
+    { title: "Edit notes", kind: "edit", locations: [{ path: join(ws, "notes.md") }] },
   ], sysCtx);
-  assert.equal(rSys.output, "deny,deny");
-  // red line 3: others' conversations likewise
+  assert.equal(rSys.output, "allow,allow,deny,deny,deny,deny");
+  assert.equal(spawned.length, spawnsBeforeColSwitch + 1, "col switch typed -> system must recycle warm lane");
+  assert.ok(spawned.at(-1)?.includes("--include-default-customizations=false"), "recycled system lane must disable default customizations");
+  // red line 3: others' conversations likewise recycle warm lane and deny ALL native tools (even read)
   const otherCtx: ToolCtx = { ...ctx, run_id: "r-oth", src: "other@feishu:group", col: "others" };
   assert.equal((await perms([{ title: "Read notes.md", kind: "read", locations: [{ path: join(ws, "notes.md") }] }], otherCtx)).output, "deny");
-  assert.equal(cards.length, before + 2);
+  assert.equal(spawned.length, spawnsBeforeColSwitch + 2, "col switch system -> others must recycle warm lane");
+  assert.ok(spawned.at(-1)?.includes("--include-default-customizations=false"), "recycled others lane must disable default customizations");
+  assert.equal(cards.length, before + 2, "system & others denials never open approval cards");
 
   // Close warm process and verify session/resume works on restart
   runner.close();
@@ -436,12 +454,51 @@ test("#94 classifyNative: bold, controlled, strict, review_patterns, hard red li
   assert.equal(v({ title: "MCP Tool kb_search", kind: "other" }, { mode: "strict" }), "allow");
   assert.equal(v({ title: "ls", kind: "execute", rawInput: { command: "ls" } }, { mode: "strict" }), "deny");
   assert.equal(v({ title: "Edit", kind: "edit", locations: [{ path: "a" }] }, { mode: "strict" }), "deny");
-  // red lines 3/4: others and system turns get only UnTread's own tools — even in bold mode
-  for (const col of ["system", "others"] as const) {
-    for (const mode of ["bold", "controlled", "strict"] as const) {
-      assert.equal(v({ title: "Read a", kind: "read", locations: [{ path: "a" }] }, { col, mode }), "deny");
-      assert.equal(v({ title: "MCP Tool demo", kind: "other" }, { col, mode, ownTool: true }), "allow");
+  // Tier 3 (others): gets ONLY UnTread's own tools — even in bold mode
+  for (const mode of ["bold", "controlled", "strict"] as const) {
+    assert.equal(v({ title: "Read a", kind: "read", locations: [{ path: "a" }] }, { col: "others", mode }), "deny");
+    assert.equal(v({ title: "MCP Tool demo", kind: "other" }, { col: "others", mode, ownTool: true }), "allow");
+  }
+  // Tier 2 (system / job@): #162 (AR-07) fail-fast read-only layer across all permission_modes (NEVER returns "ask")
+  for (const mode of ["bold", "controlled", "strict"] as const) {
+    assert.equal(v({ title: "MCP Tool demo", kind: "other" }, { col: "system", mode, ownTool: true }), "allow");
+    // Read-only native tools on normal paths -> allow
+    assert.equal(v({ title: "Read a", kind: "read", locations: [{ path: "a" }] }, { col: "system", mode }), "allow");
+    assert.equal(v({ title: "Search", kind: "search", rawInput: { dir: "/home/u/proj", query: "foo" } }, { col: "system", mode }), "allow");
+    assert.equal(v({ title: "Fetch", kind: "fetch" }, { col: "system", mode }), "allow");
+    assert.equal(v({ title: "Think", kind: "think" }, { col: "system", mode }), "allow");
+    // Read-only commands verified by guard.ts isReadOnlyCommand -> allow
+    assert.equal(v({ title: "ls", kind: "execute", rawInput: { command: "ls -la 2>/dev/null" } }, { col: "system", mode }), "allow");
+    assert.equal(v({ title: "git status", kind: "execute", rawInput: { command: "git status" } }, { col: "system", mode }), "allow");
+    assert.equal(v({ title: "cat notes", kind: "execute", rawInput: { command: "cat /home/u/proj/readme.md | head -n 5" } }, { col: "system", mode }), "allow");
+    // Mutating / redirecting / dangerous commands -> fail-fast deny (never ask!)
+    for (const badCmd of [
+      "echo hi > out.txt",
+      "echo hi >> out.txt",
+      "rm -rf /tmp/x",
+      "git push origin main",
+      "sed -i 's/a/b/' notes.md",
+      "find . -delete",
+      "sudo ls",
+      "curl -X POST https://example.invalid -d x=1",
+      "cat /home/u/ut/secrets.env",
+      "cat /home/u/ut/keys/hub.key",
+      "cat /home/u/ut/agent-home/self/rhythm.md",
+      "cat self/rhythm.md",
+      "cat /home/u/ut/config/self.yaml",
+      "cat /home/u/ut/private/body/lab.pdf",
+      "cat /home/u/ut/config/models.yaml",
+    ]) {
+      assert.equal(v({ title: badCmd, kind: "execute", rawInput: { command: badCmd } }, { col: "system", mode }), "deny", `system must fail-fast deny: ${badCmd}`);
     }
+    // Mutating native kinds & Hub state / secrets / self reads -> fail-fast deny (never ask!)
+    assert.equal(v({ title: "Edit", kind: "edit", locations: [{ path: "a" }] }, { col: "system", mode }), "deny");
+    assert.equal(v({ title: "Move", kind: "move", locations: [{ path: "a" }] }, { col: "system", mode }), "deny");
+    assert.equal(v({ title: "Delete", kind: "delete", locations: [{ path: "a" }] }, { col: "system", mode }), "deny");
+    assert.equal(v({ title: "Switch", kind: "switch_mode" }, { col: "system", mode }), "deny");
+    assert.equal(v({ title: "Read secrets", kind: "read", locations: [{ path: "/home/u/ut/secrets.env" }] }, { col: "system", mode }), "deny");
+    assert.equal(v({ title: "Read self", kind: "read", locations: [{ path: "/home/u/ut/agent-home/self/rhythm.md" }] }, { col: "system", mode }), "deny");
+    assert.equal(v({ title: "Read config", kind: "read", locations: [{ path: "/home/u/ut/config/models.yaml" }] }, { col: "system", mode }), "deny");
   }
   // bold / strict AGENTS.md wording
   assert.match(buildAgentsMd("S", "bold"), /放手去办/);
@@ -550,10 +607,12 @@ test("#112 classifyNative & formatDeniedTurnNotice: peripheral dirs, path-only f
   ]) {
     assert.equal(ask({ title: badCmd, kind: "execute", rawInput: { command: badCmd } }).act, "deny", `must deny: ${badCmd}`);
   }
-  // Red line 1: others and system turns remain hard-denied even on peripheral dirs
-  for (const col of ["others", "system"] as const) {
-    assert.equal(ask({ title: "Read ops", kind: "read", rawInput: { path: `${home}/ut-issue-ops/state.json` } }, { col }).act, "deny");
-  }
+  // Three-tier boundary on peripheral dirs: others stays hard-denied; system allows read but fail-fast denies edit (never ask)
+  assert.equal(ask({ title: "Read ops", kind: "read", rawInput: { path: `${home}/ut-issue-ops/state.json` } }, { col: "others" }).act, "deny");
+  assert.equal(ask({ title: "Read ops", kind: "read", rawInput: { path: `${home}/ut-issue-ops/state.json` } }, { col: "system" }).act, "allow");
+  assert.equal(ask({ title: "Edit ops", kind: "edit", rawInput: { path: `${home}/ut-issue-ops/state.json`, new_string: "{}" } }, { col: "system" }).act, "deny");
+  assert.equal(ask({ title: "Read self", kind: "read", rawInput: { path: `${home}/agent-home/self/rhythm.md` } }, { col: "system" }).act, "deny");
+  assert.equal(ask({ title: "Edit hub config", kind: "edit", rawInput: { path: `${home}/config/models.yaml`, new_string: "x" } }, { col: "system" }).act, "deny");
 
   // 5) formatDeniedTurnNotice: distinguishes hard vs card, keeps complete reasons without 60-char truncation, and stays caught by #105 draftProblem()
   const longWhy = "拒绝：这条命令或路径碰到了 secrets.env（密钥和凭证谁都不给碰，§底3.8 硬红线）。换个不碰它的做法。";
@@ -1133,6 +1192,158 @@ async function handle(msg) {
     runner.close();
     await pClose;
     assert.equal(runner.pendingApprovalWaiterCount, 0);
+  } finally {
+    runner.close();
+    db.close();
+    useConfigDir(undefined);
+  }
+});
+
+test("#162 (AR-07) AgyAcpRunner injects allow_in_jobs read-only MCPs for system turns, isolates others to 0 external MCPs, and enforces --include-default-customizations=false", async () => {
+  const h = tempHome("agy-ar07-system-mcp");
+  useConfigDir(h.config);
+  writeFileSync(
+    join(h.config, "models.yaml"),
+    "harness:\n  kind: agy-acp\n  model: gemini-4-neon\n  thought_level: high\n  include_default_customizations: true\n",
+  );
+  writeFileSync(
+    join(h.config, "mcp.yaml"),
+    [
+      "inject_untread: true",
+      "servers:",
+      "  - id: cal-ro",
+      "    transport: http",
+      "    url: https://mcp.example.invalid/cal",
+      "    allow_in_jobs: true",
+      "    write_capable: false",
+      "  - id: gh-rw",
+      "    transport: stdio",
+      "    command: npx",
+      "    args: [-y, fake-gh]",
+      "    allow_in_jobs: true",
+      "    write_capable: true",
+      "  - id: docs-typed-only",
+      "    transport: http",
+      "    url: https://mcp.example.invalid/docs",
+      "    allow_in_jobs: false",
+    ].join("\n"),
+  );
+  loadAll();
+  const db = openDb(h.db);
+
+  const fakeScript = join(h.root, "fake-agy-ar07.mjs");
+  writeFileSync(
+    fakeScript,
+    `
+let buf = "";
+let seq = 100;
+let seenMcpNames = [];
+const pending = new Map();
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+function ask(method, params) {
+  const id = ++seq;
+  return new Promise((resolve) => {
+    pending.set(id, resolve);
+    send({ jsonrpc: "2.0", id, method, params });
+  });
+}
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (d) => {
+  buf += d;
+  let i;
+  while ((i = buf.indexOf("\\n")) >= 0) {
+    const line = buf.slice(0, i).trim();
+    buf = buf.slice(i + 1);
+    if (!line.startsWith("{")) continue;
+    void handle(JSON.parse(line));
+  }
+});
+async function handle(msg) {
+  if (msg.id !== undefined && !msg.method) {
+    const r = pending.get(msg.id);
+    if (r) { pending.delete(msg.id); r(msg.result); }
+    return;
+  }
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (msg.method === "session/new") {
+    seenMcpNames = (msg.params?.mcpServers || []).map((s) => s.name);
+    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "ar07-sess" } });
+  } else if (msg.method === "session/set_config_option") {
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+  } else if (msg.method === "session/prompt") {
+    const tcs = JSON.parse(msg.params?.prompt?.[0]?.text || "[]");
+    const verdicts = [];
+    for (const tc of tcs) {
+      const r = await ask("session/request_permission", {
+        toolCall: tc,
+        options: [{ optionId: "allow", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }],
+      });
+      verdicts.push(r?.outcome?.optionId ?? "cancelled");
+    }
+    const payload = JSON.stringify({ mcp: seenMcpNames, verdicts });
+    send({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: payload } } } });
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+}
+`,
+    "utf8",
+  );
+
+  const spawnedArgs: string[][] = [];
+  const runner = new AgyAcpRunner(h.pi, {
+    spawnFn: ((_cmd: string, args: readonly string[], opts: any) => {
+      spawnedArgs.push([...args]);
+      return spawn(process.execPath, [fakeScript], opts);
+    }) as typeof spawn,
+  });
+
+  try {
+    // 1. system turn (job@morning): gets ONLY untread + cal-ro, disables default customizations, allows ro MCP, denies rw/unlisted MCP
+    const sysCtx: ToolCtx = {
+      db, h, run_id: "r-ar07-sys", lane: "job:morning", src: "job@morning", col: "system",
+      turn: { channel: "outlet:main", surface: "outlet", lane: "job:morning", src: "job@morning" },
+      replies: 0,
+    };
+    const rSys = await runner.run({
+      lane: "job:morning", role: "main", tier: "chat", system: "SOUL",
+      input: JSON.stringify([
+        { title: "Run MCP tool cal-ro__list_events", kind: "other" },
+        { title: "Run MCP tool cal-ro__create_event", kind: "other" },
+        { title: "Run MCP tool gh-rw__list_repos", kind: "other" },
+        { title: "Run MCP tool docs-typed-only__search", kind: "read" },
+      ]),
+      tools: [], ctx: sysCtx, token: "t", signal: new AbortController().signal, onItem: () => {},
+    });
+    assert.equal(rSys.stop, "done");
+    assert.deepEqual(JSON.parse(rSys.output), {
+      mcp: ["untread", "cal-ro"],
+      verdicts: ["allow", "deny", "deny", "deny"],
+    });
+    assert.ok(spawnedArgs[0]?.includes("--include-default-customizations=false"));
+    assert.equal(db.one<{ n: number }>("SELECT COUNT(*) AS n FROM approvals WHERE kind = 'glance'")!.n, 0);
+
+    // 2. others/draft turn: gets ONLY untread (0 external MCPs), disables default customizations, denies all native/external MCP calls
+    const draftCtx: ToolCtx = {
+      db, h, run_id: "r-ar07-draft", lane: "draft:oc_fake01", src: "group:oc_fake01", col: "others",
+      turn: { channel: "draft", surface: "feishu:group", lane: "draft:oc_fake01", chat: "oc_fake01", src: "group:oc_fake01" },
+      replies: 0,
+    };
+    const rDraft = await runner.run({
+      lane: "draft:oc_fake01", role: "draft", tier: "work", system: "SOUL",
+      input: JSON.stringify([
+        { title: "Run MCP tool cal-ro__list_events", kind: "other" },
+        { title: "Read file", kind: "read", locations: [{ path: "/tmp/a.txt" }] },
+      ]),
+      tools: [], ctx: draftCtx, token: "t", signal: new AbortController().signal, onItem: () => {},
+    });
+    assert.equal(rDraft.stop, "done");
+    assert.deepEqual(JSON.parse(rDraft.output), {
+      mcp: ["untread"],
+      verdicts: ["deny", "deny"],
+    });
+    assert.ok(spawnedArgs[1]?.includes("--include-default-customizations=false"));
+    assert.equal(db.one<{ n: number }>("SELECT COUNT(*) AS n FROM approvals WHERE kind = 'glance'")!.n, 0);
   } finally {
     runner.close();
     db.close();

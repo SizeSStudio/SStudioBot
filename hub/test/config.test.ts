@@ -5,7 +5,7 @@ import { join } from "node:path";
 import "./helpers.ts";
 import { tempHome } from "./helpers.ts";
 import { CONFIG_FILES, DEFAULTS, parseConfig } from "../src/config/schemas.ts";
-import { ConfigInvalid, alertLines, cached, channelsConf, consoleConf, dreamConf, executorsConf, gateConf, harnessConf, loadAll, measureConf, parseText, sourcesConf, useConfigDir } from "../src/config/load.ts";
+import { ConfigInvalid, alertLines, cached, channelsConf, consoleConf, dreamConf, executorsConf, gateConf, harnessConf, loadAll, mcpConf, measureConf, parseText, sourcesConf, useConfigDir } from "../src/config/load.ts";
 import { widening } from "../src/config/widening.ts";
 import { specProblems } from "../src/config/form.ts";
 import { SEED_CONFIG } from "../src/config/write.ts";
@@ -183,4 +183,27 @@ test("#116 models.yaml executors parses, defaults to auto, rejects unknown value
 
 test("form specs and schemas are in step, both directions", () => {
   assert.deepEqual(specProblems(), []);
+});
+
+test("#162 mcp.yaml allow_in_jobs defaults to false and parses boolean cleanly", () => {
+  const h = tempHome("cfg162");
+  useConfigDir(h.config);
+  writeFileSync(
+    join(h.config, "mcp.yaml"),
+    [
+      "servers:",
+      "  - id: default-off",
+      "    transport: http",
+      "    url: https://mcp.example.invalid/a",
+      "  - id: job-on",
+      "    transport: http",
+      "    url: https://mcp.example.invalid/b",
+      "    allow_in_jobs: true",
+    ].join("\n"),
+  );
+  loadAll();
+  const cfg = mcpConf();
+  assert.equal(cfg.servers.find((s) => s.id === "default-off")?.allow_in_jobs, false);
+  assert.equal(cfg.servers.find((s) => s.id === "job-on")?.allow_in_jobs, true);
+  useConfigDir(undefined);
 });

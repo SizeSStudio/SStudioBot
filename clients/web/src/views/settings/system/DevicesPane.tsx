@@ -369,13 +369,13 @@ export function DevicesPane() {
               <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/75 text-xs grid grid-cols-1 sm:grid-cols-2 gap-2 text-[var(--ink-secondary)]">
                 <div className="min-w-0">
                   <span className="text-[var(--ink-tertiary)]">本机数据目录：</span>
-                  <span className="font-mono text-[11px] break-all text-[var(--ink-primary)]">
+                  <span className="font-mono text-xs break-all text-[var(--ink-primary)]">
                     {localStatus?.dataDir || '—'}
                   </span>
                 </div>
                 <div>
                   <span className="text-[var(--ink-tertiary)]">回环端口：</span>
-                  <span className="font-mono text-[11px] ut-num text-[var(--ink-primary)]">
+                  <span className="font-mono text-xs ut-num text-[var(--ink-primary)]">
                     {localStatus?.port ? `127.0.0.1:${localStatus.port}` : pairing?.relay || '—'}
                   </span>
                 </div>
@@ -383,9 +383,9 @@ export function DevicesPane() {
               {localMsg ? <div className="mt-2 text-xs text-[var(--status-ok)]">{localMsg}</div> : null}
               {localErr ? <div className="mt-2 text-xs text-[var(--status-danger)]">{localErr}</div> : null}
               {localStatus && localStatus.migratedBackups.length > 0 ? (
-                <div className="mt-2.5 p-2.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] text-[var(--ink-secondary)]">
+                <div className="mt-2.5 p-2.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--ink-secondary)]">
                   <div className="font-medium text-[var(--ink-primary)] mb-1">历史迁移只读备份</div>
-                  <div className="flex flex-col gap-0.5 font-mono text-[10.5px] text-[var(--ink-tertiary)]">
+                  <div className="flex flex-col gap-0.5 font-mono text-xs text-[var(--ink-tertiary)]">
                     {localStatus.migratedBackups.map((b) => (
                       <span key={b} className="break-all">{b}</span>
                     ))}
@@ -416,7 +416,7 @@ export function DevicesPane() {
               description={
                 <div className="flex flex-col gap-0.5">
                   <span className="font-mono break-all">device: {pairing.device_id} · relay: {pairing.relay}</span>
-                  <span className="text-[11px] text-[var(--ink-tertiary)]">
+                  <span className="text-xs text-[var(--ink-tertiary)]">
                     解除配对后可回到首屏直接启动本机开箱模式，或重新配对其他主节点。
                   </span>
                 </div>
@@ -462,7 +462,7 @@ export function DevicesPane() {
               {inviteCode ? (
                 <div className="p-3 rounded-[var(--r-inset)] bg-[var(--accent-soft)]/50 border border-[var(--accent)]/30 flex flex-col gap-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="text-[11px] font-semibold text-[var(--accent)]">一次性设备邀请码（仅在本人设备粘贴）</div>
+                    <div className="text-xs font-semibold text-[var(--accent)]">一次性设备邀请码（仅在本人设备粘贴）</div>
                     <button
                       type="button"
                       onClick={() => {
@@ -471,7 +471,7 @@ export function DevicesPane() {
                           window.setTimeout(() => setInviteCopied(false), 1600)
                         })
                       }}
-                      className="ut-btn-sec px-2 py-0.5 text-[11px]"
+                      className="ut-btn-sec px-2 py-0.5 text-xs"
                     >
                       {inviteCopied ? '已复制' : '复制邀请码'}
                     </button>
@@ -480,9 +480,9 @@ export function DevicesPane() {
                 </div>
               ) : null}
               {localStatus && localStatus.migratedBackups.length > 0 ? (
-                <div className="mt-2 p-2.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 text-[11px] text-[var(--ink-secondary)]">
+                <div className="mt-2 p-2.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 text-xs text-[var(--ink-secondary)]">
                   <div className="font-medium text-[var(--ink-primary)] mb-1">本机只读迁移备份</div>
-                  <div className="flex flex-col gap-0.5 font-mono text-[10.5px] text-[var(--ink-tertiary)]">
+                  <div className="flex flex-col gap-0.5 font-mono text-xs text-[var(--ink-tertiary)]">
                     {localStatus.migratedBackups.map((b) => (
                       <span key={b} className="break-all">{b}</span>
                     ))}
@@ -598,12 +598,12 @@ export function DevicesPane() {
                       {migReady ? '全部通过，可一键迁移' : '存在未满足项'}
                     </StatusPill>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11.5px]">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
                     {migChecks.map((item) => (
                       <div key={item.label} className="flex items-center gap-1.5">
                         <span
                           className={[
-                            'inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-bold shrink-0',
+                            'inline-flex items-center justify-center w-4 h-4 rounded-full text-xs font-bold shrink-0',
                             item.ok
                               ? 'bg-[var(--status-ok-bg)] text-[var(--status-ok)]'
                               : 'bg-[var(--status-danger-bg)] text-[var(--status-danger)]',
@@ -618,7 +618,7 @@ export function DevicesPane() {
                     ))}
                   </div>
                   {migPreflight.data !== 'absent' ? (
-                    <div className="text-[11px] text-[var(--status-danger)] pt-1 border-t border-[var(--border-subtle)]">
+                    <div className="text-xs text-[var(--status-danger)] pt-1 border-t border-[var(--border-subtle)]">
                       目标服务器已存在主节点实例（{migPreflight.data}），为防覆盖不能直接迁移；如需接管已有服务器请使用下方「接管已有 VPS 主节点」。
                     </div>
                   ) : null}
@@ -635,7 +635,7 @@ export function DevicesPane() {
                     <span className="font-medium text-[var(--accent)]">
                       当前阶段：{MIGRATE_STEPS.find((s) => s.id === migStep)?.label ?? migStep}
                     </span>
-                    <span className="ut-num text-[11px] text-[var(--ink-tertiary)]">
+                    <span className="ut-num text-xs text-[var(--ink-tertiary)]">
                       {Math.max(1, activeMigIdx + 1)} / {MIGRATE_STEPS.length}
                     </span>
                   </div>
@@ -647,7 +647,7 @@ export function DevicesPane() {
                         <span
                           key={st.id}
                           className={[
-                            'px-2 py-0.5 rounded-[var(--r-pill)] text-[10.5px] border',
+                            'px-2 py-0.5 rounded-[var(--r-pill)] text-xs border',
                             current
                               ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)] font-semibold'
                               : done
@@ -669,7 +669,7 @@ export function DevicesPane() {
                   className="mt-2.5 p-3 rounded-[var(--r-inset)] bg-[var(--status-ok-bg)] border border-[var(--status-ok)]/25 text-xs text-[var(--status-ok)] flex flex-col gap-1"
                 >
                   <div className="font-medium">已成功迁移到 VPS 常驻并无缝接管当前配对！</div>
-                  <div className="text-[11px] text-[var(--ink-secondary)]">
+                  <div className="text-xs text-[var(--ink-secondary)]">
                     本机原数据已保留为只读备份目录：<span className="font-mono break-all text-[var(--ink-primary)]">{migBackupDir}</span>
                   </div>
                 </div>
@@ -761,7 +761,7 @@ export function DevicesPane() {
                         <span
                           key={st}
                           className={[
-                            'px-2 py-0.5 rounded-[var(--r-pill)] text-[10px] font-mono border',
+                            'px-2 py-0.5 rounded-[var(--r-pill)] text-xs font-mono border',
                             current
                               ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)] font-semibold'
                               : done
@@ -820,7 +820,7 @@ export function DevicesPane() {
                     {agents.length ? ` · 就绪执行器 ${agents.length} 个` : ' · 暂无就绪执行器'}
                   </span>
                 }
-                control={<span className="font-mono text-[11px] text-[var(--ink-tertiary)]">{n.version || ''}</span>}
+                control={<span className="font-mono text-xs text-[var(--ink-tertiary)]">{n.version || ''}</span>}
               >
                 {probes.length > 0 ? (
                   <div className="flex flex-col gap-2" data-testid={`node-probes-${n.id}`}>
@@ -829,7 +829,7 @@ export function DevicesPane() {
                         <span
                           key={p.kind}
                           title={p.reason ?? p.bin ?? undefined}
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--r-micro)] border text-[11px] font-mono ${
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--r-micro)] border text-xs font-mono ${
                             p.available
                               ? 'border-[var(--status-ok)]/30 bg-[var(--status-online-bg)]/60 text-[var(--ink-primary)]'
                               : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 text-[var(--ink-tertiary)]'
@@ -842,17 +842,17 @@ export function DevicesPane() {
                           />
                           <span>{p.kind}</span>
                           {p.version ? (
-                            <span className="text-[10px] opacity-75">
+                            <span className="text-xs opacity-75">
                               {/^\d/.test(p.version) ? `v${p.version}` : p.version}
                             </span>
                           ) : null}
-                          {p.offline ? <span className="font-sans text-[10px] text-[var(--accent)]">· 镜头</span> : null}
-                          {!p.available ? <span className="font-sans text-[10px] text-[var(--status-warn)]">未就绪</span> : null}
+                          {p.offline ? <span className="font-sans text-xs text-[var(--accent)]">· 镜头</span> : null}
+                          {!p.available ? <span className="font-sans text-xs text-[var(--status-warn)]">未就绪</span> : null}
                         </span>
                       ))}
                     </div>
                     {unavailable.length > 0 ? (
-                      <div className="p-2.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/65 border border-[var(--border-subtle)] flex flex-col gap-1 text-[11px] text-[var(--ink-secondary)]">
+                      <div className="p-2.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/65 border border-[var(--border-subtle)] flex flex-col gap-1 text-xs text-[var(--ink-secondary)]">
                         {unavailable.map((p) => (
                           <div key={p.kind} className="leading-relaxed">
                             <span className="font-mono font-medium text-[var(--ink-primary)]">{p.kind}</span>
@@ -919,7 +919,7 @@ export function DevicesPane() {
           ) : null}
           <div className="text-xs text-[var(--ink-secondary)] leading-relaxed">
             为防止误操作，请手动输入以下确认口令：
-            <div className="mt-1.5 px-2.5 py-1.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)] font-mono text-[11px] text-[var(--ink-primary)] select-all">
+            <div className="mt-1.5 px-2.5 py-1.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)] font-mono text-xs text-[var(--ink-primary)] select-all">
               {PROVISION_CONFIRM_PHRASE}
             </div>
           </div>

@@ -63,17 +63,17 @@ export function TaskInspector({ id, onSelect }: { id: string; onSelect: (sel: In
     <div className="flex flex-col gap-4">
       <div>
         <div className="flex items-center gap-2 mb-1.5">
-          <span className="px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] font-medium bg-[var(--accent-soft)] text-[var(--accent)]">
+          <span className="px-2 py-0.5 rounded-[var(--r-micro)] text-xs font-medium bg-[var(--accent-soft)] text-[var(--accent)]">
             {line.label}
           </span>
-          {task.agent ? <span className="font-mono text-[11px] text-[var(--ink-tertiary)]">{task.agent}</span> : null}
-          {nodeName ? <span className="text-[11px] text-[var(--ink-tertiary)]">@{nodeName}</span> : null}
+          {task.agent ? <span className="font-mono text-xs text-[var(--ink-tertiary)]">{task.agent}</span> : null}
+          {nodeName ? <span className="text-xs text-[var(--ink-tertiary)]">@{nodeName}</span> : null}
         </div>
         <h3 className="text-[14px] font-semibold leading-snug text-[var(--ink-primary)] break-words">{task.goal}</h3>
         {line.detail ? <p className="text-xs text-[var(--ink-secondary)] mt-1 leading-relaxed">{line.detail}</p> : null}
-        {task.repo ? <div className="mt-1.5 font-mono text-[11px] text-[var(--ink-tertiary)] truncate">{task.repo}</div> : null}
+        {task.repo ? <div className="mt-1.5 font-mono text-xs text-[var(--ink-tertiary)] truncate">{task.repo}</div> : null}
         {task.queued_steers && task.queued_steers > 0 ? (
-          <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[11px] text-[var(--accent)]">
+          <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-xs text-[var(--accent)]">
             <span>已排队 {task.queued_steers} 条插话</span>
           </div>
         ) : null}
@@ -87,12 +87,12 @@ export function TaskInspector({ id, onSelect }: { id: string; onSelect: (sel: In
         >
           <div className="min-w-0">
             <div className="font-medium text-[var(--status-warn)]">任务正在等你点头</div>
-            <div className="text-[11px] text-[var(--ink-secondary)] mt-0.5">审批 #{task.waiting_approval}</div>
+            <div className="text-xs text-[var(--ink-secondary)] mt-0.5">审批 #{task.waiting_approval}</div>
           </div>
           <button
             type="button"
             onClick={() => onSelect({ kind: 'approval', id: task.waiting_approval! })}
-            className="ut-btn-primary px-2.5 py-1 text-[11px] font-medium shrink-0"
+            className="ut-btn-primary px-2.5 py-1 text-xs font-medium shrink-0"
           >
             立即处理
           </button>
@@ -127,7 +127,7 @@ export function TaskInspector({ id, onSelect }: { id: string; onSelect: (sel: In
       {/* Steer */}
       {task.status !== 'cancelled' ? (
         <div className="rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-2.5">
-          <div className="text-[11px] text-[var(--ink-tertiary)] mb-1.5">{steerHint(task)}</div>
+          <div className="text-xs text-[var(--ink-tertiary)] mb-1.5">{steerHint(task)}</div>
           <div className="flex gap-1.5">
             <input
               type="text"
@@ -148,7 +148,7 @@ export function TaskInspector({ id, onSelect }: { id: string; onSelect: (sel: In
               发送
             </button>
           </div>
-          {steerNote ? <div className="mt-1.5 text-[11px] text-[var(--accent)]">{steerNote}</div> : null}
+          {steerNote ? <div className="mt-1.5 text-xs text-[var(--accent)]">{steerNote}</div> : null}
         </div>
       ) : null}
 
@@ -174,23 +174,23 @@ export function TaskInspector({ id, onSelect }: { id: string; onSelect: (sel: In
                       <span className="font-mono font-medium text-[var(--ink-primary)]">
                         {pr.number ? `#${pr.number}` : 'PR'}
                       </span>
-                      <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-[10.5px] text-[var(--ink-secondary)]">
+                      <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-xs text-[var(--ink-secondary)]">
                         {pr.state}
                       </span>
                       {pr.ci && pr.ci !== 'none' ? (
-                        <span className={`px-1.5 py-0.5 rounded-[var(--r-micro)] text-[10.5px] font-mono ${ciTone}`}>
+                        <span className={`px-1.5 py-0.5 rounded-[var(--r-micro)] text-xs font-mono ${ciTone}`}>
                           CI:{pr.ci}{pr.red_streak > 1 ? ` ×${pr.red_streak}` : ''}
                         </span>
                       ) : null}
                     </div>
                     {pr.branch ? (
-                      <div className="font-mono text-[11px] text-[var(--ink-tertiary)] truncate mt-0.5">{pr.branch}</div>
+                      <div className="font-mono text-xs text-[var(--ink-tertiary)] truncate mt-0.5">{pr.branch}</div>
                     ) : null}
                   </div>
                   <button
                     type="button"
                     onClick={() => askLink(classifyLink(pr.url), pr.number ? `PR #${pr.number}` : pr.url)}
-                    className="ut-btn-sec px-2 py-1 text-[11px] inline-flex items-center gap-1 shrink-0"
+                    className="ut-btn-sec px-2 py-1 text-xs inline-flex items-center gap-1 shrink-0"
                   >
                     <Icon name="external" size={11} />
                     <span>打开</span>
@@ -216,12 +216,12 @@ export function TaskInspector({ id, onSelect }: { id: string; onSelect: (sel: In
                   <span className="font-mono font-medium text-[var(--ink-primary)] truncate">
                     {s.agent}@{s.node}
                   </span>
-                  <span className="text-[10.5px] font-mono text-[var(--ink-tertiary)] shrink-0">
+                  <span className="text-xs font-mono text-[var(--ink-tertiary)] shrink-0">
                     {s.proc} · {fmtTime(s.opened_at)}
                   </span>
                 </div>
                 {s.workdir ? (
-                  <div className="font-mono text-[10.5px] text-[var(--ink-tertiary)] truncate mt-0.5">{s.workdir}</div>
+                  <div className="font-mono text-xs text-[var(--ink-tertiary)] truncate mt-0.5">{s.workdir}</div>
                 ) : null}
               </div>
             ))}
@@ -242,7 +242,7 @@ export function TaskInspector({ id, onSelect }: { id: string; onSelect: (sel: In
                   <button
                     type="button"
                     onClick={() => void actions.cleanupWorktree(w.node, w.path)}
-                    className="ut-btn-ghost px-2 py-0.5 text-[11px] shrink-0"
+                    className="ut-btn-ghost px-2 py-0.5 text-xs shrink-0"
                   >
                     清理目录
                   </button>
@@ -283,7 +283,7 @@ export function TaskInspector({ id, onSelect }: { id: string; onSelect: (sel: In
                     : `${r.entity} #${r.id}`
               return (
                 <div key={`${r.entity}-${r.id}`} className="px-2.5 py-1.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/60 text-xs text-[var(--ink-secondary)] break-words">
-                  <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--ink-tertiary)] mb-0.5">
+                  <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-tertiary)] mb-0.5">
                     <span className="font-mono">{r.entity}</span>
                     <span className="ut-num">{fmtTime(r.ts)}</span>
                   </div>

@@ -183,7 +183,7 @@ export function KbWorkbenchPanel() {
               <h2 className="text-[14.5px] font-semibold text-[var(--ink-primary)]">
                 联邦知识库（kb/ 5 原语引擎）
               </h2>
-              <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)]">
+              <span className="px-2 py-0.5 rounded-full text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)]">
                 {kbStatus?.connected
                   ? `在线 · ${kbStatus.nodeName || kbStatus.nodeId || 'local'}`
                   : kbInfo?.nodeRunning
@@ -191,7 +191,7 @@ export function KbWorkbenchPanel() {
                     : '离线 / 未连接'}
               </span>
               {kbStatus?.kb?.version ? (
-                <span className="font-mono text-[10.5px] text-[var(--ink-tertiary)]">v{kbStatus.kb.version}</span>
+                <span className="font-mono text-xs text-[var(--ink-tertiary)]">v{kbStatus.kb.version}</span>
               ) : null}
             </div>
             <p className="text-xs text-[var(--ink-tertiary)] mt-1">
@@ -242,19 +242,19 @@ export function KbWorkbenchPanel() {
         {/* 3 Live Counters */}
         <div className="grid grid-cols-3 gap-3">
           <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/65">
-            <div className="text-[11px] text-[var(--ink-tertiary)]">已索引原件</div>
+            <div className="text-xs text-[var(--ink-tertiary)]">已索引原件</div>
             <div className="text-[18px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">
               {kbStatus?.kb ? kbStatus.kb.artifacts.toLocaleString() : '—'}
             </div>
           </div>
           <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/65">
-            <div className="text-[11px] text-[var(--ink-tertiary)]">实体与人物</div>
+            <div className="text-xs text-[var(--ink-tertiary)]">实体与人物</div>
             <div className="text-[18px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">
               {kbStatus?.kb ? kbStatus.kb.entities.toLocaleString() : '—'}
             </div>
           </div>
           <div className="p-3 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/65">
-            <div className="text-[11px] text-[var(--ink-tertiary)]">结构化主张 (Claims)</div>
+            <div className="text-xs text-[var(--ink-tertiary)]">结构化主张 (Claims)</div>
             <div className="text-[18px] font-semibold ut-num mt-0.5 text-[var(--ink-primary)]">
               {kbStatus?.kb ? kbStatus.kb.claims.toLocaleString() : '—'}
             </div>
@@ -311,7 +311,7 @@ export function KbWorkbenchPanel() {
                   type="button"
                   data-testid={`kb-claim-filter-${f.id}`}
                   onClick={() => setClaimFilter(f.id)}
-                  className={`px-2 py-0.5 rounded-full text-[11px] border transition-colors ${
+                  className={`px-2 py-0.5 rounded-full text-xs border transition-colors ${
                     claimFilter === f.id
                       ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
                       : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
@@ -376,7 +376,7 @@ export function KbWorkbenchPanel() {
             data-testid="kb-query-result"
             className="p-3.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] max-h-[380px] overflow-y-auto text-xs"
           >
-            <div className="mb-2 flex items-center justify-between text-[11px] text-[var(--ink-tertiary)]">
+            <div className="mb-2 flex items-center justify-between text-xs text-[var(--ink-tertiary)]">
               <span>命中 {result?.hitCount ?? 0} 条</span>
               {result?.nodeId ? <span className="font-mono">node: {result.nodeId}</span> : null}
             </div>
@@ -399,7 +399,7 @@ export function KbWorkbenchPanel() {
               <div className="text-[13px] font-semibold text-[var(--ink-primary)]">
                 已挂载本地知识目录（{kbInfo?.mounts.length ?? 0}）
               </div>
-              <div className="text-[11px] text-[var(--ink-tertiary)]">
+              <div className="text-xs text-[var(--ink-tertiary)]">
                 挂载后由本机节点只读建立索引，不改动原文件。
               </div>
             </div>
@@ -440,7 +440,7 @@ export function KbWorkbenchPanel() {
                   <div className="min-w-0 flex items-center gap-2">
                     <Icon name="book" size={13} className="text-[var(--accent)] shrink-0" />
                     <span className="font-mono text-[var(--ink-primary)] truncate">{m.path}</span>
-                    <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10.5px] text-[var(--ink-secondary)] shrink-0">
+                    <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--ink-secondary)] shrink-0">
                       {m.domain}
                     </span>
                   </div>
@@ -448,7 +448,7 @@ export function KbWorkbenchPanel() {
                     type="button"
                     disabled={mountBusy !== null}
                     onClick={() => void handleRemoveMount(m.path)}
-                    className="text-[11px] text-[var(--ink-tertiary)] hover:text-[var(--status-danger)] shrink-0"
+                    className="text-xs text-[var(--ink-tertiary)] hover:text-[var(--status-danger)] shrink-0"
                   >
                     移除
                   </button>

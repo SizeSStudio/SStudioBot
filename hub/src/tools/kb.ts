@@ -3,7 +3,9 @@
 //
 // Security & epistemic invariants:
 // 1. Scope is ALWAYS computed on the hub via self-guard.ts (`colAccess`) + thread domain — never widened by model args:
-//    - access === "none" (others / unknown) → HARD DENY at hub (0 local queries, 0 node requests).
+//    - `col === "others"` && `lane.startsWith("draft:")` (#162 / AR-07 triage-draft, output never sent directly, always
+//      L2 approval card) → forced `work_only`.
+//    - access === "none" (real external `others` chats / unknown) → HARD DENY at hub (0 local queries, 0 node requests).
 //    - access === "summary" (workbench, admin group, job@ / system@ timers, tasks, approvals) → forced `work_only`.
 //    - access === "whole" (owner-typed in client, owner Feishu DM, or a workbench declared private —
 //      channels.yaml feishu.workbench_private, #94; turn.ts seesPersonal is the one place that decides):
@@ -36,6 +38,9 @@ export function setKbNodes(nodes: KbNodeTransport | undefined): void {
  * Returns `null` when the caller must be denied at the hub without ever contacting a node.
  */
 export function kbScopeFor(col: Col, lane: string, db: Db): KbScope | null {
+  // #162 (AR-07): Hub-internal triage-draft (`draft:*`) only drafts L2 send approval cards; allow forced `work_only` KB lookup.
+  // Real external `others` chats (e.g. `feishu:group:*`, `feishu:chat:*`, `feishu:dm:*`, `other:*`) remain hard-denied.
+  if (col === "others" && lane.startsWith("draft:")) return "work_only";
   const access = colAccess(col, lane);
   if (access === "none") return null;
   if (access === "summary") return "work_only";
@@ -95,7 +100,7 @@ async function execKb(tool: KbToolName, rawArgs: Record<string, unknown>, ctx: T
   return fenceKbContext(tool, parsed.data.scope, target.deviceId, parsed.data.hitCount, parsed.data.text);
 }
 
-/** Register all read-only progressive KB tools (idempotent; cols: typed + system, NEVER others). */
+/** Register all read-only progressive KB tools (idempotent; cols: typed + system, plus draft:* via allowInDraft; NEVER real others chats). */
 export function registerKbTools(): void {
   if (toolNamed("kb_search")) return;
 
@@ -104,6 +109,7 @@ export function registerKbTools(): void {
       name,
       level: "L0",
       readOnly: true,
+      allowInDraft: true,
       cols: { typed: true, system: true, others: false },
       description,
       schema,

@@ -152,7 +152,7 @@ export function RefusalBanner({ op, className = '' }: { op: Op | undefined; clas
       <button
         type="button"
         onClick={() => writes.dismiss(op.id)}
-        className="shrink-0 text-[11px] opacity-75 hover:opacity-100 underline underline-offset-2"
+        className="shrink-0 text-xs opacity-75 hover:opacity-100 underline underline-offset-2"
       >
         知道了
       </button>
@@ -187,21 +187,21 @@ export function UpdateBanner() {
             type="button"
             data-testid="update-now"
             onClick={download}
-            className="ut-btn-primary px-2.5 py-1 text-[11px] font-medium"
+            className="ut-btn-primary px-2.5 py-1 text-xs font-medium"
           >
             一键更新并重启
           </button>
           <button
             type="button"
             onClick={() => setDismissed(state.latestVersion)}
-            className="ut-btn-ghost px-2 py-1 text-[11px]"
+            className="ut-btn-ghost px-2 py-1 text-xs"
           >
             稍后
           </button>
         </div>
       ) : null}
       {state.status === 'error' && state.releaseUrl ? (
-        <button type="button" onClick={openRelease} className="ut-btn-ghost px-2.5 py-1 text-[11px] shrink-0">
+        <button type="button" onClick={openRelease} className="ut-btn-ghost px-2.5 py-1 text-xs shrink-0">
           打开发布页
         </button>
       ) : null}

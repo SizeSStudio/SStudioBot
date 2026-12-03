@@ -49,6 +49,8 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   cols: { typed: boolean; system: boolean | "self-items"; others: boolean | "scoped" };
   /** true = changes nothing; the side-effect count and §底4.3 reruns rely on it */
   readOnly: boolean;
+  /** #162 (AR-07): allow this read-only tool in Hub-internal triage-draft runs (`draft:*`), while keeping `cols.others === false`. */
+  allowInDraft?: boolean;
   /** Paths and commands this call would touch, for the guards. Read paths also go through selfGuard. */
   touches?: (args: z.infer<S>, ctx: ToolCtx) => { read?: string[]; write?: string[]; cmd?: string; cwd?: string };
   /** L2: the approval to file instead of running */
@@ -71,6 +73,15 @@ export function toolsFor(col: Col): ToolDef[] {
   return allTools().filter((t) => !!t.cols[col]);
 }
 
+/**
+ * Tools for Hub-internal triage-draft runs (`draft:*` lane, output never sent directly — always L2 approval card):
+ * read-only `others` tools plus explicitly marked read-only `allowInDraft` tools (Hub `kb_*`, locked to `work_only`).
+ * Real external `others` chats continue to use `toolsFor("others")` and NEVER receive `allowInDraft` tools.
+ */
+export function toolsForDraft(col: Col): ToolDef[] {
+  return allTools().filter((t) => t.readOnly && (!!t.cols[col] || t.allowInDraft === true));
+}
+
 const bump = (db: Db, run_id: string) => db.run("UPDATE runs SET side_effects = side_effects + 1 WHERE id = ?", run_id);
 
 export async function callTool(def: ToolDef, rawArgs: unknown, ctx: ToolCtx): Promise<string> {
@@ -81,8 +92,9 @@ export async function callTool(def: ToolDef, rawArgs: unknown, ctx: ToolCtx): Pr
 
   const traceId = `guard:${ctx.run_id}:${ctx.call_id ?? `${def.name}_${Date.now().toString(36)}`}`;
 
-  // 1 column
-  if (!def.cols[ctx.col]) {
+  // 1 column (#162: Hub-internal `draft:*` runs may invoke read-only `allowInDraft` tools; real external chats remain blocked)
+  const draftAllowed = ctx.col === "others" && ctx.lane.startsWith("draft:") && def.readOnly && def.allowInDraft === true;
+  if (!def.cols[ctx.col] && !draftAllowed) {
     const why = `${def.name} 在这一轮不可用（来源 ${ctx.src}）`;
     recordGuardTrace(db, {
       traceId, actor: "tool-column", tool: def.name, runId: ctx.run_id, col: ctx.col,

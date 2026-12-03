@@ -53,7 +53,7 @@ export function EventInspector({
   return (
     <div data-testid="inspector-event" className="flex flex-col gap-4">
       <div>
-        <div className="flex items-center gap-1.5 flex-wrap mb-1.5 text-[11px]">
+        <div className="flex items-center gap-1.5 flex-wrap mb-1.5 text-xs">
           <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] font-mono text-[var(--ink-secondary)]">
             {ev.source}
           </span>

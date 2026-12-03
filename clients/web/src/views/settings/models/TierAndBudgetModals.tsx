@@ -133,7 +133,7 @@ export function TierAndBudgetModals({
           {tierEp ? (
             <div className="rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 overflow-hidden">
               <div className="px-3 py-2 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 bg-[var(--bg-surface)]/70">
-                <span className="text-[11.5px] font-medium text-[var(--ink-secondary)]">
+                <span className="text-xs font-medium text-[var(--ink-secondary)]">
                   {activeProbe?.busy
                     ? '正在从上游拉取可用模型…'
                     : activeProbe?.res?.ok
@@ -146,13 +146,13 @@ export function TierAndBudgetModals({
                     value={tierModelSearch}
                     onChange={(e) => setTierModelSearch(e.target.value)}
                     placeholder="搜索模型…"
-                    className="w-40 px-2 py-0.5 rounded-[var(--r-micro)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] focus:outline-none focus:border-[var(--accent)]"
+                    className="w-40 px-2 py-0.5 rounded-[var(--r-micro)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs focus:outline-none focus:border-[var(--accent)]"
                   />
                 ) : null}
               </div>
 
               {activeProbe?.res && !activeProbe.res.ok && activeProbe.res.error ? (
-                <div className="px-3 py-2 text-[11px] text-[var(--status-warn)] border-b border-[var(--border-subtle)] bg-[var(--status-pending-bg)]/60">
+                <div className="px-3 py-2 text-xs text-[var(--status-warn)] border-b border-[var(--border-subtle)] bg-[var(--status-pending-bg)]/60">
                   拉取提示：{activeProbe.res.error}
                 </div>
               ) : null}
@@ -164,7 +164,7 @@ export function TierAndBudgetModals({
                         key={m.id}
                         type="button"
                         onClick={() => setTierModel(m.id)}
-                        className={`px-2.5 py-1 rounded-[var(--r-micro)] border text-[11px] font-mono transition-colors ${
+                        className={`px-2.5 py-1 rounded-[var(--r-micro)] border text-xs font-mono transition-colors ${
                           tierModel === m.id
                             ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-transparent'
                             : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--ink-primary)] hover:border-[var(--accent)]'
@@ -178,7 +178,7 @@ export function TierAndBudgetModals({
                         key={m}
                         type="button"
                         onClick={() => setTierModel(m)}
-                        className={`px-2.5 py-1 rounded-[var(--r-micro)] border text-[11px] font-mono transition-colors ${
+                        className={`px-2.5 py-1 rounded-[var(--r-micro)] border text-xs font-mono transition-colors ${
                           tierModel === m
                             ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-transparent'
                             : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:border-[var(--accent)]'

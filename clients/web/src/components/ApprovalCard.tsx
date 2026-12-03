@@ -45,7 +45,7 @@ function CopyTextButton({
   text,
   label = '复制原文',
   testId,
-  className = 'ut-btn-ghost px-2 py-1 text-[11px] inline-flex items-center gap-1',
+  className = 'ut-btn-ghost px-2 py-1 text-xs inline-flex items-center gap-1',
 }: {
   text: string
   label?: string
@@ -92,7 +92,7 @@ function AskQuestions({
         return (
           <div key={q.question} className="rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-3">
             {q.header ? (
-              <div className="text-[11px] font-medium text-[var(--ink-tertiary)] mb-0.5">{q.header}</div>
+              <div className="text-xs font-medium text-[var(--ink-tertiary)] mb-0.5">{q.header}</div>
             ) : null}
             <div className="text-[13px] font-medium text-[var(--ink-primary)] mb-2 leading-snug">{q.question}</div>
             {q.options.length ? (
@@ -113,7 +113,7 @@ function AskQuestions({
                     >
                       <div>{opt.label}</div>
                       {opt.description ? (
-                        <div className="text-[11px] text-[var(--ink-tertiary)] mt-0.5">{opt.description}</div>
+                        <div className="text-xs text-[var(--ink-tertiary)] mt-0.5">{opt.description}</div>
                       ) : null}
                     </button>
                   )
@@ -326,14 +326,14 @@ export function ApprovalCard({
       <div
         data-testid={`approval-sec-context-${a.id}`}
         className={`rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 flex flex-col gap-2 ${
-          compact ? 'p-2.5 text-xs' : 'p-3 text-[12.5px]'
+          compact ? 'p-2.5 text-xs' : 'p-3 text-[13px]'
         }`}
       >
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
-            <span className="text-[11px] font-semibold text-[var(--ink-secondary)]">背景上下文</span>
+            <span className="text-xs font-semibold text-[var(--ink-secondary)]">背景上下文</span>
             {sourceLabel ? (
-              <span className="text-[11px] px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--ink-secondary)] truncate max-w-[360px]">
+              <span className="text-xs px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--ink-secondary)] truncate max-w-[360px]">
                 {sourceLabel}
               </span>
             ) : null}
@@ -343,7 +343,7 @@ export function ApprovalCard({
               type="button"
               data-testid={`approval-origin-link-${a.id}`}
               onClick={() => askLink(linkVerdict, '查看原消息')}
-              className="ut-btn-ghost px-2 py-0.5 text-[11px] text-[var(--accent)] inline-flex items-center gap-1 shrink-0"
+              className="ut-btn-ghost px-2 py-0.5 text-xs text-[var(--accent)] inline-flex items-center gap-1 shrink-0"
             >
               <span>查看原消息</span>
               <Icon name="external" size={11} />
@@ -360,18 +360,18 @@ export function ApprovalCard({
         {shownRecentLines.length > 0 ? (
           <div className="flex flex-col gap-1 pt-0.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-[var(--ink-tertiary)]">近期语境</span>
+              <span className="text-xs text-[var(--ink-tertiary)]">近期语境</span>
               {hasHiddenRecent ? (
                 <button
                   type="button"
                   onClick={() => setExpandContext((v) => !v)}
-                  className="text-[11px] text-[var(--accent)] hover:underline"
+                  className="text-xs text-[var(--accent)] hover:underline"
                 >
                   {expandContext ? '收起' : `展开更多语境（共 ${recentLines.length} 条）`}
                 </button>
               ) : null}
             </div>
-            <div className="flex flex-col gap-0.5 text-[11.5px] text-[var(--ink-secondary)] leading-relaxed">
+            <div className="flex flex-col gap-0.5 text-xs text-[var(--ink-secondary)] leading-relaxed">
               {shownRecentLines.map((line, idx) => (
                 <div key={`${idx}-${line.slice(0, 24)}`} className="whitespace-pre-wrap break-words">
                   · {line}
@@ -393,18 +393,18 @@ export function ApprovalCard({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--r-micro)] border text-[11px] font-medium ${headerMeta.tone}`}>
+            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--r-micro)] border text-xs font-medium ${headerMeta.tone}`}>
               {headerMeta.dot ? <span className={`w-1.5 h-1.5 rounded-full ${headerMeta.dot}`} /> : null}
               {headerMeta.text}
             </span>
-            <span className="text-[11px] text-[var(--ink-tertiary)] font-medium">
+            <span className="text-xs text-[var(--ink-tertiary)] font-medium">
               {view.isDowngradedReminder ? '要你自己回 · 提醒' : KIND_LABEL[a.kind] ?? a.kind}
             </span>
             {a.channel ? (
-              <span className="text-[11px] text-[var(--ink-tertiary)] font-mono">{a.channel}</span>
+              <span className="text-xs text-[var(--ink-tertiary)] font-mono">{a.channel}</span>
             ) : null}
             {a.snooze ? (
-              <span className="text-[11px] px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-[var(--ink-tertiary)]">
+              <span className="text-xs px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-[var(--ink-tertiary)]">
                 已暂缓
               </span>
             ) : null}
@@ -416,11 +416,11 @@ export function ApprovalCard({
             <div className="text-xs text-[var(--ink-tertiary)] mt-0.5 truncate">对象：{targetSummary}</div>
           ) : null}
           {view.isSend && !view.contextSection.hasContent && view.contextSection.originHint ? (
-            <div className="text-[11.5px] text-[var(--ink-tertiary)] mt-0.5">{view.contextSection.originHint}</div>
+            <div className="text-xs text-[var(--ink-tertiary)] mt-0.5">{view.contextSection.originHint}</div>
           ) : null}
         </div>
         <div className="flex items-center gap-1 shrink-0">
-          <span className="text-[11px] text-[var(--ink-tertiary)] ut-num">{fmtTime(a.ts)}</span>
+          <span className="text-xs text-[var(--ink-tertiary)] ut-num">{fmtTime(a.ts)}</span>
           {onInspect ? (
             <button
               type="button"
@@ -449,11 +449,11 @@ export function ApprovalCard({
           >
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                <span className="text-[12px] font-medium text-[var(--ink-primary)] break-words">
+                <span className="text-xs font-medium text-[var(--ink-primary)] break-words">
                   发给：{view.payloadSection.recipientLabel}
                 </span>
                 <span
-                  className={`inline-flex items-center px-1.5 py-0.5 rounded-[var(--r-micro)] border text-[10.5px] font-medium ${
+                  className={`inline-flex items-center px-1.5 py-0.5 rounded-[var(--r-micro)] border text-xs font-medium ${
                     view.payloadSection.identity === 'user'
                       ? 'bg-[var(--status-pending-bg)] text-[var(--status-warn)] border-[var(--status-warn)]/25'
                       : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)] border-[var(--border-subtle)]'
@@ -476,7 +476,7 @@ export function ApprovalCard({
                   className="w-full p-2.5 rounded-[var(--r-inset)] border border-[var(--accent)] bg-[var(--bg-surface)] text-[13px] leading-relaxed text-[var(--ink-primary)] focus:outline-none resize-y"
                 />
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] text-[var(--ink-tertiary)]">版本 v{a.draft_version} · 保存后会更新草稿版本</span>
+                  <span className="text-xs text-[var(--ink-tertiary)]">版本 v{a.draft_version} · 保存后会更新草稿版本</span>
                   <div className="flex gap-1.5">
                     <button
                       type="button"
@@ -508,7 +508,7 @@ export function ApprovalCard({
             {view.payloadSection.checkHits.length > 0 ? (
               <div
                 data-testid={`approval-checks-${a.id}`}
-                className="rounded-[var(--r-inset)] border border-[var(--status-warn)]/30 bg-[var(--status-pending-bg)] px-2.5 py-2 text-[11.5px] text-[var(--status-warn)] flex items-start gap-1.5 leading-relaxed"
+                className="rounded-[var(--r-inset)] border border-[var(--status-warn)]/30 bg-[var(--status-pending-bg)] px-2.5 py-2 text-xs text-[var(--status-warn)] flex items-start gap-1.5 leading-relaxed"
               >
                 <Icon name="alert" size={13} className="mt-0.5 shrink-0" />
                 <span className="break-words">承诺与边界提醒：{view.payloadSection.checkHits.join('；')}</span>
@@ -520,12 +520,12 @@ export function ApprovalCard({
           {isPending ? (
             <div
               data-testid={`approval-sec-followup-${a.id}`}
-              className="rounded-[var(--r-inset)] border border-[var(--border-subtle)]/80 bg-[var(--bg-subtle)]/30 px-3 py-2 flex flex-col gap-1 text-[11.5px] text-[var(--ink-secondary)] leading-relaxed"
+              className="rounded-[var(--r-inset)] border border-[var(--border-subtle)]/80 bg-[var(--bg-subtle)]/30 px-3 py-2 flex flex-col gap-1 text-xs text-[var(--ink-secondary)] leading-relaxed"
             >
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[11px] font-semibold text-[var(--ink-secondary)]">批准或不批的后续</span>
+                <span className="text-xs font-semibold text-[var(--ink-secondary)]">批准或不批的后续</span>
                 {view.followUpSection.matterLabel ? (
-                  <span className="text-[10.5px] px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)]">
+                  <span className="text-xs px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)]">
                     关联：{view.followUpSection.matterLabel}
                   </span>
                 ) : null}
@@ -561,7 +561,7 @@ export function ApprovalCard({
                   className="w-full p-2.5 rounded-[var(--r-inset)] border border-[var(--accent)] bg-[var(--bg-surface)] text-[13px] leading-relaxed text-[var(--ink-primary)] focus:outline-none resize-y"
                 />
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] text-[var(--ink-tertiary)]">版本 v{a.draft_version} · 保存后会更新草稿版本</span>
+                  <span className="text-xs text-[var(--ink-tertiary)]">版本 v{a.draft_version} · 保存后会更新草稿版本</span>
                   <div className="flex gap-1.5">
                     <button type="button" onClick={() => { setEditing(false); setDraftText(a.draft ?? '') }} className="ut-btn-ghost px-2.5 py-1 text-xs">
                       取消
@@ -586,7 +586,7 @@ export function ApprovalCard({
                 <div className="flex items-center gap-2">
                   <span className="text-[var(--ink-tertiary)] shrink-0">工具</span>
                   <span className="font-mono font-medium text-[var(--ink-primary)]">{detail.tool}</span>
-                  {detail.cwd ? <span className="font-mono text-[11px] text-[var(--ink-tertiary)] truncate">({detail.cwd})</span> : null}
+                  {detail.cwd ? <span className="font-mono text-xs text-[var(--ink-tertiary)] truncate">({detail.cwd})</span> : null}
                 </div>
               ) : null}
               {detail.path ? (
@@ -604,11 +604,11 @@ export function ApprovalCard({
                     type="button"
                     disabled={loadingBlob}
                     onClick={() => void loadFullRequest()}
-                    className="ut-btn-ghost px-2.5 py-1 text-[11px]"
+                    className="ut-btn-ghost px-2.5 py-1 text-xs"
                   >
                     {loadingBlob ? '正在拉取完整内容…' : `查看完整请求（${Math.ceil(a.request_blob.size / 1024)} KB）`}
                   </button>
-                  {blobErr ? <span className="text-[11px] text-[var(--status-danger)]">{blobErr}</span> : null}
+                  {blobErr ? <span className="text-xs text-[var(--status-danger)]">{blobErr}</span> : null}
                 </div>
               ) : null}
               {fullReq ? <CodeBlock text={fullReq} lang="text" /> : null}
@@ -653,7 +653,7 @@ export function ApprovalCard({
                 {a.delivery.error &&
                 a.delivery.error.trim() &&
                 describeDeliveryError(a.channel, a.delivery.status, a.delivery.error) !== a.delivery.error.trim() ? (
-                  <div className="font-mono text-[11px] opacity-85 break-all">{a.delivery.error}</div>
+                  <div className="font-mono text-xs opacity-85 break-all">{a.delivery.error}</div>
                 ) : null}
               </div>
             </div>
@@ -698,7 +698,7 @@ export function ApprovalCard({
                   发信回执不明（消息可能已发出）。为防重复发送两条，系统不自动重发且不提供重试按钮；请先到原渠道确认对方是否已收到，确认未发再复制补发。
                 </div>
                 {a.delivery.error ? (
-                  <div className="font-mono text-[11px] opacity-85 break-all">{a.delivery.error}</div>
+                  <div className="font-mono text-xs opacity-85 break-all">{a.delivery.error}</div>
                 ) : null}
               </div>
             </div>
@@ -724,7 +724,7 @@ export function ApprovalCard({
         ) : isSentDelivery ? (
           <div
             data-testid={`delivery-banner-${a.id}`}
-            className="text-[11.5px] text-[var(--status-ok)] flex items-center gap-1.5"
+            className="text-xs text-[var(--status-ok)] flex items-center gap-1.5"
           >
             <Icon name="check" size={12} />
             <span>已于 {fmtTime(a.delivery.ts)} 送达</span>
@@ -743,7 +743,7 @@ export function ApprovalCard({
           </div>
         ) : null
       ) : a.delivery ? (
-        <div className="text-[11px] text-[var(--ink-tertiary)] flex items-center gap-2">
+        <div className="text-xs text-[var(--ink-tertiary)] flex items-center gap-2">
           <span>投递状态：{a.delivery.status}</span>
           {a.delivery.error ? <span className="text-[var(--status-danger)]">{a.delivery.error}</span> : null}
         </div>
@@ -861,7 +861,7 @@ export function ApprovalCard({
 
           {mode === 'snooze' ? (
             <div className="ut-reveal flex items-center gap-1.5 flex-wrap">
-              <span className="text-[11px] text-[var(--ink-tertiary)] mr-1">暂缓到：</span>
+              <span className="text-xs text-[var(--ink-tertiary)] mr-1">暂缓到：</span>
               {SNOOZE_OPTS.map((s) => (
                 <button
                   key={s.id}

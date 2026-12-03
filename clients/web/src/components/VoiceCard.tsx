@@ -57,7 +57,7 @@ export function VoiceCard({ onOpenSetup }: { onOpenSetup?: () => void }) {
       <div className="flex items-center justify-between gap-3 flex-wrap px-5 py-3.5 border-b border-[var(--border-subtle)]">
         <div className="min-w-0 flex items-center gap-2 flex-wrap">
           <h2 className="text-[15px] font-semibold text-[var(--ink-primary)]">说话的方式</h2>
-          <code className="font-mono text-[11px] text-[var(--ink-tertiary)]">VOICE.md</code>
+          <code className="font-mono text-xs text-[var(--ink-tertiary)]">VOICE.md</code>
           <StatusPill tone={voice.confirmed ? 'ok' : 'warn'} dot>
             {voice.confirmed ? `已确认${current ? ` · ${current.sha}` : ''}` : '默认值 · 待确认'}
           </StatusPill>
@@ -108,7 +108,7 @@ export function VoiceCard({ onOpenSetup }: { onOpenSetup?: () => void }) {
       </div>
 
       <div className="p-5 flex flex-col gap-3">
-        <div className="text-[11px] text-[var(--ink-tertiary)]">
+        <div className="text-xs text-[var(--ink-tertiary)]">
           它跟你说话时照这份来，只在你本人的对话里用，不进群、工作台和别人的会话。只写怎么说话，不写盘面原文。保存或回滚各是一个版本，都能再改回去。
         </div>
         {editing ? (
@@ -120,7 +120,7 @@ export function VoiceCard({ onOpenSetup }: { onOpenSetup?: () => void }) {
               rows={12}
               className="w-full p-3 rounded-[var(--r-inset)] border border-[var(--accent)] bg-[var(--bg-subtle)]/40 font-mono text-xs leading-relaxed text-[var(--ink-primary)] focus:outline-none resize-y"
             />
-            <div className={`text-[11px] ${tooLong ? 'text-[var(--status-danger)]' : 'text-[var(--ink-tertiary)]'}`}>
+            <div className={`text-xs ${tooLong ? 'text-[var(--status-danger)]' : 'text-[var(--ink-tertiary)]'}`}>
               {[...draft].length} / {VOICE_MAX} 字
             </div>
           </>
@@ -141,18 +141,18 @@ export function VoiceCard({ onOpenSetup }: { onOpenSetup?: () => void }) {
                     <code className="font-mono text-[var(--ink-primary)]">{e.sha}</code>
                     <span className="text-[var(--ink-tertiary)]">{fmtTime(e.at)}</span>
                     <span className="text-[var(--ink-secondary)]">{viaLabel(e.via)}</span>
-                    {i === 0 ? <span className="text-[10.5px] text-[var(--accent)]">现在用的</span> : null}
+                    {i === 0 ? <span className="text-xs text-[var(--accent)]">现在用的</span> : null}
                   </div>
                   {i === 0 ? null : asking === e.sha ? (
                     <div className="flex items-center gap-1 shrink-0">
                       <span className="text-[var(--ink-secondary)]">回到这一版？</span>
-                      <button type="button" data-testid={`voice-rollback-confirm-${e.sha}`} disabled={Boolean(busy)} onClick={() => void rollback(e.sha)} className="ut-btn-primary px-2 py-0.5 text-[11px]">
+                      <button type="button" data-testid={`voice-rollback-confirm-${e.sha}`} disabled={Boolean(busy)} onClick={() => void rollback(e.sha)} className="ut-btn-primary px-2 py-0.5 text-xs">
                         确认
                       </button>
-                      <button type="button" onClick={() => setAsking(null)} className="ut-btn-ghost px-2 py-0.5 text-[11px]">取消</button>
+                      <button type="button" onClick={() => setAsking(null)} className="ut-btn-ghost px-2 py-0.5 text-xs">取消</button>
                     </div>
                   ) : (
-                    <button type="button" data-testid={`voice-rollback-${e.sha}`} onClick={() => setAsking(e.sha)} className="ut-btn-ghost px-2 py-0.5 text-[11px] shrink-0">
+                    <button type="button" data-testid={`voice-rollback-${e.sha}`} onClick={() => setAsking(e.sha)} className="ut-btn-ghost px-2 py-0.5 text-xs shrink-0">
                       回到这一版
                     </button>
                   )}

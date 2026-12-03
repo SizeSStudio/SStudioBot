@@ -33,10 +33,10 @@ export function MatterInspector({
     <div className="flex flex-col gap-4">
       <div>
         <div className="flex items-center gap-2 mb-1">
-          <span className="px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] font-medium bg-[var(--accent-soft)] text-[var(--accent)]">
+          <span className="px-2 py-0.5 rounded-[var(--r-micro)] text-xs font-medium bg-[var(--accent-soft)] text-[var(--accent)]">
             {matter.status}
           </span>
-          {matter.domain ? <span className="text-[11px] text-[var(--ink-tertiary)]">{matter.domain}</span> : null}
+          {matter.domain ? <span className="text-xs text-[var(--ink-tertiary)]">{matter.domain}</span> : null}
         </div>
         <h3 className="text-[15px] font-semibold text-[var(--ink-primary)] leading-snug">
           {matter.title || `事项 #${matter.id}`}
@@ -97,7 +97,7 @@ export function MatterInspector({
               <div key={ev.id} className="p-2.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs">
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <span className="font-medium text-[var(--ink-secondary)]">{ev.actor || ev.source}</span>
-                  <span className="text-[10px] text-[var(--ink-tertiary)] ut-num">{fmtTime(ev.ts)}</span>
+                  <span className="text-xs text-[var(--ink-tertiary)] ut-num">{fmtTime(ev.ts)}</span>
                 </div>
                 <div className="text-[var(--ink-primary)] leading-relaxed">{ev.summary}</div>
                 {ev.state === 'open' ? (
@@ -105,14 +105,14 @@ export function MatterInspector({
                     <button
                       type="button"
                       onClick={() => void w5.patchEvent(ev.id, { state: 'done' }).then(() => reload())}
-                      className="text-[11px] text-[var(--accent)] hover:underline"
+                      className="text-xs text-[var(--accent)] hover:underline"
                     >
                       标已处理
                     </button>
                     <button
                       type="button"
                       onClick={() => void w5.patchEvent(ev.id, { state: 'seen' }).then(() => reload())}
-                      className="text-[11px] text-[var(--ink-tertiary)] hover:underline"
+                      className="text-xs text-[var(--ink-tertiary)] hover:underline"
                     >
                       标已看
                     </button>
@@ -137,7 +137,7 @@ export function MatterInspector({
                   <button
                     type="button"
                     onClick={() => void w5.undoMatterOp(op.id).then(() => reload())}
-                    className="text-[11px] text-[var(--accent)] hover:underline shrink-0"
+                    className="text-xs text-[var(--accent)] hover:underline shrink-0"
                   >
                     撤销
                   </button>

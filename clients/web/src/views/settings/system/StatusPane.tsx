@@ -92,30 +92,30 @@ export function StatusPane({
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="ut-card p-3.5">
-              <div className="text-[11px] text-[var(--ink-tertiary)]">今日花费</div>
+              <div className="text-xs text-[var(--ink-tertiary)]">今日花费</div>
               <div className="text-[20px] font-semibold ut-num mt-0.5">${ov.today.cost.toFixed(3)}</div>
-              <div className="text-[11px] text-[var(--ink-tertiary)] ut-num mt-0.5">
+              <div className="text-xs text-[var(--ink-tertiary)] ut-num mt-0.5">
                 {ov.today.budget != null ? `预算 $${ov.today.budget.toFixed(2)}` : '未设上限'} · {ov.today.calls} 次
               </div>
             </div>
             <div className="ut-card p-3.5">
-              <div className="text-[11px] text-[var(--ink-tertiary)]">实时运行</div>
+              <div className="text-xs text-[var(--ink-tertiary)]">实时运行</div>
               <div className="text-[20px] font-semibold ut-num mt-0.5">{ov.running.runs + ov.running.tasks}</div>
-              <div className="text-[11px] text-[var(--ink-tertiary)] mt-0.5">
+              <div className="text-xs text-[var(--ink-tertiary)] mt-0.5">
                 对话 {ov.running.runs} · 节点任务 {ov.running.tasks}
               </div>
             </div>
             <div className="ut-card p-3.5">
-              <div className="text-[11px] text-[var(--ink-tertiary)]">待审批 & 主动消息</div>
+              <div className="text-xs text-[var(--ink-tertiary)]">待审批 & 主动消息</div>
               <div className="text-[20px] font-semibold ut-num mt-0.5">{ov.today.approvals_pending}</div>
-              <div className="text-[11px] text-[var(--ink-tertiary)] mt-0.5">
+              <div className="text-xs text-[var(--ink-tertiary)] mt-0.5">
                 主动 {ov.today.proactive}{ov.today.proactive_cap != null ? ` / ${ov.today.proactive_cap}` : ''}
               </div>
             </div>
             <div className="ut-card p-3.5">
-              <div className="text-[11px] text-[var(--ink-tertiary)]">记忆库</div>
+              <div className="text-xs text-[var(--ink-tertiary)]">记忆库</div>
               <div className="text-[20px] font-semibold ut-num mt-0.5">{ov.memory.pages} 页</div>
-              <div className="text-[11px] text-[var(--ink-tertiary)] truncate mt-0.5">
+              <div className="text-xs text-[var(--ink-tertiary)] truncate mt-0.5">
                 {ov.memory.last_commit ? ov.memory.last_commit.subject : '暂无提交'}
               </div>
             </div>
@@ -134,13 +134,13 @@ export function StatusPane({
                     <div className="flex flex-wrap items-center gap-2">
                       <span
                         data-testid="storage-sovereign-summary"
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-medium bg-[var(--status-ok)]/10 text-[var(--status-ok)] ut-num"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--status-ok)]/10 text-[var(--status-ok)] ut-num"
                       >
                         主权核心（迁 VPS 必带）：{fmtStorageBytes(storage.sovereign_bytes)}
                       </span>
                       <span
                         data-testid="storage-reconstructible-summary"
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-medium bg-[var(--status-warn)]/12 text-[var(--status-warn)] ut-num"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--status-warn)]/12 text-[var(--status-warn)] ut-num"
                       >
                         本机可重建索引/缓存：{fmtStorageBytes(storage.reconstructible_bytes)}
                       </span>
@@ -188,11 +188,11 @@ export function StatusPane({
                           description={desc}
                           control={
                             <div className="text-right font-mono ut-num">
-                              <div className="text-[12.5px] font-medium text-[var(--ink-primary)]">
+                              <div className="text-[13px] font-medium text-[var(--ink-primary)]">
                                 {fmtStorageBytes(item.bytes)}
                               </div>
                               {item.reclaimable_bytes > 0 ? (
-                                <div className="text-[11px] text-[var(--status-warn)]">
+                                <div className="text-xs text-[var(--status-warn)]">
                                   可清 {fmtStorageBytes(item.reclaimable_bytes)}
                                 </div>
                               ) : null}
@@ -230,7 +230,7 @@ export function StatusPane({
                   title={<span className="font-mono text-[13px]">{h.name}</span>}
                   badge={<StatusPill tone={h.ok ? 'ok' : 'danger'} dot>{h.ok ? '正常' : '异常'}</StatusPill>}
                   description={h.detail || undefined}
-                  control={<span className="text-[11px] text-[var(--ink-tertiary)] ut-num">{fmtTime(h.at)}</span>}
+                  control={<span className="text-xs text-[var(--ink-tertiary)] ut-num">{fmtTime(h.at)}</span>}
                 />
               ))
             )}

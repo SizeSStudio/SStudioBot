@@ -45,7 +45,7 @@ export const CodeBlock = memo(function CodeBlock({
 
   return (
     <div className="my-2.5 rounded-[var(--r-card)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] overflow-hidden">
-      <div className="flex items-center justify-between px-3 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/75 text-[11px] text-[var(--ink-tertiary)]">
+      <div className="flex items-center justify-between px-3 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/75 text-xs text-[var(--ink-tertiary)]">
         <span className="font-mono lowercase select-none">{lang || 'text'}</span>
         <button
           type="button"
@@ -66,7 +66,7 @@ export const CodeBlock = memo(function CodeBlock({
           )}
         </button>
       </div>
-      <div className="overflow-x-auto px-3.5 py-3 font-mono text-[12px] leading-[1.6] text-[var(--ink-primary)] select-text">
+      <div className="overflow-x-auto px-3.5 py-3 font-mono text-xs leading-[1.6] text-[var(--ink-primary)] select-text">
         {byLine.map((runs, idx) => (
           <div key={idx} className="whitespace-pre">
             {runs.length ? renderRuns(runs) : ' '}

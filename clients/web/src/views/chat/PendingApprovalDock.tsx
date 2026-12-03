@@ -75,7 +75,7 @@ export function PendingApprovalDock({
           type="button"
           data-testid="toggle-approval-dock"
           onClick={() => setOpen((v) => !v)}
-          className="ut-btn-primary px-2.5 py-1 text-[11px] font-medium shrink-0"
+          className="ut-btn-primary px-2.5 py-1 text-xs font-medium shrink-0"
         >
           {dockTone.btn}
         </button>

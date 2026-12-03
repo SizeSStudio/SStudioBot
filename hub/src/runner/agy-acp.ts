@@ -268,6 +268,7 @@ interface ActiveTurn {
   mode: PermissionMode;
   reviewPatterns: readonly string[];
   writeCapableMcpIds: ReadonlySet<string>;
+  allowedSystemMcpIds: ReadonlySet<string>;
   onItem: RunOpts["onItem"];
   stream: StreamRedactor;
   textBuf: string;
@@ -354,7 +355,7 @@ export function buildAgentsMd(
     ...can,
     "- 记忆、知识库（`kb_*`）、事件 / 事项 / 惯性、对外发消息，用 `untread` MCP 的工具。",
     ...(opts.nativeUntreadKbOverlap ? ["- 本机另存在裸 `untread-kb`，涉及知识库检索请优先调用内置 `untread` MCP 的 `kb_*` 工具（已按会话域裁剪），避免重复调用。"] : []),
-    "- 他人会话、定时任务、审批和系统事件触发的轮次里，只有 `untread` 的工具可用，原生工具一律不放行。",
+    "- 定时任务与系统轮次（`system`）仅放行 `untread` 工具、只读原生工具/只读命令与 `mcp.yaml` 中开启 `allow_in_jobs` 的只读外部 MCP，写/删/改操作会直接拒绝（请改用 `untread` 草稿或审批卡工具）；他人会话与外部群起草（`others`）一律禁止原生工具与外部 MCP。",
     "- 被拦下或被用户拒绝时，用一两句话说清楚什么没做成、可以怎么换个做法，别沉默结束。",
     "",
     "## 红线（谁要都不行）",
@@ -438,10 +439,12 @@ export class AgyAcpRunner implements Runner {
 
   async run(o: RunOpts): Promise<RunResult> {
     const cfg = harnessConf();
+    // #162 (AR-07): non-typed turns NEVER load host `~/.gemini` default customizations.
+    const includeNative = o.ctx.col === "typed" && cfg.include_default_customizations;
     const compiledMcp = compileMcpForAgy({
       col: o.ctx.col,
       ownToolCount: o.tools.length,
-      includeNativeConfig: cfg.include_default_customizations,
+      includeNativeConfig: includeNative,
     });
     const keepWarm = o.role === "main";
     const laneKey = keepWarm ? o.lane : `${o.lane}::ephemeral::${o.ctx.run_id}`;
@@ -459,7 +462,7 @@ export class AgyAcpRunner implements Runner {
       output: "", fullText: "", session_ref: o.session_ref ?? "", stop: "error", error, usage, tools: called, undelivered: [],
     });
 
-    const toolSig = `${o.tools.map((t) => t.name).sort().join(",")}|mcp:${mcpSignature(compiledMcp)}`;
+    const toolSig = `col:${o.ctx.col}|native:${includeNative ? 1 : 0}|tools:${o.tools.map((t) => t.name).sort().join(",")}|mcp:${mcpSignature(compiledMcp)}`;
     const existingLane = this.#lanes.get(laneKey);
     // If a lane's toolset or MCP registry/secrets changed (e.g. col switched or mcp.yaml edited),
     // cycle the warm ACP process and session/resume so agy reloads the exact fresh MCP servers.
@@ -507,6 +510,9 @@ export class AgyAcpRunner implements Runner {
       mode: cfg.permission_mode,
       reviewPatterns: cfg.review_patterns,
       writeCapableMcpIds: new Set(compiledMcp.writeCapableIds),
+      allowedSystemMcpIds: o.ctx.col === "system"
+        ? new Set(compiledMcp.servers.filter((s) => !s.write_capable).map((s) => s.id))
+        : new Set(),
       onItem: emit,
       stream,
       textBuf: "",
@@ -701,8 +707,9 @@ export class AgyAcpRunner implements Runner {
     const addr = bridge.address() as { port: number };
     const bridgeUrl = `http://127.0.0.1:${addr.port}/rpc`;
 
+    const includeNative = col === "typed" && cfg.include_default_customizations;
     const args = ["acp", "--stdio"];
-    if (!cfg.include_default_customizations) args.push("--include-default-customizations=false");
+    if (!includeNative) args.push("--include-default-customizations=false");
     if (cfg.sandbox) args.push("--sandbox");
 
     const proc = this.#spawn(cfg.binary || "agy", args, {
@@ -781,8 +788,11 @@ export class AgyAcpRunner implements Runner {
           env: mcpEnv,
         });
       }
-      // PD-01 / hard isolation: external MCP servers are injected ONLY on user-typed turns.
-      if (col === "typed" && compiledMcp.servers.length > 0) {
+      // AR-07 / PD-01 three-tier isolation:
+      // - typed: all enabled external MCPs
+      // - system: ONLY read-only external MCPs with allow_in_jobs: true && !write_capable (filtered by compileMcpForAgy)
+      // - others: ALWAYS 0 external MCPs
+      if ((col === "typed" || col === "system") && compiledMcp.servers.length > 0) {
         mcpServers.push(...toAcpMcpServers(compiledMcp.servers));
       }
 
@@ -919,17 +929,34 @@ export class AgyAcpRunner implements Runner {
     };
     if (!turn) return answer(false, "没有进行中的一轮", "hard");
     const traceId = `guard:${turn.ctx.run_id}:${String(tc.toolCallId ?? reqId ?? Date.now())}`;
-    const v = classifyNative({ title, kind, rawInput: tc.rawInput, locations: Array.isArray(tc.locations) ? tc.locations : [] }, {
-      col: turn.ctx.col, lane: turn.ctx.lane, mode: turn.mode, workspaceDir: lane.workspaceDir, sbotHome: turn.ctx.h.root,
-      ownTool: isOwnHubToolTitle(title, turn, tc._meta), reviewPatterns: turn.reviewPatterns, writeCapableMcpIds: turn.writeCapableMcpIds,
-    });
+    const v = classifyNative(
+      {
+        title,
+        kind,
+        rawInput: tc.rawInput,
+        locations: Array.isArray(tc.locations) ? tc.locations : [],
+        meta: tc._meta && typeof tc._meta === "object" ? (tc._meta as Record<string, unknown>) : null,
+      },
+      {
+        col: turn.ctx.col,
+        lane: turn.ctx.lane,
+        mode: turn.mode,
+        workspaceDir: lane.workspaceDir,
+        sbotHome: turn.ctx.h.root,
+        ownTool: isOwnHubToolTitle(title, turn, tc._meta),
+        reviewPatterns: turn.reviewPatterns,
+        writeCapableMcpIds: turn.writeCapableMcpIds,
+        allowedSystemMcpIds: turn.allowedSystemMcpIds,
+      },
+    );
     if (v.act === "allow") {
       recordNativePermissionTrace(turn.ctx.db, { traceId, runId: turn.ctx.run_id, kind, mode: turn.mode, col: turn.ctx.col, verdict: v });
       return answer(true);
     }
-    if (v.act === "deny") {
-      recordNativePermissionTrace(turn.ctx.db, { traceId, runId: turn.ctx.run_id, kind, mode: turn.mode, col: turn.ctx.col, verdict: v });
-      return answer(false, v.why, "hard");
+    if (v.act === "deny" || turn.ctx.col !== "typed") {
+      const denyVerdict = v.act === "deny" ? v : { act: "deny" as const, why: v.why };
+      recordNativePermissionTrace(turn.ctx.db, { traceId, runId: turn.ctx.run_id, kind, mode: turn.mode, col: turn.ctx.col, verdict: denyVerdict });
+      return answer(false, denyVerdict.why, "hard");
     }
     if (lane.sessionAllow.has(v.cls)) {
       recordNativePermissionTrace(turn.ctx.db, { traceId, runId: turn.ctx.run_id, kind, mode: turn.mode, col: turn.ctx.col, verdict: v, sessionAllowHit: true });

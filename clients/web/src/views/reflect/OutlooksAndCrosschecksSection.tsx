@@ -78,7 +78,7 @@ export function OutlooksAndCrosschecksSection({
                     selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/30' : ''
                   }`}
                 >
-                  <div className="flex items-center justify-between text-[11px] text-[var(--ink-tertiary)]">
+                  <div className="flex items-center justify-between text-xs text-[var(--ink-tertiary)]">
                     <span className="font-mono">{o.period} · {o.horizon}</span>
                     <span>{o.revisits.length > 0 ? `已回看 ${o.revisits.length}` : '待回看'}</span>
                   </div>
@@ -117,21 +117,21 @@ export function OutlooksAndCrosschecksSection({
                     selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/30' : ''
                   }`}
                 >
-                  <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                  <div className="flex items-center gap-1.5 flex-wrap text-xs">
                     <span className="px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium">
                       多视角互参
                     </span>
                     {c.sources.map((s) => (
                       <span
                         key={s.slot}
-                        className="px-1.5 py-0.5 rounded-[var(--r-micro)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 text-[10.5px] text-[var(--ink-secondary)]"
+                        className="px-1.5 py-0.5 rounded-[var(--r-micro)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 text-xs text-[var(--ink-secondary)]"
                       >
                         {SOURCE_SLOT_ZH[s.slot] ?? s.slot}
                         {s.refs.length > 0 ? ` (${s.refs.length})` : ''}
                       </span>
                     ))}
                     {c.disputes.length > 0 ? (
-                      <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--status-pending-bg)] text-[var(--status-warn)] text-[10.5px] font-medium">
+                      <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--status-pending-bg)] text-[var(--status-warn)] text-xs font-medium">
                         待取信分歧 {c.disputes.length}
                       </span>
                     ) : null}
@@ -145,13 +145,13 @@ export function OutlooksAndCrosschecksSection({
                   {hasComparison ? (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
                       <div className="p-2.5 rounded-[var(--r-inset)] bg-[var(--status-online-bg)]/60 border border-[var(--status-ok)]/20 flex flex-col gap-1">
-                        <div className="text-[10.5px] font-semibold text-[var(--status-ok)]">对得上（多源印证）</div>
+                        <div className="text-xs font-semibold text-[var(--status-ok)]">对得上（多源印证）</div>
                         <div className="text-[var(--ink-primary)] leading-relaxed line-clamp-3">
                           {c.agreements || '暂无明显重合点'}
                         </div>
                       </div>
                       <div className="p-2.5 rounded-[var(--r-inset)] bg-[var(--status-pending-bg)]/60 border border-[var(--status-warn)]/25 flex flex-col gap-1">
-                        <div className="text-[10.5px] font-semibold text-[var(--status-warn)]">
+                        <div className="text-xs font-semibold text-[var(--status-warn)]">
                           对不上 & 盲点
                         </div>
                         <div className="text-[var(--ink-primary)] leading-relaxed line-clamp-3">
@@ -168,7 +168,7 @@ export function OutlooksAndCrosschecksSection({
                     </div>
                   ) : null}
                   {c.owner_words || c.feeling ? (
-                    <div className="pt-1 border-t border-[var(--border-subtle)] flex items-center gap-2 text-[11px] text-[var(--ink-tertiary)]">
+                    <div className="pt-1 border-t border-[var(--border-subtle)] flex items-center gap-2 text-xs text-[var(--ink-tertiary)]">
                       {c.feeling ? <span className="text-[var(--accent)] font-medium">我的感受：{c.feeling}</span> : null}
                       {c.owner_words ? <span className="truncate">「{c.owner_words}」</span> : null}
                     </div>
@@ -189,7 +189,7 @@ export function OutlooksAndCrosschecksSection({
                   }`}
                 >
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2 text-[11px] text-[var(--ink-tertiary)]">
+                    <div className="flex items-center gap-2 text-xs text-[var(--ink-tertiary)]">
                       <span className="font-medium text-[var(--ink-secondary)]">{r.lens_name || r.lens}</span>
                       <span>· {r.status}</span>
                       <span className="ut-num">{fmtTime(r.ts)}</span>

@@ -91,7 +91,7 @@ export function TaskStatusCapsule({
         <span
           data-testid={`task-capsule-stage-${task.id}`}
           data-stage={stageInfo.stage}
-          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-medium shrink-0 ${stageBadgeClass(
+          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-xs font-medium shrink-0 ${stageBadgeClass(
             stageInfo.stage,
             stageInfo.label,
           )}`}
@@ -127,12 +127,12 @@ export function TaskStatusCapsule({
                   e.stopPropagation()
                   askLink(classifyLink(link.url), link.label)
                 }}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)]/45 hover:text-[var(--accent)] text-[11px] text-[var(--ink-secondary)] transition-colors"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)]/45 hover:text-[var(--accent)] text-xs text-[var(--ink-secondary)] transition-colors"
               >
                 <Icon name={link.kind === 'pr' ? 'git' : 'external'} size={11} />
                 <span className="font-mono">{link.label}</span>
                 {ciBadge ? (
-                  <span className={`font-mono text-[10px] ${ciPillClass(ciBadge.tone)}`}>
+                  <span className={`font-mono text-xs ${ciPillClass(ciBadge.tone)}`}>
                     {ciBadge.text}
                   </span>
                 ) : null}
@@ -147,7 +147,7 @@ export function TaskStatusCapsule({
               e.stopPropagation()
               onInspect()
             }}
-            className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
+            className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-[var(--r-micro)] text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
           >
             <span>看摘要</span>
             <Icon name="chevron" size={11} />
@@ -156,9 +156,9 @@ export function TaskStatusCapsule({
       </div>
 
       {/* Row 2: Light metadata (executor, node, repo, duration, compact file/line counts) */}
-      <div className="flex items-center gap-2 flex-wrap text-[11px] text-[var(--ink-tertiary)]">
+      <div className="flex items-center gap-2 flex-wrap text-xs text-[var(--ink-tertiary)]">
         {task.agent ? (
-          <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] font-mono text-[10.5px] text-[var(--ink-secondary)]">
+          <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] font-mono text-xs text-[var(--ink-secondary)]">
             {task.agent}
           </span>
         ) : null}
@@ -177,7 +177,7 @@ export function TaskStatusCapsule({
         {diffStat ? (
           <span
             data-testid={`task-capsule-diffstat-${task.id}`}
-            className="ut-num inline-flex items-center gap-1 font-mono text-[10.5px] text-[var(--ink-secondary)]"
+            className="ut-num inline-flex items-center gap-1 font-mono text-xs text-[var(--ink-secondary)]"
           >
             <span>{diffStat.files.length} 文件</span>
             <span className="text-[var(--status-ok)]">+{diffStat.added}</span>
@@ -192,7 +192,7 @@ export function TaskStatusCapsule({
       {/* Optional single-line quiet status detail when waiting on user or failed */}
       {stageInfo.detail && (stageInfo.stage === 'waiting_you' || stageInfo.stage === 'failed') ? (
         <div
-          className={`text-[11px] leading-snug truncate ${
+          className={`text-xs leading-snug truncate ${
             stageInfo.stage === 'failed' ? 'text-[var(--status-danger)]' : 'text-[var(--status-warn)]'
           }`}
         >

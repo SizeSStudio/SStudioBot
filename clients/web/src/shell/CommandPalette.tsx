@@ -200,7 +200,7 @@ export function CommandPalette({
                 return (
                   <div key={item.id}>
                     {showGroup ? (
-                      <div className="px-4 pt-2 pb-1 text-[11px] font-medium text-[var(--ink-tertiary)]">
+                      <div className="px-4 pt-2 pb-1 text-xs font-medium text-[var(--ink-tertiary)]">
                         {item.group}
                       </div>
                     ) : null}
@@ -223,7 +223,7 @@ export function CommandPalette({
                       <Icon name={item.icon} size={15} className={active ? 'text-[var(--accent)]' : 'text-[var(--ink-tertiary)]'} />
                       <span className="flex-1 truncate">{item.label}</span>
                       {item.hint ? (
-                        <span className="text-[11px] text-[var(--ink-tertiary)] font-mono shrink-0">{item.hint}</span>
+                        <span className="text-xs text-[var(--ink-tertiary)] font-mono shrink-0">{item.hint}</span>
                       ) : null}
                     </button>
                   </div>

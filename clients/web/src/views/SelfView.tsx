@@ -79,12 +79,12 @@ function HabitLoopCard({
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] font-medium bg-[var(--accent-soft)] text-[var(--accent)]">
+          <span className="px-2 py-0.5 rounded-[var(--r-micro)] text-xs font-medium bg-[var(--accent-soft)] text-[var(--accent)]">
             {item.kind === 'habit' ? '习气小环' : '节律小环'}
           </span>
           {item.side ? (
             <span
-              className={`px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] ${
+              className={`px-2 py-0.5 rounded-[var(--r-micro)] text-xs ${
                 item.side === 'drain'
                   ? 'bg-[var(--status-warn)]/12 text-[var(--status-warn)]'
                   : 'bg-[var(--status-ok)]/12 text-[var(--status-ok)]'
@@ -94,12 +94,12 @@ function HabitLoopCard({
             </span>
           ) : null}
           {consent ? (
-            <span className={`px-2 py-0.5 rounded-full border text-[10.5px] font-medium ${consent.cls}`}>
+            <span className={`px-2 py-0.5 rounded-full border text-xs font-medium ${consent.cls}`}>
               {consent.label}
             </span>
           ) : null}
         </div>
-        <span className="text-[11px] text-[var(--ink-tertiary)] ut-num shrink-0">
+        <span className="text-xs text-[var(--ink-tertiary)] ut-num shrink-0">
           {isOptimistic ? '保存中…' : fmtTime(item.updated_at ?? item.last_seen ?? item.first_seen)}
         </span>
       </div>
@@ -107,7 +107,7 @@ function HabitLoopCard({
       <div className="text-[14.5px] font-medium text-[var(--ink-primary)] leading-snug">{item.text}</div>
 
       {/* Structured Habit Loop Trace: 观察说明 + 原始出处证据 + 矛盾提示 */}
-      <div className="rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/55 border border-[var(--border-subtle)]/70 px-3 py-2 flex flex-col gap-1.5 text-[11.5px]">
+      <div className="rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/55 border border-[var(--border-subtle)]/70 px-3 py-2 flex flex-col gap-1.5 text-xs">
         {STATUS_HINT[item.status] ? (
           <div className="text-[var(--ink-secondary)] leading-relaxed">{STATUS_HINT[item.status]}</div>
         ) : null}
@@ -118,22 +118,22 @@ function HabitLoopCard({
           </div>
         ) : null}
         <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-          <span className="text-[10.5px] text-[var(--ink-tertiary)]">
+          <span className="text-xs text-[var(--ink-tertiary)]">
             {item.owner_said ? '来源：本人自记' : `原始证据（${item.evidence.length}）`}
           </span>
           {item.evidence.slice(0, 2).map((ref) => (
             <span
               key={ref}
-              className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[10px] text-[var(--ink-secondary)] max-w-[140px] truncate"
+              className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-xs text-[var(--ink-secondary)] max-w-[140px] truncate"
             >
               {ref}
             </span>
           ))}
           {item.evidence.length > 2 ? (
-            <span className="text-[10.5px] text-[var(--accent)]">+{item.evidence.length - 2} 处</span>
+            <span className="text-xs text-[var(--accent)]">+{item.evidence.length - 2} 处</span>
           ) : null}
           {item.mismatch.length > 0 ? (
-            <span className="ml-auto px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--status-pending-bg)] text-[var(--status-warn)] text-[10.5px]">
+            <span className="ml-auto px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--status-pending-bg)] text-[var(--status-warn)] text-xs">
               与 {item.mismatch.length} 条已认项对不上
             </span>
           ) : null}
@@ -159,7 +159,7 @@ function HabitLoopCard({
                     }`}
                   />
                   <span
-                    className={`text-[11px] ${
+                    className={`text-xs ${
                       current
                         ? 'text-[var(--accent)] font-semibold'
                         : passed
@@ -375,7 +375,7 @@ export function SelfView({
               }}
             />
             <div className="relative z-10 min-w-0">
-              <div className="text-[11px] font-medium tracking-wider uppercase text-[var(--accent)]">
+              <div className="text-xs font-medium tracking-wider uppercase text-[var(--accent)]">
                 自己 · 当下功课
               </div>
               <h1 className="text-[19px] font-semibold tracking-tight text-[var(--ink-primary)] mt-0.5">
@@ -486,9 +486,9 @@ export function SelfView({
               { label: '已放下 · 走出来', count: stageCounts.let_go, hint: '不再攒旧证据' },
             ] as const).map((s) => (
               <div key={s.label} className="ut-card px-3.5 py-2.5 flex flex-col gap-0.5">
-                <div className="text-[11px] text-[var(--ink-tertiary)]">{s.label}</div>
+                <div className="text-xs text-[var(--ink-tertiary)]">{s.label}</div>
                 <div className="text-[17px] font-semibold ut-num text-[var(--ink-primary)]">{s.count}</div>
-                <div className="text-[10.5px] text-[var(--ink-tertiary)]">{s.hint}</div>
+                <div className="text-xs text-[var(--ink-tertiary)]">{s.hint}</div>
               </div>
             ))}
           </div>
@@ -615,13 +615,13 @@ export function SelfView({
                 liveLearned.slice(0, 10).map((l) => (
                   <div key={l.id} className="p-2.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/60 flex items-start justify-between gap-2 text-xs">
                     <div className="min-w-0">
-                      <span className="font-mono text-[10.5px] text-[var(--ink-tertiary)] mr-1.5">{l.kind}</span>
+                      <span className="font-mono text-xs text-[var(--ink-tertiary)] mr-1.5">{l.kind}</span>
                       <span className="text-[var(--ink-primary)]">{l.text}</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => void w5.veto(l.id).then(() => reloadLearned())}
-                      className="text-[11px] text-[var(--status-danger)] hover:underline shrink-0"
+                      className="text-xs text-[var(--status-danger)] hover:underline shrink-0"
                     >
                       否掉
                     </button>
@@ -633,7 +633,7 @@ export function SelfView({
             <div className="ut-card p-4 flex flex-col gap-2.5">
               <div className="flex flex-col gap-0.5">
                 <div className="text-xs font-semibold text-[var(--ink-secondary)]">B/C 级改法提案（{proposals.length}）</div>
-                <div className="text-[11px] text-[var(--ink-tertiary)]">
+                <div className="text-xs text-[var(--ink-tertiary)]">
                   A 级风格归属左侧「学到的风格」，B/C 级改法可在此批准、拒绝或对已保留提案一键回滚。
                 </div>
               </div>
@@ -644,16 +644,16 @@ export function SelfView({
                   <div key={p.id} className="p-2.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/60 flex flex-col gap-2 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-mono font-medium text-[var(--ink-primary)]">{p.target}</span>
-                      <span className="text-[10.5px] text-[var(--ink-tertiary)]">{p.status}</span>
+                      <span className="text-xs text-[var(--ink-tertiary)]">{p.status}</span>
                     </div>
                     {p.change ? <div className="text-[var(--ink-secondary)]">{p.change}</div> : null}
                     <div className="flex gap-1.5">
                       {p.status === 'proposed' || p.status === 'held' ? (
                         <>
-                          <button type="button" onClick={() => void w5.decideProposal(p.id, { action: 'approve' }).then(() => reloadProposals())} className="ut-btn-primary px-2.5 py-0.5 text-[11px]">
+                          <button type="button" onClick={() => void w5.decideProposal(p.id, { action: 'approve' }).then(() => reloadProposals())} className="ut-btn-primary px-2.5 py-0.5 text-xs">
                             批准
                           </button>
-                          <button type="button" onClick={() => void w5.decideProposal(p.id, { action: 'reject' }).then(() => reloadProposals())} className="ut-btn-ghost px-2 py-0.5 text-[11px]">
+                          <button type="button" onClick={() => void w5.decideProposal(p.id, { action: 'reject' }).then(() => reloadProposals())} className="ut-btn-ghost px-2 py-0.5 text-xs">
                             拒绝
                           </button>
                         </>
@@ -662,7 +662,7 @@ export function SelfView({
                           type="button"
                           data-testid={`proposal-rollback-${p.id}`}
                           onClick={() => void w5.decideProposal(p.id, { action: 'rollback' }).then(() => reloadProposals())}
-                          className="ut-btn-ghost px-2.5 py-0.5 text-[11px] text-[var(--status-danger)]"
+                          className="ut-btn-ghost px-2.5 py-0.5 text-xs text-[var(--status-danger)]"
                         >
                           一键回滚
                         </button>

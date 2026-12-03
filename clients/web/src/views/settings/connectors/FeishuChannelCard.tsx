@@ -117,7 +117,7 @@ export function FeishuChannelCard({
                   <StatusPill tone="accent">已复用 ~/.lark-cli</StatusPill>
                 ) : null}
               </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-[var(--ink-secondary)]">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[var(--ink-secondary)]">
                 {feishuStatus.lark_user_name ? <span>用户：{feishuStatus.lark_user_name}</span> : null}
                 {feishuStatus.lark_open_id ? (
                   <span className="font-mono">open_id: {feishuStatus.lark_open_id}</span>
@@ -150,7 +150,7 @@ export function FeishuChannelCard({
           </div>
 
           {!feishuStatus.app_configured ? (
-            <p className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed">
+            <p className="text-xs text-[var(--ink-secondary)] leading-relaxed">
               {feishuStatus.lark_hint ||
                 '飞书邮箱、只读群分拣与个人身份工具已经可以直接使用；如需启用飞书机器人长连接实时收发消息，点「一键同步本机飞书身份」后再切到「手动填入凭据」仅补充一次 App Secret 即可，无需再扫码创建第二个飞书应用。'}
             </p>
@@ -158,10 +158,10 @@ export function FeishuChannelCard({
 
           {syncAckKeys?.length && !feishuSetupOpen ? (
             <div className="p-2.5 rounded-[var(--r-inset)] border border-[var(--status-warn)]/35 bg-[var(--status-pending-bg)] flex flex-col gap-2">
-              <div className="text-[11.5px] text-[var(--ink-primary)]">
+              <div className="text-xs text-[var(--ink-primary)]">
                 绑定你的飞书 open_id 属于放宽认人边界，请确认后同步：
               </div>
-              <div className="font-mono text-[11px] text-[var(--ink-secondary)]">{syncAckKeys.join(', ')}</div>
+              <div className="font-mono text-xs text-[var(--ink-secondary)]">{syncAckKeys.join(', ')}</div>
               <div className="flex justify-end gap-1.5">
                 <button type="button" onClick={onCancelSyncAck} className="ut-btn-ghost px-2.5 py-1 text-xs">
                   取消
@@ -217,7 +217,7 @@ export function FeishuChannelCard({
                   </StatusPill>
                 )}
               </div>
-              <p className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed">
+              <p className="text-xs text-[var(--ink-secondary)] leading-relaxed">
                 {feishuStatus.groups?.reviewed
                   ? `当前按规则自动分拣新消息：全部入分拣 ${feishuStatus.groups.always} 个 · 仅摘要 ${feishuStatus.groups.digest} 个 · 敏感词关闭 ${feishuStatus.groups.disabled} 个；可随时点上方「群策略」按群细调。`
                   : feishuStatus.groups && feishuStatus.groups.total > 0

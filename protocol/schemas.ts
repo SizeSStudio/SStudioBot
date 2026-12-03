@@ -52,6 +52,7 @@ export const SCHEMAS: Record<string, z.ZodType> = {
   "api.runs.stop": write.RunStopReq, "api.runs.stop.res": write.RunStopRes,
   "api.approvals.decide": write.DecideReq, "api.approval.res": write.ApprovalRes, "api.approvals.draft": write.DraftReq,
   "api.approvals.redraft": write.RedraftReq, "api.approvals.snooze": write.SnoozeReq, "api.approvals.snooze.res": write.SnoozeRes,
+  "api.approvals.retry": write.ApprovalRetryReq,
   "api.presence.req": push.PresenceReq, "api.presence.res": push.PresenceRes,
   "api.reads.req": push.ReadReq, "api.reads.res": push.ReadRes,
   "api.push_token.req": push.PushTokenReq, "api.push_token.res": push.PushTokenRes,
@@ -97,6 +98,7 @@ export const ROUTES: readonly string[] = [
   "DELETE /api/v1/inputs/:id", "POST /api/v1/runs/:id/stop",
   "POST /api/v1/approvals/:id/decide", "PUT /api/v1/approvals/:id/draft",
   "POST /api/v1/approvals/:id/redraft", "POST /api/v1/approvals/:id/snooze",
+  "POST /api/v1/approvals/:id/retry",
   // W3b: push, presence, read marks, 省心
   "POST /api/v1/presence", "POST /api/v1/reads", "PUT /api/v1/devices/self/push-token", "PUT /api/v1/ease",
   // W4a: task and node reads; task writes (W3a write layer, client_ops)

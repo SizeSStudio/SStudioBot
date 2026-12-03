@@ -8,14 +8,15 @@
 // invalidated; 409 and 410 bring the entity as it is now (Conflict).
 import type { z } from "zod";
 import {
-  DecideReq, DraftReq, MessageReq, RedraftReq, SnoozeReq, ThreadCreateReq, ThreadPatchReq,
+  ApprovalRetryReq, DecideReq, DraftReq, MessageReq, RedraftReq, SnoozeReq, ThreadCreateReq, ThreadPatchReq,
   type ApprovalRes, type Conflict, type InputRes, type MessageRes, type RunStopRes, type SnoozeRes, type ThreadRes,
 } from "../../../protocol/api/write.ts";
 import { DeviceRename, InviteReq, type InviteRes } from "../../../protocol/api/devices.ts";
 import type { Req } from "../../../protocol/frames.ts";
 import type { Db, Row } from "../db/db.ts";
 import { putBlob } from "../blobs.ts";
-import { choose, decide, editDraft, requestRedraft, snoozeApproval, type Decider, type Refused } from "../approvals.ts";
+import { choose, decide, editDraft, requestRedraft, retryApproval, snoozeApproval, type Decider, type Refused } from "../approvals.ts";
+import { triggerOutbox } from "../outbox.ts";
 import { ingest, withdraw } from "../inbox.ts";
 import { redact } from "../tools/redact.ts";
 import { ownerTyped } from "../turn.ts";
@@ -242,6 +243,15 @@ export function writeRoutes(d: WriteDeps): { method: Req["method"]; path: string
       if (!res.ok) return refusedOut(id, res);
       const a = db.one<Row>("SELECT * FROM approvals WHERE id = ?", id)!;
       return { status: 200, body: { approval: approvalView(db, blobs, a), until_ts: res.until_ts } satisfies SnoozeRes };
+    }) },
+
+    { method: "POST", path: "/api/v1/approvals/(\\d{1,12})/retry", fn: op("approval.retry", (req, c, m) => {
+      const b = parse(ApprovalRetryReq, req.body);
+      if (!b) return bad("body: {}");
+      const id = Number(m[1]);
+      const res = retryApproval(db, id, { by: by(c) });
+      if (!res.ok) return refusedOut(id, res);
+      return { ...approvalOut(id), after: () => triggerOutbox() };
     }) },
 
     // ── devices (06; moved here from hub-admin.sock's own route in W3) ──

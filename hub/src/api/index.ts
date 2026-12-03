@@ -169,7 +169,21 @@ export class Api {
       const threads = db.all<Row>("SELECT * FROM threads WHERE status = 'open' ORDER BY pinned DESC, last_item_at DESC").map((r) => threadView(db, r));
       const timelines: BootstrapRes["timelines"] = {};
       for (const t of threads) timelines[t.id] = timeline(db, blobs, t.lane, undefined, TIMELINE_BOOT)!;
-      const approvals = db.all<Row>("SELECT * FROM approvals WHERE status = 'pending' ORDER BY id DESC LIMIT ?", LIST_MAX).map((r) => approvalView(db, blobs, r));
+      const retainSince = Date.now() - 7 * 86_400_000;
+      const approvals = db.all<Row>(
+        `SELECT * FROM approvals
+          WHERE status = 'pending'
+             OR (status = 'approved' AND kind = 'send'
+                 AND COALESCE(decided_at, ts) >= ?
+                 AND EXISTS (
+                   SELECT 1 FROM outbox o
+                    WHERE o.approval_id = approvals.id
+                      AND o.status IN ('queued','streaming','sending','failed','unknown','unrouted')
+                 ))
+          ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, id DESC
+          LIMIT ?`,
+        retainSince, LIST_MAX,
+      ).map((r) => approvalView(db, blobs, r));
       // read marks of what this snapshot shows (threads, pending approvals)
       const refs = [...threads.map((t) => `thread:${t.id}`), ...approvals.map((a) => `approval:${a.id}`)];
       const reads = refs.length

@@ -89,6 +89,7 @@ type Pair   = { t: "pair"; secret: string; public_key: string; name: string; pla
 | `PUT /api/v1/approvals/:id/draft { text, draft_version }` | 自己改稿 | 乐观锁 |
 | `POST /api/v1/approvals/:id/redraft { note, draft_version }` | 让它改稿（同飞书卡片话题里回复，W3 加 ※） | 确认后才算 + 乐观锁 |
 | `POST /api/v1/approvals/:id/snooze { until: tonight|morning|monday }` | 暂缓 | 乐观 |
+| `POST /api/v1/approvals/:id/retry {}` | 对已批外发卡在投递失败（`failed`/`unrouted`）后原地重入队，复用已批正文；严拒 `unknown`/`sent`/`queued`/`sending`/`expired`（#125） | 确认后才算 + 乐观锁 |
 | `GET/POST /api/v1/tasks`、`POST /api/v1/tasks/:id/{steer,stop,cancel,move}` | 派活、插话、停、取消、换机器 | 确认后才算（插话乐观） |
 | `GET /api/v1/matters`、`GET /api/v1/events`、`PATCH /api/v1/events/:id` | 事和事件 | 乐观 |
 | `GET /api/v1/timeline?from=&to=` | 时间线（personal，§读5.1） | — |

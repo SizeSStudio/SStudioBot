@@ -420,3 +420,35 @@ test("htmlRefOf and pullAndOpenHtml: parses refs, pulls chunks, guards size/empt
   assert.equal(tooBig.ok, false);
   assert.equal(called, false);
 });
+
+test("actions.retryApproval sends POST /api/v1/approvals/:id/retry with client_op_id and syncs Conflict approval to store", async () => {
+  assert.deepEqual(routeOf("POST", "/api/v1/approvals/ap_1/retry"), {
+    route: "POST /api/v1/approvals/:id/retry",
+    kind: "confirmed",
+    locked: true,
+  });
+  const store = new Store();
+  store.bootstrap(boot(10));
+  const conn = new FakeConn();
+  let seqId = 0;
+  const writes = new Writes({ conn, store, newId: () => `op_retry_000000${++seqId}` });
+  const actions = makeActions(writes, store, () => "dev_self", () => 500);
+
+  const p = actions.retryApproval("ap_1");
+  assert.equal(conn.sent.length, 1);
+  assert.equal(conn.sent[0]!.method, "POST");
+  assert.equal(conn.sent[0]!.path, "/api/v1/approvals/ap_1/retry");
+  assert.equal(conn.sent[0]!.client_op_id, "op_retry_0000001");
+  assert.deepEqual(conn.sent[0]!.body, {});
+
+  // 409 Conflict with unknown delivery overwrites store's approval entity immediately
+  const unknownApproval = APPROVAL(1, {
+    status: "approved",
+    final_text: "第一版稿子",
+    delivery: { status: "unknown", error: "socket closed", ts: 900 },
+  });
+  conn.answer(0, 409, { error: "上次发送回执不明，禁止重试", approval: unknownApproval });
+  const res = await p;
+  assert.equal(res.ok, false);
+  assert.equal(store.get("approval", "ap_1")?.data.delivery?.status, "unknown");
+});

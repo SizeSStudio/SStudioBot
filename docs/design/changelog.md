@@ -2,6 +2,13 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 桌面端三段式审批卡与外发失败留置/救急回执（#125，2026-12-03）
+更新 §底3.3（同步更新 `tech/02-protocol.md`）：
+- **协议与受控重试接口（严格加法）**：`protocol/api/write.ts` 新增 `ApprovalRetryReq` 并在 `WRITES` 注册 `POST /api/v1/approvals/:id/retry`（`confirmed + locked`），同步登记至 `protocol/schemas.ts`。后端 `hub/src/approvals.ts` 实现 `retryApproval`，仅本人客户端可调用，对已批 `send` 卡在 `outbox.status ∈ {failed, unrouted}` 时原地 `UPDATE` 原 `outbox` 行重入队（保留原 `id` 与 `idem_key`，绝不插入第二行、绝不篡改已批准正文与目标，必要时同步续期 `send_by` / `expires_at`），写入 `action_traces` 留痕并通过 `triggerOutbox()` 即时唤醒投递；对 `unknown`、`sent`、`queued`、`sending`、`streaming`、`expired` 及非 `approved` / 非 `send` 卡按状态准入矩阵硬拒（409/410/400/404/403），严守 §底3.3。
+- **终态失败主动回执与四重防死循环**：`hub/src/main.ts` 挂载 `outbox.onSettled` 到 `handleApprovalDeliverySettled`。已批 `send` 结算为 `failed` / `unrouted` / `unknown` 时，直接落盘本地 `run_items`（`kind='notice', name='approval_delivery_failed'`，仅投递原客户端安全线程或回退 `console:main`，绝不发进外部群）并在飞书通道健康且存在用户本人私聊时补发带直白失败原因与已批准原文的私聊通知；以源头隔离锁、单周期 `cycle_ts` 幂等锁、本地零网络落盘与故障通道短路四重守卫杜绝死循环与刷屏。
+- **后端留置与事件收口守卫**：`hub/src/api/index.ts` `bootstrap()` 纳入近 7 天内未送达的已批 `send` 卡；`hub/src/ledgers/events.ts` `settleFromApprovals()` 收紧为无关联 `outbox` 行或已 `sent` 才关闭待回事件，避免投递失败时静默关单。
+- **桌面端三段式审批卡与五态留置救急**：新增纯逻辑层 `clients/web/src/lib/approvals.ts` 与 `clients/app/src/conn/actions.ts` `retryApproval`；改造 `ApprovalCard.tsx` 为外发卡提供「背景上下文（含 `LinkGate` 原消息跳转、原话、可展开近期语境）/ 准备发给谁与原文（身份胶囊、单键复制原文、承诺检测提醒）/ 批准或不批的后续」三段结构与五种投递态救急横幅（`failed`/`unrouted` 高亮红条 + 重试发送 + 一键复制 + 手动收起；`unknown` 琥珀警告条严禁重试按钮）；在 `WorkView.tsx` 与 `ChatView.tsx` 最小侵入接入留置态过滤、签名级收起（`localStorage` 失败显式告警）、异常红标与对话流失败回执复制按钮。不放宽任何 L2 外发闸门与权限。
+
 ### 胶水层行为全过程可审计与可视化（#117，2026-12-03）
 更新 §底3.9（同步更新 `tech/03-hub.md`、`tech/04-schema.md`）：
 - **统一只追加行为审计账本**：新增 `hub/src/db/v3.sql`（`action_traces` STRICT 表及 4 个查询索引，纳入 `cleanupDaily` 30 天滚动清理）与 `hub/src/audit/traces.ts`（`recordTrace` 防抛错、自动过滤密钥/敏感字段、对 `queued`/`blocked`/`failed` 强制保证非空可读 `blocker_reason`、规范化 `trace_id` 避免路由特殊字符，提供按 `trace_id` 聚合查询 `listTraceGroups`、时间线下钻 `getTraceTimeline` 与阻塞计数 `countActiveBlockers`）。

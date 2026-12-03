@@ -319,12 +319,19 @@ export function takeHeldNotices(): { ts: number; text: string }[] {
   return [...out.values()];
 }
 
-/** Close asks whose draft he decided: sent in his name → done; rejected → dropped (he said no reply was needed). */
+/** Close asks whose draft he decided: sent in his name → done (only once outbox sent, or no outbox row); rejected → dropped. */
 export function settleFromApprovals(): number {
-  const by = (status: string, state: string, doneBy: string) => Number(run(`UPDATE events SET state=?, done_at=?, done_by=? WHERE state='open' AND EXISTS (
-      SELECT 1 FROM messages m JOIN approvals a ON a.trigger_msg_id=m.id WHERE m.event_id=events.id AND a.kind='send' AND a.status=?)`,
-    state, Date.now(), doneBy, status).changes);
-  return by("approved", "done", "approved") + by("rejected", "dropped", "rejected");
+  const now = Date.now();
+  const approved = Number(run(`UPDATE events SET state='done', done_at=?, done_by='approved' WHERE state='open' AND EXISTS (
+      SELECT 1 FROM messages m JOIN approvals a ON a.trigger_msg_id=m.id
+       WHERE m.event_id=events.id AND a.kind='send' AND a.status='approved'
+         AND (NOT EXISTS (SELECT 1 FROM outbox o WHERE o.approval_id=a.id)
+              OR EXISTS (SELECT 1 FROM outbox o WHERE o.approval_id=a.id AND o.status='sent'))
+    )`, now).changes);
+  const rejected = Number(run(`UPDATE events SET state='dropped', done_at=?, done_by='rejected' WHERE state='open' AND EXISTS (
+      SELECT 1 FROM messages m JOIN approvals a ON a.trigger_msg_id=m.id WHERE m.event_id=events.id AND a.kind='send' AND a.status='rejected')`,
+    now).changes);
+  return approved + rejected;
 }
 
 export function setEventState(id: number, state: string, by: string): Record<string, any> {

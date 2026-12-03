@@ -11,6 +11,12 @@ import { useList } from '../../../app/src/store/hooks.ts'
 import { agentProbesOf, agentsOf, isEnded, nodeStatusText, quotaLines, taskLine, taskRank } from '../../../app/src/task/status.ts'
 import { ActionTracePanel } from '../components/ActionTracePanel.tsx'
 import { ApprovalCard } from '../components/ApprovalCard.tsx'
+import {
+  compareActiveApprovals,
+  hasAlertDelivery,
+  isRetainedApproval,
+  useDismissedDeliveries,
+} from '../lib/approvals.ts'
 import { Icon } from '../lib/icons.tsx'
 import { MotionIndicator, useFlipList } from '../lib/motion.ts'
 import { fmtTime, RefusalBanner, useTarget, useViewing } from '../lib/runtime.tsx'
@@ -138,13 +144,24 @@ export function WorkView({
     }
   }, [tidyRes])
 
+  const { dismissed: dismissedDeliveries, storageWarning: dismissStorageWarning, dismiss: dismissDelivery } = useDismissedDeliveries()
   const pendingApprovals = useMemo(
-    () => approvals.filter((a) => a.data.status === 'pending').sort((a, b) => b.data.ts - a.data.ts),
-    [approvals],
+    () =>
+      approvals
+        .filter((a) => isRetainedApproval(a.data, dismissedDeliveries))
+        .sort((a, b) => compareActiveApprovals(a.data, b.data)),
+    [approvals, dismissedDeliveries],
   )
   const historyApprovals = useMemo(
-    () => approvals.filter((a) => a.data.status !== 'pending').sort((a, b) => b.data.ts - a.data.ts),
-    [approvals],
+    () =>
+      approvals
+        .filter((a) => !isRetainedApproval(a.data, dismissedDeliveries))
+        .sort((a, b) => b.data.ts - a.data.ts),
+    [approvals, dismissedDeliveries],
+  )
+  const hasApprovalDeliveryAlert = useMemo(
+    () => pendingApprovals.some((a) => hasAlertDelivery(a.data)),
+    [pendingApprovals],
   )
 
   const shownMatters: Matter[] = useMemo(() => {
@@ -293,7 +310,9 @@ export function WorkView({
                   <span
                     className={`px-1.5 rounded-full text-[10px] ut-num ${
                       t.id === 'approvals'
-                        ? 'bg-[var(--status-warn)] text-white'
+                        ? hasApprovalDeliveryAlert
+                          ? 'bg-[var(--status-danger)] text-white'
+                          : 'bg-[var(--status-warn)] text-white'
                         : 'bg-[var(--bg-subtle)] text-[var(--ink-tertiary)]'
                     }`}
                   >
@@ -451,6 +470,11 @@ export function WorkView({
                   </button>
                 ) : null}
               </div>
+              {dismissStorageWarning ? (
+                <div className="px-3 py-2 rounded-[var(--r-inset)] border border-[var(--status-warn)]/30 bg-[var(--status-pending-bg)] text-xs text-[var(--status-warn)]">
+                  {dismissStorageWarning}
+                </div>
+              ) : null}
               {pendingApprovals.length === 0 ? (
                 <div className="ut-card p-8 text-center">
                   <div className="text-sm font-medium text-[var(--ink-primary)]">眼下没有等你点头的审批</div>
@@ -466,6 +490,7 @@ export function WorkView({
                       <ApprovalCard
                         approval={r.data}
                         onInspect={() => onSelect({ kind: 'approval', id: r.data.id })}
+                        onDismissDelivery={() => dismissDelivery(r.data)}
                       />
                     </div>
                   ))}

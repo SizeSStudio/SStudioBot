@@ -48,6 +48,10 @@ export interface Enqueue {
 let kickOutbox: () => void = () => {};
 /** The running Outbox registers itself, so a new row goes out now instead of on the next 5 s tick. */
 export function setOutboxKick(fn: () => void) { kickOutbox = fn; }
+/** Wake the running Outbox after an in-place re-queue (safe no-op when outbox is not started). */
+export function triggerOutbox() {
+  try { kickOutbox(); } catch { /* the interval picks it up */ }
+}
 
 /** One row. A given idem_key is written at most once: the second call returns the first row's id. */
 export function enqueue(db: Db, o: Enqueue): number {

@@ -168,7 +168,11 @@ function build() {
     if (!priv && r.psk && r.ts - r.pts <= GAP) add(k, keyOf(r.psk, r.psid, r.surface), "talks", "EXTRACTED", r.ts, chat);
     if (r.men) {
       let men: unknown = []; try { men = JSON.parse(r.men); } catch { /* */ }
-      if (Array.isArray(men)) for (const id of men.slice(0, 10)) add(k, id === owner ? "me" : (() => { const p = pidOf("feishu", String(id)); return p ? `p:${p}` : null; })(), "talks", "EXTRACTED", r.ts, `@ · ${chat}`);
+      if (Array.isArray(men)) for (const entry of men.slice(0, 10)) {
+        const id = typeof entry === "string" ? entry : entry && typeof entry === "object" ? String((entry as any).open_id ?? (entry as any).user_id ?? "") : "";
+        if (!id) continue;
+        add(k, id === owner ? "me" : (() => { const p = pidOf("feishu", id); return p ? `p:${p}` : null; })(), "talks", "EXTRACTED", r.ts, `@ · ${chat}`);
+      }
     }
   }
 

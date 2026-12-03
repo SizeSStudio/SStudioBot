@@ -11,10 +11,10 @@ import { secret } from "../../secrets.ts";
 import { kvSet, one, run } from "../../db/ambient.ts";
 import { log } from "../../log.ts";
 import type { Card, ChannelHost, ChannelPlugin, OutboxRow, SendResult, StreamHandle, TurnContext } from "../types.ts";
-import type { Backend, Incoming, Toast } from "./backend.ts";
+import type { Backend, Incoming, IncomingMention, Toast } from "./backend.ts";
 import { contentText, postContent, renderCard, type FeishuCard } from "./cards.ts";
 import { describeError, sayToLog, type Say } from "./logger.ts";
-import { SdkBackend } from "./sdk.ts";
+import { SdkBackend, parseMentions } from "./sdk.ts";
 import { CardStream, closeOrphanCards } from "./stream.ts";
 import { larkCli, sendAsUser, type Lark } from "./user.ts";
 import { Observer } from "./observer.ts";
@@ -97,7 +97,114 @@ export const feishuConfigured = () => {
   return !!c && typeof c === "object" && !!c.feishu;
 };
 
-const stripMentions = (s: string) => s.replace(/@_user_\d+\s*/g, "").trim();
+const ROOT_FETCH_TIMEOUT_MS = 1500;
+const ROOT_TEXT_MAX = 2000;
+const ROOT_CHECKED_MAX = 500;
+
+export interface MentionMeta {
+  key: string;
+  name?: string;
+  open_id?: string;
+  user_id?: string;
+  union_id?: string;
+  id_type?: string;
+  tenant_key?: string;
+  is_bot: boolean;
+}
+
+export interface TopicRootContext {
+  message_id: string;
+  text: string;
+  message_type?: string;
+  sender_type?: string;
+  sender_id?: string;
+  ts?: number;
+  source: "local" | "api";
+}
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function stripToken(s: string, pattern: string): string {
+  return s.replace(new RegExp(`[ \\t]*${pattern}[ \\t]*`, "g"), (seg, offset: number, full: string) => {
+    const before = offset > 0 ? full[offset - 1] : "";
+    const after = full[offset + seg.length] ?? "";
+    if (!before || !after || before === "\n" || after === "\n") return "";
+    return /[ \t]/.test(seg) ? " " : "";
+  });
+}
+
+/**
+ * Strip only mentions targeting this bot, replace non-bot `@_user_N` placeholders with `@<name>`,
+ * and return structured mention metadata (with `is_bot` flag) for contact lookup & L2 drafting.
+ * Falls back safely when `mentions` is omitted without deleting normal text.
+ */
+export function resolveMentions(
+  rawText: string,
+  mentions: readonly IncomingMention[] | undefined,
+  bot: { openId?: string; appId?: string } = {},
+  messageType?: string,
+): { text: string; mentions: MentionMeta[] } {
+  const list = Array.isArray(mentions) ? mentions : [];
+  const meta: MentionMeta[] = list.map((m) => {
+    const isBot = m.key !== "@_all" && Boolean(
+      (bot.openId && m.openId === bot.openId) ||
+      (bot.appId && m.openId === bot.appId),
+    );
+    return {
+      key: m.key,
+      ...(m.name !== undefined ? { name: m.name } : {}),
+      ...(m.openId ? { open_id: m.openId } : {}),
+      ...(m.userId ? { user_id: m.userId } : {}),
+      ...(m.unionId ? { union_id: m.unionId } : {}),
+      ...(m.idType ? { id_type: m.idType } : {}),
+      ...(m.tenantKey ? { tenant_key: m.tenantKey } : {}),
+      is_bot: isBot,
+    };
+  });
+
+  if (!meta.length) {
+    // Legacy/fallback path when Feishu omits `mentions`: only remove raw `@_user_N` placeholders, never prose.
+    const cleaned = rawText.replace(/@_user_\d+[ \t]*/g, "").replace(/[ \t]{2,}/g, " ").trim();
+    return { text: cleaned, mentions: [] };
+  }
+
+  let out = rawText;
+  // Longest key first so `@_user_10` is matched before `@_user_1`.
+  const ordered = [...meta].sort((a, b) => b.key.length - a.key.length);
+  for (const m of ordered) {
+    const keyPat = escapeRegExp(m.key) + (/\d$/.test(m.key) ? "(?!\\d)" : "");
+    if (m.is_bot) {
+      const before = out;
+      out = stripToken(out, keyPat);
+      // In `post` messages, `contentText` renders `tag: "at"` as `@<user_name>` rather than `@_user_N`.
+      if (out === before && messageType === "post" && m.name) {
+        out = stripToken(out, escapeRegExp(`@${m.name}`));
+      }
+      continue;
+    }
+    if (m.name) {
+      out = out.replace(new RegExp(keyPat, "g"), `@${m.name}`);
+    }
+  }
+  return { text: out.replace(/[ \t]{2,}/g, " ").trim(), mentions: meta };
+}
+
+async function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  if (!Number.isFinite(ms) || ms <= 0) return p;
+  p.catch(() => {});   // avoid unhandled rejection if timeout settles first
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      p,
+      new Promise<never>((_, rej) => {
+        timer = setTimeout(() => rej(new Error(`${label}: timeout after ${ms}ms`)), ms);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 export interface FeishuOpts {
   backend?: (creds: { appId: string; appSecret: string }, say: Say) => Backend;
@@ -105,6 +212,10 @@ export interface FeishuOpts {
   /** run the user-identity observer (default true; tests turn it off) */
   observe?: boolean;
   say?: Say;
+  /** optional pre-known bot open_id (tests or cached identity) */
+  botOpenId?: string;
+  /** bounded timeout for fetching a missing topic root message (default 1500 ms) */
+  rootFetchTimeoutMs?: number;
 }
 
 class NoStream implements StreamHandle {
@@ -126,6 +237,9 @@ export class FeishuChannel implements ChannelPlugin {
   #mode: "live" | "shadow" = "live";
   #stopped = false;
   #reloadChain: Promise<void> = Promise.resolve();
+  #botOpenId?: string;
+  #botInfoTried = false;
+  #rootChecked = new Set<string>();
   readonly lark: Lark;
 
   constructor(o: FeishuOpts = {}) {
@@ -172,6 +286,8 @@ export class FeishuChannel implements ChannelPlugin {
         const prev = this.#backend;
         this.#backend = undefined;
         this.#creds = undefined;
+        this.#botOpenId = undefined;
+        this.#botInfoTried = false;
         try { await prev.close(); } catch (e) { log("feishu", "closing backend during reload failed", { err: describeError(e).slice(0, 200) }); }
         log("feishu", nextMode === "shadow" ? "switched to shadow mode: bot identity off" : "credentials cleared: bot identity off");
       } else if (initial) {
@@ -188,6 +304,8 @@ export class FeishuChannel implements ChannelPlugin {
       const prev = this.#backend;
       this.#backend = undefined;
       this.#creds = undefined;
+      this.#botOpenId = undefined;
+      this.#botInfoTried = false;
       try { await prev.close(); } catch (e) { log("feishu", "closing previous backend failed", { err: describeError(e).slice(0, 200) }); }
     }
     if (this.#stopped) return;
@@ -210,8 +328,29 @@ export class FeishuChannel implements ChannelPlugin {
   }
 
   async #afterConnect() {
+    await this.#refreshBotInfo();
     try { await closeOrphanCards(this.api); } catch (e) { log("feishu", "closing orphan cards failed", { err: describeError(e) }); }
     await this.catchUp();
+  }
+
+  #currentBotOpenId(): string | undefined {
+    return this.#botOpenId ?? this.#backend?.botOpenId?.() ?? this.#o.botOpenId;
+  }
+
+  async #refreshBotInfo(): Promise<string | undefined> {
+    const known = this.#currentBotOpenId();
+    if (known) return known;
+    if (!this.#backend || this.#mode === "shadow") return undefined;
+    this.#botInfoTried = true;
+    try {
+      const d = await withTimeout(this.api("GET", "/open-apis/bot/v3/info"), this.#o.rootFetchTimeoutMs ?? ROOT_FETCH_TIMEOUT_MS, "bot/v3/info");
+      const openId = typeof d?.bot?.open_id === "string" ? d.bot.open_id : typeof d?.open_id === "string" ? d.open_id : undefined;
+      if (openId) this.#botOpenId = openId;
+      return openId;
+    } catch (e) {
+      log("feishu", "bot info lookup failed", { err: describeError(e).slice(0, 200) });
+      return undefined;
+    }
   }
 
   async stop() {
@@ -222,6 +361,8 @@ export class FeishuChannel implements ChannelPlugin {
     await this.#backend?.close();
     this.#backend = undefined;
     this.#creds = undefined;
+    this.#botOpenId = undefined;
+    this.#botInfoTried = false;
   }
 
   /** bot-identity REST; throws when the bot is off (shadow, or no credentials) */
@@ -233,9 +374,15 @@ export class FeishuChannel implements ChannelPlugin {
 
   // ---- receive ----
 
-  onEvent(e: Incoming): Toast | void {
+  onEvent(e: Incoming): Toast | void | Promise<void> {
     try {
       if (e.kind === "card") return this.onCard(e);
+      if (this.#needsAsyncHydration(e)) {
+        return this.handleMessage(e, "event").then(() => undefined, (err) => {
+          // must not reject into the SDK: it would answer 500 and Feishu retries messages; the inbox key dedupes
+          log("feishu", "event handling failed", { kind: e.kind, err: describeError(err).slice(0, 300) });
+        });
+      }
       this.onMessage(e, "event");
     } catch (err) {
       // must not throw into the SDK: it would answer 500 and Feishu retries messages (not clicks); the inbox key dedupes
@@ -263,21 +410,33 @@ export class FeishuChannel implements ChannelPlugin {
     return { toast: { type: "info", content: "收到" } };
   }
 
-  /** returns true when it went into the inbox (a turn for the model or a command) */
-  onMessage(e: Incoming, via: "event" | "catchup"): boolean {
-    if (!e.messageId || !e.chatId || !e.operatorId) return false;
-    if (e.senderType && e.senderType !== "user") return false;              // the bot's own (and other apps')
+  #markRootChecked(lane: string, rootId: string) {
+    const key = `${lane}:${rootId}`;
+    this.#rootChecked.add(key);
+    if (this.#rootChecked.size > ROOT_CHECKED_MAX) {
+      const oldest = this.#rootChecked.values().next().value;
+      if (oldest) this.#rootChecked.delete(oldest);
+    }
+  }
+
+  #routeMessage(e: Incoming) {
+    if (!e.messageId || !e.chatId || !e.operatorId) return null;
+    if (e.senderType && e.senderType !== "user") return null;              // the bot's own (and other apps')
     const ex = sourcesConf().exclude;
-    if (ex.chats.includes(e.chatId) || ex.persons.includes(e.operatorId)) return false;   // Y5: never reaches `messages`
+    if (ex.chats.includes(e.chatId) || ex.persons.includes(e.operatorId)) return null;   // Y5: never reaches `messages`
     const owner = ownerFeishu(), isOwner = !!owner && e.operatorId === owner;
     const { admin_chat, workbench_chat } = channelsConf().feishu;
     const ts = e.createTime ?? Date.now();
-    const text = stripMentions(contentText(e.messageType, e.content));
-    const raw = { message_type: e.messageType, root_id: e.rootId, via };
+    const resolved = resolveMentions(
+      contentText(e.messageType, e.content),
+      e.mentions,
+      { openId: this.#currentBotOpenId(), appId: this.#creds?.appId },
+      e.messageType,
+    );
+    const text = resolved.text;
+    const mentions = resolved.mentions;
     const p2p = e.chatType === "p2p";
     const surface = p2p ? "feishu:dm" : e.chatId === admin_chat ? "feishu:console" : e.chatId === workbench_chat ? "feishu:workbench" : "feishu:group";
-    const message = { id: e.messageId, surface, chat_id: e.chatId, thread_id: e.threadId, sender_id: e.operatorId,
-      sender_kind: (isOwner ? "owner" : "other") as "owner" | "other", ts, text, raw };
 
     let lane: string | undefined, kind: "user" | "command" = "user", turnThread: string | undefined;
     const cmd = COMMAND.exec(text);
@@ -289,19 +448,151 @@ export class FeishuChannel implements ChannelPlugin {
     // the admin chat: my lines there are commands (/group, 回滚 <sha>, 更新 seed) or thread replies to cards (改稿)
     else if (isOwner && surface === "feishu:console") { lane = "feishu:console"; kind = "command"; }
 
+    return { isOwner, ts, text, mentions, surface, lane, kind, turnThread, cmd };
+  }
+
+  #needsRootContext(lane: string, rootId: string | undefined, messageId: string, kind: "user" | "command"): boolean {
+    if (kind !== "user" || !rootId || rootId === messageId) return false;
+    if (this.#rootChecked.has(`${lane}:${rootId}`)) return false;
+    if (one("SELECT 1 FROM messages WHERE id = ? AND lane = ?", rootId, lane)) return false;
+    if (one("SELECT 1 FROM inbox WHERE lane = ? AND (source_msg_id = ? OR json_extract(payload_json, '$.root_id') = ?)", lane, rootId, rootId)) return false;
+    return true;
+  }
+
+  #localRootContext(rootId: string): TopicRootContext | undefined {
+    const row = one("SELECT id, text, sender_id, sender_kind, ts, raw_json FROM messages WHERE id = ?", rootId);
+    if (!row) return undefined;
+    const text = String(row.text ?? "").trim();
+    if (!text || text === "[interactive]") return undefined;
+    let messageType: string | undefined;
+    try {
+      const r = JSON.parse(String(row.raw_json ?? "{}")) as { message_type?: unknown };
+      if (typeof r.message_type === "string" && r.message_type) messageType = r.message_type;
+    } catch { /* ignore malformed raw_json */ }
+    return {
+      message_id: rootId,
+      text: text.slice(0, ROOT_TEXT_MAX),
+      ...(messageType ? { message_type: messageType } : {}),
+      ...(typeof row.sender_kind === "string" && row.sender_kind ? { sender_type: row.sender_kind } : {}),
+      ...(typeof row.sender_id === "string" && row.sender_id ? { sender_id: row.sender_id } : {}),
+      ...(Number(row.ts) ? { ts: Number(row.ts) } : {}),
+      source: "local",
+    };
+  }
+
+  #needsAsyncHydration(e: Incoming): boolean {
+    if (!this.#backend || this.#mode === "shadow") return false;
+    if (!this.#currentBotOpenId() && !this.#botInfoTried && !!e.mentions?.length) return true;
+    const routed = this.#routeMessage(e);
+    if (!routed?.lane || !e.rootId) return false;
+    if (!this.#needsRootContext(routed.lane, e.rootId, e.messageId!, routed.kind)) return false;
+    return !this.#localRootContext(e.rootId);
+  }
+
+  async #fetchRootContext(rootId: string, lane: string, surface: string, chatId: string, threadId?: string): Promise<TopicRootContext | undefined> {
+    const local = this.#localRootContext(rootId);
+    if (local) {
+      this.#markRootChecked(lane, rootId);
+      return local;
+    }
+    this.#markRootChecked(lane, rootId);
+    if (!this.#backend || this.#mode === "shadow") return undefined;
+    const timeoutMs = this.#o.rootFetchTimeoutMs ?? ROOT_FETCH_TIMEOUT_MS;
+    try {
+      const d = this.#backend.getMessage
+        ? await withTimeout(this.#backend.getMessage(rootId, { timeoutMs }), timeoutMs, "feishu getMessage")
+        : await withTimeout(this.api("GET", `/open-apis/im/v1/messages/${encodeURIComponent(rootId)}`), timeoutMs, "feishu getMessage");
+      const item = Array.isArray(d?.items) ? d.items[0] : d;
+      if (!item || typeof item !== "object" || item.deleted === true) return undefined;
+      if (typeof item.chat_id === "string" && item.chat_id && item.chat_id !== chatId) return undefined;
+      const msgType = typeof item.msg_type === "string" ? item.msg_type : undefined;
+      const rawContent = typeof item.body?.content === "string" ? item.body.content
+        : typeof item.content === "string" ? item.content : undefined;
+      const parsed = resolveMentions(
+        contentText(msgType, rawContent),
+        parseMentions(item.mentions),
+        { openId: this.#currentBotOpenId(), appId: this.#creds?.appId },
+        msgType,
+      );
+      const text = parsed.text.slice(0, ROOT_TEXT_MAX).trim();
+      if (!text) return undefined;
+      const senderId = typeof item.sender?.id === "string" && item.sender.id ? item.sender.id : undefined;
+      const senderType = typeof item.sender?.sender_type === "string" && item.sender.sender_type ? item.sender.sender_type : undefined;
+      const ts = Number(item.create_time) || Date.now();
+      const senderKind: "owner" | "other" | "bot" = senderType === "app" ? "bot" : senderId === ownerFeishu() ? "owner" : "other";
+      const domain = lane === OWNER_DM_LANE ? "personal" : "work";
+      const raw = {
+        message_type: msgType,
+        via: "root_fetch",
+        ...(parsed.mentions.length ? { mentions: parsed.mentions } : {}),
+      };
+      // Cache the hydrated root message in `messages` under this lane with NULL triage_status so it never enters group triage.
+      run(`INSERT OR IGNORE INTO messages(id, surface, chat_id, thread_id, sender_id, sender_kind, ts, text, raw_json, domain, lane, triage_status)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL)`,
+        rootId, surface, chatId, item.thread_id ?? threadId ?? null, senderId ?? null, senderKind, ts, text, JSON.stringify(raw), domain, lane);
+      return {
+        message_id: rootId,
+        text,
+        ...(msgType ? { message_type: msgType } : {}),
+        ...(senderType ? { sender_type: senderType } : {}),
+        ...(senderId ? { sender_id: senderId } : {}),
+        ts,
+        source: "api",
+      };
+    } catch (err) {
+      log("feishu", "root message fetch failed; continuing without root context", { root_id: rootId, err: describeError(err).slice(0, 200) });
+      return undefined;
+    }
+  }
+
+  /** Async message entry: resolves bot identity / missing topic root context (bounded timeout, silent fallback), then ingests. */
+  async handleMessage(e: Incoming, via: "event" | "catchup" = "event"): Promise<boolean> {
+    if (!this.#currentBotOpenId() && !this.#botInfoTried && !!e.mentions?.length && !!this.#backend && this.#mode !== "shadow") {
+      await this.#refreshBotInfo();
+    }
+    const routed = this.#routeMessage(e);
+    if (!routed) return false;
+    let rootContext: TopicRootContext | undefined;
+    if (routed.lane && e.rootId && this.#needsRootContext(routed.lane, e.rootId, e.messageId!, routed.kind)) {
+      rootContext = await this.#fetchRootContext(e.rootId, routed.lane, routed.surface, e.chatId!, e.threadId);
+    }
+    return this.onMessage(e, via, rootContext);
+  }
+
+  /** returns true when it went into the inbox (a turn for the model or a command) */
+  onMessage(e: Incoming, via: "event" | "catchup", preloadedRoot?: TopicRootContext): boolean {
+    const routed = this.#routeMessage(e);
+    if (!routed) return false;
+    const { isOwner, ts, text, mentions, surface, lane, kind, turnThread, cmd } = routed;
+    const raw: Record<string, unknown> = {
+      message_type: e.messageType,
+      root_id: e.rootId,
+      via,
+      ...(mentions.length ? { mentions } : {}),
+    };
+    const message = { id: e.messageId!, surface, chat_id: e.chatId!, thread_id: e.threadId, sender_id: e.operatorId!,
+      sender_kind: (isOwner ? "owner" : "other") as "owner" | "other", ts, text, raw };
+
     if (!lane) {
       // everyone else, and my own lines in other chats: triage material only (the observer sees groups the bot isn't in)
       this.#host!.record({ ...message, lane: null, domain: "work" });
       return false;
     }
-    if (lane === OWNER_DM_LANE && ownerDmChat() !== e.chatId) kvSet(OWNER_DM_KEY, e.chatId);
+    let rootContext = preloadedRoot;
+    if (!rootContext && e.rootId && this.#needsRootContext(lane, e.rootId, e.messageId!, kind)) {
+      rootContext = this.#localRootContext(e.rootId);
+      if (rootContext) this.#markRootChecked(lane, e.rootId);
+    }
+    if (lane === OWNER_DM_LANE && ownerDmChat() !== e.chatId) kvSet(OWNER_DM_KEY, e.chatId!);
     const turn: TurnContext = { channel: "feishu", lane, surface, chat: e.chatId, msg_id: e.messageId, thread: turnThread ?? e.threadId, src: `owner@${surface}` };
     const r = this.#host!.ingest({
-      lane, kind, source: "feishu", source_msg_id: e.messageId, turn,
+      lane, kind, source: "feishu", source_msg_id: e.messageId!, turn,
       // W1d's ownerTyped reads this flag: only a message whose sender is my Feishu id may carry it
       // operator: a reply in an approval card's topic is a redraft, and approvals check who asked ※
       payload: { text, ts, message_type: e.messageType, root_id: e.rootId, ...(isOwner ? { owner: true } : {}),
         ...(isOwner && e.rootId ? { operator: e.operatorId } : {}),
+        ...(mentions.length ? { mentions } : {}),
+        ...(rootContext ? { root_context: rootContext } : {}),
         ...(cmd ? { cmd: cmd[1]!.toLowerCase(), arg: cmd[2]!.trim() } : {}) },
       message: { ...message, lane, domain: lane === OWNER_DM_LANE ? "personal" : "work" },
     });
@@ -309,7 +600,7 @@ export class FeishuChannel implements ChannelPlugin {
       run(`INSERT INTO chat_cursors(chat_id, surface, last_msg_ts, last_msg_id, updated_at) VALUES(?,?,?,?,?)
            ON CONFLICT(chat_id, surface) DO UPDATE SET last_msg_ts=MAX(last_msg_ts, excluded.last_msg_ts),
            last_msg_id=CASE WHEN excluded.last_msg_ts >= last_msg_ts THEN excluded.last_msg_id ELSE last_msg_id END, updated_at=excluded.updated_at`,
-        e.chatId, "feishu:dm", ts, e.messageId, Date.now());
+        e.chatId!, "feishu:dm", ts, e.messageId!, Date.now());
     }
     if (r.fresh) this.#host!.kick();
     return r.fresh;
@@ -334,9 +625,10 @@ export class FeishuChannel implements ChannelPlugin {
         for (const it of (d.items ?? []) as any[]) {
           // read by `sbot import` (the old core already answered it): the inbox has never seen it, so it would look new
           if (one("SELECT 1 FROM messages WHERE id=? AND json_extract(raw_json, '$.via')='import'", it.message_id)) continue;
-          if (this.onMessage({ kind: "message", eventId: "", messageId: it.message_id, chatId: it.chat_id ?? chat, chatType: "p2p",
+          const mentions = parseMentions(it.mentions);
+          if (await this.handleMessage({ kind: "message", eventId: "", messageId: it.message_id, chatId: it.chat_id ?? chat, chatType: "p2p",
             operatorId: it.sender?.id, senderType: it.sender?.sender_type, messageType: it.msg_type, content: it.body?.content,
-            threadId: it.thread_id, rootId: it.root_id, createTime: Number(it.create_time) || undefined }, "catchup")) n++;
+            ...(mentions.length ? { mentions } : {}), threadId: it.thread_id, rootId: it.root_id, createTime: Number(it.create_time) || undefined }, "catchup")) n++;
         }
         if (!d.has_more || !d.page_token) break;
         page = d.page_token;

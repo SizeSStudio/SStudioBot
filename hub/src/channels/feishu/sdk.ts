@@ -7,7 +7,7 @@
 //     internal_error (system_busy, exceed_conn_limit, …), so one bad answer from Feishu would leave the hub deaf
 import { Client, WSClient, EventDispatcher, LoggerLevel, defaultHttpInstance } from "@larksuiteoapi/node-sdk";
 import { ApiError, describeError, makeRedactor, routeOf, safeSdkLogger, type Say } from "./logger.ts";
-import type { Backend, Handler, Incoming } from "./backend.ts";
+import type { Backend, Handler, Incoming, IncomingMention } from "./backend.ts";
 
 export interface SdkOpts {
   appId: string; appSecret: string;
@@ -17,14 +17,56 @@ export interface SdkOpts {
   restartMs?: number; restartMaxMs?: number;   // after a terminal error: 1 min, doubling, at most 10 min
 }
 
-const flatten = (kind: "card" | "message", d: any): Incoming => kind === "card"
-  // the SDK lays header and event side by side; context ids follow P9's capture
-  ? { kind, eventId: String(d.event_id ?? ""), operatorId: d.operator?.open_id, messageId: d.context?.open_message_id,
-      chatId: d.context?.open_chat_id, value: d.action?.value, createTime: Number(d.create_time) || undefined }
-  : { kind, eventId: String(d.event_id ?? ""), operatorId: d.sender?.sender_id?.open_id, senderType: d.sender?.sender_type,
-      messageId: d.message?.message_id, chatId: d.message?.chat_id, chatType: d.message?.chat_type, messageType: d.message?.message_type,
-      content: d.message?.content, threadId: d.message?.thread_id, rootId: d.message?.root_id,
-      createTime: Number(d.message?.create_time ?? d.create_time) || undefined };
+/** Normalize Feishu `mentions` from either WS events (`id: { open_id, user_id, union_id }`) or REST APIs (`id: string`). */
+export function parseMentions(raw: unknown): IncomingMention[] {
+  if (!Array.isArray(raw)) return [];
+  const out: IncomingMention[] = [];
+  for (const m of raw) {
+    if (!m || typeof m !== "object") continue;
+    const key = typeof (m as any).key === "string" ? (m as any).key : "";
+    if (!key) continue;
+    const idVal = (m as any).id;
+    const idType = typeof (m as any).id_type === "string" && (m as any).id_type ? (m as any).id_type : undefined;
+    let openId: string | undefined;
+    let userId: string | undefined;
+    let unionId: string | undefined;
+    if (idVal && typeof idVal === "object") {
+      if (typeof idVal.open_id === "string" && idVal.open_id) openId = idVal.open_id;
+      if (typeof idVal.user_id === "string" && idVal.user_id) userId = idVal.user_id;
+      if (typeof idVal.union_id === "string" && idVal.union_id) unionId = idVal.union_id;
+      if (!openId && typeof idVal.app_id === "string" && idVal.app_id) openId = idVal.app_id;
+    } else if (typeof idVal === "string" && idVal) {
+      if (idType === "user_id") userId = idVal;
+      else if (idType === "union_id") unionId = idVal;
+      else openId = idVal;
+    }
+    const name = typeof (m as any).name === "string" ? (m as any).name : undefined;
+    const tenantKey = typeof (m as any).tenant_key === "string" && (m as any).tenant_key ? (m as any).tenant_key : undefined;
+    out.push({
+      key,
+      ...(name !== undefined ? { name } : {}),
+      ...(openId ? { openId } : {}),
+      ...(userId ? { userId } : {}),
+      ...(unionId ? { unionId } : {}),
+      ...(idType ? { idType } : {}),
+      ...(tenantKey ? { tenantKey } : {}),
+    });
+  }
+  return out;
+}
+
+export const flatten = (kind: "card" | "message", d: any): Incoming => {
+  if (kind === "card") {
+    // the SDK lays header and event side by side; context ids follow P9's capture
+    return { kind, eventId: String(d.event_id ?? ""), operatorId: d.operator?.open_id, messageId: d.context?.open_message_id,
+      chatId: d.context?.open_chat_id, value: d.action?.value, createTime: Number(d.create_time) || undefined };
+  }
+  const mentions = parseMentions(d.message?.mentions);
+  return { kind, eventId: String(d.event_id ?? ""), operatorId: d.sender?.sender_id?.open_id, senderType: d.sender?.sender_type,
+    messageId: d.message?.message_id, chatId: d.message?.chat_id, chatType: d.message?.chat_type, messageType: d.message?.message_type,
+    content: d.message?.content, ...(mentions.length ? { mentions } : {}), threadId: d.message?.thread_id, rootId: d.message?.root_id,
+    createTime: Number(d.message?.create_time ?? d.create_time) || undefined };
+};
 
 /**
  * The SDK hands only `event` data frames to the dispatcher; any other type it drops without a word and without an ack.
@@ -52,6 +94,7 @@ export class SdkBackend implements Backend {
   #fails = 0;
   #closed = false;
   #life?: { error(msg: string): void };
+  #botOpenId?: string;
 
   constructor(o: SdkOpts) {
     this.#o = o;
@@ -101,10 +144,33 @@ export class SdkBackend implements Backend {
     try {
       const r: any = await this.#client.request({ method, url: path, data, params });
       if (r && typeof r.code === "number" && r.code !== 0) throw new ApiError(`${route}: code ${r.code}`, undefined, r.code);
-      return r?.data ?? {};
+      // `/open-apis/bot/v3/info` places `bot` at the top level instead of inside `data`
+      if (r?.bot && typeof r.bot?.open_id === "string" && r.bot.open_id) this.#botOpenId = r.bot.open_id;
+      return r?.data ?? (r && typeof r === "object" && "bot" in r ? { bot: r.bot } : {});
     } catch (e: any) {
       if (e instanceof ApiError) throw e;
       throw new ApiError(`${route}: ${describeError(e)}`, e?.response?.status, e?.response?.data?.code);
+    }
+  }
+
+  botOpenId() { return this.#botOpenId; }
+
+  async getMessage(messageId: string, opts?: { timeoutMs?: number }): Promise<any> {
+    const ms = opts?.timeoutMs ?? 2500;
+    const req = this.api("GET", `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}`);
+    if (!Number.isFinite(ms) || ms <= 0) return req;
+    req.catch(() => {});   // avoid unhandled rejection if timeout fires first
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        req,
+        new Promise<never>((_, rej) => {
+          timer = setTimeout(() => rej(new ApiError(`GET /open-apis/im/v1/messages/:id: timeout after ${ms}ms`)), ms);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 

@@ -7,7 +7,7 @@ import { createServer, type Server } from "node:http";
 import { inspect } from "node:util";
 import type { AddressInfo } from "node:net";
 import { Client, LoggerLevel } from "@larksuiteoapi/node-sdk";
-import { SdkBackend, watchFrames } from "../src/channels/feishu/sdk.ts";
+import { SdkBackend, flatten, watchFrames } from "../src/channels/feishu/sdk.ts";
 
 const APP_ID = "cli_fakeappid0001", SECRET = "fake-app-secret-not-real-654321";
 
@@ -98,4 +98,75 @@ test("watchFrames: a data frame that isn't `event` is said once per type, and st
   assert.deepEqual(got, ["event", "card", "card", "event"], "every frame still reaches the SDK");
   assert.equal(said.length, 1);
   assert.match(said[0]!, /type card dropped by the SDK/);
+});
+
+test("flatten: preserves structured mentions from im.message.receive_v1 events", () => {
+  const ev = flatten("message", {
+    event_id: "ev_fake_1",
+    sender: { sender_id: { open_id: "ou_ownerfake0001" }, sender_type: "user" },
+    message: {
+      message_id: "om_msg_1",
+      chat_id: "oc_wbfake00001",
+      chat_type: "group",
+      message_type: "text",
+      content: JSON.stringify({ text: "@_user_1 帮我联系 @_user_2" }),
+      root_id: "om_root_1",
+      thread_id: "omt_1",
+      create_time: "1700000000000",
+      mentions: [
+        { key: "@_user_1", id: { open_id: "ou_botfake0001" }, name: "测试助手", tenant_key: "tk_fake" },
+        { key: "@_user_2", id: { open_id: "ou_colleague_a1", user_id: "u_a1", union_id: "on_fake_a1" }, name: "同事甲", tenant_key: "tk_fake" },
+      ],
+    },
+  });
+  assert.equal(ev.rootId, "om_root_1");
+  assert.deepEqual(ev.mentions, [
+    { key: "@_user_1", name: "测试助手", openId: "ou_botfake0001", tenantKey: "tk_fake" },
+    { key: "@_user_2", name: "同事甲", openId: "ou_colleague_a1", userId: "u_a1", unionId: "on_fake_a1", tenantKey: "tk_fake" },
+  ]);
+});
+
+test("SdkBackend: bot/v3/info preserves top-level bot.open_id and getMessage respects timeout", async () => {
+  const server = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      if (req.url?.includes("tenant_access_token")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ code: 0, msg: "ok", tenant_access_token: "t-fake-token", expire: 7200 }));
+        return;
+      }
+      if (req.url === "/open-apis/bot/v3/info") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ code: 0, msg: "ok", bot: { open_id: "ou_botfake0001", app_name: "测试助手" } }));
+        return;
+      }
+      if (req.url === "/open-apis/im/v1/messages/om_root_ok") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ code: 0, msg: "ok", data: { items: [{ message_id: "om_root_ok", msg_type: "text", body: { content: "{\"text\":\"主楼内容\"}" } }] } }));
+        return;
+      }
+      if (req.url === "/open-apis/im/v1/messages/om_root_hang") {
+        // intentionally keep open to trigger timeout
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const b = new SdkBackend({ appId: APP_ID, appSecret: SECRET, domain: url, say: () => {} });
+    const info = await b.api("GET", "/open-apis/bot/v3/info");
+    assert.equal(info.bot.open_id, "ou_botfake0001");
+    assert.equal(b.botOpenId(), "ou_botfake0001");
+
+    const msgRes = await b.getMessage("om_root_ok", { timeoutMs: 2000 });
+    assert.equal(msgRes.items[0].message_id, "om_root_ok");
+
+    await assert.rejects(b.getMessage("om_root_hang", { timeoutMs: 50 }), /timeout after 50ms/);
+  } finally {
+    server.closeAllConnections?.();
+    server.close();
+  }
 });

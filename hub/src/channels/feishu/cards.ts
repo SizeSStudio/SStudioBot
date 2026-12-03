@@ -51,7 +51,79 @@ export function renderCard(c: Card): FeishuCard {
 /** the post body for a markdown text message */
 export const postContent = (text: string) => JSON.stringify({ zh_cn: { content: [[{ tag: "md", text }]] } });
 
-/** `content` of an incoming message → plain text (text and post; other types become a [type] marker) */
+function extractCardLines(node: unknown, out: string[], depth = 0): void {
+  if (!node || depth > 12 || out.length >= 80) return;
+  if (Array.isArray(node)) {
+    // Feishu REST `im/v1/messages/:id` often converts card elements into 2D inline rows like `post`
+    if (node.length > 0 && node.every((n) => n && typeof n === "object" && !Array.isArray(n) && ("text" in (n as any) || (n as any).tag === "at" || (n as any).tag === "a"))) {
+      const line = node.map((n: any) => (typeof n?.text === "string" ? n.text : n?.tag === "at" ? `@${n.user_name ?? ""}` : "")).join("").trim();
+      if (line) out.push(line);
+      return;
+    }
+    for (const item of node) extractCardLines(item, out, depth + 1);
+    return;
+  }
+  if (typeof node !== "object") return;
+  const o = node as Record<string, any>;
+  const tag = typeof o.tag === "string" ? o.tag : "";
+  if (tag === "button" || tag === "action") return;   // action buttons are UI chrome, not body text
+  if (tag === "markdown" || tag === "lark_md" || tag === "plain_text") {
+    const s = typeof o.content === "string" ? o.content.trim() : typeof o.text === "string" ? o.text.trim() : "";
+    if (s) out.push(s);
+    return;
+  }
+  if (tag === "div") {
+    extractCardLines(o.text, out, depth + 1);
+    if (Array.isArray(o.fields)) {
+      for (const f of o.fields) extractCardLines(f?.text, out, depth + 1);
+    }
+    return;
+  }
+  if (tag === "collapsible_panel") {
+    const h = typeof o.header?.title?.content === "string" ? o.header.title.content.trim() : "";
+    if (h) out.push(h);
+    extractCardLines(o.elements, out, depth + 1);
+    return;
+  }
+  if (tag === "column_set") {
+    if (Array.isArray(o.columns)) {
+      for (const col of o.columns) extractCardLines(col?.elements, out, depth + 1);
+    }
+    return;
+  }
+  if (tag === "note") {
+    extractCardLines(o.elements, out, depth + 1);
+    return;
+  }
+  if (typeof o.content === "string" && o.content.trim()) {
+    out.push(o.content.trim());
+    return;
+  }
+  if (typeof o.text === "string" && o.text.trim()) {
+    out.push(o.text.trim());
+    return;
+  }
+  if (o.text && typeof o.text === "object") extractCardLines(o.text, out, depth + 1);
+  if (Array.isArray(o.elements)) extractCardLines(o.elements, out, depth + 1);
+}
+
+/** Extract readable summary text from a Feishu `interactive` card payload (JSON 2.0, JSON 1.0, or REST-converted rows). */
+export function interactiveText(j: Record<string, any>): string {
+  const lines: string[] = [];
+  const pushUnique = (s: unknown) => {
+    if (typeof s !== "string") return;
+    const t = s.trim();
+    if (t && lines[lines.length - 1] !== t) lines.push(t);
+  };
+  pushUnique(typeof j.title === "string" ? j.title : j.header?.title?.content);
+  pushUnique(j.header?.subtitle?.content);
+  if (Array.isArray(j.body?.elements)) extractCardLines(j.body.elements, lines);
+  if (Array.isArray(j.elements)) extractCardLines(j.elements, lines);
+  if (!lines.length) pushUnique(j.config?.summary?.content);
+  return lines.join("\n").trim();
+}
+
+/** `content` of an incoming message → plain text (text, post and interactive cards; other types become a [type] marker) */
 export function contentText(type: string | undefined, content: string | undefined): string {
   if (!content) return "";
   let j: any;
@@ -62,6 +134,9 @@ export function contentText(type: string | undefined, content: string | undefine
     const rows: any[][] = Array.isArray(body?.content) ? body.content : [];
     const text = rows.map((r) => (Array.isArray(r) ? r : []).map((n) => n?.text ?? (n?.tag === "at" ? `@${n.user_name ?? ""}` : "")).join("")).join("\n");
     return [body?.title, text].filter(Boolean).join("\n").trim();
+  }
+  if (type === "interactive" && j && typeof j === "object") {
+    return interactiveText(j) || "[interactive]";
   }
   return `[${type ?? "message"}]`;
 }

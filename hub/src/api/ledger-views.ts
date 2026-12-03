@@ -35,11 +35,95 @@ export function matterView(db: Db, r: Row, counts = true): Matter {
     reviewed_at: int(r.reviewed_at),
   };
   if (!counts) return m;
-  const n = (sql: string) => Number(db.one<{ n: number }>(sql, Number(r.id))?.n ?? 0);
+  const id = Number(r.id);
+  const childIds = db
+    .all<{ id: number }>("SELECT id FROM matters WHERE parent_id = ? AND status NOT IN ('merged','done','dropped')", id)
+    .map((x) => Number(x.id));
+  const fam = [id, ...childIds];
+  const qs = fam.map(() => "?").join(",");
+  const openAsks = Number(
+    db.one<{ n: number }>(`SELECT COUNT(*) AS n FROM events WHERE matter_id IN (${qs}) AND state = 'open' AND level IN ('reply','decide')`, ...fam)?.n ?? 0,
+  );
+  const pendingApprs = Number(
+    db.one<{ n: number }>(`SELECT COUNT(*) AS n FROM approvals WHERE matter_id IN (${qs}) AND status = 'pending'`, ...fam)?.n ?? 0,
+  );
+  const waitMeCount = openAsks + pendingApprs;
+  const waitThemCount = Number(
+    db.one<{ n: number }>(`SELECT COUNT(*) AS n FROM events WHERE matter_id IN (${qs}) AND state = 'open' AND level = 'watch'`, ...fam)?.n ?? 0,
+  );
+  const isClosed = ["done", "dropped", "merged", "reviewed"].includes(String(r.status));
+  const waitingOn: "me" | "them" | "both" | null = isClosed
+    ? null
+    : waitMeCount > 0 && waitThemCount > 0
+      ? "both"
+      : waitMeCount > 0
+        ? "me"
+        : waitThemCount > 0
+          ? "them"
+          : null;
+
+  let waitSince: number | null = null;
+  if (!isClosed && waitThemCount > 0) {
+    waitSince = int(db.one<{ t: number | null }>(`SELECT MIN(ts) AS t FROM events WHERE matter_id IN (${qs}) AND state = 'open' AND level = 'watch'`, ...fam)?.t);
+  } else if (!isClosed && waitMeCount > 0) {
+    const evTs = int(db.one<{ t: number | null }>(`SELECT MIN(ts) AS t FROM events WHERE matter_id IN (${qs}) AND state = 'open' AND level IN ('reply','decide')`, ...fam)?.t);
+    const apTs = int(db.one<{ t: number | null }>(`SELECT MIN(ts) AS t FROM approvals WHERE matter_id IN (${qs}) AND status = 'pending'`, ...fam)?.t);
+    const candidates = [evTs, apTs].filter((x): x is number => x != null);
+    waitSince = candidates.length ? Math.min(...candidates) : null;
+  }
+
+  let waitSummary: string | null = null;
+  if (!isClosed) {
+    const topAppr = pendingApprs > 0
+      ? db.one<{ title: string | null }>(`SELECT title FROM approvals WHERE matter_id IN (${qs}) AND status = 'pending' ORDER BY ts DESC, id DESC LIMIT 1`, ...fam)
+      : undefined;
+    if (topAppr?.title) {
+      waitSummary = red(String(topAppr.title).replace(/\s+/g, " ").trim())?.slice(0, 80) ?? null;
+    } else if (openAsks > 0) {
+      const topAsk = db.one<{ actor: string | null; summary: string }>(
+        `SELECT actor, summary FROM events WHERE matter_id IN (${qs}) AND state = 'open' AND level IN ('reply','decide')
+          ORDER BY CASE level WHEN 'decide' THEN 0 ELSE 1 END, ts DESC, id DESC LIMIT 1`,
+        ...fam,
+      );
+      if (topAsk) {
+        const line = `${topAsk.actor ? `${topAsk.actor}：` : ""}${String(topAsk.summary ?? "").replace(/\s+/g, " ").trim()}`;
+        waitSummary = red(line)?.slice(0, 80) ?? null;
+      }
+    } else if (waitThemCount > 0) {
+      const topWatch = db.one<{ actor: string | null; summary: string }>(
+        `SELECT actor, summary FROM events WHERE matter_id IN (${qs}) AND state = 'open' AND level = 'watch' ORDER BY ts DESC, id DESC LIMIT 1`,
+        ...fam,
+      );
+      if (topWatch) {
+        const line = `${topWatch.actor ? `${topWatch.actor}：` : ""}${String(topWatch.summary ?? "").replace(/\s+/g, " ").trim()}`;
+        waitSummary = red(line)?.slice(0, 80) ?? null;
+      }
+    }
+  }
+
+  const tag = `%"m${id}"%`;
+  const autoOps = db.all<{ id: number; kind: string; undo_json: string | null; undone_at: number | null }>(
+    "SELECT id, kind, undo_json, undone_at FROM matter_ops WHERE by = 'auto_tidy' AND touches_json LIKE ? ORDER BY id DESC LIMIT 10",
+    tag,
+  );
+  const autoCreated = autoOps.some((o) => o.kind === "auto_create" && o.undone_at == null);
+  const latestOp = db.one<{ id: number; by: string; undo_json: string | null }>(
+    "SELECT id, by, undo_json FROM matter_ops WHERE undone_at IS NULL AND touches_json LIKE ? ORDER BY id DESC LIMIT 1",
+    tag,
+  );
+  const lastAutoOpId = latestOp && latestOp.by === "auto_tidy" && latestOp.undo_json != null ? String(latestOp.id) : null;
+
   return {
     ...m,
-    open_events: n("SELECT COUNT(*) AS n FROM events WHERE matter_id = ? AND state = 'open' AND level IN ('reply','decide')"),
-    children: n("SELECT COUNT(*) AS n FROM matters WHERE parent_id = ? AND status NOT IN ('merged','done','dropped')"),
+    open_events: openAsks,
+    children: childIds.length,
+    waiting_on: waitingOn,
+    wait_me_count: waitMeCount,
+    wait_them_count: waitThemCount,
+    wait_since: waitSince,
+    wait_summary: waitSummary,
+    auto_created: autoCreated,
+    last_auto_op_id: lastAutoOpId,
   };
 }
 

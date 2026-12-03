@@ -91,7 +91,8 @@ type Pair   = { t: "pair"; secret: string; public_key: string; name: string; pla
 | `POST /api/v1/approvals/:id/snooze { until: tonight|morning|monday }` | 暂缓 | 乐观 |
 | `POST /api/v1/approvals/:id/retry {}` | 对已批外发卡在投递失败（`failed`/`unrouted`）后原地重入队，复用已批正文；严拒 `unknown`/`sent`/`queued`/`sending`/`expired`（#125） | 确认后才算 + 乐观锁 |
 | `GET/POST /api/v1/tasks`、`POST /api/v1/tasks/:id/{steer,stop,cancel,move}` | 派活、插话、停、取消、换机器 | 确认后才算（插话乐观） |
-| `GET /api/v1/matters`、`GET /api/v1/events`、`PATCH /api/v1/events/:id` | 事和事件 | 乐观 |
+| `GET /api/v1/matters`、`GET /api/v1/events`、`PATCH /api/v1/events/:id` | 事和事件（`Matter` 可选携带 `waiting_on`、`wait_me_count`、`wait_them_count`、`wait_since`、`wait_summary`、`auto_created`、`last_auto_op_id`，#136） | 乐观 |
+| `POST /api/v1/tidy/run { days? }` | 手动立即执行两层自动整理（返回新立事项、归入事件、关联线程、过滤噪音、收口要盯与降级状态，#136） | 确认后才算 |
 | `GET /api/v1/timeline?from=&to=` | 时间线（personal，§读5.1） | — |
 | `GET /api/v1/persons`、`GET /api/v1/self/*`、`GET /api/v1/readings`、`/crosschecks`、`/outlooks`、`/reviews`、`/body` | 读、参、觉 | — |
 | `GET /api/v1/learned`、`POST /api/v1/learned/:id/veto` | 学到的、否掉（§进3.2） | 确认后才算 |

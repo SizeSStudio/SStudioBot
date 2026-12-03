@@ -12,6 +12,7 @@ import { useEntity, useList } from '../../../app/src/store/hooks.ts'
 import { Icon } from '../lib/icons.tsx'
 import {
   formatDualReflectionNote,
+  formatWaitDuration,
   matterDomainLabel,
   matterDomainToNoteDomain,
   matterStatusMeta,
@@ -151,6 +152,16 @@ export function MatterDetailView({
     [data?.ops],
   )
 
+  const openWaitMeEvents = useMemo(
+    () => (data?.events ?? []).filter((e) => e.state === 'open' && (e.level === 'decide' || e.level === 'reply')).slice(0, 3),
+    [data?.events],
+  )
+
+  const openWaitThemEvents = useMemo(
+    () => (data?.events ?? []).filter((e) => e.state === 'open' && e.level === 'watch').slice(0, 3),
+    [data?.events],
+  )
+
   const handleRefreshAll = useCallback(() => {
     reload()
     setTimelineTick((t) => t + 1)
@@ -217,10 +228,18 @@ export function MatterDetailView({
     if (res.ok) handleRefreshAll()
   }
 
-  const changeStatus = async (nextStatus: 'active' | 'paused' | 'done') => {
+  const changeStatus = async (nextStatus: 'active' | 'paused' | 'done' | 'dropped', why?: string) => {
     if (matter.status === nextStatus) return
-    const res = await w5.regroup(matter.id, { op: 'status', status: nextStatus })
+    const res = await w5.regroup(matter.id, { op: 'status', status: nextStatus, ...(why ? { why } : {}) })
     if (res.ok) handleRefreshAll()
+  }
+
+  const undoAutoTidy = async () => {
+    if (!matter.last_auto_op_id) return
+    const res = await w5.undoMatterOp(matter.last_auto_op_id)
+    if (!res.ok) return
+    if (matter.auto_created) onBack()
+    else handleRefreshAll()
   }
 
   const submitReflection = async () => {
@@ -441,9 +460,88 @@ export function MatterDetailView({
                   </p>
                 ) : (
                   <p className="text-xs text-[var(--ink-tertiary)] leading-relaxed">
-                    尚未设定完成标准，可在事项对话中约定为何做、做到哪算了结。
+                    尚未设定发心与完成标准，可在事项对话中约定为何做、做到哪算了结。
                   </p>
                 )}
+              </div>
+
+              <div data-testid="matter-followup-posture" className="pt-3 border-t border-[var(--border-subtle)] flex flex-col gap-2.5">
+                <div className="text-[11px] font-medium text-[var(--ink-tertiary)]">跟进态势（等你 / 等对方）</div>
+                <div data-testid="matter-wait-me-list" className="flex flex-col gap-1.5">
+                  <div className="text-[11px] text-[var(--status-warn)] font-medium">
+                    等你处理（{openWaitMeEvents.length + pendingApprovals.length}）
+                  </div>
+                  {openWaitMeEvents.length === 0 && pendingApprovals.length === 0 ? (
+                    <div className="text-[11px] text-[var(--ink-tertiary)]">眼下暂无需要你回复或拍板的条目</div>
+                  ) : (
+                    <>
+                      {pendingApprovals.slice(0, 3).map((ap) => (
+                        <button
+                          key={`ap:${ap.id}`}
+                          type="button"
+                          onClick={() => onSelect({ kind: 'approval', id: ap.id })}
+                          className="w-full text-left px-2 py-1.5 rounded-[var(--r-inset)] bg-[var(--status-pending-bg)] hover:bg-[var(--status-warn)]/15 text-[11.5px] text-[var(--ink-primary)] transition-colors truncate"
+                        >
+                          待审批：{ap.title || `审批 #${ap.id}`}
+                        </button>
+                      ))}
+                      {openWaitMeEvents.map((ev) => (
+                        <div
+                          key={`me:${ev.id}`}
+                          className="flex items-start justify-between gap-2 px-2 py-1.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)] text-[11.5px]"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[var(--ink-primary)] leading-snug break-words">
+                              {ev.actor ? `${ev.actor}：` : ''}{ev.summary}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void w5.patchEvent(ev.id, { state: 'done' }).then(() => handleRefreshAll())}
+                            className="text-[11px] text-[var(--accent)] hover:underline shrink-0"
+                          >
+                            已回
+                          </button>
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+
+                <div data-testid="matter-wait-them-list" className="flex flex-col gap-1.5">
+                  <div className="text-[11px] text-[var(--accent)] font-medium">
+                    等对方（{openWaitThemEvents.length}）
+                  </div>
+                  {openWaitThemEvents.length === 0 ? (
+                    <div className="text-[11px] text-[var(--ink-tertiary)]">当前无等待对方回复或交付的条目</div>
+                  ) : (
+                    openWaitThemEvents.map((ev) => {
+                      const waitDur = formatWaitDuration(ev.ts)
+                      return (
+                        <div
+                          key={`them:${ev.id}`}
+                          className="flex items-start justify-between gap-2 px-2 py-1.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)] text-[11.5px]"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[var(--ink-primary)] leading-snug break-words">
+                              {ev.actor ? `${ev.actor}：` : ''}{ev.summary}
+                            </div>
+                            <div className="text-[10.5px] text-[var(--ink-tertiary)] mt-0.5">
+                              {[ev.place, waitDur].filter(Boolean).join(' · ')}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void w5.patchEvent(ev.id, { state: 'done' }).then(() => handleRefreshAll())}
+                            className="text-[11px] text-[var(--accent)] hover:underline shrink-0"
+                          >
+                            已收口
+                          </button>
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
               </div>
 
               <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-col gap-2">
@@ -491,6 +589,28 @@ export function MatterDetailView({
                   >
                     办完
                   </button>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
+                  <button
+                    type="button"
+                    data-testid="matter-status-dropped"
+                    disabled={Boolean(matterBusy) || matter.status === 'dropped'}
+                    onClick={() => void changeStatus('dropped', '单事页放下')}
+                    className="text-[11px] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] hover:underline disabled:opacity-45"
+                  >
+                    放下此事
+                  </button>
+                  {matter.last_auto_op_id ? (
+                    <button
+                      type="button"
+                      data-testid="matter-detail-undo-auto"
+                      disabled={Boolean(matterBusy)}
+                      onClick={() => void undoAutoTidy()}
+                      className="text-[11px] text-[var(--accent)] hover:underline disabled:opacity-45"
+                    >
+                      撤销自动整理
+                    </button>
+                  ) : null}
                 </div>
                 {matter.status === 'paused' ? (
                   <p className="text-[11px] text-[var(--ink-tertiary)] leading-relaxed">

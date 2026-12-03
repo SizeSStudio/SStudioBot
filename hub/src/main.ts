@@ -80,6 +80,7 @@ import { runImprove, type ImproveJob } from "./improve/run.ts";
 import { proxyLlm } from "./improve/llm.ts";
 import { jobsConf } from "./config/load.ts";
 import { ledgerHandlers, ledgerHooks, ledgerTexts, morningLedgerText } from "./ledgers/jobs.ts";
+import { runTidy, shouldRunStartupTidy } from "./ledgers/tidy.ts";
 import { registerLedgerTools } from "./ledgers/tools.ts";
 import { setLedgerComplete } from "./ledgers/model.ts";
 import { setImportComplete } from "./ledgers/imports.ts";
@@ -237,8 +238,21 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
   });
   side.triage = triage;
   scheduler.start(); sentinel.start(); sources.start(); triage.start();
+  const startupTidyTimer = setTimeout(() => {
+    if (stopped) return;
+    try {
+      if (!shouldRunStartupTidy()) return;
+      void runTidy({ reason: "startup", windowDays: 14 }).catch((e) =>
+        log("main", "startup auto-tidy failed", { err: String((e as Error)?.message ?? e).slice(0, 200) }),
+      );
+    } catch (e) {
+      log("main", "startup auto-tidy check failed", { err: String((e as Error)?.message ?? e).slice(0, 200) });
+    }
+  }, 6_000);
+  startupTidyTimer.unref?.();
   return async () => {
     stopped = true;
+    clearTimeout(startupTidyTimer);
     unsubConfig();
     unsubSecret();
     await feishuSync;

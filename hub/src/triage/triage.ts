@@ -21,7 +21,9 @@ import { localStamp } from "../time.ts";
 import { activationOf } from "../channels/feishu/observer.ts";
 import type { Lark } from "../channels/feishu/user.ts";
 import { ownerFeishu, ownerName, quietConf, waitMinutes } from "../ledgers/conf.ts";
-import { closeAnswered, isOpenAsk, maxLevel, needsHim, recordEvent, requeueVoidedDrafts, resolveEventMatter, responseTo, settleFromApprovals, triageMatterContext, type EventIn } from "../ledgers/events.ts";
+import { closeAnswered, isOpenAsk, maxLevel, needsHim, recordEvent, requeueVoidedDrafts, resolveEventMatter, responseTo, settleFromApprovals, settleProgressedWatches, triageMatterContext, type EventIn } from "../ledgers/events.ts";
+import { MAIN_OPEN } from "../ledgers/matters.ts";
+import { lastAutoTidyAt, runTidy } from "../ledgers/tidy.ts";
 import { ownerTurn, OWNER_LANE } from "../timers/schedule.ts";
 import { tuningVersion } from "../memory/tuning.ts";
 import { importActive } from "../import/quiet.ts";
@@ -82,6 +84,7 @@ export const readByMe = (lark: Lark) => async (ids: string[]): Promise<Set<strin
 export class Triage {
   #busy = false;
   #timer?: NodeJS.Timeout;
+  #tidyTimer?: NodeJS.Timeout;
   #d: TriageDeps;
   constructor(d: TriageDeps = {}) { this.#d = d; }
 
@@ -103,7 +106,32 @@ export class Triage {
     }
     this.#timer = setInterval(() => void this.tick(), TICK_MS);
   }
-  stop() { clearInterval(this.#timer); }
+  stop() {
+    clearInterval(this.#timer);
+    if (this.#tidyTimer) {
+      clearTimeout(this.#tidyTimer);
+      this.#tidyTimer = undefined;
+    }
+  }
+
+  #scheduleAutoTidy() {
+    if (this.#d.historical || this.#tidyTimer) return;
+    const openMains = Number(one(`SELECT COUNT(*) n FROM matters WHERE ${MAIN_OPEN}`)?.n ?? 0);
+    let delayMs: number;
+    if (openMains === 0) {
+      delayMs = 2_500;
+    } else {
+      if (Date.now() - lastAutoTidyAt() < 3 * 60_000) return;
+      delayMs = 10_000;
+    }
+    this.#tidyTimer = setTimeout(() => {
+      this.#tidyTimer = undefined;
+      void runTidy({ reason: "triage", windowDays: 14 }).catch((e) =>
+        log("triage", "auto tidy failed", { err: String((e as Error)?.message ?? e).slice(0, 200) }),
+      );
+    }, delayMs);
+    this.#tidyTimer.unref?.();
+  }
 
   async tick() {
     if (this.#busy) return;
@@ -207,6 +235,14 @@ export class Triage {
       for (const m of ev.msg_ids ?? []) { run("UPDATE messages SET event_id=? WHERE id=?", id, m); eventTs.set(m, ev.ts); }
     }
     closeAnswered(chat, ids);
+    settleProgressedWatches(chat, ids);
+    if (!this.#d.historical && ids.length) {
+      const hasLooseOpen = !!one(
+        `SELECT 1 FROM events WHERE id IN (${ids.map(() => "?").join(",")}) AND matter_id IS NULL AND state='open' LIMIT 1`,
+        ...ids,
+      );
+      if (hasLooseOpen) this.#scheduleAutoTidy();
+    }
     // the window runs from when it was said (the event's last message, so one event comes due together), not from now
     const finalActions = todo.map((r) => String(one("SELECT triage_action a FROM messages WHERE id=?", r.id)?.a));
     const actionCounts: Record<string, number> = {};

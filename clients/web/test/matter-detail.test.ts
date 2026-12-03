@@ -9,6 +9,8 @@ import {
   buildMatterLookups,
   buildSidebarThreadGroups,
   formatDualReflectionNote,
+  formatMatterFollowupMeta,
+  groupMattersByPosture,
   matterDomainToNoteDomain,
   matterStatusMeta,
   selectMatterPendingApprovals,
@@ -352,5 +354,98 @@ test('static guardrails: all #124 data-testids, PD-03 Vision calibration, 4-tab 
     assert.equal(/dangerouslySetInnerHTML|\.innerHTML\b/.test(src), false, `${name} must not inject raw HTML`)
     assert.equal(/<iframe[\s>]/i.test(src), false, `${name} must not embed iframes`)
     assert.equal(/<a[\s>]/.test(src), false, `${name} must not render raw <a> links`)
+  }
+})
+
+test('Issue #136: groupMattersByPosture orders wait_me → wait_them → in_progress → paused → settled and omits empty buckets', () => {
+  const now = 1_750_000_000_000
+  const matters: Matter[] = [
+    makeMatter({ id: '1', title: '先搁着的旧事', status: 'paused', last_activity_at: now - 1_000 }),
+    makeMatter({ id: '2', title: '进行中但无等待', status: 'active', waiting_on: null, wait_me_count: 0, wait_them_count: 0, last_activity_at: now - 2_000 }),
+    makeMatter({ id: '3', title: '等对方发报价', status: 'active', waiting_on: 'them', wait_me_count: 0, wait_them_count: 1, wait_since: now - 3 * 86_400_000, last_activity_at: now - 3_000 }),
+    makeMatter({ id: '4', title: '等你回又等对方', status: 'active', waiting_on: 'both', wait_me_count: 2, wait_them_count: 1, last_activity_at: now - 5_000 }),
+    makeMatter({ id: '5', title: '等你拍板的新事', status: 'active', waiting_on: 'me', wait_me_count: 1, wait_them_count: 0, last_activity_at: now - 500 }),
+    makeMatter({ id: '6', title: '已放下的事', status: 'dropped', last_activity_at: now - 10_000 }),
+  ]
+
+  const sections = groupMattersByPosture(matters)
+  assert.deepEqual(
+    sections.map((s) => s.key),
+    ['wait_me', 'wait_them', 'in_progress', 'paused', 'settled'],
+  )
+  assert.deepEqual(sections[0]!.items.map((m) => m.id), ['5', '4'], 'wait_me sorted by last_activity_at desc')
+  assert.deepEqual(sections[1]!.items.map((m) => m.id), ['3'])
+  assert.deepEqual(sections[2]!.items.map((m) => m.id), ['2'])
+  assert.deepEqual(sections[3]!.items.map((m) => m.id), ['1'])
+  assert.deepEqual(sections[4]!.items.map((m) => m.id), ['6'])
+
+  // Empty buckets must be omitted
+  const onlyWaitThem = groupMattersByPosture([matters[2]!])
+  assert.deepEqual(onlyWaitThem.map((s) => s.key), ['wait_them'])
+})
+
+test('Issue #136: formatMatterFollowupMeta formats wait counts, wait duration, and activity timestamps cleanly', () => {
+  const now = 1_750_000_000_000
+  const both = formatMatterFollowupMeta(
+    makeMatter({
+      wait_me_count: 2,
+      wait_them_count: 1,
+      wait_since: now - 2 * 86_400_000,
+      last_activity_at: now - 86_400_000,
+    }),
+    now,
+  )
+  assert.equal(both.waitMe, 2)
+  assert.equal(both.waitThem, 1)
+  assert.equal(both.waitDurationLabel, '已等 2 天')
+  assert.equal(both.activityLabel, '1 天前动静')
+  assert.equal(both.compactSummary, '等你 2 · 等对方 1 · 1 天前动静')
+
+  const waitThem = formatMatterFollowupMeta(
+    makeMatter({
+      wait_me_count: 0,
+      wait_them_count: 1,
+      wait_since: now - 3 * 86_400_000,
+      last_activity_at: now - 5 * 3_600_000,
+    }),
+    now,
+  )
+  assert.equal(waitThem.compactSummary, '等对方 1（已等 3 天） · 5 小时前动静')
+})
+
+test('Issue #136: WorkView & MatterDetailView include all new data-testids and obey PD-02/PD-03 guardrails', () => {
+  const workSrc = readFileSync(path.join(webSrc, 'views/WorkView.tsx'), 'utf8')
+  const detailSrc = readFileSync(path.join(webSrc, 'components/MatterDetailView.tsx'), 'utf8')
+
+  for (const tid of [
+    'data-testid="work-tidy-now-btn"',
+    'data-testid="work-tidy-summary-banner"',
+    'data-testid={`matter-section-${sec.key}`}',
+    'data-testid={`matter-wait-badge-${m.id}`}',
+    'data-testid={`matter-undo-auto-${m.id}`}',
+    'data-testid={`matter-drop-${m.id}`}',
+    'data-testid={`matter-card-${m.id}`}',
+    'data-testid="work-events-section"',
+    'data-testid="events-filter-open"',
+    'data-testid="events-filter-all"',
+    'data-testid={`event-watch-${ev.id}`}',
+  ]) {
+    assert.ok(workSrc.includes(tid), `WorkView must include ${tid}`)
+  }
+
+  for (const tid of [
+    'data-testid="matter-followup-posture"',
+    'data-testid="matter-wait-me-list"',
+    'data-testid="matter-wait-them-list"',
+    'data-testid="matter-status-dropped"',
+    'data-testid="matter-detail-undo-auto"',
+  ]) {
+    assert.ok(detailSrc.includes(tid), `MatterDetailView must include ${tid}`)
+  }
+
+  for (const [name, src] of [['WorkView.tsx', workSrc], ['MatterDetailView.tsx', detailSrc]] as const) {
+    assert.equal(src.includes('\u4e3b\u4eba'), false, `${name} must not contain banned honorific`)
+    assert.equal(/dangerouslySetInnerHTML|\.innerHTML\b/.test(src), false, `${name} must not inject raw HTML`)
+    assert.equal(/progress-bar|完成率|优先级/.test(src), false, `${name} must not contain heavy kanban/KPI terms`)
   }
 })

@@ -184,3 +184,127 @@ export function buildMatterLookups(matters: readonly Matter[]): {
   }
   return { titleMap, domainMap }
 }
+
+// ── Issue #136 (US-27): Restrained Follow-up Posture Grouping & Duration Formatting ────────────────────────────
+
+export type MatterPostureBucket = 'wait_me' | 'wait_them' | 'in_progress' | 'paused' | 'settled'
+
+export type MatterPostureSection = {
+  key: MatterPostureBucket
+  label: string
+  items: Matter[]
+}
+
+const POSTURE_ORDER: readonly { key: MatterPostureBucket; label: string }[] = [
+  { key: 'wait_me', label: '等你处理' },
+  { key: 'wait_them', label: '等对方' },
+  { key: 'in_progress', label: '进行中' },
+  { key: 'paused', label: '先搁着' },
+  { key: 'settled', label: '已收尾 / 已放下' },
+]
+
+const SETTLED_STATUSES = new Set(['done', 'reviewed', 'dropped', 'merged'])
+
+/**
+ * Group matters into calm posture buckets (等你处理 → 等对方 → 进行中 → 先搁着 → 已收尾 / 已放下).
+ * Within each bucket, sort by most recent activity descending. Empty buckets are omitted.
+ */
+export function groupMattersByPosture(matters: readonly Matter[]): MatterPostureSection[] {
+  const buckets = new Map<MatterPostureBucket, Matter[]>([
+    ['wait_me', []],
+    ['wait_them', []],
+    ['in_progress', []],
+    ['paused', []],
+    ['settled', []],
+  ])
+
+  for (const m of matters) {
+    if (SETTLED_STATUSES.has(m.status)) {
+      buckets.get('settled')!.push(m)
+      continue
+    }
+    if (m.status === 'paused') {
+      buckets.get('paused')!.push(m)
+      continue
+    }
+    const waitMe =
+      m.waiting_on === 'me' ||
+      m.waiting_on === 'both' ||
+      (m.waiting_on === undefined && (m.wait_me_count ?? m.open_events ?? 0) > 0)
+    if (waitMe) {
+      buckets.get('wait_me')!.push(m)
+      continue
+    }
+    const waitThem = m.waiting_on === 'them' || (m.wait_them_count ?? 0) > 0
+    if (waitThem) {
+      buckets.get('wait_them')!.push(m)
+      continue
+    }
+    buckets.get('in_progress')!.push(m)
+  }
+
+  const byRecent = (a: Matter, b: Matter) =>
+    (b.last_activity_at ?? b.opened_at ?? 0) - (a.last_activity_at ?? a.opened_at ?? 0)
+
+  const sections: MatterPostureSection[] = []
+  for (const spec of POSTURE_ORDER) {
+    const items = buckets.get(spec.key)!
+    if (!items.length) continue
+    sections.push({ key: spec.key, label: spec.label, items: [...items].sort(byRecent) })
+  }
+  return sections
+}
+
+export function formatWaitDuration(since: number | null | undefined, now = Date.now()): string | null {
+  if (since == null || !Number.isFinite(since)) return null
+  const diff = Math.max(0, now - since)
+  const DAY_MS = 86_400_000
+  const HOUR_MS = 3_600_000
+  if (diff >= DAY_MS) return `已等 ${Math.floor(diff / DAY_MS)} 天`
+  if (diff >= HOUR_MS) return `已等 ${Math.floor(diff / HOUR_MS)} 小时`
+  return '刚刚'
+}
+
+export type MatterFollowupMeta = {
+  waitMe: number
+  waitThem: number
+  waitDurationLabel: string | null
+  activityLabel: string
+  compactSummary: string
+}
+
+export function formatMatterFollowupMeta(m: Matter, now = Date.now()): MatterFollowupMeta {
+  const waitMe = m.wait_me_count ?? m.open_events ?? 0
+  const waitThem = m.wait_them_count ?? 0
+  const waitDurationLabel = formatWaitDuration(m.wait_since, now)
+
+  const activityTs = m.last_activity_at ?? m.opened_at
+  let activityLabel = ''
+  if (activityTs != null && Number.isFinite(activityTs)) {
+    const diff = Math.max(0, now - activityTs)
+    const DAY_MS = 86_400_000
+    const HOUR_MS = 3_600_000
+    if (diff < HOUR_MS) activityLabel = '刚刚动静'
+    else if (diff < DAY_MS) activityLabel = `${Math.floor(diff / HOUR_MS)} 小时前动静`
+    else activityLabel = `${Math.floor(diff / DAY_MS)} 天前动静`
+  }
+
+  const parts: string[] = []
+  if (waitMe > 0 && waitThem > 0) {
+    parts.push(`等你 ${waitMe}`)
+    parts.push(`等对方 ${waitThem}`)
+  } else if (waitMe > 0) {
+    parts.push(waitDurationLabel && waitDurationLabel !== '刚刚' ? `等你 ${waitMe}（${waitDurationLabel}）` : `等你 ${waitMe}`)
+  } else if (waitThem > 0) {
+    parts.push(waitDurationLabel && waitDurationLabel !== '刚刚' ? `等对方 ${waitThem}（${waitDurationLabel}）` : `等对方 ${waitThem}`)
+  }
+  if (activityLabel) parts.push(activityLabel)
+
+  return {
+    waitMe,
+    waitThem,
+    waitDurationLabel,
+    activityLabel,
+    compactSummary: parts.join(' · '),
+  }
+}

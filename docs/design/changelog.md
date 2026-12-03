@@ -2,6 +2,13 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 需要跟进事项的自动整理重构与「等你 / 等对方」活状态追踪（#136，2026-12-03）
+更新 §读2.5、§读3.2（同步更新 `tech/02-protocol.md`）：
+- **打破 0 事项冷启动死锁与两层协同自动整理**：拆除 `hub/src/ledgers/tidy.ts` `if (!matters.size) return 0` 短路并升级签名版本前缀 `v2:auto_tidy`，落地「Layer 1 确定性轻量规则 + Layer 2 模型语义聚类」两层协同引擎与模块级单飞防重入锁。支持 1 次高信号待办或 2 次同话头讨论自动成事、精确/高相似自动归入已有事项及绑定独立桌面话题线程（`console:t:*`，绝不触碰 `console:main` / `feishu:dm:owner` / `task:*`）；自动建事严守只写客观标题、`## 关键人`、`## 事实盘点`，`close_condition` 保持 `null`、`## 发心` 与 `## 方向` 100% 留空；跨已有主线合并与归属歧义仍留 `matter_reviews` 轻问。接入 Hub 启动 6s 存量补跑、Triage 高信号防抖/冷却触发、定时 `matter_review` 与客户端 `POST /api/v1/tidy/run` 四路触发，全链路写入 `action_traces`（`category='triage'`，模型失败降级时终态为 `done` 不误亮红灯）。
+- **播报噪音过滤与 100% 可撤销 / 放下防复活闭环**：`hub/src/ledgers/events.ts` 新增确定性播报噪音识别（`isBroadcastNoiseEvent`、`autoTidyFingerprints`、`isMutedByDismissal`），在入库、`topicCandidates` 与自动整理三处共同拦截机器播报与定时统计日报；`hub/src/ledgers/matter-ops.ts` 新增可逆 `autoCreateMatter` / `autoAttachToMatter`，撤销 `auto_tidy` 操作或将事项标为 `dropped`（放下）时收口挂靠 `open` 事件并写入 `dismissals(kind='auto_tidy')` 杜绝重建，撤销放下或恢复后自动 `lifted`。
+- **`watch` 不沉底与「等你 / 等对方」精确追踪**：非噪音 `watch` 事件入库默认 `state='open'`，`needsHim` 保持仅限 `reply|decide` 不造成提醒轰炸；`markReplied` 仅关闭 `reply|decide` 防止本人回「好的」误关 `watch`；新增 `settleProgressedWatches` 在对方推进新 `reply/decide/decision` 时自动收口旧 `watch` 并写可撤销 `matter_ops`；事件状态变化通过 `touchEventMatters` 实时发出 `matter` 流帧；`matter-timeline.ts` 的 `waiting` 纳入 `open watch`。
+- **协议纯加法与桌面端克制呈现**：`Matter` 新增 7 个可选跟进与自动整理字段，`protocol/api/ledgers.ts` 新增 `TidyRunReq`/`TidyRunRes` 并注册 `POST /api/v1/tidy/run`（`confirmed`）；`clients/web` 在「在办的事」落地「等你处理 / 等对方 / 进行中 / 先搁着」四档分组卡片流、顶栏「立即整理」按钮与结果提示条、卡片一键「撤销 / 放下」及收件角标去噪；`MatterDetailView` 保持「发心」留白，右栏新增「等你 / 等对方」明细与一键收口、`放下此事`、`撤销自动整理`。未修改 SQLite 表结构，未放宽任何外部发送闸门或 D 级红线。
+
 ### 桌面端三段式审批卡与外发失败留置/救急回执（#125，2026-12-03）
 更新 §底3.3（同步更新 `tech/02-protocol.md`）：
 - **协议与受控重试接口（严格加法）**：`protocol/api/write.ts` 新增 `ApprovalRetryReq` 并在 `WRITES` 注册 `POST /api/v1/approvals/:id/retry`（`confirmed + locked`），同步登记至 `protocol/schemas.ts`。后端 `hub/src/approvals.ts` 实现 `retryApproval`，仅本人客户端可调用，对已批 `send` 卡在 `outbox.status ∈ {failed, unrouted}` 时原地 `UPDATE` 原 `outbox` 行重入队（保留原 `id` 与 `idem_key`，绝不插入第二行、绝不篡改已批准正文与目标，必要时同步续期 `send_by` / `expires_at`），写入 `action_traces` 留痕并通过 `triggerOutbox()` 即时唤醒投递；对 `unknown`、`sent`、`queued`、`sending`、`streaming`、`expired` 及非 `approved` / 非 `send` 卡按状态准入矩阵硬拒（409/410/400/404/403），严守 §底3.3。

@@ -82,7 +82,7 @@ export function localItems(db: Db, ids: number[]): TimelineItem[] {
       meta: {
         level: String(e.level), state: String(e.state), event_kind: String(e.kind), matter_id: Number(e.matter_id),
         link: isHttp(e.link) ? String(e.link) : null,
-        waiting: e.state === "open" && (e.level === "reply" || e.level === "decide"),
+        waiting: e.state === "open" && (e.level === "reply" || e.level === "decide" || e.level === "watch"),
       },
     });
   }

@@ -37,7 +37,19 @@ export function makeActions(w: Writes, store: Store, me: () => string | null, no
     patchThread(id: string, patch: ThreadPatchReq): Promise<WriteResult> {
       return w.write({
         method: "PATCH", path: `/api/v1/threads/${enc(id)}`, body: patch, target: refOf("thread", id),
-        patches: () => [{ entity: "thread", id, fn: (b) => (b ? { ...(b as Thread), ...patch } : b) }],
+        patches: () => [{
+          entity: "thread", id,
+          fn: (b) => {
+            if (!b) return b;
+            const next: Thread = { ...(b as Thread), ...patch };
+            // moving it between matters (#160): the hub works out the mainline; until then group by the matter itself
+            if (patch.matter_id !== undefined) {
+              next.kind = patch.matter_id === null ? "general" : "matter";
+              next.mainline_id = patch.matter_id === null ? null : undefined;
+            }
+            return next;
+          },
+        }],
       });
     },
     /** I typed this into a thread; it shows as sending (and 排队中 behind a running turn) until its row arrives. */

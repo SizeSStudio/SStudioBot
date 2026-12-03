@@ -63,11 +63,16 @@ export type ThreadCreateReq = z.infer<typeof ThreadCreateReq>;
 export const ThreadRes = z.object({ thread: Thread });
 export type ThreadRes = z.infer<typeof ThreadRes>;
 
-/** PATCH /api/v1/threads/:id — rename (null clears), pin, archive / reopen. The domain can't change here. */
+/**
+ * PATCH /api/v1/threads/:id — rename (null clears), pin, archive / reopen, and (#160) move the thread under a matter /
+ * mainline (`matter_id`, null unbinds). The domain can't change here: a work thread can't go under a personal matter
+ * (409). Only console threads (`console:t:*`) can be moved; Feishu mirrors, task threads and the main thread can't.
+ */
 export const ThreadPatchReq = z.object({
   title: z.string().trim().min(1).max(200).nullable().optional(),
   pinned: z.boolean().optional(),
   status: z.enum(["open", "archived"]).optional(),
+  matter_id: z.number().int().positive().nullable().optional(),
 });
 export type ThreadPatchReq = z.infer<typeof ThreadPatchReq>;
 
@@ -192,6 +197,7 @@ export const WRITES: Readonly<Record<string, { kind: WriteKind; locked?: true }>
   // W5 读参觉改 (bodies in api/ledgers.ts). Previews (imports/preview, config form/preview) write nothing: not here.
   "PATCH /api/v1/events/:id": { kind: "optimistic" },
   "POST /api/v1/matters/:id/regroup": { kind: "confirmed" },
+  "POST /api/v1/matters": { kind: "confirmed" },
   "POST /api/v1/matter-ops/:id/undo": { kind: "confirmed" },
   "POST /api/v1/matters/:id/kb": { kind: "confirmed" },
   "POST /api/v1/matters/:id/kb/unbind": { kind: "confirmed" },

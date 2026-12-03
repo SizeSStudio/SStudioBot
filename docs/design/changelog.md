@@ -2,6 +2,12 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 主线作为 Project 管理（#160，2026-12-03）
+更新 §读3.1、§读3.2（同步更新 `tech/02-protocol.md`）：
+- **协议纯加法**：`PATCH /api/v1/threads/:id` 加 `matter_id`（null 解绑），只有 `console:t:*` 对话能改挂，工作对话挂私事 409；新增 `POST /api/v1/matters { title, parent_id?, domain?, why? }` 亲手开主线或子事（子事跟主线 domain、只一层），记 `matter_ops` kind `create`，可撤销。
+- **工作台**：「在办的事」默认按主线分组（可切回按状态），主线卡片可折叠，显示子事数、对话数、最近动静；可移入 / 移出主线、建主线和子事、从主线或子事发起绑定的新对话。对话头可改挂主线 / 子事；侧栏按主线分组时标出对话挂的子事。
+- **整理主线优先**：模型输入先列打开的主线和子事，`new_matters` 可带同 domain 的 `parent`；规则兜底按标题 / keys 找唯一明确的同 domain 主线挂成子事。签名前缀升为 `v3:auto_tidy`。auto-title 还不在 main 上，主线优先留到它合并时一起做。
+
 ### Orca 式单一真相 MCP 清单跨引擎下发与本机存储分项观测/缓存清理（#145，2026-12-03）
 更新 §办3.2、§底3.9（同步更新 `tech/02-protocol.md`）：
 - **单一真相外部 MCP 清单（`mcp.yaml`）**：复现既有 `SCHEMAS` / `FORM_SPECS` / `widening()` 配置闭环，新增独立 D 级配置文件 `mcp.yaml`（`inject_untread`、`conflict_policy: untread|native`、`soft_tool_limit` 及 `servers` 列表），支持 `stdio` 与 streamable `http` 外部 MCP 服务、按引擎过滤、单轮工具数软提醒及 409 `need_ack` 放宽确认。凭证仅按名称引用 `secrets.env`（`secret_env`、`secret_env_map`、`bearer_secret`，仅限主进程同机使用）或节点本机环境变量名白名单（`host_env_refs`），Schema 与运行期统一复用 `ownSecrets()` / `isOwnSecret()` 硬拦截明文密钥、URL 内嵌密码、保留名（`untread`/`ut`/`sbot`/`untread-kb`/`ut-kb`/`sbot-kb`）及全部主进程自有密钥（含模型端点 `key_ref`、`FEISHU_*`、`FCM_*`、`RELAY_TOKEN`），并纳入 `secrets-edit.ts` `usedBy()` 追踪。

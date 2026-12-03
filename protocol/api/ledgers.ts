@@ -103,6 +103,18 @@ export const MatterRegroupReq = z.object({
   why: z.string().max(500).optional(),
 });
 export type MatterRegroupReq = z.infer<typeof MatterRegroupReq>;
+/**
+ * POST /api/v1/matters (#160) — open a matter by hand: a new mainline, or with `parent_id` a 子事 under that mainline
+ * (a 子事's id means its mainline; the 子事 takes the mainline's domain, `domain` is ignored then). Logged in
+ * matter_ops as `create`, undoable. Answers MatterOpRes.
+ */
+export const MatterCreateReq = z.object({
+  title: z.string().trim().min(1).max(60),
+  parent_id: z.number().int().positive().optional(),
+  domain: z.enum(["work", "personal"]).optional(),
+  why: z.string().max(500).optional(),
+});
+export type MatterCreateReq = z.infer<typeof MatterCreateReq>;
 export const MatterOpRes = z.object({ matter: Matter.nullable(), op: MatterOp.nullable() });
 export type MatterOpRes = z.infer<typeof MatterOpRes>;
 /** POST /api/v1/matter-ops/:id/undo — 409 when already undone. */

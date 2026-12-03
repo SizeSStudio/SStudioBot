@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import type { Matter } from '../../../../../protocol/api/entities.ts'
+import type { Matter, Thread } from '../../../../../protocol/api/entities.ts'
 import { w5 } from '../../conn/client.ts'
 import { Icon } from '../../lib/icons.tsx'
 import {
@@ -10,7 +10,11 @@ import {
 } from '../../lib/matter-detail.ts'
 import { useFlipList } from '../../lib/motion.ts'
 import { fmtTime } from '../../lib/runtime.tsx'
-import type { InspectorSelection } from '../../lib/workbench.ts'
+import { usePersistedBool, type InspectorSelection } from '../../lib/workbench.ts'
+import { MainlineProjects } from './MainlineProjects.tsx'
+
+/** #160: 在办的事 folds by 主线 (Project) unless he switched to the posture view */
+export const WORK_MATTERS_BY_MAINLINE_KEY = 'ut.workMattersByMainline'
 
 export function MattersTab({
   matterFilter,
@@ -27,6 +31,8 @@ export function MattersTab({
   onReloadAll,
   onOpenMatter,
   onSelect,
+  threads = [],
+  onNewMatterThread,
 }: {
   matterFilter: 'open' | 'all'
   onChangeFilter: (f: 'open' | 'all') => void
@@ -42,8 +48,11 @@ export function MattersTab({
   onReloadAll: () => void
   onOpenMatter?: (id: string | null) => void
   onSelect: (sel: InspectorSelection) => void
+  threads?: Thread[]
+  onNewMatterThread?: (matterId: number, domain: 'work' | 'personal') => void
 }) {
   const [matterOpBusyId, setMatterOpBusyId] = useState<string | null>(null)
+  const [byMainline, setByMainline] = usePersistedBool(WORK_MATTERS_BY_MAINLINE_KEY, true)
   const matterSections = useMemo(() => groupMattersByPosture(shownMatters), [shownMatters])
   const matterGridRef = useRef<HTMLDivElement>(null)
   useFlipList(matterGridRef, shownMatters.map((m) => m.id).join('|'))
@@ -82,6 +91,21 @@ export function MattersTab({
               {f === 'open' ? '进行中' : '全部事项'}
             </button>
           ))}
+          <span className="w-px self-stretch bg-[var(--border-subtle)] mx-0.5" />
+          <button
+            type="button"
+            data-testid="work-matters-by-mainline"
+            aria-pressed={byMainline}
+            onClick={() => setByMainline((v) => !v)}
+            title={byMainline ? '当前按主线（Project）折叠，点击改按跟进状态' : '当前按跟进状态，点击改按主线（Project）折叠'}
+            className={`px-2.5 py-1 rounded-[var(--r-inset)] text-xs border transition-colors ${
+              byMainline
+                ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
+                : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
+            }`}
+          >
+            {byMainline ? '按主线' : '按状态'}
+          </button>
         </div>
         <div className="flex items-center gap-1.5">
           <button
@@ -119,7 +143,18 @@ export function MattersTab({
         </div>
       ) : null}
 
-      {shownMatters.length === 0 ? (
+      {byMainline ? (
+        <MainlineProjects
+          matters={shownMatters}
+          threads={threads}
+          activeMatterId={activeMatterId}
+          selection={selection}
+          onOpenMatter={onOpenMatter}
+          onSelect={onSelect}
+          onNewMatterThread={onNewMatterThread}
+          onReloadAll={onReloadAll}
+        />
+      ) : shownMatters.length === 0 ? (
         <div className="ut-card p-8 text-center flex flex-col items-center gap-2">
           <div className="text-xs text-[var(--ink-tertiary)]">暂无主线事项</div>
           <div className="text-[11.5px] text-[var(--ink-tertiary)]">

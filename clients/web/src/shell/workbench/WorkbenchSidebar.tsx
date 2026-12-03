@@ -135,7 +135,7 @@ export function WorkbenchSidebar({
     if (trimmed) void actions.patchThread(id, { title: trimmed })
   }
 
-  const renderThreadRow = (rec: Rec<'thread'>, isArchived: boolean) => {
+  const renderThreadRow = (rec: Rec<'thread'>, isArchived: boolean, mainlineId?: number) => {
     const t = rec.data
     const isSelected = activeTab === 'chat' && activeThreadId === t.id
     const isMain = t.lane === 'console:main'
@@ -144,6 +144,10 @@ export function WorkbenchSidebar({
     const readUpto = readMap.get(`thread:${t.id}`) ?? 0
     const unread = !isArchived && !isSelected && lastTs > 0 && lastTs > readUpto
     const isRenaming = renamingId === t.id
+    // #160: inside a mainline folder, name the 子事 a thread is filed under
+    const subMatter = mainlineId != null && t.matter_id != null && t.matter_id !== mainlineId
+      ? matterTitleMap.get(t.matter_id) ?? `事项 #${t.matter_id}`
+      : null
 
     return (
       <div
@@ -200,7 +204,12 @@ export function WorkbenchSidebar({
             className="flex-1 min-w-0 px-1.5 py-0.5 rounded-[var(--r-micro)] border border-[var(--accent)] bg-[var(--bg-surface)] text-xs text-[var(--ink-primary)] focus:outline-none"
           />
         ) : (
-          <span className={`flex-1 truncate ${isArchived ? 'opacity-70' : ''}`}>{title}</span>
+          <span className={`flex-1 min-w-0 truncate ${isArchived ? 'opacity-70' : ''}`}>
+            {title}
+            {subMatter ? (
+              <span data-testid={`thread-submatter-${t.id}`} className="ml-1.5 text-[10.5px] text-[var(--ink-tertiary)]">· {subMatter}</span>
+            ) : null}
+          </span>
         )}
 
         {!isRenaming ? (
@@ -380,14 +389,14 @@ export function WorkbenchSidebar({
               data-testid="toggle-group-by-matter"
               aria-pressed={groupByMatter}
               onClick={() => setGroupByMatter((v) => !v)}
-              title={groupByMatter ? '当前按事项维度分组，点击切回按时间' : '当前按时间排序，点击按事项维度分组'}
+              title={groupByMatter ? '当前按主线（Project）分组，点击切回按时间' : '当前按时间排序，点击按主线（Project）分组'}
               className={`shrink-0 px-1.5 py-1 rounded-[var(--r-micro)] border text-[10.5px] transition-colors ${
                 groupByMatter
                   ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
                   : 'border-[var(--border-subtle)] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]'
               }`}
             >
-              {groupByMatter ? '按事项' : '按时间'}
+              {groupByMatter ? '按主线' : '按时间'}
             </button>
           </div>
         ) : null}
@@ -430,7 +439,7 @@ export function WorkbenchSidebar({
                             <button
                               type="button"
                               data-testid={`matter-group-open-${g.matterId}`}
-                              title={`打开单事主视图：${g.label}`}
+                              title={`打开主线：${g.label}`}
                               onClick={() => {
                                 onOpenMatter?.(String(g.matterId))
                                 onDismissPeek()
@@ -463,7 +472,7 @@ export function WorkbenchSidebar({
                           </div>
                           {!collapsed ? (
                             <div className="mt-0.5 flex flex-col gap-0.5 pl-1.5">
-                              {g.items.map((rec) => renderThreadRow(rec, false))}
+                              {g.items.map((rec) => renderThreadRow(rec, false, g.matterId))}
                             </div>
                           ) : null}
                         </div>
@@ -494,7 +503,7 @@ export function WorkbenchSidebar({
                       data-testid="sidebar-matter-group-empty-hint"
                       className="px-2.5 py-1 text-[11px] text-[var(--ink-tertiary)]"
                     >
-                      暂无归属事项的对话，可在事项视图发起
+                      暂无归属主线的对话，可在办事视图发起，或在对话顶部挂到主线
                     </div>
                     {openThreads.map((rec) => renderThreadRow(rec, false))}
                   </>

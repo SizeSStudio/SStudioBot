@@ -9,7 +9,7 @@ import type { z } from "zod";
 import {
   BodyConfirmReq, BodyNoteReq, BodyQuery, BodySyncDaysReq, BodySyncReq, BodyUploadReq, CrosscheckRevisitReq, CrosschecksQuery,
   DismissalsQuery, DismissReq, EventPatchReq, EventsQuery, GraphPathQuery, GraphQuery, ImportApplyReq, ImportPreviewReq,
-  MatterRegroupReq, MattersQuery, MorningQuery, NoteReq, OutlooksQuery, PersonMergeReq, PersonPatchReq, PersonSplitReq,
+  MatterCreateReq, MatterRegroupReq, MattersQuery, MorningQuery, NoteReq, OutlooksQuery, PersonMergeReq, PersonPatchReq, PersonSplitReq,
   PersonsQuery, ReadingAskReq, ReadingsQuery, RelationActReq, RelationReq, ReviewsQuery, RevisitReq, SelfItemCreateReq,
   SelfItemPatchReq, SelfItemsQuery, SelfMarkReq, SelfPagePutReq, SelfPageQuery, SelfPageRollbackReq, SuggestionActReq, SuggestionsQuery,
   TidyActReq, TidyRunReq, TimelineQuery, TopicLinkReq, TopicQuery, TopicsQuery,
@@ -27,7 +27,7 @@ import { applyImport, importsList, previewImport, promptText, undoImport } from 
 import {
   addNote, createSelfItem, dateMs, deleteSelfItem, editSelfItem, listSelfItems, markSelfItem, revisitOutlook, timeline, today,
 } from "../ledgers/life.ts";
-import { attachMatters, closeMatter, createMainline, detachMatter, eventAction, mergeMatters, pauseMatter, renameMatter, resumeMatter, topicToMatter, undoOp, type Actor } from "../ledgers/matter-ops.ts";
+import { attachMatters, closeMatter, createMainline, createMatter, detachMatter, eventAction, mergeMatters, pauseMatter, renameMatter, resumeMatter, topicToMatter, undoOp, type Actor } from "../ledgers/matter-ops.ts";
 import { OPEN_MATTER, familyIds } from "../ledgers/matters.ts";
 import { morningView } from "../ledgers/morning.ts";
 import { openReviews } from "../ledgers/reflect.ts";
@@ -179,6 +179,15 @@ export function ledgerRoutes(d: { db: Db; blobs: string }): LedgerRoute[] {
         ops: rows("SELECT * FROM matter_ops WHERE touches_json LIKE ? ORDER BY id DESC LIMIT 50", `%${tag}%`).map(matterOpView),
         thread_ids: rows(`SELECT id FROM threads WHERE matter_id IN (${qs}) ORDER BY id`, ...ids).map((x) => String(x.id)),
       } };
+    }) },
+
+    { method: "POST", path: "/api/v1/matters", fn: write("matter.create", (req, c) => {
+      const b = parse(MatterCreateReq, req.body);
+      if (!b) return bad("body: { title, parent_id?, domain?: work|personal, why? }");
+      if (b.parent_id != null && !matterRow(b.parent_id)) return bad("没有这件事", 404);
+      const r = createMatter({ title: b.title, domain: b.domain, parentId: b.parent_id }, actor(c, b.why));
+      const after = matterRow(r.id), o = opRow(r.op);
+      return { status: 200, body: { matter: after ? matterView(db, after) : null, op: o ? matterOpView(o) : null } };
     }) },
 
     { method: "POST", path: `/api/v1/matters/${ID}/regroup`, fn: write("matter.regroup", (req, c, m) => {

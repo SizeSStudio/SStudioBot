@@ -7,9 +7,11 @@ import { fileURLToPath } from 'node:url'
 import type { Approval, Matter, Thread } from '../../../protocol/api/entities.ts'
 import {
   buildMatterLookups,
+  buildMatterPickerGroups,
   buildSidebarThreadGroups,
   formatDualReflectionNote,
   formatMatterFollowupMeta,
+  groupMattersByMainline,
   groupMattersByPosture,
   matterDomainToNoteDomain,
   matterStatusMeta,
@@ -458,4 +460,67 @@ test('Issue #136: WorkView & MatterDetailView include all new data-testids and o
     assert.equal(/dangerouslySetInnerHTML|\.innerHTML\b/.test(src), false, `${name} must not inject raw HTML`)
     assert.equal(/progress-bar|完成率|优先级/.test(src), false, `${name} must not contain heavy kanban/KPI terms`)
   }
+})
+
+// ── #160: 主线 as a Project ──
+
+test('groupMattersByMainline folds 子事 under their mainline, counts threads by mainline, and leaves the rest loose', () => {
+  const matters = [
+    makeMatter({ id: '1', title: '蓝鲸平台项目', last_activity_at: 100 }),
+    makeMatter({ id: '2', title: '接口联调', parent_id: 1, last_activity_at: 500 }),
+    makeMatter({ id: '3', title: '鉴权字段', parent_id: 1, last_activity_at: 300 }),
+    makeMatter({ id: '4', title: '机房采购预算', last_activity_at: 400 }),
+    // its mainline isn't in the list (closed / filtered): loose, not lost
+    makeMatter({ id: '5', title: '孤儿子事', parent_id: 99, last_activity_at: 200 }),
+    makeMatter({ id: '6', title: '年会筹备', last_activity_at: 50 }),
+    makeMatter({ id: '7', title: '场地预订', parent_id: 6, last_activity_at: 60 }),
+  ]
+  const threads = [
+    makeThread({ id: 'a', matter_id: 2, mainline_id: 1, last_item_at: 900 }),
+    makeThread({ id: 'b', matter_id: 1, mainline_id: 1, last_item_at: 10 }),
+    // optimistic move: the hub hasn't said its mainline yet
+    makeThread({ id: 'c', matter_id: 3, mainline_id: undefined, last_item_at: 20 }),
+    makeThread({ id: 'd', matter_id: 2, mainline_id: 1, status: 'archived', last_item_at: 5000 }),
+    makeThread({ id: 'e', matter_id: 4, mainline_id: 4, last_item_at: 30 }),
+  ]
+  const g = groupMattersByMainline(matters, threads)
+  assert.deepEqual(g.projects.map((p) => p.main.id), ['1', '6'], 'most recent Project first (thread activity counts)')
+  assert.deepEqual(g.projects[0]!.children.map((c) => c.id), ['2', '3'])
+  assert.equal(g.projects[0]!.threadCount, 3, 'archived threads are not counted')
+  assert.equal(g.projects[0]!.latest, 900)
+  assert.equal(g.projects[1]!.threadCount, 0)
+  assert.deepEqual(g.loose.map((m) => m.id), ['4', '5'])
+})
+
+test('buildMatterPickerGroups lists open matters mainline-first and never offers a personal matter to a work thread', () => {
+  const matters = [
+    makeMatter({ id: '1', title: '蓝鲸平台项目', last_activity_at: 100 }),
+    makeMatter({ id: '2', title: '接口联调', parent_id: 1, last_activity_at: 500 }),
+    makeMatter({ id: '3', title: '办完的子事', parent_id: 1, status: 'done' }),
+    makeMatter({ id: '4', title: '看房', domain: 'personal', last_activity_at: 900 }),
+    makeMatter({ id: '5', title: '旧主线', status: 'dropped' }),
+  ]
+  const work = buildMatterPickerGroups(matters, 'work')
+  assert.deepEqual(work.map((g) => g.mainId), [1])
+  assert.deepEqual(work[0]!.options, [
+    { id: 1, label: '蓝鲸平台项目', child: false },
+    { id: 2, label: '接口联调', child: true },
+  ])
+  const personal = buildMatterPickerGroups(matters, 'personal')
+  assert.deepEqual(personal.map((g) => g.mainId), [4, 1], 'a personal thread may go under work matters too')
+})
+
+test('#160 surfaces: 办事 folds by mainline, chat header can refile a thread, sidebar folders read 按主线', () => {
+  const tab = readFileSync(path.join(webSrc, 'views/work/MattersTab.tsx'), 'utf8')
+  assert.match(tab, /MainlineProjects/)
+  assert.match(tab, /usePersistedBool\(WORK_MATTERS_BY_MAINLINE_KEY, true\)/)
+  const projects = readFileSync(path.join(webSrc, 'views/work/MainlineProjects.tsx'), 'utf8')
+  assert.match(projects, /op: 'attach'/)
+  assert.match(projects, /op: 'detach'/)
+  assert.match(projects, /w5\.createMatter/)
+  assert.match(projects, /onNewMatterThread/)
+  const picker = readFileSync(path.join(webSrc, 'views/chat/ThreadMatterPicker.tsx'), 'utf8')
+  assert.match(picker, /patchThread\(thread\.id, \{ matter_id: next \}\)/)
+  assert.match(readFileSync(path.join(webSrc, 'views/ChatView.tsx'), 'utf8'), /<ThreadMatterPicker /)
+  assert.match(readFileSync(path.join(webSrc, 'shell/workbench/WorkbenchSidebar.tsx'), 'utf8'), /'按主线'/)
 })

@@ -6,7 +6,7 @@
 // `config:<file>`, `profile`, `body-sync`, `body-upload:<upload_id>`, `group:<id>`, `job:<name>`, `source:<id>`.
 import type { Body, Event, Note, Outlook, Reading, Crosscheck, SelfItem, Suggestion } from "../../../../protocol/api/entities.ts";
 import type {
-  BodyConfirmReq, BodyNoteReq, BodySyncDaysReq, BodyUploadReq, CrosscheckRevisitReq, EventPatchReq, MatterKbBindReq, MatterRegroupReq, NoteReq,
+  BodyConfirmReq, BodyNoteReq, BodySyncDaysReq, BodyUploadReq, CrosscheckRevisitReq, EventPatchReq, MatterCreateReq, MatterKbBindReq, MatterRegroupReq, NoteReq,
   PersonMergeReq, PersonPatchReq, PersonSplitReq, ReadingAskReq, RelationReq, RevisitReq, SelfItemCreateReq, SelfItemPatchReq,
   SelfMarkReq, SuggestionActReq,
 } from "../../../../protocol/api/ledgers.ts";
@@ -33,6 +33,10 @@ export function makeW5Actions(w: Writes, _store: Store, now: () => number = Date
     },
     regroup(matterId: string, req: In<typeof MatterRegroupReq>): Promise<WriteResult> {
       return w.write({ method: "POST", path: `/api/v1/matters/${enc(matterId)}/regroup`, body: req, target: `matter:${matterId}` });
+    },
+    /** #160: open a matter by hand — a new mainline, or a 子事 under `parent_id` */
+    createMatter(req: In<typeof MatterCreateReq>): Promise<WriteResult> {
+      return w.write({ method: "POST", path: "/api/v1/matters", body: req, target: req.parent_id ? `matter:${req.parent_id}` : "matters" });
     },
     undoMatterOp(id: string): Promise<WriteResult> {
       return w.write({ method: "POST", path: `/api/v1/matter-ops/${enc(id)}/undo`, body: {}, target: `matter_op:${id}` });

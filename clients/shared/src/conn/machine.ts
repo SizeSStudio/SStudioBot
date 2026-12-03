@@ -97,8 +97,10 @@ export class Connection {
   #pending = new Map<number, Pending>();
   #timer: unknown = null;
   #setupTimer: unknown = null;
+  #syncTimer: unknown = null;
   #expanded = new Set<string>();
   #gen = 0; // bumps per socket, so a late callback from an old socket does nothing
+  #syncGen = 0; // bumps per #sync / reset / #dropSocket, so stale sync responses are dropped
 
   constructor(d: ConnDeps) {
     this.#d = {
@@ -224,23 +226,27 @@ export class Connection {
       this.#target = { pairing }; // a later reconnect authenticates; the pairing secret is spent
     }
     this.#d.clearTimeout(this.#setupTimer);
+    this.#setupTimer = null;
     this.#set({ s: "sync" });
-    await this.#sync(gen, !this.#d.store.loaded);
+    const syncGen = ++this.#syncGen;
+    await this.#sync(gen, !this.#d.store.loaded, syncGen);
   }
 
   /** bootstrap (when the store is empty or was reset) → stream { after } → live */
-  async #sync(gen: number, bootstrap: boolean): Promise<void> {
+  async #sync(gen: number, bootstrap: boolean, syncGen: number): Promise<void> {
+    this.#armSyncTimer(gen);
     const store = this.#d.store;
     if (bootstrap) {
       const b = await this.#req("POST", "/api/v1/bootstrap", { body: {} });
-      if (gen !== this.#gen) return;
+      if (gen !== this.#gen || syncGen !== this.#syncGen) return;
       if (b.status !== 200) throw new Error(`bootstrap ${b.status}`);
       store.bootstrap(BootstrapRes.parse(b.body));
     }
     const s = await this.#req("POST", "/api/v1/stream", { body: { after: store.seq } });
-    if (gen !== this.#gen) return;
+    if (gen !== this.#gen || syncGen !== this.#syncGen) return;
     if (s.status !== 200) throw new Error(`stream ${s.status}`);
-    if (StreamRes.parse(s.body).reset) return; // a `reset` frame follows; #onFrame bootstraps again
+    if (StreamRes.parse(s.body).reset) return; // a `reset` frame follows; #onFrame bootstraps again (keep #syncTimer armed)
+    this.#clearSyncTimer();
     this.#backoff.reset();
     this.#set({ s: "live" });
     for (const item of this.#expanded) void this.#req("POST", "/api/v1/stream/expand", { body: { item } }).catch(() => {});
@@ -258,11 +264,15 @@ export class Connection {
       case "delta": store.delta(f); return;
       case "snapshot": store.snapshot(f); return;
       case "beat": store.beat(f.seq); return;
-      case "reset":
+      case "reset": {
         store.reset();
         this.#set({ s: "sync" });
-        void this.#sync(gen, true).catch((e) => this.#fail(gen, `resync: ${String(e)}`));
+        const syncGen = ++this.#syncGen;
+        void this.#sync(gen, true, syncGen).catch((e) => {
+          if (gen === this.#gen && syncGen === this.#syncGen) this.#fail(gen, `resync: ${String(e)}`);
+        });
         return;
+      }
       default:
         return; // auth / pair / req / cancel from the hub mean nothing to a client in W2
     }
@@ -341,6 +351,8 @@ export class Connection {
   #dropSocket(): void {
     this.#d.clearTimeout(this.#setupTimer);
     this.#setupTimer = null;
+    this.#clearSyncTimer();
+    this.#syncGen++;
     const sock = this.#sock;
     this.#sock = null;
     this.#transport?.destroy();
@@ -359,6 +371,14 @@ export class Connection {
 
   #teardown(): void { this.#clearTimer(); this.#dropSocket(); }
   #clearTimer(): void { if (this.#timer !== null) { this.#d.clearTimeout(this.#timer); this.#timer = null; } }
+  #clearSyncTimer(): void { if (this.#syncTimer !== null) { this.#d.clearTimeout(this.#syncTimer); this.#syncTimer = null; } }
+  #armSyncTimer(gen: number): void {
+    this.#clearSyncTimer();
+    this.#syncTimer = this.#d.setTimeout(() => {
+      this.#syncTimer = null;
+      this.#fail(gen, "sync timeout");
+    }, this.#d.setupTimeoutMs);
+  }
 
   #set(s: ConnState): void {
     this.state = s;

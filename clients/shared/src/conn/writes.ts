@@ -14,8 +14,8 @@
 // Presence (kind `none`) has no id, no queue, no resend.
 //
 // W5 `sensitive` writes (a secret's value): only sent while live — never queued for later — and the body is dropped
-// from the op as soon as the hub has answered, so the value sits in memory only for the time of one round trip (and a
-// resend with the same id if the connection drops while it's out). Nothing in this layer is ever written to disk.
+// from the op as soon as the hub answers or the connection drops, so the plaintext secret never lingers in memory or
+// resends silently after a reconnect. Nothing in this layer is ever written to disk.
 import type { Req, Res } from "../../../../protocol/frames.ts";
 import { Conflict, WRITES, type WriteKind } from "../../../../protocol/api/write.ts";
 import type { EntityName, Patch, Store } from "../store/store.ts";
@@ -198,10 +198,32 @@ export class Writes {
     this.#bump();
     this.#conn.request(op.method, op.path, { body: op.body, client_op_id: op.id }).then(
       (res) => this.#answer(op, res),
-      // no `res`: the connection went (or wasn't there). Same id again once it's live (the hub dedupes by it).
-      // if the connection already came back live before this microtask ran, resend now; never loop on the same session
-      () => {
+      // no `res`: sensitive writes fail immediately (never re-queue plaintext secrets); same-gen live failures fail
+      // cleanly instead of stranding in `queued`; ordinary disconnects re-queue and resend with the same client_op_id.
+      (err: unknown) => {
         if (this.#ops.get(op.id) !== op || op.state !== "sent") return;
+        if (op.sensitive) {
+          op.body = null;
+          this.#store.dropOverlay(op.id);
+          op.status = 0;
+          op.state = "failed";
+          op.error = "disconnected";
+          this.#trimFailed();
+          this.#bump();
+          this.#finish(op.id, { ok: false, status: 0, error: "disconnected", op: op.id });
+          return;
+        }
+        if (this.#conn.live && this.#liveGen === sentGen) {
+          const msg = err instanceof Error && err.message ? err.message.slice(0, 500) : "request failed";
+          this.#store.dropOverlay(op.id);
+          op.status = 0;
+          op.state = "failed";
+          op.error = msg;
+          this.#trimFailed();
+          this.#bump();
+          this.#finish(op.id, { ok: false, status: 0, error: msg, op: op.id });
+          return;
+        }
         op.state = "queued";
         this.#bump();
         if (this.#conn.live && this.#liveGen !== sentGen) this.#send(op);

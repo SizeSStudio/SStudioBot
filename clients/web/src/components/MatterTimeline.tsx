@@ -1,7 +1,7 @@
 // 单事全貌 (#107): one matter's line — 飞书/邮件 events, threads, KB commits & documents, decisions, tasks & approvals —
 // with the KB entity binding and a decision summary on top. Everything shown is untrusted text: plain text nodes, KB
 // previews through the safe Markdown renderer, links only through the link gate.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type {
   KbClaim, MatterKbRes, MatterTimelineRes, TimelineItem,
 } from '../../../../protocol/api/ledgers.ts'
@@ -93,7 +93,7 @@ function ClaimLine({ c }: { c: KbClaim }) {
 }
 
 /** Bind / unbind KB projects; suggestions (title / keys match) come first. */
-function KbBindingBar({ matterId, bindings, onChanged }: { matterId: string; bindings: MatterTimelineRes['bindings']; onChanged: () => void }) {
+export function KbBindingBar({ matterId, bindings, onChanged }: { matterId: string; bindings: MatterTimelineRes['bindings']; onChanged: () => void }) {
   const [picking, setPicking] = useState(false)
   const [filter, setFilter] = useState('')
   const { data, loading, reload } = useHubGet<MatterKbRes>(picking ? `/api/v1/matters/${encodeURIComponent(matterId)}/kb` : null)
@@ -198,10 +198,18 @@ export function MatterTimeline({
   matterId,
   onSelect,
   onSelectThread,
+  showKbBar = true,
+  refreshTick = 0,
+  showAllFilterChips = false,
+  onBindingsLoaded,
 }: {
   matterId: string
   onSelect: (sel: InspectorSelection) => void
   onSelectThread: (tid: string) => void
+  showKbBar?: boolean
+  refreshTick?: number
+  showAllFilterChips?: boolean
+  onBindingsLoaded?: (bindings: MatterTimelineRes['bindings']) => void
 }) {
   const [filter, setFilter] = useState<Filter>('all')
   const [older, setOlder] = useState<TimelineItem[]>([])
@@ -212,6 +220,18 @@ export function MatterTimeline({
   const query = useMemo(() => (filter === 'all' ? undefined : { kinds: filter }), [filter])
   const path = `/api/v1/matters/${encodeURIComponent(matterId)}/timeline`
   const { data, loading, error, reload } = useHubGet<MatterTimelineRes>(path, query)
+
+  const lastTickRef = useRef(refreshTick)
+  useEffect(() => {
+    if (refreshTick !== lastTickRef.current) {
+      lastTickRef.current = refreshTick
+      reload()
+    }
+  }, [refreshTick, reload])
+
+  useEffect(() => {
+    if (data?.bindings && onBindingsLoaded) onBindingsLoaded(data.bindings)
+  }, [data?.bindings, onBindingsLoaded])
 
   // a new first page (filter change, reload) starts the paging over
   useEffect(() => { setOlder([]); setCursor(data?.next_before_ts ?? null) }, [data])
@@ -249,8 +269,10 @@ export function MatterTimeline({
 
   const items = [...data.items, ...older]
   const bound = data.bindings.length > 0
-  // without a KB binding the code / decision chips would always be empty: leave them out
-  const chips = FILTERS.filter((f) => f.id === 'all' || f.id === filter || (data.counts[f.id] ?? 0) > 0 || (bound && (f.id === 'code' || f.id === 'decision')))
+  // Wide canvas shows all 6 filter chips with live counts; narrow drawer hides empty code/decision chips when unbound.
+  const chips = showAllFilterChips
+    ? FILTERS
+    : FILTERS.filter((f) => f.id === 'all' || f.id === filter || (data.counts[f.id] ?? 0) > 0 || (bound && (f.id === 'code' || f.id === 'decision')))
   const total = Object.values(data.counts).reduce((a, b) => a + b, 0)
   const groups: { day: string; items: TimelineItem[] }[] = []
   for (const it of items) {
@@ -262,7 +284,7 @@ export function MatterTimeline({
 
   return (
     <div data-testid="matter-timeline" className="flex flex-col gap-3">
-      <KbBindingBar matterId={data.matter.id} bindings={data.bindings} onChanged={reload} />
+      {showKbBar ? <KbBindingBar matterId={data.matter.id} bindings={data.bindings} onChanged={reload} /> : null}
 
       {/* overview: where it stands, decisions in force, what's waiting */}
       <div className="p-3 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col gap-2.5">

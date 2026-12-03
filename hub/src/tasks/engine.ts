@@ -258,9 +258,24 @@ export class TaskEngine {
       const n = Number(db.kvGet("task.seq") ?? "0") + 1;
       db.kvSet("task.seq", String(n));
       const id = `t${n}`;
-      db.run(`INSERT INTO tasks(id, origin_lane, goal, context, status, repo, node, agent, workdir, mode, ts) VALUES (?,?,?,?, 'queued', ?,?,?,?,?,?)`,
+      let matterId: number | null = null;
+      if (o.matter_id != null) {
+        const exists = db.one<Row>("SELECT id FROM matters WHERE id = ?", o.matter_id);
+        if (exists) matterId = Number(exists.id);
+      } else if (o.origin_lane) {
+        const th = db.one<Row>("SELECT matter_id FROM threads WHERE lane = ?", o.origin_lane);
+        if (th?.matter_id != null) {
+          const mid = Number(th.matter_id);
+          if (Number.isFinite(mid) && mid > 0) matterId = mid;
+        }
+      }
+      db.run(`INSERT INTO tasks(id, origin_lane, goal, context, status, repo, node, agent, workdir, mode, matter_id, ts) VALUES (?,?,?,?, 'queued', ?,?,?,?,?,?,?)`,
         id, o.origin_lane ?? null, redact(o.goal), o.context != null ? redact(o.context) : null, o.repo ?? null, node, agent,
-        o.cwd ?? o.repo ?? null, o.mode ?? null, now);
+        o.cwd ?? o.repo ?? null, o.mode ?? null, matterId, now);
+      if (matterId != null) {
+        db.run("UPDATE matters SET last_activity_at = ? WHERE id = ?", now, matterId);
+        db.emit("matter", matterId);
+      }
       if (o.profile) db.kvSet(`task.profile:${id}`, o.profile);
       // #94: no column for it (like the profile); every attempt opens with the same policy
       if (o.permission) db.kvSet(`task.permission:${id}`, o.permission);

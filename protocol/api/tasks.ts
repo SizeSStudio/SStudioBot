@@ -36,6 +36,8 @@ export const TaskStart = z.object({
   origin_lane: z.string().max(200).optional(),
   /** #94: the worker's permission policy (protocol/node/v1.ts SessionOpen.permission); absent = the node's default */
   permission: z.enum(["strict", "workspace-auto"]).optional(),
+  /** #124: optional matter binding when dispatched from a matter canvas or matter-bound thread */
+  matter_id: z.number().int().positive().optional(),
 });
 export type TaskStart = z.infer<typeof TaskStart>;
 export const TaskStartRes = z.object({ task: Task });

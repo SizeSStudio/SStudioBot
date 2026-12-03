@@ -424,6 +424,359 @@
     "db_version"
    ]
   },
+  "api.system.storage.res": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "measured_at": {
+     "type": "integer",
+     "minimum": -9007199254740991,
+     "maximum": 9007199254740991
+    },
+    "total_bytes": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "sovereign_bytes": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "reconstructible_bytes": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "archive_bytes": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "reclaimable_bytes": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "items": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "key": {
+        "type": "string",
+        "enum": [
+         "ut_db",
+         "agent_home",
+         "config",
+         "blobs",
+         "backups",
+         "kb_sqlite",
+         "runtime_cache"
+        ]
+       },
+       "label": {
+        "type": "string"
+       },
+       "hint": {
+        "type": "string"
+       },
+       "tier": {
+        "type": "string",
+        "enum": [
+         "sovereign",
+         "reconstructible",
+         "archive"
+        ]
+       },
+       "bytes": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "wal_bytes": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "files": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "exists": {
+        "type": "boolean"
+       },
+       "reclaimable_bytes": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "truncated": {
+        "type": "boolean"
+       },
+       "detail": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "key",
+       "label",
+       "hint",
+       "tier",
+       "bytes",
+       "files",
+       "exists",
+       "reclaimable_bytes"
+      ]
+     }
+    },
+    "kb_parse_cache": {
+     "type": "object",
+     "properties": {
+      "available": {
+       "type": "boolean"
+      },
+      "rows": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 9007199254740991
+      },
+      "est_bytes": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 9007199254740991
+      }
+     },
+     "required": [
+      "available",
+      "rows",
+      "est_bytes"
+     ]
+    }
+   },
+   "required": [
+    "measured_at",
+    "total_bytes",
+    "sovereign_bytes",
+    "reconstructible_bytes",
+    "archive_bytes",
+    "reclaimable_bytes",
+    "items",
+    "kb_parse_cache"
+   ]
+  },
+  "api.system.storage.prune.req": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {}
+  },
+  "api.system.storage.prune.res": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "pruned_at": {
+     "type": "integer",
+     "minimum": -9007199254740991,
+     "maximum": 9007199254740991
+    },
+    "freed_bytes": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "deleted": {
+     "type": "object",
+     "properties": {
+      "orphan_blobs": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 9007199254740991
+      },
+      "stale_tmp_files": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 9007199254740991
+      },
+      "expired_backups": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 9007199254740991
+      },
+      "lane_attachments": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 9007199254740991
+      },
+      "kb_parse_cache_rows": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 9007199254740991
+      }
+     },
+     "required": [
+      "orphan_blobs",
+      "stale_tmp_files",
+      "expired_backups",
+      "lane_attachments",
+      "kb_parse_cache_rows"
+     ]
+    },
+    "storage": {
+     "type": "object",
+     "properties": {
+      "measured_at": {
+       "type": "integer",
+       "minimum": -9007199254740991,
+       "maximum": 9007199254740991
+      },
+      "total_bytes": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 9007199254740991
+      },
+      "sovereign_bytes": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 9007199254740991
+      },
+      "reconstructible_bytes": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 9007199254740991
+      },
+      "archive_bytes": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 9007199254740991
+      },
+      "reclaimable_bytes": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 9007199254740991
+      },
+      "items": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "key": {
+          "type": "string",
+          "enum": [
+           "ut_db",
+           "agent_home",
+           "config",
+           "blobs",
+           "backups",
+           "kb_sqlite",
+           "runtime_cache"
+          ]
+         },
+         "label": {
+          "type": "string"
+         },
+         "hint": {
+          "type": "string"
+         },
+         "tier": {
+          "type": "string",
+          "enum": [
+           "sovereign",
+           "reconstructible",
+           "archive"
+          ]
+         },
+         "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+         },
+         "wal_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+         },
+         "files": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+         },
+         "exists": {
+          "type": "boolean"
+         },
+         "reclaimable_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+         },
+         "truncated": {
+          "type": "boolean"
+         },
+         "detail": {
+          "type": [
+           "string",
+           "null"
+          ]
+         }
+        },
+        "required": [
+         "key",
+         "label",
+         "hint",
+         "tier",
+         "bytes",
+         "files",
+         "exists",
+         "reclaimable_bytes"
+        ]
+       }
+      },
+      "kb_parse_cache": {
+       "type": "object",
+       "properties": {
+        "available": {
+         "type": "boolean"
+        },
+        "rows": {
+         "type": "integer",
+         "minimum": 0,
+         "maximum": 9007199254740991
+        },
+        "est_bytes": {
+         "type": "integer",
+         "minimum": 0,
+         "maximum": 9007199254740991
+        }
+       },
+       "required": [
+        "available",
+        "rows",
+        "est_bytes"
+       ]
+      }
+     },
+     "required": [
+      "measured_at",
+      "total_bytes",
+      "sovereign_bytes",
+      "reconstructible_bytes",
+      "archive_bytes",
+      "reclaimable_bytes",
+      "items",
+      "kb_parse_cache"
+     ]
+    }
+   },
+   "required": [
+    "pruned_at",
+    "freed_bytes",
+    "deleted",
+    "storage"
+   ]
+  },
   "api.config.form_spec": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -5481,6 +5834,58 @@
      "type": "integer",
      "minimum": 0,
      "maximum": 9007199254740991
+    },
+    "waiting_on": {
+     "anyOf": [
+      {
+       "type": "string",
+       "enum": [
+        "me",
+        "them",
+        "both"
+       ]
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "wait_me_count": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "wait_them_count": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "wait_since": {
+     "anyOf": [
+      {
+       "type": "integer",
+       "minimum": -9007199254740991,
+       "maximum": 9007199254740991
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "wait_summary": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "auto_created": {
+     "type": "boolean"
+    },
+    "last_auto_op_id": {
+     "type": [
+      "string",
+      "null"
+     ]
     }
    },
    "required": [
@@ -9036,6 +9441,18 @@
      "enum": [
       "open",
       "archived"
+     ]
+    },
+    "matter_id": {
+     "anyOf": [
+      {
+       "type": "integer",
+       "exclusiveMinimum": 0,
+       "maximum": 9007199254740991
+      },
+      {
+       "type": "null"
+      }
      ]
     }
    }
@@ -13930,6 +14347,100 @@
       "strict",
       "workspace-auto"
      ]
+    },
+    "mcp_servers": {
+     "maxItems": 64,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,47}$"
+       },
+       "transport": {
+        "type": "string",
+        "enum": [
+         "stdio",
+         "http"
+        ]
+       },
+       "command": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+       },
+       "args": {
+        "maxItems": 32,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "maxLength": 1000
+        }
+       },
+       "env": {
+        "type": "object",
+        "propertyNames": {
+         "type": "string"
+        },
+        "additionalProperties": {
+         "type": "string"
+        }
+       },
+       "host_env_refs": {
+        "maxItems": 12,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+        }
+       },
+       "url": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000
+       },
+       "headers": {
+        "type": "object",
+        "propertyNames": {
+         "type": "string"
+        },
+        "additionalProperties": {
+         "type": "string"
+        }
+       },
+       "bearer_token": {
+        "type": "string",
+        "maxLength": 8192
+       },
+       "write_capable": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "id",
+       "transport"
+      ]
+     }
+    },
+    "mcp_conflict_policy": {
+     "type": "string",
+     "enum": [
+      "untread",
+      "native"
+     ]
+    },
+    "review_patterns": {
+     "maxItems": 64,
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+     }
+    },
+    "inject_untread_mcp": {
+     "type": "boolean"
     }
    },
    "required": [
@@ -13991,6 +14502,100 @@
      "type": "integer",
      "exclusiveMinimum": 0,
      "maximum": 9007199254740991
+    },
+    "mcp_servers": {
+     "maxItems": 64,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,47}$"
+       },
+       "transport": {
+        "type": "string",
+        "enum": [
+         "stdio",
+         "http"
+        ]
+       },
+       "command": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+       },
+       "args": {
+        "maxItems": 32,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "maxLength": 1000
+        }
+       },
+       "env": {
+        "type": "object",
+        "propertyNames": {
+         "type": "string"
+        },
+        "additionalProperties": {
+         "type": "string"
+        }
+       },
+       "host_env_refs": {
+        "maxItems": 12,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+        }
+       },
+       "url": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000
+       },
+       "headers": {
+        "type": "object",
+        "propertyNames": {
+         "type": "string"
+        },
+        "additionalProperties": {
+         "type": "string"
+        }
+       },
+       "bearer_token": {
+        "type": "string",
+        "maxLength": 8192
+       },
+       "write_capable": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "id",
+       "transport"
+      ]
+     }
+    },
+    "mcp_conflict_policy": {
+     "type": "string",
+     "enum": [
+      "untread",
+      "native"
+     ]
+    },
+    "review_patterns": {
+     "maxItems": 64,
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+     }
+    },
+    "inject_untread_mcp": {
+     "type": "boolean"
     }
    },
    "required": [
@@ -17283,6 +17888,58 @@
         "type": "integer",
         "minimum": 0,
         "maximum": 9007199254740991
+       },
+       "waiting_on": {
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "me",
+           "them",
+           "both"
+          ]
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "wait_me_count": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "wait_them_count": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "wait_since": {
+        "anyOf": [
+         {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "wait_summary": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "auto_created": {
+        "type": "boolean"
+       },
+       "last_auto_op_id": {
+        "type": [
+         "string",
+         "null"
+        ]
        }
       },
       "required": [
@@ -17675,6 +18332,36 @@
     "place"
    ]
   },
+  "api.ledgers.MatterCreateReq": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 60
+    },
+    "parent_id": {
+     "type": "integer",
+     "exclusiveMinimum": 0,
+     "maximum": 9007199254740991
+    },
+    "domain": {
+     "type": "string",
+     "enum": [
+      "work",
+      "personal"
+     ]
+    },
+    "why": {
+     "type": "string",
+     "maxLength": 500
+    }
+   },
+   "required": [
+    "title"
+   ]
+  },
   "api.ledgers.MatterKbBindReq": {
    "$schema": "https://json-schema.org/draft/2020-12/schema",
    "type": "object",
@@ -17976,6 +18663,58 @@
          "type": "integer",
          "minimum": 0,
          "maximum": 9007199254740991
+        },
+        "waiting_on": {
+         "anyOf": [
+          {
+           "type": "string",
+           "enum": [
+            "me",
+            "them",
+            "both"
+           ]
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "wait_me_count": {
+         "type": "integer",
+         "minimum": 0,
+         "maximum": 9007199254740991
+        },
+        "wait_them_count": {
+         "type": "integer",
+         "minimum": 0,
+         "maximum": 9007199254740991
+        },
+        "wait_since": {
+         "anyOf": [
+          {
+           "type": "integer",
+           "minimum": -9007199254740991,
+           "maximum": 9007199254740991
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "wait_summary": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "auto_created": {
+         "type": "boolean"
+        },
+        "last_auto_op_id": {
+         "type": [
+          "string",
+          "null"
+         ]
         }
        },
        "required": [
@@ -18367,6 +19106,58 @@
        "type": "integer",
        "minimum": 0,
        "maximum": 9007199254740991
+      },
+      "waiting_on": {
+       "anyOf": [
+        {
+         "type": "string",
+         "enum": [
+          "me",
+          "them",
+          "both"
+         ]
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "wait_me_count": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 9007199254740991
+      },
+      "wait_them_count": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 9007199254740991
+      },
+      "wait_since": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "wait_summary": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "auto_created": {
+       "type": "boolean"
+      },
+      "last_auto_op_id": {
+       "type": [
+        "string",
+        "null"
+       ]
       }
      },
      "required": [
@@ -18520,6 +19311,58 @@
         "type": "integer",
         "minimum": 0,
         "maximum": 9007199254740991
+       },
+       "waiting_on": {
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "me",
+           "them",
+           "both"
+          ]
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "wait_me_count": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "wait_them_count": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "wait_since": {
+        "anyOf": [
+         {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "wait_summary": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "auto_created": {
+        "type": "boolean"
+       },
+       "last_auto_op_id": {
+        "type": [
+         "string",
+         "null"
+        ]
        }
       },
       "required": [
@@ -18913,6 +19756,58 @@
        "type": "integer",
        "minimum": 0,
        "maximum": 9007199254740991
+      },
+      "waiting_on": {
+       "anyOf": [
+        {
+         "type": "string",
+         "enum": [
+          "me",
+          "them",
+          "both"
+         ]
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "wait_me_count": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 9007199254740991
+      },
+      "wait_them_count": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 9007199254740991
+      },
+      "wait_since": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "wait_summary": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "auto_created": {
+       "type": "boolean"
+      },
+      "last_auto_op_id": {
+       "type": [
+        "string",
+        "null"
+       ]
       }
      },
      "required": [
@@ -19406,6 +20301,58 @@
         "type": "integer",
         "minimum": 0,
         "maximum": 9007199254740991
+       },
+       "waiting_on": {
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "me",
+           "them",
+           "both"
+          ]
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "wait_me_count": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "wait_them_count": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "wait_since": {
+        "anyOf": [
+         {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "wait_summary": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "auto_created": {
+        "type": "boolean"
+       },
+       "last_auto_op_id": {
+        "type": [
+         "string",
+         "null"
+        ]
        }
       },
       "required": [
@@ -20841,6 +21788,58 @@
         "type": "integer",
         "minimum": 0,
         "maximum": 9007199254740991
+       },
+       "waiting_on": {
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "me",
+           "them",
+           "both"
+          ]
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "wait_me_count": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "wait_them_count": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+       },
+       "wait_since": {
+        "anyOf": [
+         {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "wait_summary": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "auto_created": {
+        "type": "boolean"
+       },
+       "last_auto_op_id": {
+        "type": [
+         "string",
+         "null"
+        ]
        }
       },
       "required": [
@@ -24533,6 +25532,98 @@
    "required": [
     "seq",
     "items"
+   ]
+  },
+  "api.ledgers.TidyRunReq": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "days": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 30
+    }
+   }
+  },
+  "api.ledgers.TidyRunRes": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "seq": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "created_matters": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "attached_events": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "linked_threads": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "filtered_noise": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "settled_watches": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "questions_added": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "tidy_pending": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "matter_ids": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "op_ids": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "degraded_to_rules": {
+     "type": "boolean"
+    },
+    "model_error": {
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "seq",
+    "created_matters",
+    "attached_events",
+    "linked_threads",
+    "filtered_noise",
+    "settled_watches",
+    "questions_added",
+    "tidy_pending",
+    "matter_ids",
+    "op_ids",
+    "degraded_to_rules",
+    "model_error"
    ]
   },
   "api.ledgers.TidyUndoRes": {
@@ -31191,7 +32282,8 @@
     "approval",
     "lens",
     "task",
-    "guard"
+    "guard",
+    "source"
    ]
   },
   "api.traces.TraceCounts": {
@@ -31675,11 +32767,88 @@
     "blocked_count",
     "failed_count"
    ]
+  },
+  "api.local_image.LocalImageQuery": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 4096
+    },
+    "offset": {
+     "type": "string",
+     "pattern": "^\\d{1,15}$"
+    },
+    "len": {
+     "type": "string",
+     "pattern": "^\\d{1,15}$"
+    },
+    "if_match": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 128
+    }
+   },
+   "required": [
+    "path"
+   ]
+  },
+  "api.local_image.LocalImageRes": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "data_b64": {
+     "type": "string"
+    },
+    "mime": {
+     "type": "string",
+     "enum": [
+      "image/png",
+      "image/jpeg",
+      "image/webp",
+      "image/gif",
+      "image/svg+xml"
+     ]
+    },
+    "total": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "next_offset": {
+     "anyOf": [
+      {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 9007199254740991
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "etag": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 128
+    }
+   },
+   "required": [
+    "data_b64",
+    "mime",
+    "total",
+    "next_offset",
+    "etag"
+   ]
   }
  },
  "routes": [
   "GET /api/v1/meta",
   "GET /api/v1/status",
+  "GET /api/v1/system/storage",
+  "POST /api/v1/system/storage/prune",
   "POST /api/v1/bootstrap",
   "POST /api/v1/stream",
   "POST /api/v1/stream/expand",
@@ -31689,6 +32858,7 @@
   "GET /api/v1/approvals",
   "GET /api/v1/devices",
   "GET /api/v1/blobs/:sha",
+  "GET /api/v1/local-image",
   "PATCH /api/v1/devices/:id",
   "DELETE /api/v1/devices/:id",
   "POST /api/v1/devices/invites",
@@ -31720,6 +32890,7 @@
   "GET /api/v1/matters/:id",
   "POST /api/v1/matters/:id/regroup",
   "POST /api/v1/matter-ops/:id/undo",
+  "POST /api/v1/matters",
   "GET /api/v1/matters/:id/kb",
   "POST /api/v1/matters/:id/kb",
   "POST /api/v1/matters/:id/kb/unbind",
@@ -31733,6 +32904,7 @@
   "GET /api/v1/tidy",
   "POST /api/v1/tidy/:id",
   "POST /api/v1/tidy/:id/undo",
+  "POST /api/v1/tidy/run",
   "GET /api/v1/timeline",
   "POST /api/v1/notes",
   "GET /api/v1/persons",
@@ -31807,6 +32979,7 @@
   "GET /api/v1/memory/search",
   "GET /api/v1/memory/kb-status",
   "GET /api/v1/memory/kb-query",
+  "POST /api/v1/memory/kb-query",
   "GET /api/v1/memory/commits/:sha",
   "POST /api/v1/memory/rollback",
   "GET /api/v1/models",

@@ -8,8 +8,9 @@ export default function sbotNodeExtension(pi: { registerMcpServer(name: string, 
     try { pi.registerMcpServer("sbot", { ...JSON.parse(raw), exposure: "direct" }); } catch { /* a bad value: no sbot tools, pi still runs */ }
   }
   const extraRaw = process.env.UT_NODE_PI_EXTRA_MCP;
-  if (!extraRaw) return;
+  if (extraRaw === undefined) return;
   try {
+    if (!extraRaw) return;
     const list = JSON.parse(extraRaw);
     if (!Array.isArray(list)) return;
     const reserved = new Set(["sbot", "ut", "untread", "untread-kb", "ut-kb", "sbot-kb"]);
@@ -22,5 +23,7 @@ export default function sbotNodeExtension(pi: { registerMcpServer(name: string, 
       const env = entry.env && typeof entry.env === "object" && !Array.isArray(entry.env) ? entry.env : {};
       pi.registerMcpServer(name, { command, args, env, exposure: "direct" });
     }
-  } catch { /* ignore malformed extra MCP JSON */ }
+  } catch { /* ignore malformed extra MCP JSON */ } finally {
+    delete process.env.UT_NODE_PI_EXTRA_MCP;
+  }
 }

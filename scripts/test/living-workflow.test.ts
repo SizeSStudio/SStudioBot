@@ -70,7 +70,7 @@ test("arch-scan produces real codebase metrics and clean self-contained HTML", (
     assert.equal(kbSub?.sqlTables, 12, "expected 12 regular kb tables");
 
     assert.deepEqual(snap.notes[0]?.missingFiles, ["does/not/exist.ts"]);
-    assert.equal(snap.architecture.subsystems.length, 6, "expected 6 active subsystems");
+    assert.equal(snap.architecture.subsystems.length, 7, "expected 7 active subsystems (including executors)");
     assert.equal(snap.architecture.dataFlows.length, 6, "expected 6 core dataflows");
     assert.deepEqual(
       snap.architecture.verification.missingAnchors,
@@ -82,6 +82,21 @@ test("arch-scan produces real codebase metrics and clean self-contained HTML", (
     assert.ok(!archJson.includes("Noise IK"), "architecture model must not mention Noise IK");
     assert.ok(archJson.includes("Noise NK"), "architecture model must reference Noise NK");
     assert.ok(archJson.includes("Noise_NK_25519_ChaChaPoly_SHA256"), "architecture model must include exact Noise NK suite");
+    for (const needle of [
+      "executors/acp-wire.ts",
+      "isOwnAcpToolTitle",
+      "buildAgyChildEnv",
+      "clients/shared/",
+      "hub/src/kb/local-transport.ts",
+      "hub/src/runner/mcp-inject.ts",
+      "own-secrets.ts",
+      "hub/src/storage.ts",
+      "AR-07",
+      "allow_in_jobs",
+      "work_only",
+    ]) {
+      assert.ok(archJson.includes(needle), `architecture model must include ${needle}`);
+    }
 
     const html = renderArchHtml(snap);
     assert.ok(html.includes("UnTread 现实架构工作台"));
@@ -89,6 +104,12 @@ test("arch-scan produces real codebase metrics and clean self-contained HTML", (
     assert.ok(html.includes("核心数据流转"));
     assert.ok(html.includes("Noise NK"));
     assert.ok(!html.includes("Noise IK"), "rendered arch HTML must not mention Noise IK");
+    assert.ok(!/<br\b/i.test(html), "rendered arch HTML must not contain <br> tags");
+    const PD02_FORBIDDEN = "\u4e3b\u4eba";
+    assert.ok(!html.includes(PD02_FORBIDDEN), "PD-02: rendered arch HTML must never contain forbidden term");
+    for (const needle of ["executors/", "clients/shared/", "local-transport", "mcp-inject", "storage.ts", "AR-07"]) {
+      assert.ok(html.includes(needle), `rendered arch HTML must include ${needle}`);
+    }
     assert.ok(html.includes("storage-banner"));
     assert.ok(html.includes('closedby="any"'));
   } finally {

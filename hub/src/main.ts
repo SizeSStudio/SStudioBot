@@ -27,6 +27,7 @@ import { Outbox, toOutlet } from "./outbox.ts";
 import { startProxy } from "./proxy.ts";
 import { NodeLink } from "./node-link.ts";
 import { Dispatcher } from "./dispatch.ts";
+import { createThreadAutoTitler } from "./api/auto-title.ts";
 import { proxyCommitChecker } from "./commit-check.ts";
 import { HarnessRunner, harnessCommitChecker, harnessComplete } from "./runner/harness.ts";
 import { AgyTriagePool } from "./runner/agy-triage.ts";
@@ -366,8 +367,12 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     // the local node's requests: the same dispatcher, as device `local`, role `node`
     node.handle = (req, peer) => api.dispatch(req, { device_id: "local", role: "node", peer });
     node.onGone = () => nodes.gone("local");
+    // the ledgers' model calls (tidy, body extract, imports, thread auto-title) follow active harness (agy Hydrogen when configured, else proxy)
+    const ledgerModel = harnessComplete(db, proxyBase, triagePool);
+    const autoTitler = createThreadAutoTitler(db, ledgerModel);
     const dispatcher = late.d = new Dispatcher({ db, h, runner, node, kbNodes: kbTransport, commitCheck: harnessCommitChecker(db, proxyBase, triagePool),
       onItem: (run, lane, e) => api.pump.onItem(run, lane, e),
+      onRunDone: (o) => { void autoTitler(o).catch((e) => log("auto-title", "failed", { lane: o.lane, err: String((e as Error)?.message ?? e).slice(0, 200) })); },
       onCard: cardRows(db, () => channel("feishu") as FeishuChannel | undefined),
       stream: (c) => channel(c.turn.channel)?.stream?.(c),
       // §触6.9 并行 F: the lists and /help, then W2a's /pair and /devices
@@ -381,8 +386,6 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     // channels before the outbox drains: a row for a channel that isn't registered yet would be marked unrouted
     setDb(db);   // the ported ledger/timer modules use the ambient db (db/ambient.ts)
     opened.push({ close: () => setDb(undefined) });
-    // the ledgers' model calls (tidy, body extract, imports) follow active harness (agy Hydrogen when configured, else proxy)
-    const ledgerModel = harnessComplete(db, proxyBase, triagePool);
     setLedgerComplete((c) => ledgerModel({ ...c, tier: c.tier === "work" ? "work" : "light" }));
     setImportComplete((c) => ledgerModel({ tier: "light", system: c.system, user: c.user, maxTokens: c.maxTokens ?? 4000, json: true, requester: c.requester ?? "import" }));
     opened.push({ close: () => setLedgerComplete(undefined) });
@@ -416,6 +419,14 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     opened.push({ close: () => api.stop() });
     push.start();
     opened.push({ close: () => push.stop() });
+    // threads that were never titled (older ones, Feishu topics from before auto-title covered them): once, off the start path
+    const backfillTimer = setTimeout(() => {
+      void autoTitler.backfillUntitled().catch((e) =>
+        log("auto-title", "startup backfill failed", { err: String((e as Error)?.message ?? e).slice(0, 200) }));
+    }, 8_000);
+    backfillTimer.unref?.();
+    const stopAutoTitle = () => { clearTimeout(backfillTimer); autoTitler.stop(); };
+    opened.push({ close: stopAutoTitle });
 
     const hub: Hub = {
       h, db, startedAt, admin: undefined as unknown as Server, proxy, outbox, node, dispatcher, runner, api, hubKey, link, nodes, tasks,
@@ -423,6 +434,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
         await link.relay?.close();
         tasks.stopLoop();
         clearInterval(sweeper);
+        stopAutoTitle();
         initProposals(undefined);
         push.stop();
         api.stop();

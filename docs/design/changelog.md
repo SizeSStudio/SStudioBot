@@ -2,6 +2,13 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 对话自动取名覆盖飞书工作群话题，补齐存量（#170，2026-12-03）
+更新 §触6.5：
+- **auto-title 进 main**：hub 部分（`hub/src/api/auto-title.ts`、`Dispatcher` 的 `onRunDone`）随这次合入；客户端那半（`WorkbenchShell`）不在这次。
+- **覆盖 `feishu:wb:*`**：工作群话题和 `console:t:*` 一样 run 结束后用 light 档取名。输入取 inbox 前两条非命令行，带上首帖 `root_context`；回复认 outbox 的 `text` 和流式卡片正文。材料包在 `<untrusted>` 里。GitHub Issue 同步帖起成「#编号 简短标题」。飞书镜像挂事项只写 `matter_id`，不改 `kind`、`domain`，候选里没有私事。
+- **存量补齐**：`backfillUntitled(limit = 20)` 串行补 `open` 且标题为空的这两类 thread，`last_item_at` 倒序；主启动 8 秒后后台跑一次，关停时停下。
+- 主线优先（#160）还没接到 auto-title 的候选里，另开。
+
 ### 主线作为 Project 管理（#160，2026-12-03）
 更新 §读3.1、§读3.2（同步更新 `tech/02-protocol.md`）：
 - **协议纯加法**：`PATCH /api/v1/threads/:id` 加 `matter_id`（null 解绑），只有 `console:t:*` 对话能改挂，工作对话挂私事 409；新增 `POST /api/v1/matters { title, parent_id?, domain?, why? }` 亲手开主线或子事（子事跟主线 domain、只一层），记 `matter_ops` kind `create`，可撤销。

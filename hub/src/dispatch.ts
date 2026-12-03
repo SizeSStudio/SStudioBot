@@ -165,6 +165,8 @@ export interface DispatchDeps {
    * isn't a card — then the line is a command or text as usual.
    */
   cardReply?: (r: Row) => string | undefined;
+  /** Fired asynchronously after a run finishes and commits its status/outbox. */
+  onRunDone?: (o: { lane: string; runId: string; status: string }) => void;
 }
 
 export class Dispatcher {
@@ -550,6 +552,8 @@ export class Dispatcher {
       }
     });
     if (notifyAssistantText) this.d.onItem?.(p.run_id, lane, { k: "message", text: notifyAssistantText });
+    const finalStatus = res.stop === "done" ? "done" : res.stop === "aborted" ? "aborted" : "failed";
+    this.d.onRunDone?.({ lane, runId: p.run_id, status: finalStatus });
     if (trip) {
       const n = measureConf().breaker;
       submitApproval(db, {

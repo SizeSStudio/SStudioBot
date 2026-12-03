@@ -224,6 +224,7 @@ threads(id, lane UNIQUE, kind, domain, title, matter_id, task_id, status, pinned
 | 飞书镜像 | `feishu:dm:owner`、`feishu:wb:*` | 先只读；「在这接着说」放后面（D9） |
 
 - **主线**：左栏按主线分组，一条主线可以有几个 thread。分组在读取时沿 `parent_id`、`merged_into` 算，thread 上不存。所以挂、拆、合并（§读3.1）以及它们的撤销，列表都自动跟着变，不用迁移。两段对话不合并，只是归到一组。
+- **自动取名**（#170）：`console:t:*` 和 `feishu:wb:*` 没标题时，run 正常结束后用 light 档按开头两条输入和前两条回复起一个 6–16 字的中文标题（飞书话题把首帖 `root_context` 一起算，命令行不算；GitHub Issue 同步帖起成「#编号 简短标题」），顺带从进行中的事项里认一件明显相同的挂上 `matter_id`。主对话、飞书私聊、`task:*` 不取名。飞书镜像只填 `title` / `matter_id`，`kind` 仍是 `feishu`、`domain` 仍是 work，也不给它看私事。写之前在事务里重读，我先改了的名字和挂靠不覆盖；每个 thread 每次进程只试一次。主启动 8 秒后补一次存量：`open`、标题为空的这两类按 `last_item_at` 倒序最多 20 条，一条一条来，失败只记日志。
 - **运行**：`TurnContext` 加 `channel: "console"`；定时器和任务结果用存下的 turn 回到发起的 thread，这条路现在就是通的。回复仍然先写 outbox，console 渠道当场标记已送达，并写一行 `messages`（收尾摘要要用）。
 - **不滚动**：thread 不按空闲 4 小时换 session，靠 pi 的压缩。但空闲到点还是写一次收尾要点（按域，见下），否则记忆里没有这段对话。想重开就新建 thread 或点「新会话」。
 - **停止、排队**：每个 thread 单独停。排队中的输入能看到、能撤回。lane 之间不设全局上限（§办3.4）；有人在等的输入先于定时器和后台事件，只排先后。

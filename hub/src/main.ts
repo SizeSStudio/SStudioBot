@@ -369,7 +369,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     // W5d: readings run as offline tasks on the hub's own node (lens/runner.ts); they wait while it is away
     const lens = nodeLensRunner({ db, engine: tasks, nodes, ...(o.lensCharts ? { charts: o.lensCharts } : {}) });
     lens.recover();
-    setLensRunner(lens.run, pluginVersion(), lens.ready);
+    setLensRunner(lens.run, pluginVersion(), lens.ready, lens.status);
     opened.push({ close: () => { setLensRunner(undefined); tasks.registerProfile("lens", undefined); } });
     const onOnline = nodes.onOnline;
     nodes.onOnline = (dev, hello) => { onOnline(dev, hello); if (dev === LENS_NODE) void kickLens(); };

@@ -4,18 +4,22 @@ import type { FormPayload } from '../../../../../protocol/api/config-form.ts'
 import type {
   ConfigRefused,
   DiscoveredModel,
+  ExecutorChoice,
   ModelProbeReq,
   ModelProbeRes,
   ModelsRes,
 } from '../../../../../protocol/api/itself.ts'
+import type { LensesRes } from '../../../../../protocol/api/ledgers.ts'
 import {
   bridge,
   type SavedModelProfileSummary,
   type SaveModelProfileReq,
 } from '../../../../app/src/bridge.ts'
-import { conn, w5, writes } from '../../../../app/src/conn/client.ts'
+import { conn, store, w5, writes } from '../../../../app/src/conn/client.ts'
 import { isComposingKey } from '../../../../app/src/render/ime.ts'
 import { classifyLink } from '../../../../app/src/render/links.ts'
+import { useList } from '../../../../app/src/store/hooks.ts'
+import { agentProbesOf, nodeStatusText } from '../../../../app/src/task/status.ts'
 import {
   EmptyCard,
   ModalSheet,
@@ -56,12 +60,25 @@ type HarnessObj = {
   include_default_customizations?: boolean
   [k: string]: unknown
 }
+type ExecutorsObj = {
+  worker?: ExecutorChoice
+  lens?: ExecutorChoice
+  [k: string]: unknown
+}
 type ModelsFormVal = {
   harness?: HarnessObj
+  executors?: ExecutorsObj
   endpoints?: Record<string, EndpointObj>
   tiers?: Record<string, TierObj>
   budgets?: Record<string, unknown>
   [k: string]: unknown
+}
+
+const EXECUTOR_LABELS: Record<string, { name: string; desc: string }> = {
+  agy: { name: 'Antigravity (agy)', desc: '支持常规任务与受限断网镜头（六爻 / 紫微）' },
+  claude: { name: 'Claude Code (claude)', desc: '支持常规任务与受限断网镜头（需 Agent SDK）' },
+  codex: { name: 'Codex (codex)', desc: '适合代码与工程任务（不支持断网镜头）' },
+  pi: { name: 'Pi (pi)', desc: '轻量终端执行器（不支持断网镜头）' },
 }
 
 const TIER_DESC: Record<string, { label: string; short: string; desc: string }> = {
@@ -131,6 +148,8 @@ export function ModelsPane({
   const askLink = useLinkGate()
   const { data, loading, reload } = useHubGet<ModelsData>('/api/v1/models')
   const { data: formRes, reload: reloadForm } = useHubGet<FormPayload>('/api/v1/config/models.yaml/form')
+  const { data: lensesRes, reload: reloadLenses } = useHubGet<LensesRes>('/api/v1/lenses')
+  const nodes = useList(store, 'node')
   const { busy: cfgBusy, refusal: cfgRefusal } = useTarget('config:models.yaml')
 
   // Live probe & discovered models cache hydrated from module-level probeCache so tab switches retain models
@@ -183,6 +202,10 @@ export function ModelsPane({
   const [agyIsolateGlobal, setAgyIsolateGlobal] = useState(true)
   const [agyRefreshing, setAgyRefreshing] = useState(false)
   const [showLegacyApi, setShowLegacyApi] = useState(false)
+
+  // Worker & Lens executor routing state (models.yaml executors.*)
+  const [workerExecutor, setWorkerExecutor] = useState<ExecutorChoice>('auto')
+  const [lensExecutor, setLensExecutor] = useState<ExecutorChoice>('auto')
 
   // Shared save state & WidenAck
   const [saving, setSaving] = useState(false)
@@ -262,7 +285,30 @@ export function ModelsPane({
 
   const allEndpoints = useMemo(() => data?.endpoints ?? [], [data])
   const liveHarness = data?.harness
+  const liveExecutors = data?.executors
   const isAgyActive = liveHarness?.kind === 'agy-acp'
+
+  const localNode = useMemo(
+    () => nodes.find((n) => n.data.id === 'local')?.data ?? nodes[0]?.data,
+    [nodes],
+  )
+  const localProbes = useMemo(() => agentProbesOf(localNode), [localNode])
+  const offlineReadyExecutors = useMemo(
+    () => localProbes.filter((p) => p.available && p.offline).map((p) => p.kind),
+    [localProbes],
+  )
+
+  useEffect(() => {
+    const w = formValues.executors?.worker ?? liveExecutors?.worker ?? 'auto'
+    const l = formValues.executors?.lens ?? liveExecutors?.lens ?? 'auto'
+    setWorkerExecutor(w)
+    setLensExecutor(l)
+  }, [
+    formValues.executors?.worker,
+    formValues.executors?.lens,
+    liveExecutors?.worker,
+    liveExecutors?.lens,
+  ])
 
   useEffect(() => {
     if (!liveHarness) return
@@ -282,6 +328,31 @@ export function ModelsPane({
     liveHarness?.sandbox,
     liveHarness?.include_default_customizations,
   ])
+
+  const saveExecutorsConfig = async (override?: { worker?: ExecutorChoice; lens?: ExecutorChoice }) => {
+    const nextWorker = override?.worker ?? workerExecutor
+    const nextLens = override?.lens ?? lensExecutor
+    setSaving(true)
+    setLocalErr(null)
+    try {
+      const nextValues: ModelsFormVal = {
+        ...formValues,
+        executors: {
+          ...(formValues.executors ?? {}),
+          worker: nextWorker,
+          lens: nextLens,
+        },
+      }
+      await saveModelsValues(nextValues, undefined, () => {
+        setWorkerExecutor(nextWorker)
+        setLensExecutor(nextLens)
+        reloadLenses()
+        setToast(`已更新执行器路由（任务 Worker：${nextWorker} · 镜头：${nextLens}）`)
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
 
   const refreshAgyStatus = async () => {
     setAgyRefreshing(true)
@@ -333,6 +404,7 @@ export function ModelsPane({
   const refreshAll = () => {
     reload()
     reloadForm()
+    reloadLenses()
   }
 
   const probeSavedEndpoint = useCallback(async (endpointName: string, openCatalog = true) => {
@@ -898,6 +970,173 @@ export function ModelsPane({
                   ) : null}
                 </div>
               )}
+            </div>
+          </SettingsSection>
+
+          {/* 0b. Worker & Lens Executor Routing + Local Node Executor Probes */}
+          <SettingsSection
+            title="任务与镜头执行器（Worker / Lens 路由）"
+            description="自由指定后台派活任务（Worker）和受限断网镜头（六爻 / 紫微）由哪个本机执行器运行；单次派活仍可在「办事 › 任务与节点」按需覆盖。"
+            actions={
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {localNode ? (
+                  <StatusPill tone={localNode.status === 'online' ? 'ok' : 'warn'} dot>
+                    本机节点：{nodeStatusText(localNode.status)}
+                  </StatusPill>
+                ) : (
+                  <StatusPill tone="warn" dot>
+                    本机节点未连接
+                  </StatusPill>
+                )}
+                {lensesRes?.executor ? (
+                  <StatusPill tone={lensesRes.executor.ready ? 'ok' : 'warn'} dot>
+                    {lensesRes.executor.ready
+                      ? `镜头就绪 · ${lensesRes.executor.active ?? lensesRes.executor.configured}`
+                      : '镜头待切换执行器'}
+                  </StatusPill>
+                ) : null}
+              </div>
+            }
+          >
+            <div className="p-4 flex flex-col gap-4" data-testid="executor-routing-card">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-medium text-[var(--ink-primary)]">默认任务 Worker</label>
+                  <SelectField
+                    value={workerExecutor}
+                    onChange={(v) => setWorkerExecutor(v as ExecutorChoice)}
+                    ariaLabel="默认任务 Worker"
+                  >
+                    <option value="auto">自动（优先匹配主引擎并按可用执行器回退）</option>
+                    <option value="agy">Antigravity (agy)</option>
+                    <option value="claude">Claude Code (claude)</option>
+                    <option value="codex">Codex (codex)</option>
+                    <option value="pi">Pi (pi)</option>
+                  </SelectField>
+                  <span className="text-[11px] text-[var(--ink-tertiary)]">
+                    未单次指定执行器时，派活任务优先交给它执行。
+                  </span>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-medium text-[var(--ink-primary)]">镜头（六爻 / 紫微）执行器</label>
+                  <SelectField
+                    value={lensExecutor}
+                    onChange={(v) => setLensExecutor(v as ExecutorChoice)}
+                    ariaLabel="镜头执行器"
+                  >
+                    <option value="auto">自动（优先可用受限断网执行器）</option>
+                    <option value="agy">Antigravity (agy · 支持断网受限模式)</option>
+                    <option value="claude">Claude Code (claude · 支持断网受限模式)</option>
+                    <option value="codex">Codex (codex · 暂不支持断网镜头)</option>
+                    <option value="pi">Pi (pi · 暂不支持断网镜头)</option>
+                  </SelectField>
+                  <span className="text-[11px] text-[var(--ink-tertiary)]">
+                    镜头含生辰与私人记录，仅支持具备断网受限模式的执行器（agy / claude）。
+                  </span>
+                </div>
+              </div>
+
+              {lensExecutor === 'codex' || lensExecutor === 'pi' ? (
+                <div className="px-3 py-2 rounded-[var(--r-inset)] bg-[var(--status-pending-bg)] border border-[var(--status-warn)]/25 text-xs text-[var(--status-warn)] leading-relaxed">
+                  {lensExecutor} 暂不支持断网受限模式（仅允许 kb_read / submit_reading），保存后镜头解读将保持排队；建议选择「自动」、agy 或 claude。
+                </div>
+              ) : null}
+
+              {lensesRes?.executor && !lensesRes.executor.ready && lensesRes.executor.reason ? (
+                <div
+                  data-testid="lens-executor-blocked-banner"
+                  className="px-3 py-2.5 rounded-[var(--r-inset)] bg-[var(--status-pending-bg)] border border-[var(--status-warn)]/30 text-xs text-[var(--ink-primary)] flex items-start justify-between gap-3 flex-wrap"
+                >
+                  <div className="flex-1 min-w-[200px] leading-relaxed">
+                    <div className="font-medium text-[var(--status-warn)] mb-0.5">当前镜头执行器未就绪</div>
+                    <div className="text-[var(--ink-secondary)]">{lensesRes.executor.reason}</div>
+                  </div>
+                  {offlineReadyExecutors.length > 0 ? (
+                    <button
+                      type="button"
+                      disabled={saving || Boolean(cfgBusy)}
+                      onClick={() => void saveExecutorsConfig({ lens: offlineReadyExecutors[0] as ExecutorChoice })}
+                      className="ut-btn-primary px-3 py-1.5 text-xs font-medium shrink-0"
+                    >
+                      一键切到 {offlineReadyExecutors[0]}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-[var(--border-subtle)]">
+                <div className="text-[11px] text-[var(--ink-tertiary)]">
+                  当前生效：Worker <code className="font-mono text-[var(--ink-primary)]">{liveExecutors?.worker ?? 'auto'}</code> · 镜头{' '}
+                  <code className="font-mono text-[var(--ink-primary)]">{liveExecutors?.lens ?? 'auto'}</code>
+                  {lensesRes?.executor?.active ? (
+                    <span>（实际运行：<code className="font-mono text-[var(--ink-primary)]">{lensesRes.executor.active}</code>）</span>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  data-testid="save-executors-btn"
+                  disabled={saving || Boolean(cfgBusy)}
+                  onClick={() => void saveExecutorsConfig()}
+                  className="ut-btn-primary px-3.5 py-1.5 text-xs font-medium"
+                >
+                  {saving ? '保存中…' : '保存执行器路由'}
+                </button>
+              </div>
+
+              {/* Local Node Executor Probe Matrix */}
+              <div className="flex flex-col gap-2 pt-2 border-t border-[var(--border-subtle)]">
+                <div className="text-xs font-medium text-[var(--ink-secondary)]">
+                  本机节点执行器探测状态（{localNode?.name ?? '本机'}）
+                </div>
+                {localProbes.length === 0 ? (
+                  <div className="px-3 py-2.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/65 text-xs text-[var(--ink-tertiary)]">
+                    尚未收到本机节点探测报告；本机节点连接后会自动回报 agy / claude / codex / pi 的安装与可用原因。
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2" data-testid="executor-probe-grid">
+                    {localProbes.map((p) => {
+                      const meta = EXECUTOR_LABELS[p.kind]
+                      return (
+                        <div
+                          key={p.kind}
+                          className="p-3 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 flex flex-col gap-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-mono text-xs font-semibold text-[var(--ink-primary)]">
+                                {meta?.name ?? p.kind}
+                              </span>
+                              {p.version ? (
+                                <span className="font-mono text-[10.5px] text-[var(--ink-tertiary)]">
+                                  {/^\d/.test(p.version) ? `v${p.version}` : p.version}
+                                </span>
+                              ) : null}
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {p.offline ? (
+                                <StatusPill tone="accent">支持断网镜头</StatusPill>
+                              ) : null}
+                              <StatusPill tone={p.available ? 'ok' : 'warn'} dot>
+                                {p.available ? '就绪' : '未就绪'}
+                              </StatusPill>
+                            </div>
+                          </div>
+                          {p.available ? (
+                            <div className="text-[11px] text-[var(--ink-tertiary)] truncate">
+                              {p.bin ? <span className="font-mono">{p.bin}</span> : (meta?.desc ?? '已就绪')}
+                            </div>
+                          ) : (
+                            <div className="text-[11px] text-[var(--ink-secondary)] leading-relaxed">
+                              {p.reason || '当前不可用'}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           </SettingsSection>
 

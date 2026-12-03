@@ -10,7 +10,7 @@ import { z } from "zod";
 const Bin = z.object({ bin: z.string().optional(), args: z.array(z.string()).optional(), model: z.string().optional() });
 export const NodeConf = z.object({
   agents: z.object({
-    claude: Bin.optional(), codex: Bin.optional(), pi: Bin.optional(),
+    agy: Bin.optional(), claude: Bin.optional(), codex: Bin.optional(), pi: Bin.optional(),
     acp: z.array(z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,40}$/), cmd: z.union([z.string(), z.array(z.string())]) })).optional(),
   }).optional(),
   /** only these agents, even if others are on PATH */

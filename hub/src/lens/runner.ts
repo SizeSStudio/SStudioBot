@@ -5,18 +5,23 @@
 //                  scripts made (lens/chart.ts), the skills' own text
 //   submit_reading the answer → lens.ts books it (frozen; charts frozen per profile version from what the scripts made)
 // It goes through the W4 task machinery (tasks/engine.ts TaskProfile "lens"), not a channel of its own. Local only ※:
-// the material can hold birth data and must not leave the hub's machine. Claude Code only: the node refuses offline
-// for an agent that can't promise it (422).
+// the material can hold birth data and must not leave the hub's machine. Supports every local executor that declares
+// restricted offline support (`agy`, `claude`, or any node agent advertising `offline: true`), selected via
+// `models.yaml executors.lens` (`auto | agy | claude | codex | pi`).
 import type { Db, Row } from "../db/db.ts";
 import type { TaskEngine, TaskProfile } from "../tasks/engine.ts";
 import type { NodeRegistry } from "../tasks/nodes.ts";
+import type { Hello } from "../../../protocol/node/hello.ts";
+import type { LensExecutorStatus } from "../../../protocol/api/ledgers.ts";
 import type { ToolCall, ToolCallRes } from "../../../protocol/node/v1.ts";
+import { executorsConf, harnessConf, type ExecutorChoice, type HarnessKind } from "../config/load.ts";
 import { log } from "../log.ts";
 import { chartFiles, pluginDir, skillFiles } from "./chart.ts";
 import type { LensAnswer, LensJob, LensRunner } from "./lens.ts";
 
 export const LENS_NODE = "local";
-export const LENS_AGENTS = ["claude"] as const;
+/** Built-in adapters that guarantee restricted offline mode (for backwards compatibility with older nodes omitting `AgentInfo.offline`). */
+const KNOWN_OFFLINE_AGENTS = new Set(["claude", "agy"]);
 const TIMEOUT_MS = 20 * 60_000;
 const READ_MAX = 60_000;
 const LIVE = "('queued','running','waiting','waiting_node','interrupted')";
@@ -60,7 +65,76 @@ const PREFACE = [
   "",
 ].join("\n");
 
-export function nodeLensRunner(d: LensRunnerDeps): { run: LensRunner; ready: () => string | null; profile: TaskProfile; recover: () => void } {
+/** Determine whether a node-advertised agent supports restricted offline lens execution. */
+function supportsOffline(a: { kind: string; offline?: boolean }): boolean {
+  if (typeof a.offline === "boolean") return a.offline;
+  return KNOWN_OFFLINE_AGENTS.has(a.kind);
+}
+
+/**
+ * Resolve which local offline-capable executor runs a lens session, or explain clearly why none can run
+ * (including `agent_probes` reasons and actionable switch hints pointing to `设置 › 模型与路由`).
+ */
+export function resolveLensExecutor(
+  hello: Hello | undefined,
+  cfg?: { lens?: ExecutorChoice; harnessKind?: HarnessKind },
+): LensExecutorStatus {
+  const configured: ExecutorChoice = cfg?.lens ?? executorsConf().lens;
+  const harnessKind: HarnessKind = cfg?.harnessKind ?? harnessConf().kind;
+  const agents = hello?.agents ?? [];
+  const probes = hello?.agent_probes ?? [];
+  const probeByKind = new Map(probes.map((p) => [p.kind, p]));
+  const allReady = new Set(agents.map((a) => a.kind));
+  const offlineReady: string[] = [];
+  for (const a of agents) {
+    if (supportsOffline(a) && !offlineReady.includes(a.kind)) offlineReady.push(a.kind);
+  }
+
+  const switchHint = offlineReady.length > 0
+    ? `本机当前可用于镜头的执行器：${offlineReady.join("、")}，可到「设置 › 模型与路由」切换为「自动」或 ${offlineReady[0]}。`
+    : "请先在本机安装并登录 agy（推荐）或补齐 Claude Code SDK，再到「设置 › 模型与路由」检查执行器状态。";
+
+  if (configured !== "auto") {
+    if (offlineReady.includes(configured)) {
+      return { configured, active: configured, ready: true, reason: null };
+    }
+    const probe = probeByKind.get(configured);
+    const notOfflineCapable = probe?.offline === false || (allReady.has(configured) && !offlineReady.includes(configured)) || (configured !== "agy" && configured !== "claude" && probe?.offline !== true);
+    if (notOfflineCapable) {
+      return {
+        configured,
+        active: null,
+        ready: false,
+        reason: `当前镜头执行器设为 ${configured}，但 ${configured} 暂不支持断网受限镜头模式（仅支持 agy / claude）。${switchHint}`,
+      };
+    }
+    const detail = probe?.reason
+      ? `当前镜头执行器设为 ${configured}，但本机节点不可用：${probe.reason}。`
+      : `当前镜头执行器设为 ${configured}，但本机节点上未检测到可用的 ${configured}。`;
+    return { configured, active: null, ready: false, reason: `${detail}${switchHint}` };
+  }
+
+  // auto: prefer agy when main harness is agy-acp, otherwise prefer claude, falling back to any other offline-capable executor
+  const order = harnessKind === "agy-acp" ? ["agy", "claude"] : ["claude", "agy"];
+  const picked = order.find((k) => offlineReady.includes(k)) ?? offlineReady[0] ?? null;
+  if (picked) return { configured, active: picked, ready: true, reason: null };
+
+  const probeReasons = probes
+    .filter((p) => !p.available && p.reason && (p.offline === true || KNOWN_OFFLINE_AGENTS.has(p.kind)))
+    .map((p) => `${p.kind}：${p.reason}`);
+  const detail = probeReasons.length
+    ? `本机节点没有可用的受限断网执行器（支持 agy / claude）：${probeReasons.join("；")}。`
+    : "本机节点没有可用的受限断网执行器（镜头需在断网受限的 agy 或 Claude Code session 中运行）。";
+  return { configured, active: null, ready: false, reason: `${detail}${switchHint}` };
+}
+
+export function nodeLensRunner(d: LensRunnerDeps): {
+  run: LensRunner;
+  ready: () => string | null;
+  status: () => LensExecutorStatus;
+  profile: TaskProfile;
+  recover: () => void;
+} {
   const pending = new Map<string, Pending>();
   const timeoutMs = d.timeoutMs ?? TIMEOUT_MS;
   const charts = d.charts ?? chartFiles;
@@ -112,17 +186,19 @@ export function nodeLensRunner(d: LensRunnerDeps): { run: LensRunner; ready: () 
   };
   d.engine.registerProfile("lens", profile);
 
-  const ready = (): string | null => {
-    if (!d.nodes.online(LENS_NODE)) return "主自己的节点不在线";
-    if (!d.nodes.acceptsWork(LENS_NODE)) return "主自己的节点版本太旧，要先升级";
-    const kinds = new Set((d.nodes.helloOf(LENS_NODE)?.agents ?? []).map((a) => a.kind));
-    if (!LENS_AGENTS.some((k) => kinds.has(k))) return "主自己的节点上没有 Claude Code（镜头只在断网的 Claude Code session 里跑）";
-    return null;
+  const status = (): LensExecutorStatus => {
+    const configured = executorsConf().lens;
+    if (!d.nodes.online(LENS_NODE)) return { configured, active: null, ready: false, reason: "本机节点不在线" };
+    if (!d.nodes.acceptsWork(LENS_NODE)) return { configured, active: null, ready: false, reason: "本机节点版本太旧，要先升级" };
+    return resolveLensExecutor(d.nodes.helloOf(LENS_NODE));
   };
 
+  const ready = (): string | null => status().reason;
+
   const run: LensRunner = async (job: LensJob) => {
-    const why = ready();
-    if (why) throw new Error(why);
+    const st = status();
+    if (!st.ready || !st.active) throw new Error(st.reason ?? "镜头执行器未就绪");
+    const chosen = st.active;
     const made = await charts(job, { plugin: d.plugin ?? pluginDir() });
     const files: Record<string, string> = {
       "job.md": PREFACE + job.prompt + "\n",
@@ -131,10 +207,10 @@ export function nodeLensRunner(d: LensRunnerDeps): { run: LensRunner; ready: () 
     // goal stays generic: the material (and any birth data) is only behind kb_read, never in the task row or lane
     const t = d.engine.start({
       goal: `镜头解读 #${job.reading.id}：先用 kb_read 读 job.md，按里面的要求看，最后用 submit_reading 交回。`,
-      node: LENS_NODE, agent: LENS_AGENTS[0], profile: "lens",
+      node: LENS_NODE, agent: chosen, profile: "lens",
     });
     const id = String(t.id);
-    log("lens", "session", { reading: job.reading.id, task: id });
+    log("lens", "session", { reading: job.reading.id, task: id, agent: chosen, configured: st.configured });
     return await new Promise<LensAnswer>((ok, bad) => {
       const timer = setTimeout(() => {
         finish(id, (p) => p.bad(new Error(`镜头 session 超过 ${Math.round(timeoutMs / 60_000)} 分钟没交回`)));
@@ -152,5 +228,5 @@ export function nodeLensRunner(d: LensRunnerDeps): { run: LensRunner; ready: () 
     }
   };
 
-  return { run, ready, profile, recover };
+  return { run, ready, status, profile, recover };
 }

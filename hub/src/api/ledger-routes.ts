@@ -36,7 +36,7 @@ import {
 } from "../ledgers/self.ts";
 import { SuggestError, actOnSuggestion, dismiss, dismissalView, dismissalsList, liftDismissal, suggestionsList } from "../ledgers/suggest.ts";
 import { TidyError, actOnTidy, tidyWaiting, undoTidy } from "../ledgers/tidy.ts";
-import { LensRefused, lensList, periodFor, requestReading, revisitReading } from "../lens/lens.ts";
+import { LensRefused, lensExecutorStatus, lensList, periodFor, requestReading, revisitReading } from "../lens/lens.ts";
 import type { Caller } from "./authz.ts";
 import {
   bodyView, crosscheckView, eventView, matterOpView, matterView, noteView, outlookView, readingView, reviewView,
@@ -547,7 +547,10 @@ export function ledgerRoutes(d: { db: Db; blobs: string }): LedgerRoute[] {
       return { status: 200, body: await rollbackProfile(db, sha, { source: "console", actor: via(c) }) };
     }) },
 
-    { method: "GET", path: "/api/v1/lenses", fn: read(() => ({ status: 200, body: { lenses: lensList() } })) },
+    { method: "GET", path: "/api/v1/lenses", fn: read(() => {
+      const executor = lensExecutorStatus();
+      return { status: 200, body: { lenses: lensList(), ...(executor ? { executor } : {}) } };
+    }) },
 
     // ── 参: readings, crosschecks, disagreements ──
     { method: "GET", path: "/api/v1/readings", fn: read((req) => {

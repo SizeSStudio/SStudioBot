@@ -551,3 +551,74 @@ test("client decide on an ask card: answers ride through choose() to the node; a
   assert.equal(s.db.one<any>("SELECT status FROM approvals WHERE id = ?", gid)!.status, "rejected");
   assert.equal(s.fake.sent(/permissions\/perm-9$/)[0]!.body.option_id, "reject_once");
 });
+
+test("#116 executor routing: default worker, per-task override, fallback, agent_probes exposure & unavailable reasons", async () => {
+  const s = await setup({
+    "models.yaml": "harness:\n  kind: agy-acp\nexecutors:\n  worker: auto\n  lens: auto\n",
+  });
+  const probes = [
+    { kind: "agy", available: true, version: "1.6.0", bin: "/opt/homebrew/bin/agy", offline: true },
+    { kind: "claude", available: false, bin: "/Users/demo/.local/bin/claude", offline: true, reason: `缺少 SDK（${SECRET}）` },
+    { kind: "codex", available: true, version: "0.10.0", bin: "/opt/homebrew/bin/codex", offline: false },
+    { kind: "pi", available: false, offline: false, reason: "未找到 pi CLI" },
+  ];
+  await s.fake.hello({
+    agents: [
+      { kind: "codex", version: "0.10.0", offline: false },
+      { kind: "agy", version: "1.6.0", offline: true },
+    ],
+    agent_probes: probes,
+    capabilities: {
+      agy: { steer: false, resume: true, rewind: false, permissions: true, ask: false },
+      codex: { steer: true, resume: true, rewind: false, permissions: true, ask: false },
+    },
+  });
+
+  // 1) GET /api/v1/nodes exposes redacted agent_probes
+  const nodesRes = await s.api.dispatch({ t: "req", id: 91, method: "GET", path: "/api/v1/nodes" } as Req, s.cli);
+  assert.equal(nodesRes.status, 200);
+  const node0 = (nodesRes.body as any).nodes[0];
+  assert.equal(node0.agent_probes.length, 4);
+  const claudeProbe = node0.agent_probes.find((p: any) => p.kind === "claude");
+  assert.equal(claudeProbe.available, false);
+  assert.ok(!String(claudeProbe.reason).includes(SECRET), "probe reason is redacted");
+
+  // 2) auto + harness agy-acp prefers agy even though codex was first in hello.agents
+  const tAuto = await s.started("自动选执行器");
+  assert.equal(s.task(tAuto).agent, "agy");
+
+  // 3) per-task override picks codex
+  const tOverride = await s.started("本次指定 codex", { agent: "codex" });
+  assert.equal(s.task(tOverride).agent, "codex");
+
+  // 4) explicit unavailable agent returns 422 with probe reason + available alternatives
+  const badRes = await s.writes({ t: "req", id: 92, method: "POST", path: "/api/v1/tasks", body: { goal: "指定缺 SDK 的 claude", agent: "claude" } } as Req, s.cli);
+  assert.equal(badRes.status, 422);
+  assert.match((badRes.body as any).error, /指定的执行器「claude」在目标节点不可用/);
+  assert.match((badRes.body as any).error, /缺少 SDK/);
+  assert.match((badRes.body as any).error, /codex、agy/);
+
+  // 5) configured default worker = codex takes effect automatically
+  writeFileSync(join(s.h.config, "models.yaml"), "harness:\n  kind: agy-acp\nexecutors:\n  worker: codex\n  lens: agy\n");
+  loadAll();
+  const tConf = await s.started("按配置默认用 codex");
+  assert.equal(s.task(tConf).agent, "codex");
+
+  // 6) configured default worker unavailable on node returns 422 with reason
+  writeFileSync(join(s.h.config, "models.yaml"), "harness:\n  kind: agy-acp\nexecutors:\n  worker: pi\n  lens: agy\n");
+  loadAll();
+  assert.throws(() => s.engine.start({ goal: "默认 pi 不可用" }), /默认任务执行器「pi」在目标节点不可用.*未找到 pi CLI/);
+
+  // 7) queued while offline, then node connects without that executor -> fails clearly with probe reason
+  s.nodes.gone("local");
+  const tWait = s.engine.start({ goal: "离线时指定 pi", agent: "pi" });
+  await s.engine.idle();
+  assert.equal(s.task(String(tWait.id)).status, "waiting_node");
+  await s.fake.hello({
+    agents: [{ kind: "agy", version: "1.6.0", offline: true }],
+    agent_probes: probes,
+    capabilities: { agy: { steer: false, resume: true, rewind: false, permissions: true, ask: false } },
+  });
+  await until(() => s.task(String(tWait.id)).status === "failed");
+  assert.match(s.task(String(tWait.id)).error, /未找到 pi CLI/);
+});

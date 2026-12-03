@@ -23,6 +23,7 @@ import type { Db, Row } from "../db/db.ts";
 import { dismissalView } from "../improve/dismiss.ts";
 import { listLearned, veto } from "../improve/learned.ts";
 import { decideHeldOrRollback } from "../improve/proposals.ts";
+import { kickLens } from "../lens/lens.ts";
 import { listSecrets, SecretRefused, writeSecret } from "../secrets-edit.ts";
 import type { Caller } from "./authz.ts";
 import { activationIn } from "./itself-status.ts";
@@ -132,7 +133,9 @@ export function itselfWriteRoutes(d: ItselfWriteDeps): { method: Req["method"]; 
     { method: "PUT", path: `/api/v1/config/${CONFIG_FILE}`, fn: (req, c, m) => withOpAsync(db, c, req, "config.put", () => cfg(async () => {
       const b = parse(ConfigPutReq, req.body);
       if (!b) return bad("body: { yaml, hash, ack? }");
-      return saved(await putRaw(db, m[1]!, b, ctx(c)), (x) => x);
+      const r = await putRaw(db, m[1]!, b, ctx(c));
+      if (r.ok && m[1] === "models.yaml") void kickLens();
+      return saved(r, (x) => x);
     })) },
 
     { method: "GET", path: `/api/v1/config/${CONFIG_FILE}/form`, fn: (_req, c, m) => cfg(async () => ({ status: 200, body: await formPayload(m[1]!, ctx(c)) })) },
@@ -146,13 +149,17 @@ export function itselfWriteRoutes(d: ItselfWriteDeps): { method: Req["method"]; 
     { method: "PUT", path: `/api/v1/config/${CONFIG_FILE}/form`, fn: (req, c, m) => withOpAsync(db, c, req, "config.form", () => cfg(async () => {
       const b = parse(FormSaveReq, req.body);
       if (!b) return bad("body: { values, hash, ack? }");
-      return saved(await saveForm(db, m[1]!, b, ctx(c)), (x) => x);
+      const r = await saveForm(db, m[1]!, b, ctx(c));
+      if (r.ok && m[1] === "models.yaml") void kickLens();
+      return saved(r, (x) => x);
     })) },
 
     { method: "POST", path: `/api/v1/config/${CONFIG_FILE}/rollback`, fn: (req, c, m) => withOpAsync(db, c, req, "config.rollback", () => cfg(async () => {
       const b = parse(ConfigRollbackReq, req.body);
       if (!b) return bad("body: { sha, ack? }");
-      return saved(await rollbackTo(db, m[1]!, b, ctx(c)), (x) => x);
+      const r = await rollbackTo(db, m[1]!, b, ctx(c));
+      if (r.ok && m[1] === "models.yaml") void kickLens();
+      return saved(r, (x) => x);
     })) },
 
     // ── secrets: write-only (CLAUDE.md 底线) ──

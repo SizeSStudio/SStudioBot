@@ -25,8 +25,8 @@ import { callTool, toolNamed } from "../src/tools/registry.ts";
 import { registerLedgerTools } from "../src/ledgers/tools.ts";
 import { setAdminSink } from "../src/notify.ts";
 import type { NodePeer } from "../src/link/session.ts";
-import { chartsDir, kickLens, lensList, requestReading, setLensRunner } from "../src/lens/lens.ts";
-import { nodeLensRunner } from "../src/lens/runner.ts";
+import { chartsDir, kickLens, lensExecutorStatus, lensList, requestReading, setLensRunner } from "../src/lens/lens.ts";
+import { nodeLensRunner, resolveLensExecutor } from "../src/lens/runner.ts";
 import { appendJournal } from "../src/memory/pages.ts";
 import { postDreamDiff, runDream, type Expert } from "../src/memory/dream.ts";
 import type { Runner, RunOpts } from "../src/runner/types.ts";
@@ -99,7 +99,7 @@ async function lensSetup(tag: string, self = "") {
       return { files: { "charts/chart.json": chart }, charts: { "chart.json": chart } };
     },
   });
-  setLensRunner(lens.run, "test-plugin", lens.ready);
+  setLensRunner(lens.run, "test-plugin", lens.ready, lens.status);
   const reading = (id: number) => db.one<Record<string, any>>("SELECT * FROM readings WHERE id = ?", id)!;
   const taskFor = () => db.one<{ id: string }>("SELECT t.id FROM tasks t JOIN kv ON kv.k = 'task.profile:' || t.id WHERE kv.v = 'lens' ORDER BY t.ts DESC LIMIT 1");
   return { h, db, nodes, engine, api, fake, lens, made, reading, taskFor, done: () => { setLensRunner(undefined); engine.registerProfile("lens", undefined); } };
@@ -117,11 +117,20 @@ test("lens: waits for the hub's node; then one offline Claude Code task with onl
     assert.match(lensList().find((l) => l.id === "liuyao")!.unavailable ?? "", /节点不在线.*排着/);
     assert.equal(s.fake.opens().length, 0);
 
-    // a node without Claude Code doesn't take it either
-    await s.fake.hello({ agents: [{ kind: "pi", version: "0.0.1" }] as Hello["agents"], capabilities: {} as Hello["capabilities"] });
+    // a node without an offline-capable executor doesn't take it either
+    await s.fake.hello({
+      agents: [{ kind: "pi", version: "0.0.1", offline: false }] as Hello["agents"],
+      agent_probes: [
+        { kind: "agy", available: false, offline: true, reason: "未找到 agy CLI" },
+        { kind: "claude", available: false, offline: true, reason: "找到 claude CLI，但缺少 @anthropic-ai/claude-agent-sdk" },
+        { kind: "pi", available: true, version: "0.0.1", offline: false },
+      ],
+      capabilities: {} as Hello["capabilities"],
+    });
     await kickLens();
     assert.equal(s.reading(id).status, "queued");
-    assert.match(lensList()[0]!.unavailable ?? "", /没有 Claude Code/);
+    assert.match(lensList()[0]!.unavailable ?? "", /没有可用的受限断网执行器.*claude-agent-sdk/);
+    assert.equal(lensExecutorStatus()?.ready, false);
 
     await s.fake.hello();
     void kickLens();
@@ -211,6 +220,87 @@ test("lens: the session ends without an answer → the reading fails (owner-aske
     await until(() => !!s.db.one<any>("SELECT session_ref FROM tasks WHERE id = ?", String(t.id))!.session_ref);
     s.lens.recover();
     await until(() => s.db.one<any>("SELECT status FROM tasks WHERE id = ?", String(t.id))!.status === "cancelled");
+  } finally { s.done(); }
+});
+
+test("#116 lens multi-executor: agy auto/explicit selection, fallback, probe reasons, and full agy 六爻日运写入 readings 账本", async () => {
+  const baseHello: Hello = {
+    version: PROTOCOL.current, sha: "nodesha0000", os: "darwin",
+    agents: [
+      { kind: "agy", version: "1.5.0", offline: true },
+      { kind: "codex", version: "0.9.0", offline: false },
+    ],
+    agent_probes: [
+      { kind: "agy", available: true, version: "1.5.0", bin: "/opt/homebrew/bin/agy", offline: true },
+      { kind: "claude", available: false, bin: "/Users/demo/.local/bin/claude", offline: true, reason: "找到 claude CLI，但缺少 @anthropic-ai/claude-agent-sdk" },
+      { kind: "codex", available: true, version: "0.9.0", bin: "/opt/homebrew/bin/codex", offline: false },
+      { kind: "pi", available: false, offline: false, reason: "未找到 pi CLI" },
+    ],
+    capabilities: { agy: { steer: false, resume: true, rewind: false, permissions: true, ask: false } },
+    quotas: {},
+    cwd: "/home/demo",
+  };
+
+  // 1) auto falls back to agy when claude is absent (even if main harness is pi)
+  const autoFallback = resolveLensExecutor(baseHello, { lens: "auto", harnessKind: "pi" });
+  assert.deepEqual(autoFallback, { configured: "auto", active: "agy", ready: true, reason: null });
+
+  // 2) auto prefers agy when main harness is agy-acp and both agy & claude exist; prefers claude under pi
+  const bothHello: Hello = {
+    ...baseHello,
+    agents: [{ kind: "claude", version: "2.1.0", offline: true }, { kind: "agy", version: "1.5.0", offline: true }],
+  };
+  assert.equal(resolveLensExecutor(bothHello, { lens: "auto", harnessKind: "agy-acp" }).active, "agy");
+  assert.equal(resolveLensExecutor(bothHello, { lens: "auto", harnessKind: "pi" }).active, "claude");
+
+  // 3) explicit claude when claude lacks SDK: surfaces probe reason + actionable switch hint to agy
+  const claudeBlocked = resolveLensExecutor(baseHello, { lens: "claude", harnessKind: "agy-acp" });
+  assert.equal(claudeBlocked.ready, false);
+  assert.match(claudeBlocked.reason ?? "", /claude-agent-sdk/);
+  assert.match(claudeBlocked.reason ?? "", /设置 › 模型与路由.*agy/);
+
+  // 4) explicit codex (not offline-capable): surfaces clear refusal + switch hint
+  const codexBlocked = resolveLensExecutor(baseHello, { lens: "codex", harnessKind: "agy-acp" });
+  assert.equal(codexBlocked.ready, false);
+  assert.match(codexBlocked.reason ?? "", /暂不支持断网受限镜头模式/);
+  assert.match(codexBlocked.reason ?? "", /agy/);
+
+  // 5) End-to-end: run a 六爻日运 (horizon: day) through agy on local node and verify readings ledger is written & frozen
+  const s = await lensSetup("w5d-lens-agy");
+  try {
+    writeFileSync(join(s.h.config, "models.yaml"), "harness:\n  kind: agy-acp\nexecutors:\n  lens: agy\n  worker: agy\n");
+    loadAll();
+    await s.fake.hello({
+      agents: baseHello.agents,
+      agent_probes: baseHello.agent_probes,
+      capabilities: baseHello.capabilities,
+    });
+    assert.deepEqual(lensExecutorStatus(), { configured: "agy", active: "agy", ready: true, reason: null });
+
+    const id = requestReading({ lens: "liuyao", method: "day", question: "2026-12-03 今日最该留意什么（虚构）", horizon: "day", period: "2026-12-03", requestedBy: "job" });
+    await until(() => s.fake.opens().length === 1);
+    const open = s.fake.opens()[0]!.body;
+    assert.equal(open.agent, "agy", "lens task dispatched to agy");
+    assert.equal(open.offline, true, "lens task opened in restricted offline mode");
+    assert.deepEqual(open.tools.map((t: { name: string }) => t.name), ["kb_read", "submit_reading"]);
+
+    const task = s.taskFor()!.id;
+    const jobText = ((await s.fake.tool(task, "a1", "kb_read", { path: "job.md" })).body as any).text as string;
+    assert.match(jobText, /2026-12-03/);
+    await s.fake.tool(task, "a2", "submit_reading", {
+      reading: "地天泰九二动，今日事宜顺势推进，沟通先听再说，重点落在收口一件核心事项（虚构日运）。",
+      notice: ["下午会议别急着拍板，留出核对空间"],
+      claims: [{ claim: "今日关键沟通过程偏顺，但需复核一处细节", revisit_at: "2026-12-03" }],
+    });
+    await until(() => s.reading(id).status === "done");
+    await s.fake.events(task, [{ k: "turn_end", stop: "done" }]);
+
+    const row = s.reading(id);
+    assert.equal(row.status, "done");
+    assert.equal(row.horizon, "day");
+    assert.equal(row.period, "2026-12-03");
+    assert.match(row.reading, /地天泰九二动/);
+    assert.ok(row.frozen_hash);
   } finally { s.done(); }
 });
 

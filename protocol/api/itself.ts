@@ -228,7 +228,16 @@ export const HarnessInfo = z.object({
 });
 export type HarnessInfo = z.infer<typeof HarnessInfo>;
 
-/** GET /api/v1/models — tiers, endpoints (base_url masked, key by name only), budgets, optional harness. Edit models.yaml via config. */
+export const ExecutorChoice = z.enum(["auto", "agy", "claude", "codex", "pi"]);
+export type ExecutorChoice = z.infer<typeof ExecutorChoice>;
+
+export const ExecutorsInfo = z.object({
+  worker: ExecutorChoice,
+  lens: ExecutorChoice,
+});
+export type ExecutorsInfo = z.infer<typeof ExecutorsInfo>;
+
+/** GET /api/v1/models — tiers, endpoints (base_url masked, key by name only), budgets, optional harness & executors. Edit models.yaml via config. */
 export const ModelsRes = z.object({
   tiers: z.array(z.object({
     name: z.string(), endpoint: z.string().nullable(), model: z.string().nullable(), price: z.unknown(), today: money,
@@ -239,6 +248,7 @@ export const ModelsRes = z.object({
   budgets: z.unknown(),
   hash: z.string(),
   harness: HarnessInfo.optional(),
+  executors: ExecutorsInfo.optional(),
 });
 /** PUT /api/v1/models/:tier { model, hash } — switch one tier's model (a models.yaml write: hash-locked, 409 like config). */
 export const TierModelReq = z.object({ model: z.string().regex(/^[\w./:@-]{2,120}$/), hash: z.string().min(1).max(100) });

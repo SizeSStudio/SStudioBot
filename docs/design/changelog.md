@@ -2,6 +2,13 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 解耦镜头（Lens）与 Worker 执行器绑定，接入一等 `agy` 节点适配器（#116，2026-12-03）
+更新 §办1.1、§办3.1、§办3.2 与 §参3：
+- **协议只增不减**：`protocol/node/hello.ts` 新增 `AgentProbe`，在 `Hello` 增加可选 `agent_probes`、在 `AgentInfo` 增加可选 `offline`；`protocol/api/entities.ts` `Node` 透出可选 `agent_probes`；`protocol/api/itself.ts` `ModelsRes` 增加可选 `executors`；`protocol/api/ledgers.ts` `LensesRes` 增加可选 `executor` 实时状态。
+- **节点层一等 `agy` 与全量探测**：`node/src/adapters/index.ts` 查找裸命令时自动补齐 `~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin`、`~/.npm-global/bin` 并解析绝对路径；接入一等 `agy` 适配器（`agy acp --stdio`，加入 `OFFLINE` 集合），断网镜头模式自动追加 `--include-default-customizations=false`，且在 `session/request_permission` 仅放行本次 `kb_read` / `submit_reading`（扩展匹配 `sbot:` / `ut:` / `mcp__sbot__` / `mcp_sbot_` / `Run MCP tool` 及 session 工具名，且阻止原生写/执行工具伪装），其余一律 `reject_once` 硬拒不发审批卡；修复 `claude` 未显式配 `bin` 时漏查本机 CLI 的探测缺陷，找到 CLI 但缺 `@anthropic-ai/claude-agent-sdk` 时在 `agent_probes` 如实回报不可用原因而不静默消失。
+- **Hub 执行器胶水层**：`models.yaml` 新增零配置可选 `executors.worker` 与 `executors.lens`（`auto | agy | claude | codex | pi`，默认 `auto`）并接入表单与热重载（保存 `models.yaml` 自动唤醒排队中的镜头）；`hub/src/lens/runner.ts` 移除写死 `LENS_AGENTS = ["claude"]`，按配置和可用受限断网执行器自动挑选与回退，不可用时透出带 `agent_probes` 具体原因与切换建议；`hub/src/tasks/engine.ts` 统一任务默认 Worker 与单次覆盖解析，不可用时直接返回可读原因与替代建议。
+- **桌面端 UI**：`clients/app/src/task/status.ts` 新增 `agentProbesOf`；`设置 › 模型与路由` 与 `设备与节点` 完整展示 `agy / claude / codex / pi` 就绪状态、版本、断网镜头支持与不可用原因，并提供默认 Worker 与镜头执行器切换（含阻塞一键切换）；`办事 › 任务与节点` 支持单次派活指定执行器并在节点卡片展示执行器状态。未放宽任何安全底线：断网镜头仍限本机节点且只放行 `kb_read` / `submit_reading`。
+
 ### 飞书表情回应（Reaction）纳入「已回」自动关闭信号（#118，2026-12-03）
 更新 §读2.2 与 §读2.5：飞书 `Observer.poll()` 在消息轮询后新增 `pollOpenReactions()`，对近期 14 天内 `state='open'` 且级别命中配置的飞书事件关联消息批量调用 `lark-cli im reactions batch_query --as user`（每批最多 20 条，支持分页，无待回事件时不调用，缺权限或失败时降级记日志不阻断消息轮询），同时兼容消息行自带的 `reactions` 字段。配置收敛至 `sources.yaml` 的 `feishu.reaction_ack`（`enabled` 默认 `true`、`emojis` 默认 `OK`/`Get`/`THUMBSUP`/`DONE`/`APPLAUSE`/`CHECK`/`JIAYI`/`ROGER` 大小写不敏感、`levels` 默认仅 `["reply"]` 对 `decide` 保守不关、暴露至配置表单）。仅操作者精确匹配本人飞书 ID 且表情命中配置时由 `markRepliedByReaction` 标为 `done`（`done_by='reaction'`），在 `matter_ops` 与日志留下含表情名的可撤销审计留痕，并通过 `observerHooks.ownerMessage(..., { triggerOnly: true })` 精准作废关联消息的待审批草稿；他人点表情或非确认表情绝不误关。未放宽任何权限或 D 级红线。
 

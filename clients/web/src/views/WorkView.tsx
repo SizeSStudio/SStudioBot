@@ -7,7 +7,7 @@ import { bridge, type LocalHubState } from '../../../app/src/bridge.ts'
 import { actions, reviewFeishuGroups, store, useConn, w5 } from '../../../app/src/conn/client.ts'
 import { isComposingKey } from '../../../app/src/render/ime.ts'
 import { useList } from '../../../app/src/store/hooks.ts'
-import { agentsOf, isEnded, nodeStatusText, quotaLines, taskLine, taskRank } from '../../../app/src/task/status.ts'
+import { agentProbesOf, agentsOf, isEnded, nodeStatusText, quotaLines, taskLine, taskRank } from '../../../app/src/task/status.ts'
 import { ApprovalCard } from '../components/ApprovalCard.tsx'
 import { Icon } from '../lib/icons.tsx'
 import { MotionIndicator, useFlipList } from '../lib/motion.ts'
@@ -85,16 +85,40 @@ export function WorkView({
     return Object.keys(v as Record<string, unknown>).sort()
   }, [reposForm])
 
-  const agentChoices = useMemo(() => {
-    const pickedNodes = selectedNode
-      ? nodes.filter((n) => n.data.id === selectedNode)
-      : nodes
-    const kinds = new Set<string>()
-    for (const n of pickedNodes) {
-      for (const a of agentsOf(n.data)) kinds.add(a.kind)
-    }
-    return [...kinds].sort()
+  const targetNodeForDispatch = useMemo(() => {
+    if (selectedNode) return nodes.find((n) => n.data.id === selectedNode)?.data
+    return nodes.find((n) => n.data.id === 'local')?.data ?? nodes[0]?.data
   }, [nodes, selectedNode])
+
+  const agentChoices = useMemo(() => {
+    const BUILTIN_ORDER = ['agy', 'claude', 'codex', 'pi']
+    const probes = agentProbesOf(targetNodeForDispatch)
+    const probeMap = new Map(probes.map((p) => [p.kind, p]))
+    const kinds: string[] = [...BUILTIN_ORDER]
+    for (const p of probes) {
+      if (!kinds.includes(p.kind)) kinds.push(p.kind)
+    }
+    const pickedNodes = selectedNode ? nodes.filter((n) => n.data.id === selectedNode) : nodes
+    for (const n of pickedNodes) {
+      for (const a of agentsOf(n.data)) {
+        if (!kinds.includes(a.kind)) kinds.push(a.kind)
+      }
+    }
+    return kinds.map((kind) => {
+      const probe = probeMap.get(kind)
+      return {
+        kind,
+        available: probe ? probe.available : null,
+        version: probe?.version ?? null,
+        reason: probe?.reason ?? null,
+      }
+    })
+  }, [nodes, selectedNode, targetNodeForDispatch])
+
+  const selectedAgentInfo = useMemo(
+    () => (selectedAgent ? agentChoices.find((c) => c.kind === selectedAgent) : undefined),
+    [agentChoices, selectedAgent],
+  )
 
   useEffect(() => {
     if (mattersRes?.matters) {
@@ -557,8 +581,9 @@ export function WorkView({
                         </option>
                       ))}
                     </select>
-                    {agentChoices.length > 0 && !customAgent ? (
+                    {!customAgent ? (
                       <select
+                        data-testid="dispatch-agent-select"
                         value={selectedAgent}
                         onChange={(e) => {
                           if (e.target.value === '__custom__') {
@@ -570,11 +595,17 @@ export function WorkView({
                         }}
                         className="px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs"
                       >
-                        <option value="">自动选择 Agent</option>
-                        {agentChoices.map((kind) => (
-                          <option key={kind} value={kind}>{kind}</option>
-                        ))}
-                        <option value="__custom__">手动输入 Agent…</option>
+                        <option value="">默认执行器（按设置自动选择）</option>
+                        {agentChoices.map((c) => {
+                          const ver = c.version ? ` · ${/^\d/.test(c.version) ? `v${c.version}` : c.version}` : ''
+                          const state = c.available === true ? `（就绪${ver}）` : c.available === false ? '（未就绪）' : ''
+                          return (
+                            <option key={c.kind} value={c.kind}>
+                              {c.kind}{state}
+                            </option>
+                          )
+                        })}
+                        <option value="__custom__">手动输入执行器…</option>
                       </select>
                     ) : (
                       <div className="flex items-center gap-1">
@@ -582,22 +613,26 @@ export function WorkView({
                           type="text"
                           value={selectedAgent}
                           onChange={(e) => setSelectedAgent(e.target.value)}
-                          placeholder="Agent（如 claude / codex，可选）"
+                          placeholder="执行器（如 agy / claude / codex / pi）"
                           className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs focus:outline-none focus:border-[var(--accent)]"
                         />
-                        {agentChoices.length > 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => { setCustomAgent(false); setSelectedAgent('') }}
-                            className="ut-btn-ghost px-1.5 py-1 text-[11px] shrink-0"
-                            title="从节点 Agent 列表选择"
-                          >
-                            列表
-                          </button>
-                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => { setCustomAgent(false); setSelectedAgent('') }}
+                          className="ut-btn-ghost px-1.5 py-1 text-[11px] shrink-0"
+                          title="从执行器列表选择"
+                        >
+                          列表
+                        </button>
                       </div>
                     )}
                   </div>
+                  {selectedAgentInfo && selectedAgentInfo.available === false ? (
+                    <div className="px-2.5 py-1.5 rounded-[var(--r-inset)] bg-[var(--status-pending-bg)] border border-[var(--status-warn)]/25 text-[11px] text-[var(--status-warn)] leading-relaxed">
+                      目标节点上 <code className="font-mono">{selectedAgentInfo.kind}</code> 当前未就绪
+                      {selectedAgentInfo.reason ? `：${selectedAgentInfo.reason}` : '。'}
+                    </div>
+                  ) : null}
                   <RefusalBanner op={dispatchRefusal} />
                   <div className="flex justify-end gap-2">
                     <button type="button" onClick={() => setDispatchOpen(false)} className="ut-btn-ghost px-3 py-1.5 text-xs">
@@ -621,10 +656,11 @@ export function WorkView({
                   {nodes.map((n) => {
                     const nd = n.data
                     const online = nd.status === 'online'
-                    const agents = agentsOf(nd)
+                    const probes = agentProbesOf(nd)
+                    const unavailable = probes.filter((p) => !p.available && p.reason)
                     const quotas = quotaLines(nd)
                     return (
-                      <div key={nd.id} className="ut-card p-3 flex flex-col gap-1.5">
+                      <div key={nd.id} className="ut-card p-3 flex flex-col gap-1.5" data-testid={`work-node-card-${nd.id}`}>
                         <div className="flex items-center gap-2">
                           <span className={`w-2 h-2 rounded-full ${online ? 'bg-[var(--status-ok)]' : 'bg-[var(--ink-tertiary)]'}`} />
                           <span className="text-xs font-semibold text-[var(--ink-primary)] truncate">{nd.name}</span>
@@ -634,13 +670,28 @@ export function WorkView({
                           <span>运行中 {nd.running}</span>
                           {nd.cleanable > 0 ? <span>· 可清理 {nd.cleanable}</span> : null}
                         </div>
-                        {agents.length > 0 ? (
+                        {probes.length > 0 ? (
                           <div className="flex flex-wrap gap-1">
-                            {agents.map((a) => (
-                              <span key={a.kind} className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] font-mono text-[10px] text-[var(--ink-secondary)]">
-                                {a.kind}
+                            {probes.map((p) => (
+                              <span
+                                key={p.kind}
+                                title={p.reason ?? p.bin ?? undefined}
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--r-micro)] font-mono text-[10px] border ${
+                                  p.available
+                                    ? 'border-[var(--status-ok)]/25 bg-[var(--status-online-bg)]/55 text-[var(--ink-primary)]'
+                                    : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 text-[var(--ink-tertiary)]'
+                                }`}
+                              >
+                                <span className={`w-1 h-1 rounded-full ${p.available ? 'bg-[var(--status-ok)]' : 'bg-[var(--status-warn)]'}`} />
+                                <span>{p.kind}</span>
+                                {!p.available ? <span className="font-sans text-[9.5px] text-[var(--status-warn)]">未就绪</span> : null}
                               </span>
                             ))}
+                          </div>
+                        ) : null}
+                        {unavailable.length > 0 ? (
+                          <div className="text-[10.5px] text-[var(--ink-tertiary)] line-clamp-2 leading-snug" title={unavailable.map((p) => `${p.kind}：${p.reason}`).join('\n')}>
+                            {unavailable[0]!.kind}：{unavailable[0]!.reason}
                           </div>
                         ) : null}
                         {quotas.length > 0 ? (

@@ -31,6 +31,7 @@ import { ingest } from "../inbox.ts";
 import { touchThread } from "../api/threads.ts";
 import { submitApproval, voidTaskCards } from "../approvals.ts";
 import { redact, redactDeep, StreamRedactor } from "../tools/redact.ts";
+import { executorsConf, harnessConf, type ExecutorChoice, type HarnessKind } from "../config/load.ts";
 import { log } from "../log.ts";
 import { enqueue } from "../push/queue.ts";
 import { NodeOffline, type NodeRegistry } from "./nodes.ts";
@@ -83,6 +84,69 @@ export interface TaskProfile {
 export class TaskError extends Error {
   readonly status: number;
   constructor(status: number, msg: string) { super(msg); this.status = status; }
+}
+
+/**
+ * Pick which executor (`agy | claude | codex | pi | acp:*`) should run a task on `hello`, honoring:
+ *   1) per-task override `requested` (if non-empty and not "auto"),
+ *   2) `models.yaml executors.worker` (explicit executor or "auto"),
+ *   3) deterministic fallback order (`agy-acp` harness prefers `agy`, else `claude` → `agy` → `codex` → `pi` → node's first).
+ * When an explicit or configured executor is unavailable on an online node, returns a readable error carrying the
+ * node's `agent_probes` reason and available alternatives instead of failing silently.
+ */
+export function resolveWorkerAgent(
+  requested: string | undefined | null,
+  hello: Hello | undefined,
+  cfg?: { worker?: ExecutorChoice; harnessKind?: HarnessKind },
+): { agent: string | null; error?: string } {
+  const rawReq = typeof requested === "string" ? requested.trim() : "";
+  const req = rawReq && rawReq !== "auto" ? rawReq : undefined;
+  const configured: ExecutorChoice = cfg?.worker ?? executorsConf().worker;
+  const harnessKind: HarnessKind = cfg?.harnessKind ?? harnessConf().kind;
+
+  // Node offline: preserve explicit/configured choice so it validates once the node comes online.
+  if (!hello) {
+    return { agent: req ?? (configured !== "auto" ? configured : null) };
+  }
+
+  const avail = hello.agents.map((a) => a.kind);
+  const availSet = new Set(avail);
+  const probeByKind = new Map((hello.agent_probes ?? []).map((p) => [p.kind, p]));
+
+  const unavailableMsg = (kind: string, label: string): string => {
+    const probe = probeByKind.get(kind);
+    const why = probe?.reason ? `：${probe.reason}` : "";
+    const alt = avail.length > 0
+      ? `。当前节点可用执行器：${avail.join("、")}，可单次指定或在「设置 › 模型与路由」切换。`
+      : "。当前节点暂无可用执行器，请安装并登录 agy / claude / codex / pi 后重试。";
+    return `${label}「${kind}」在目标节点不可用${why}${alt}`;
+  };
+
+  if (req) {
+    if (availSet.has(req)) return { agent: req };
+    return { agent: null, error: unavailableMsg(req, "指定的执行器") };
+  }
+
+  if (configured !== "auto") {
+    if (availSet.has(configured)) return { agent: configured };
+    return { agent: null, error: unavailableMsg(configured, "默认任务执行器") };
+  }
+
+  const order = harnessKind === "agy-acp"
+    ? ["agy", "claude", "codex", "pi"]
+    : ["claude", "agy", "codex", "pi"];
+  const picked = order.find((k) => availSet.has(k)) ?? avail[0] ?? null;
+  if (picked) return { agent: picked };
+
+  const reasons = (hello.agent_probes ?? [])
+    .filter((p) => !p.available && p.reason)
+    .map((p) => `${p.kind}：${p.reason}`);
+  return {
+    agent: null,
+    error: reasons.length
+      ? `这台节点暂无可用执行器（${reasons.join("；")}）`
+      : "这台节点没报有哪个 agent",
+  };
 }
 
 const lane = (id: string) => `task:${id}`;
@@ -171,8 +235,10 @@ export class TaskEngine {
     if (o.profile && !this.#profiles.has(o.profile)) throw new TaskError(400, `没有这种任务：${o.profile}`);
     const node = o.node ?? nodes.defaultNode();
     if (o.node && !nodes.known(o.node)) throw new TaskError(404, "没有这台节点");
-    const hello = nodes.helloOf(node);
-    const agent = o.agent ?? hello?.agents[0]?.kind ?? null;
+    const hello = nodes.online(node) && nodes.acceptsWork(node) ? nodes.helloOf(node) : undefined;
+    const picked = resolveWorkerAgent(o.agent, hello);
+    if (hello && picked.error) throw new TaskError(422, picked.error);
+    const agent = picked.agent;
     const now = Date.now();
     const id = db.tx(() => {
       const n = Number(db.kvGet("task.seq") ?? "0") + 1;
@@ -281,7 +347,11 @@ export class TaskEngine {
     if (["running", "waiting"].includes(String(t.status))) throw new TaskError(409, "这一轮还在跑，先停");
     const node = to.node ?? String(t.node);
     if (!nodes.known(node)) throw new TaskError(404, "没有这台节点");
-    const agent = to.agent ?? (to.node ? nodes.helloOf(node)?.agents[0]?.kind : undefined) ?? String(t.agent);
+    const hello = nodes.online(node) && nodes.acceptsWork(node) ? nodes.helloOf(node) : undefined;
+    const reqAgent = to.agent ?? (to.node ? undefined : (t.agent ? String(t.agent) : undefined));
+    const picked = resolveWorkerAgent(reqAgent, hello);
+    if (hello && picked.error) throw new TaskError(422, picked.error);
+    const agent = picked.agent ?? (t.agent ? String(t.agent) : null);
     voidTaskCards(db, id, { status: "invalidated", by: "code:move" });
     // an older session of this task on that node and agent: resume it instead of a handoff
     const back = db.one<Row>("SELECT * FROM task_sessions WHERE task_id = ? AND node = ? AND agent = ? AND proc != 'lost' ORDER BY opened_at DESC LIMIT 1", id, node, agent);
@@ -613,9 +683,13 @@ export class TaskEngine {
       return;
     }
     const prof = this.#profile(id);
-    const agent = String(t.agent ?? nodes.helloOf(node)?.agents[0]?.kind ?? "");
-    if (!agent) {
-      db.tx(() => { db.run("UPDATE tasks SET status = 'failed', error = ?, ended = ? WHERE id = ?", "这台节点没报有哪个 agent", now, id); });
+    const hello = nodes.helloOf(node);
+    const picked = resolveWorkerAgent(t.agent ? String(t.agent) : undefined, hello);
+    const agent = picked.agent ?? "";
+    if (!agent || picked.error) {
+      const msg = redact(picked.error ?? "这台节点没报有哪个 agent").slice(0, 2000);
+      db.tx(() => { db.run("UPDATE tasks SET status = 'failed', error = ?, ended = ? WHERE id = ?", msg, now, id); db.emit("task", id); });
+      if (prof) prof.ended(this.#must(id), "error", msg);
       return;
     }
     // a second task in the same repo on the same node gets a worktree (§办3.4)

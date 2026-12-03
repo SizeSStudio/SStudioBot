@@ -129,13 +129,40 @@ async function acp(m: any) {
   const ok = (result: unknown) => send({ id: m.id, result });
   const upd = (update: object) => send({ method: "session/update", params: { sessionId: ac.session, update } });
   switch (m.method) {
-    case "initialize": return ok({ protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } });
+    case "initialize":
+      note(`argv ${process.argv.slice(2).join(" ")}`);
+      return ok({ protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } });
     case "session/new": ac.session = `acp-${randomUUID().slice(0, 8)}`; ac.cwd = m.params.cwd; return ok({ sessionId: ac.session, modes: { currentModeId: "auto", availableModes: [{ id: "auto", name: "Auto" }, { id: "default", name: "Default" }] } });
     case "session/resume": ac.session = m.params.sessionId; note(`resume ${ac.session}`); return ok({ modes: { currentModeId: "auto", availableModes: [{ id: "auto" }, { id: "default" }] } });
     case "session/set_mode": ac.mode = m.params.modeId; note(`mode ${ac.mode}`); return ok({});
+    case "session/set_config_option": note(`config ${m.params.configId}=${m.params.value}`); return ok({});
     case "session/cancel": ac.cancelled = true; return;
     case "session/prompt": {
       const text = String(m.params.prompt[0].text);
+      if (text.includes("OFFLINE_MIX")) {
+        const calls = [
+          { id: "o1", title: "Run MCP tool kb_read", kind: "other", rawInput: { path: "job.md" } },
+          { id: "o2", title: "mcp_sbot_submit_reading", kind: "other", rawInput: { reading: "ok" } },
+          { id: "o3", title: "rm -rf /", kind: "execute", rawInput: { command: "rm -rf /" } },
+          { id: "o4", title: "kb_read", kind: "execute", rawInput: { command: "kb_read" } },
+          { id: "o5", title: "https://example.invalid", kind: "fetch", rawInput: { url: "https://example.invalid" } },
+        ];
+        const results: string[] = [];
+        for (const c of calls) {
+          upd({ sessionUpdate: "tool_call", toolCallId: c.id, title: c.title, kind: c.kind, rawInput: c.rawInput });
+          const r = await ask("session/request_permission", {
+            sessionId: ac.session,
+            toolCall: { toolCallId: c.id, title: c.title, kind: c.kind, rawInput: c.rawInput },
+            options: [{ optionId: "ao", name: "Allow", kind: "allow_once" }, { optionId: "ro", name: "Reject", kind: "reject_once" }],
+          });
+          const picked = String(r?.outcome?.optionId ?? r?.outcome?.outcome ?? "");
+          note(`offline ${c.id} ${picked}`);
+          results.push(`${c.id}=${picked}`);
+          upd({ sessionUpdate: "tool_call_update", toolCallId: c.id, status: picked === "ao" ? "completed" : "failed" });
+        }
+        upd({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: results.join(" ") } });
+        return ok({ stopReason: "end_turn" });
+      }
       const cmds = text.includes("ASK2") ? ["rm -rf build", "rm old.log"] : text.includes("AUTO") ? ["npm test"] : text.includes("ASK") ? ["rm -rf build"] : [];
       for (const [i, command] of cmds.entries()) {
         const id = `k${i + 1}`;

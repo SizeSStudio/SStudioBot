@@ -598,15 +598,16 @@ export class LocalHubManager {
       if (/error|fail|exception|crash/i.test(s)) this.#appendLog('node', s)
     })
     nodeProc.once('exit', (code, signal) => {
-      if (this.#nodeProc === nodeProc) this.#nodeProc = null
-      if (!this.#stopping && this.#state === 'running' && this.#hubProc && this.#hubProc.exitCode === null) {
+      const wasCurrent = this.#nodeProc === nodeProc
+      if (wasCurrent) this.#nodeProc = null
+      if (wasCurrent && !this.#stopping && this.#state === 'running' && this.#hubProc && this.#hubProc.exitCode === null) {
         this.#nodeCrashCount++
         this.#appendLog('node', `exited unexpectedly (code=${code ?? 'null'}, sig=${signal ?? 'null'}, retry=${this.#nodeCrashCount}/${MAX_CRASH_RETRIES})`)
         if (this.#nodeCrashCount <= MAX_CRASH_RETRIES && !this.#nodeRestartTimer) {
           const delayMs = 1500 * Math.pow(2, this.#nodeCrashCount - 1)
           this.#nodeRestartTimer = setTimeout(() => {
             this.#nodeRestartTimer = null
-            if (this.#stopping || this.#state !== 'running') return
+            if (this.#stopping || this.#state !== 'running' || this.#nodeProc) return
             this.#spawnLocalNode(runtimeRoot, this.#baseChildEnv())
           }, delayMs)
           this.#nodeRestartTimer.unref()
@@ -1139,6 +1140,7 @@ export class LocalHubManager {
       return
     }
     if (!this.#hubProc || this.#hubProc.exitCode !== null) return
+    if (this.#nodeRestartTimer) { clearTimeout(this.#nodeRestartTimer); this.#nodeRestartTimer = null }
     const prev = this.#nodeProc
     this.#nodeProc = null
     if (prev) await stopChild(prev, 3500)

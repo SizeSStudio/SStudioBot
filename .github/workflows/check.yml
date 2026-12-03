@@ -22,7 +22,7 @@ jobs:
       - name: server syntax (erasable TypeScript only)
         run: |
           set -e
-          for f in $(git ls-files 'protocol/*.ts' 'hub/*.ts' 'node/*.ts' 'relay/*.ts' 'scripts/*.ts'); do
+          for f in $(git ls-files 'protocol/*.ts' 'hub/*.ts' 'node/*.ts' 'relay/*.ts' 'kb/*.ts' 'scripts/*.ts'); do
             node --check "$f" || { echo "::error file=$f::syntax"; exit 1; }
           done
       - name: typecheck

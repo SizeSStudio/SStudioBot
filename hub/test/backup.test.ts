@@ -137,3 +137,24 @@ test("no recipient: no backup, one notice", async () => {
   assert.equal(notes.length, 1);
   db.close();
 });
+
+test("encrypted backup archive strictly excludes kb.sqlite and kb.json (AR-02 dual-DB invariant)", async () => {
+  const { h, recipient, idFile } = await populated();
+  mkdirSync(join(h.root, "kb"), { recursive: true });
+  mkdirSync(join(h.root, "db"), { recursive: true });
+  writeFileSync(join(h.root, "kb", "kb.sqlite"), Buffer.from("fictional-kb-sqlite-payload"));
+  writeFileSync(join(h.root, "db", "kb.sqlite"), Buffer.from("fictional-db-kb-sqlite-payload"));
+  writeFileSync(join(h.root, "kb.json"), JSON.stringify({ dbPath: "./kb/kb.sqlite" }));
+
+  const db = openDb(h.db);
+  const r = await runBackup(db, h, { recipient, to_nodes: [] }, Date.UTC(2026, 10, 29, 12));
+  db.close();
+
+  assert.ok(r.file);
+  const { manifest, entries } = await openBackup(r.file!, [readFileSync(idFile, "utf8").split("\n")[1]!]);
+  const manifestNames = Object.keys(manifest.files);
+  const entryNames = [...entries.keys()];
+  assert.ok(manifestNames.includes("ut.db"), "ut.db must be backed up");
+  assert.equal(manifestNames.some((n) => n.toLowerCase().includes("kb")), false, `kb file leaked into manifest: ${manifestNames.join(", ")}`);
+  assert.equal(entryNames.some((n) => n.toLowerCase().includes("kb")), false, `kb file leaked into tar entries: ${entryNames.join(", ")}`);
+});

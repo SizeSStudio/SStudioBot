@@ -33,13 +33,13 @@ export function startLocalWatchers(
   let running = false;
   const changedFiles = new Set<string>();
 
-  const trigger = () => {
+  const trigger = async () => {
     if (running) return;
     running = true;
     const sample = [...changedFiles].slice(0, 3).join(", ");
     changedFiles.clear();
     try {
-      const st = runIngest(db, cfg, kbRoot, { skipOnline: true });
+      const st = await runIngest(db, cfg, kbRoot, { skipOnline: true });
       if (tplPath && snapshotOut && existsSync(tplPath)) {
         exportStandaloneHtml(db, tplPath, snapshotOut, cfg);
       }
@@ -70,7 +70,7 @@ export function startLocalWatchers(
         if (!/\.(md|pdf|docx|xlsx|pptx|html|txt)$/i.test(fn)) return;
         changedFiles.add(fn);
         if (timer) clearTimeout(timer);
-        timer = setTimeout(trigger, 5000);
+        timer = setTimeout(() => { void trigger(); }, 5000);
       });
       closers.push(() => w.close());
     } catch {

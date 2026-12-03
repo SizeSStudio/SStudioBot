@@ -5,7 +5,7 @@ import { z } from "zod";
 const ms = z.number().int();
 const int = z.number().int();
 
-export const TraceCategory = z.enum(["triage", "push", "approval", "lens", "task", "guard"]);
+export const TraceCategory = z.enum(["triage", "push", "approval", "lens", "task", "guard", "source"]);
 export type TraceCategory = z.infer<typeof TraceCategory>;
 
 export const TraceStatus = z.enum(["queued", "running", "blocked", "done", "failed"]);

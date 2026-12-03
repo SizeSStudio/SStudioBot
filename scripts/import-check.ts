@@ -1,4 +1,5 @@
-// Dependency direction (docs/tech/01): hub, relay, clients, kb import only protocol/ (never each other);
+// Dependency direction (docs/tech/01): relay, clients, kb import only protocol/ (never each other);
+// hub imports protocol/ and read-only kb/ modules (config, dispatch, query, tokenize, types);
 // node imports protocol/ and kb/; relay imports only protocol/envelope.ts; protocol/ imports nothing of ours;
 // core/ and the new dirs never import each other.
 // Server-side relative imports end in .ts (type stripping). Usage: node scripts/import-check.ts [root]
@@ -20,7 +21,7 @@ const unitOf = (rel: string): Unit | null => {
 // which units a unit may reach with a relative path or our own package name
 const ALLOWED: Record<Unit, readonly Unit[]> = {
   protocol: ["protocol"],
-  hub: ["hub", "protocol"],
+  hub: ["hub", "protocol", "kb"],  // narrowed to read-only kb modules below
   node: ["node", "protocol", "kb"],
   relay: ["relay", "protocol"],  // narrowed to envelope.ts below
   clients: ["clients", "protocol"],
@@ -28,6 +29,13 @@ const ALLOWED: Record<Unit, readonly Unit[]> = {
   kb: ["kb", "protocol"],
   scripts: ["scripts", "protocol", "hub", "node", "relay", "kb"],  // tooling may look at everything server-side
 };
+const HUB_KB_READONLY = new Set([
+  "kb/src/config.ts",
+  "kb/src/dispatch.ts",
+  "kb/src/query.ts",
+  "kb/src/tokenize.ts",
+  "kb/src/types.ts",
+]);
 const PKG: Record<string, Unit> = {
   "@ut/protocol": "protocol",
   "@ut/hub": "hub",
@@ -73,6 +81,11 @@ export function checkFile(root: string, file: string, src: string): Problem[] {
     if (!ALLOWED[from].includes(target)) { probs.push({ file: rel, spec, why: `${from}/ must not import ${target}/` }); continue; }
     if (from === "relay" && target === "protocol" && targetRel.split(sep).join("/") !== "protocol/envelope.ts")
       probs.push({ file: rel, spec, why: "relay/ may only import protocol/envelope.ts" });
+    if (from === "hub" && target === "kb") {
+      const norm = targetRel.split(sep).join("/");
+      if (!HUB_KB_READONLY.has(norm))
+        probs.push({ file: rel, spec, why: "hub/ may only import read-only kb modules (config, dispatch, query, tokenize, types)" });
+    }
   }
   return probs;
 }

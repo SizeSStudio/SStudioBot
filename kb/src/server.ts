@@ -459,7 +459,7 @@ export function startInspectorServer(
     }
     if (url.pathname === "/api/reingest" && req.method === "POST" && reingestCtx) {
       try {
-        const stats = runIngest(db, reingestCtx.cfg, reingestCtx.rootDir);
+        const stats = await runIngest(db, reingestCtx.cfg, reingestCtx.rootDir);
         exportStandaloneHtml(db, templatePath, reingestCtx.snapshotOut, reingestCtx.cfg);
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         res.end(JSON.stringify({ ok: true, stats }));

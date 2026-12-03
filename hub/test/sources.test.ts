@@ -8,7 +8,8 @@ import { ambientHome } from "./helpers.ts";
 import { all, kvGet, one } from "../src/db/ambient.ts";
 import { ingestItems } from "../src/sources/ingest.ts";
 import { commandPoll, localPluginRunner } from "../src/sources/command.ts";
-import { configureSources, everyMs, pollSource } from "../src/sources/index.ts";
+import { configureSources, everyMs, pollSource, registerSource, sourceBreaker, sourceKind, Sources, sourceStatus } from "../src/sources/index.ts";
+import { countActiveBlockers, getTraceTimeline } from "../src/audit/traces.ts";
 import { gitPoll, stripCreds, webOf, type Git } from "../src/sources/git.ts";
 import { cleanMailBody, feishuMail, resetMailCache } from "../src/sources/mail.ts";
 import type { SourceState } from "../src/sources/types.ts";
@@ -169,4 +170,158 @@ test("everyMs", () => {
   assert.equal(everyMs("10s"), 30 * 60_000);
   assert.equal(everyMs("0m"), 60_000);
   void all;
+});
+
+test("Case 6a: Sources.tick runs with bounded concurrency and isolates slow timed-out sources from fast healthy ones", async () => {
+  const { db } = await ambientHome("sources-concurrency", {
+    [EXCL]: conf(
+      [
+        "  - id: slow_fail",
+        "    kind: fetch",
+        "    url: https://example.invalid/slow",
+        "    every: 1m",
+        "  - id: fast_ok_1",
+        "    kind: fetch",
+        "    url: https://example.invalid/fast1",
+        "    every: 1m",
+        "  - id: fast_ok_2",
+        "    kind: fetch",
+        "    url: https://example.invalid/fast2",
+        "    every: 1m",
+      ].join("\n") + "\n",
+    ),
+  });
+
+  const origFetch = sourceKind("fetch")!;
+  let active = 0;
+  let maxActive = 0;
+  registerSource({
+    kind: "fetch",
+    zh: "并发探针",
+    poll: async (s) => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      try {
+        if (s.id === "slow_fail") {
+          await new Promise<void>((r) => {
+            const t = setTimeout(r, 600);
+            t.unref();
+          });
+          return { items: [{ id: "never", text: "should timeout" }] };
+        }
+        await new Promise((r) => setTimeout(r, 15));
+        return { items: [{ id: `${s.id}-1`, where: "feed", author: "探针", text: `正常条目 ${s.id}` }] };
+      } finally {
+        active--;
+      }
+    },
+  });
+
+  try {
+    const runner = new Sources({ concurrency: 2, timeoutMs: 80 });
+    const t0 = performance.now();
+    await runner.tick();
+    const elapsed = performance.now() - t0;
+
+    assert.ok(elapsed < 400, `slow source must be cut off by timeout and not stall fast sources (took ${Math.round(elapsed)}ms)`);
+    assert.ok(maxActive <= 2, `bounded concurrency must cap active polls at 2, observed ${maxActive}`);
+    assert.equal(sourceStatus("fast_ok_1")?.ok, true);
+    assert.equal(sourceStatus("fast_ok_2")?.ok, true);
+    assert.equal(sourceStatus("slow_fail")?.ok, false);
+    assert.match(sourceStatus("slow_fail")?.err ?? "", /拉取超时/);
+
+    const saved = db.all<{ id: string }>("SELECT id FROM messages WHERE id LIKE 'src:fast_ok_%' ORDER BY id").map((r) => r.id);
+    assert.deepEqual(saved, ["src:fast_ok_1:fast_ok_1-1", "src:fast_ok_2:fast_ok_2-1"]);
+    // Timed-out slow_fail must not remain stuck in inflight
+    const retrySt = await pollSource({ id: "slow_fail", kind: "fetch" }, { timeoutMs: 40 });
+    assert.equal(retrySt.ok, false);
+    assert.match(retrySt.err ?? "", /拉取超时/);
+  } finally {
+    registerSource(origFetch);
+  }
+});
+
+test("Case 6b: consecutive failures open circuit breaker, skip during cooldown, probe half-open, and clear action_traces on recover", async () => {
+  const { db } = await ambientHome("sources-breaker", {
+    [EXCL]: conf(
+      [
+        "  - id: flaky",
+        "    kind: fetch",
+        "    url: https://example.invalid/flaky",
+        "    every: 1m",
+      ].join("\n") + "\n",
+    ),
+  });
+
+  const origFetch = sourceKind("fetch")!;
+  let shouldFail = true;
+  let pollCalls = 0;
+  registerSource({
+    kind: "fetch",
+    zh: "熔断探针",
+    poll: async () => {
+      pollCalls++;
+      if (shouldFail) throw new Error("upstream 503");
+      return { items: [{ id: `ok-${pollCalls}`, where: "feed", author: "探针", text: "恢复后的新消息" }] };
+    },
+  });
+
+  try {
+    let clock = 1_750_000_000_000;
+    const runner = new Sources({
+      now: () => clock,
+      breakerThreshold: 3,
+      baseCooldownMs: 500,
+      timeoutMs: 2_000,
+    });
+
+    // 3 consecutive failures open the breaker
+    await runner.tick();
+    assert.equal(sourceBreaker("flaky").state, "closed");
+    assert.equal(sourceBreaker("flaky").failures, 1);
+
+    clock += 70_000;
+    await runner.tick();
+    assert.equal(sourceBreaker("flaky").state, "closed");
+    assert.equal(sourceBreaker("flaky").failures, 2);
+
+    clock += 70_000;
+    await runner.tick();
+    assert.equal(pollCalls, 3);
+    const opened = sourceBreaker("flaky");
+    assert.equal(opened.state, "open");
+    assert.equal(opened.failures, 3);
+    assert.ok(opened.open_until && opened.open_until > clock);
+
+    const tlOpen = getTraceTimeline(db, "source:flaky");
+    assert.ok(tlOpen);
+    assert.equal(tlOpen.trace.status, "blocked");
+    assert.equal(tlOpen.trace.stage, "circuit_open");
+    assert.ok(tlOpen.trace.blocker_reason && tlOpen.trace.blocker_reason.length > 0);
+    assert.equal(countActiveBlockers(db).blocked, 1);
+
+    // Within cooldown window: tick() skips flaky completely (0 extra poll calls)
+    clock += 100;
+    await runner.tick();
+    assert.equal(pollCalls, 3, "open breaker must skip polls during cooldown");
+
+    // Past open_until: tick() runs half-open probe; success closes breaker and clears active blocker count
+    clock += 1_000;
+    shouldFail = false;
+    await runner.tick();
+    assert.equal(pollCalls, 4, "half-open probe must run once cooldown expires");
+
+    const recovered = sourceBreaker("flaky");
+    assert.equal(recovered.state, "closed");
+    assert.equal(recovered.failures, 0);
+    assert.equal(recovered.open_until, null);
+
+    const tlRecover = getTraceTimeline(db, "source:flaky");
+    assert.ok(tlRecover);
+    assert.equal(tlRecover.trace.status, "done");
+    assert.equal(tlRecover.trace.stage, "recover");
+    assert.equal(countActiveBlockers(db).blocked, 0);
+  } finally {
+    registerSource(origFetch);
+  }
 });

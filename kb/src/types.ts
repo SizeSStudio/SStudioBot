@@ -157,6 +157,8 @@ export interface KbOnlineSourceConfig {
   enabled: boolean;
   timeoutMs?: number;
   args?: Record<string, unknown>;
+  /** Explicit non-secret parent env var names forwarded to this plugin (forbidden core secrets are always stripped). */
+  allowEnv?: string[];
   note?: string;
 }
 

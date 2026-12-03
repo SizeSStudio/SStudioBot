@@ -9,7 +9,8 @@
     "protocol",
     "hub",
     "node",
-    "relay"
+    "relay",
+    "kb"
   ],
   "scripts": {
     "test": "node --test 'protocol/test/*.test.ts' 'hub/test/*.test.ts' 'node/test/*.test.ts' 'relay/test/*.test.ts' 'scripts/test/*.test.ts' 'kb/test/*.test.ts'",

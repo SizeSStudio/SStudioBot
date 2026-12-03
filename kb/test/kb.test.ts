@@ -28,6 +28,7 @@ import {
   searchKb,
 } from "../src/index.ts";
 import { extractClaimsAndViewsFromDoc, runTemporalClaimEvolution } from "../src/claims.ts";
+import { buildOnlinePluginEnv } from "../src/ingest/sources/online.ts";
 import { buildGitWikiView } from "../src/wiki-view.ts";
 import type { KbConfig } from "../src/types.ts";
 
@@ -175,7 +176,7 @@ describe("kb 5 primitives, anti-laundering, privacy scope, dispatch & wiki-view"
     assert.equal(viewRes.views.length, 1);
   });
 
-  it("end-to-end synthetic ingest, search, PageIndex, mergeEntities, scope ceiling, git wiki-view & hygiene gate", () => {
+  it("end-to-end synthetic ingest, search, PageIndex, mergeEntities, scope ceiling, git wiki-view & hygiene gate", async () => {
     const root = makeTempDir("kb-e2e-");
     const reposDir = join(root, "repos");
     const alphaDir = join(reposDir, "alpha-app");
@@ -335,7 +336,7 @@ describe("kb 5 primitives, anti-laundering, privacy scope, dispatch & wiki-view"
 
     const opened = openKb(cfgPath);
     try {
-      const stats = runIngest(opened.db, opened.cfg, opened.kbRoot, { forceReindex: true });
+      const stats = await runIngest(opened.db, opened.cfg, opened.kbRoot, { forceReindex: true });
       assert.ok(stats.artifacts >= 6);
       assert.ok(stats.claims >= 3);
       assert.equal(stats.views, 1);
@@ -623,5 +624,182 @@ describe("structured rows for the hub's matter timeline (#107)", () => {
     const work = dispatchKbTool(db, "kb_overview", { rows: true }, { scope: "work_only" });
     assert.deepEqual(work.rows?.map((r) => r.id).sort(), ["ent:repo:alpha", "ent:repo:beta"]);
     db.close();
+  });
+});
+
+describe("online.ts env allowlist isolation & non-blocking async execution (ARCH-06)", () => {
+  it("buildOnlinePluginEnv strips core secrets even when listed in allowEnv and forwards explicit non-secret allowEnv", () => {
+    const kAnthropic = ["ANTHROPIC", "API_KEY"].join("_");
+    const kOpenai = ["OPENAI", "API_KEY"].join("_");
+    const kFeishu = ["FEISHU", "APP_SECRET"].join("_");
+    const kGh = ["GH", "TOKEN"].join("_");
+    const kSbot = ["SBOT", "SECRETS"].join("_");
+    const kUt = ["UT", "SECRETS"].join("_");
+    const kRelay = ["RELAY", "TOKEN"].join("_");
+    const kCustom = "CUSTOM_TRACKER_HOST";
+
+    const fakeParent: NodeJS.ProcessEnv = {
+      PATH: "/usr/bin:/bin",
+      HOME: "/tmp/fictional-home",
+      UNTREAD_DB_PATH: "/tmp/fictional-ut.db",
+      [kAnthropic]: ["fake", "anth", "val"].join("-"),
+      [kOpenai]: ["fake", "oai", "val"].join("-"),
+      [kFeishu]: ["fake", "fs", "val"].join("-"),
+      [kGh]: ["fake", "gh", "val"].join("-"),
+      [kSbot]: ["fake", "sbot", "val"].join("-"),
+      [kUt]: ["fake", "ut", "val"].join("-"),
+      [kRelay]: ["fake", "relay", "val"].join("-"),
+      UNLISTED_EXTRA: "should-not-leak",
+      [kCustom]: "tracker.example.invalid",
+    };
+
+    const env = buildOnlinePluginEnv(
+      {
+        id: "probe",
+        name: "Probe",
+        script: "probe.mjs",
+        enabled: true,
+        args: { limit: 5 },
+        allowEnv: [kAnthropic, kFeishu, kGh, kRelay, kCustom],
+      },
+      fakeParent,
+    );
+
+    for (const secretKey of [kAnthropic, kOpenai, kFeishu, kGh, kSbot, kUt, kRelay, "UNLISTED_EXTRA"]) {
+      assert.equal(env[secretKey], undefined, `${secretKey} must never enter online plugin env`);
+    }
+    assert.equal(env.PATH, "/usr/bin:/bin");
+    assert.equal(env.UNTREAD_DB_PATH, "/tmp/fictional-ut.db");
+    assert.equal(env[kCustom], "tracker.example.invalid");
+    assert.equal(env.UNTREAD_SOURCE_ARGS, JSON.stringify({ limit: 5 }));
+  });
+
+  it("runs online plugins asynchronously without blocking event loop, strips sensitive env vars, and enforces timeout", async () => {
+    const root = makeTempDir("kb-online-async-");
+    const dataDir = join(root, "data");
+    mkdirSync(dataDir, { recursive: true });
+
+    const sensitiveKeys = [
+      ["ANTHROPIC", "API_KEY"].join("_"),
+      ["OPENAI", "API_KEY"].join("_"),
+      ["FEISHU", "APP_SECRET"].join("_"),
+      ["GH", "TOKEN"].join("_"),
+      ["SBOT", "SECRETS"].join("_"),
+      ["UT", "SECRETS"].join("_"),
+    ];
+
+    const probePlugin = join(root, "env-and-delay-plugin.mjs");
+    writeFileSync(
+      probePlugin,
+      [
+        `await new Promise((r) => setTimeout(r, 160));`,
+        `const checked = ${JSON.stringify(sensitiveKeys)};`,
+        `const leaked = checked.filter((k) => process.env[k] !== undefined);`,
+        `const payload = {`,
+        `  leaked,`,
+        `  hasPath: Boolean(process.env.PATH),`,
+        `  sourceArgs: process.env.UNTREAD_SOURCE_ARGS || "",`,
+        `};`,
+        `process.stdout.write(JSON.stringify({`,
+        `  id: "env-probe-1",`,
+        `  kind: "markdown",`,
+        `  domain: "work:main",`,
+        `  sensitivity: "public_work",`,
+        `  title: "Env Probe Result",`,
+        `  summary: JSON.stringify(payload),`,
+        `  text: JSON.stringify(payload),`,
+        `  ts: Date.now(),`,
+        `}) + "\\n");`,
+      ].join("\n"),
+      "utf8",
+    );
+
+    const slowPlugin = join(root, "slow-hang-plugin.mjs");
+    writeFileSync(
+      slowPlugin,
+      `setTimeout(() => { process.stdout.write('{"id":"late","title":"late"}\\n'); }, 5000);\n`,
+      "utf8",
+    );
+
+    const cfgPath = join(root, "kb.json");
+    const rawCfg: KbConfig = {
+      dbPath: join(dataDir, "kb.sqlite"),
+      snapshotHtmlPath: join(dataDir, "inspector-snapshot.html"),
+      mcpLogPath: join(dataDir, "mcp-usage.jsonl"),
+      wikiViewDir: join(dataDir, "wiki-view"),
+      sessionLookbackDays: 30,
+      maxFileBytes: 5_000_000,
+      excludePatterns: [],
+      routingRules: { defaultWorkDomain: "work:main" },
+      repoRoots: [],
+      wikiMounts: [],
+      agentLogSources: [],
+      onlineSources: [
+        {
+          id: "env-probe",
+          name: "Env Probe",
+          script: probePlugin,
+          enabled: true,
+          timeoutMs: 5_000,
+          args: { probe: true },
+        },
+        {
+          id: "slow-hang",
+          name: "Slow Hang",
+          script: slowPlugin,
+          enabled: true,
+          timeoutMs: 120,
+        },
+      ],
+    };
+    writeFileSync(cfgPath, JSON.stringify(rawCfg, null, 2), "utf8");
+
+    const saved = new Map<string, string | undefined>();
+    for (const k of sensitiveKeys) {
+      saved.set(k, process.env[k]);
+      process.env[k] = ["synthetic", "secret", k.toLowerCase()].join("-");
+    }
+
+    const opened = openKb(cfgPath);
+    let ticks = 0;
+    const timer = setInterval(() => { ticks++; }, 20);
+    const t0 = performance.now();
+    try {
+      const stats = await runIngest(opened.db, opened.cfg, opened.kbRoot, { forceReindex: true });
+      const elapsed = performance.now() - t0;
+
+      // 1. Event loop stayed responsive while child slept 160ms + slow plugin timed out at 120ms
+      assert.ok(ticks >= 3, `expected event-loop timer ticks >= 3 during async plugin wait, got ${ticks}`);
+      assert.ok(elapsed < 2_500, `slow plugin must be terminated promptly, took ${Math.round(elapsed)}ms`);
+
+      // 2. Sensitive parent env vars were stripped; PATH & UNTREAD_SOURCE_ARGS were preserved
+      const row = opened.db
+        .prepare("SELECT summary FROM artifacts WHERE id = 'art:online:env-probe-1'")
+        .get() as { summary: string } | undefined;
+      assert.ok(row, "env-probe artifact must be indexed");
+      const parsed = JSON.parse(row.summary) as { leaked: string[]; hasPath: boolean; sourceArgs: string };
+      assert.deepEqual(parsed.leaked, [], `sensitive env vars leaked: ${parsed.leaked.join(", ")}`);
+      assert.equal(parsed.hasPath, true);
+      assert.equal(parsed.sourceArgs, JSON.stringify({ probe: true }));
+
+      // 3. Timed-out slow plugin recorded cleanly in meta.online_sources_status without hanging
+      const statusRow = opened.db
+        .prepare("SELECT val FROM meta WHERE key = 'online_sources_status'")
+        .get() as { val: string } | undefined;
+      assert.ok(statusRow, "online_sources_status meta row must be recorded");
+      const onlineStatuses = JSON.parse(statusRow.val) as { id: string; status: string; note: string }[];
+      const slowStatus = onlineStatuses.find((s) => s.id === "slow-hang");
+      assert.ok(slowStatus);
+      assert.equal(slowStatus.status, "error");
+      assert.match(slowStatus.note, /超时/);
+      assert.equal(stats.onlineSourcesIndexed, 1);
+    } finally {
+      clearInterval(timer);
+      opened.close();
+      for (const [k, prev] of saved) {
+        if (prev === undefined) delete process.env[k];
+        else process.env[k] = prev;
+      }
+    }
   });
 });

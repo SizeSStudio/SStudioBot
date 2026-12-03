@@ -34,6 +34,7 @@ import { refreshAgyDetection } from "./runner/agy-acp.ts";
 import { harnessConf } from "./config/load.ts";
 import type { Runner } from "./runner/types.ts";
 import { registerBuiltinTools } from "./tools/builtin.ts";
+import { createLocalKbTransport } from "./kb/local-transport.ts";
 import { registerKbTools, setKbNodes } from "./tools/kb.ts";
 import { allTools } from "./tools/registry.ts";
 import { handleApprovalDeliverySettled, invalidateForOwnerMessage, submitApproval, sweepApprovals } from "./approvals.ts";
@@ -314,8 +315,10 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     if (process.env.UT_SKIP_AGY_PROBE !== "1") void refreshAgyDetection(harnessConf().binary).catch(() => {});
     // nodes and tasks (W4a): the registry answers hello; the engine runs task lanes and talks to sessions on nodes
     const nodes = new NodeRegistry({ db, hubSha: () => revision().sha, tools: nodeTools });
-    setKbNodes(nodes);
-    opened.push({ close: () => setKbNodes(undefined) });
+    // Wave R1 (AR-02): prefer local read-only kb.sqlite in-process, falling back to federated remote KB nodes.
+    const kbTransport = createLocalKbTransport({ homeRoot: h.root, fallback: nodes });
+    setKbNodes(kbTransport);
+    opened.push({ close: () => { setKbNodes(undefined); kbTransport.close(); } });
     let pumpItem: ((run: string, lane: string, e: import("./runner/types.ts").ItemEvent) => void) | undefined;
     const tasks = new TaskEngine({ db, h, nodes, onItem: (run, lane, e) => pumpItem?.(run, lane, e) });
     // the one role check (link/roles.ts) at the dispatcher's entry, for every transport
@@ -332,11 +335,11 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     const api = createApi({ push,
       db, blobs: h.blobs, hubSha: () => revision().sha, status: () => statusOf({ db, startedAt, hubKey, link }), authorize,
       runs: { activeRun: (l) => late.d?.activeRun(l), stopLane: (l) => late.d?.stopLane(l) ?? false },
-      devices: link, redraftTriage, tasks, kbNodes: nodes,
+      devices: link, redraftTriage, tasks, kbNodes: kbTransport,
       node: nodeRoutes({ blobs: h.blobs, nodes, engine: tasks }),
       itself: {
         status: {
-          kbNodes: nodes,
+          kbNodes: kbTransport,
           runSource: (id) => { void runSourceNow(id).catch(() => {}); return true; },
           runJob: (name) => { const s = side.scheduler; if (!s) return false; void s.runNow(name).catch((e) => log("timer", "run now failed", { job: name, err: String((e as Error)?.message ?? e).slice(0, 200) })); return true; },
         },
@@ -348,7 +351,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     // the local node's requests: the same dispatcher, as device `local`, role `node`
     node.handle = (req, peer) => api.dispatch(req, { device_id: "local", role: "node", peer });
     node.onGone = () => nodes.gone("local");
-    const dispatcher = late.d = new Dispatcher({ db, h, runner, node, kbNodes: nodes, commitCheck: harnessCommitChecker(db, proxyBase, triagePool),
+    const dispatcher = late.d = new Dispatcher({ db, h, runner, node, kbNodes: kbTransport, commitCheck: harnessCommitChecker(db, proxyBase, triagePool),
       onItem: (run, lane, e) => api.pump.onItem(run, lane, e),
       onCard: cardRows(db, () => channel("feishu") as FeishuChannel | undefined),
       stream: (c) => channel(c.turn.channel)?.stream?.(c),
@@ -416,6 +419,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
         feishuAuthFlows.closeAll();
         await stopSide();
         setKbNodes(undefined);
+        kbTransport.close();
         setDb(undefined);
         await node.close();
         await new Promise<void>((res) => proxy.close(() => res()));

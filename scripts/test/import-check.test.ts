@@ -19,11 +19,15 @@ test("allowed directions", () => {
   assert.deepEqual(probs("clients/app/x.tsx", `import { Frame } from "@sbot/protocol/frames.ts"; import y from "./y";`), []);
   assert.deepEqual(probs("kb/src/x.ts", `import type { KbScope } from "../../protocol/node/kb.ts";`), []);
   assert.deepEqual(probs("node/src/x.ts", `import { openKb } from "../../kb/src/index.ts";`), []);
+  assert.deepEqual(probs("hub/src/kb/local-transport.ts", `import { dispatchKbTool, getKbStatus } from "../../../kb/src/dispatch.ts"; import { loadKbConfig } from "../../../kb/src/config.ts";`), []);
 });
 
 test("forbidden directions", () => {
   assert.match(probs("hub/src/x.ts", `import a from "../../node/src/a.ts";`)[0]!, /hub\/ must not import node\//);
-  assert.match(probs("hub/src/x.ts", `import a from "../../kb/src/index.ts";`)[0]!, /hub\/ must not import kb\//);
+  assert.match(probs("hub/src/x.ts", `import a from "../../kb/src/index.ts";`)[0]!, /only import read-only kb modules/);
+  assert.match(probs("hub/src/x.ts", `import a from "../../kb/src/db.ts";`)[0]!, /only import read-only kb modules/);
+  assert.match(probs("hub/src/x.ts", `import a from "../../kb/src/ingest.ts";`)[0]!, /only import read-only kb modules/);
+  assert.match(probs("hub/src/x.ts", `import a from "@ut/kb";`)[0]!, /only import read-only kb modules/);
   assert.match(probs("kb/src/x.ts", `import a from "../../hub/src/a.ts";`)[0]!, /kb\/ must not import hub\//);
   assert.match(probs("node/x.ts", `import a from "@ut/hub";`)[0]!, /must not import hub/);
   assert.match(probs("node/x.ts", `import a from "@sbot/hub";`)[0]!, /must not import hub/);

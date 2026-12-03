@@ -1,13 +1,160 @@
-// Source: online channel plugins (child processes emitting JSONL items); with skipOnline their artifacts are only kept alive.
-import { spawnSync } from "node:child_process";
+// Source: online channel plugins (async child processes emitting JSONL items with strict env allowlist);
+// with skipOnline their artifacts are only kept alive.
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolvePluginScriptPath } from "../../config.ts";
-import type { ArtifactKind } from "../../types.ts";
+import type { ArtifactKind, KbOnlineSourceConfig } from "../../types.ts";
 import { beginTx, commitTx, type IngestContext } from "../context.ts";
 import { parsePluginSensitivity } from "../util.ts";
 import { recordPerson, upsertArtifactFull } from "../writer.ts";
 
-export function ingestOnlineSources(ctx: IngestContext): void {
+const MAX_STDOUT_BYTES = 16 * 1024 * 1024;
+const MAX_STDERR_BYTES = 64 * 1024;
+const SIGKILL_GRACE_MS = 1_500;
+
+const ONLINE_ENV_ALLOWLIST = [
+  "PATH", "HOME", "USER", "LOGNAME",
+  "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "NODE_ENV",
+  // Windows runtime basics
+  "SYSTEMROOT", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+  // Strictly non-secret local KB plugin paths/binaries verified across kb/plugins/*.mjs
+  "UNTREAD_DB_PATH", "LARK_CLI_BIN", "GH_BIN", "GLAB_BIN",
+] as const;
+
+// Core sovereignty and API credential prefixes/names that online plugins must NEVER receive, even via allowEnv.
+const FORBIDDEN_ONLINE_ENV_RE =
+  /^(?:ANTHROPIC_|OPENAI_|GEMINI_|GOOGLE_|DEEPSEEK_|ARK_|DASHSCOPE_|MOONSHOT_|MINIMAX_|XAI_|OPENROUTER_|FEISHU_|LARK_APP_|SBOT_|UT_|FCM_|AWS_|AZURE_|GCP_|GH_TOKEN$|GITHUB_TOKEN$|GITLAB_TOKEN$|GLAB_TOKEN$|RELAY_TOKEN$|CLAUDE_CODE_OAUTH_TOKEN$)/i;
+
+const VALID_ENV_NAME_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
+
+/** Build a strictly allowlisted child environment for an online source plugin (never spreads parentEnv). */
+export function buildOnlinePluginEnv(
+  src: KbOnlineSourceConfig,
+  parentEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const key of ONLINE_ENV_ALLOWLIST) {
+    const val = parentEnv[key];
+    if (val !== undefined && val !== "" && !FORBIDDEN_ONLINE_ENV_RE.test(key)) {
+      out[key] = val;
+    }
+  }
+  if (!out.PATH) out.PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin";
+  if (!out.LANG) out.LANG = "C.UTF-8";
+
+  if (Array.isArray(src.allowEnv)) {
+    for (const rawKey of src.allowEnv) {
+      if (typeof rawKey !== "string" || !VALID_ENV_NAME_RE.test(rawKey)) continue;
+      if (FORBIDDEN_ONLINE_ENV_RE.test(rawKey)) continue;
+      const val = parentEnv[rawKey];
+      if (val !== undefined && val !== "") out[rawKey] = val;
+    }
+  }
+
+  out.UNTREAD_SOURCE_ARGS = JSON.stringify(src.args ?? {});
+  return out;
+}
+
+interface OnlinePluginRunResult {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  truncated: boolean;
+  spawnError?: string;
+}
+
+function runOnlinePlugin(
+  scriptAbs: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+): Promise<OnlinePluginRunResult> {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [scriptAbs], {
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    const outChunks: Buffer[] = [];
+    const errChunks: Buffer[] = [];
+    let outBytes = 0;
+    let errBytes = 0;
+    let timedOut = false;
+    let truncated = false;
+    let settled = false;
+    let killTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const terminate = () => {
+      try { child.kill("SIGTERM"); } catch { /* already exited */ }
+      if (!killTimer) {
+        killTimer = setTimeout(() => {
+          try { child.kill("SIGKILL"); } catch { /* already exited */ }
+        }, SIGKILL_GRACE_MS);
+        killTimer.unref();
+      }
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      terminate();
+    }, timeoutMs);
+    timer.unref();
+
+    const finish = (code: number | null, signal: NodeJS.Signals | null, spawnError?: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+      resolve({
+        code,
+        signal,
+        stdout: Buffer.concat(outChunks).toString("utf8"),
+        stderr: Buffer.concat(errChunks).toString("utf8"),
+        timedOut,
+        truncated,
+        ...(spawnError ? { spawnError } : {}),
+      });
+    };
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (truncated) return;
+      const remain = MAX_STDOUT_BYTES - outBytes;
+      if (chunk.length <= remain) {
+        outChunks.push(chunk);
+        outBytes += chunk.length;
+      } else {
+        if (remain > 0) {
+          outChunks.push(chunk.subarray(0, remain));
+          outBytes += remain;
+        }
+        truncated = true;
+        terminate();
+      }
+    });
+
+    child.stderr?.on("data", (chunk: Buffer) => {
+      const remain = MAX_STDERR_BYTES - errBytes;
+      if (remain <= 0) return;
+      if (chunk.length <= remain) {
+        errChunks.push(chunk);
+        errBytes += chunk.length;
+      } else {
+        errChunks.push(chunk.subarray(0, remain));
+        errBytes += remain;
+      }
+    });
+
+    child.once("error", (err) => {
+      finish(null, null, err instanceof Error ? err.message : String(err));
+    });
+    child.once("close", (code, signal) => {
+      finish(code, signal);
+    });
+  });
+}
+
+export async function ingestOnlineSources(ctx: IngestContext): Promise<void> {
   const { db, cfg, opts, rootDir, runId, onlineStatuses, n } = ctx;
   const { defaultWorkDomain } = ctx.routing;
   const { upsertView, insertEvent } = ctx.st;
@@ -40,16 +187,18 @@ export function ingestOnlineSources(ctx: IngestContext): void {
         });
         continue;
       }
+      const timeoutMs = Math.max(100, src.timeoutMs ?? 28_000);
+      const env = buildOnlinePluginEnv(src);
+      // Release SQLite write transaction while awaiting async child process so concurrent readers/writers never stall.
       commitTx(ctx);
-      const res = spawnSync(process.execPath, [scriptAbs], {
-        encoding: "utf8",
-        timeout: src.timeoutMs ?? 28_000,
-        maxBuffer: 16 * 1024 * 1024,
-        env: { ...process.env, UNTREAD_SOURCE_ARGS: JSON.stringify(src.args ?? {}) },
-      });
-      beginTx(ctx);
+      let res: OnlinePluginRunResult;
+      try {
+        res = await runOnlinePlugin(scriptAbs, env, timeoutMs);
+      } finally {
+        beginTx(ctx);
+      }
       const elapsedMs = Math.round(performance.now() - ts0);
-      if (res.status === 2) {
+      if (!res.timedOut && res.code === 2) {
         onlineStatuses.push({
           id: src.id,
           name: src.name,
@@ -121,15 +270,28 @@ export function ingestOnlineSources(ctx: IngestContext): void {
           insertEvent.run(`online:${String(it.id)}`, kind, dom, eid, evTs, src.id, evSummary, aid, 0, itemSens);
         }
       }
-      onlineStatuses.push({
-        id: src.id,
-        name: src.name,
-        enabled: true,
-        status: res.status === 0 ? (cnt > 0 ? "ok" : "empty") : "partial",
-        count: cnt,
-        elapsedMs,
-        note: (res.stderr || "").trim().slice(0, 120) || src.note || "",
-      });
+      if (res.timedOut) {
+        onlineStatuses.push({
+          id: src.id,
+          name: src.name,
+          enabled: true,
+          status: cnt > 0 ? "partial" : "error",
+          count: cnt,
+          elapsedMs,
+          note: `插件执行超时 (${timeoutMs}ms)`,
+        });
+      } else {
+        const noteText = (res.spawnError || res.stderr || (res.truncated ? "输出超出上限已截断" : "")).trim().slice(0, 120) || src.note || "";
+        onlineStatuses.push({
+          id: src.id,
+          name: src.name,
+          enabled: true,
+          status: res.code === 0 && !res.truncated ? (cnt > 0 ? "ok" : "empty") : (res.spawnError && cnt === 0 ? "error" : "partial"),
+          count: cnt,
+          elapsedMs,
+          note: noteText,
+        });
+      }
     }
   } else {
     db.prepare("UPDATE artifacts SET last_seen_run = ? WHERE category = 'online_source'").run(runId);

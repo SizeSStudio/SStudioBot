@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Event, Matter, Tidy } from '../../../../protocol/api/entities.ts'
 import type { FeishuConnectorStatusRes } from '../../../../protocol/api/itself.ts'
-import type { EventsRes, MattersRes } from '../../../../protocol/api/ledgers.ts'
+import type { EventsRes, MattersRes, TidyRunRes } from '../../../../protocol/api/ledgers.ts'
 import type { TracesRes } from '../../../../protocol/api/traces.ts'
 import { bridge, type LocalHubState } from '../../../app/src/bridge.ts'
 import { reviewFeishuGroups, store, useConn, w5 } from '../../../app/src/conn/client.ts'
@@ -19,6 +19,12 @@ import {
   useDismissedDeliveries,
 } from '../lib/approvals.ts'
 import { Icon } from '../lib/icons.tsx'
+import {
+  formatMatterFollowupMeta,
+  groupMattersByPosture,
+  matterDomainLabel,
+  matterStatusMeta,
+} from '../lib/matter-detail.ts'
 import { MotionIndicator, useFlipList } from '../lib/motion.ts'
 import { fmtTime, useViewing } from '../lib/runtime.tsx'
 import { useHubGet, type InspectorSelection, type OpenSettingsHandler } from '../lib/workbench.ts'
@@ -71,6 +77,10 @@ export function WorkView({
   const [feishuReviewErr, setFeishuReviewErr] = useState<string | null>(null)
   const [linkingEventId, setLinkingEventId] = useState<string | null>(null)
   const [linkTargetMatterId, setLinkTargetMatterId] = useState<string>('')
+  const [tidyRunBusy, setTidyRunBusy] = useState(false)
+  const [tidyRunBanner, setTidyRunBanner] = useState<string | null>(null)
+  const [tidyRunErr, setTidyRunErr] = useState<string | null>(null)
+  const [matterOpBusyId, setMatterOpBusyId] = useState<string | null>(null)
 
   const connState = useConn()
   const approvals = useList(store, 'approval')
@@ -130,6 +140,8 @@ export function WorkView({
     const filtered = matterFilter === 'open' ? list.filter((m) => m.status !== 'done' && m.status !== 'dropped' && m.status !== 'merged') : list
     return [...filtered].sort((a, b) => (b.last_activity_at ?? b.opened_at ?? 0) - (a.last_activity_at ?? a.opened_at ?? 0))
   }, [mattersRes, storeMatters, matterFilter])
+
+  const matterSections = useMemo(() => groupMattersByPosture(shownMatters), [shownMatters])
 
   const sortedTasks = useMemo(() => {
     const readMap = new Map(reads.map((r) => [r.data.ref, r.data.upto_ts ?? 0]))
@@ -211,11 +223,70 @@ export function WorkView({
     }
   }
 
+  const handleRunTidyNow = async () => {
+    if (tidyRunBusy) return
+    setTidyRunBusy(true)
+    setTidyRunErr(null)
+    const r = await w5.runTidyNow(14)
+    setTidyRunBusy(false)
+    if (!r.ok) {
+      setTidyRunErr(r.error || '整理失败，请稍后再试')
+      return
+    }
+    const body = r.body as TidyRunRes | undefined
+    if (body) {
+      const parts: string[] = []
+      if (body.created_matters > 0) parts.push(`新立 ${body.created_matters} 件事`)
+      if (body.attached_events > 0) parts.push(`归入 ${body.attached_events} 条动态`)
+      if (body.linked_threads > 0) parts.push(`关联 ${body.linked_threads} 条对话`)
+      if (body.filtered_noise > 0) parts.push(`过滤 ${body.filtered_noise} 条播报噪音`)
+      if (body.settled_watches > 0) parts.push(`收口 ${body.settled_watches} 条要盯`)
+      const suffix = body.degraded_to_rules ? '（已用轻量规则完成）' : ''
+      setTidyRunBanner(
+        parts.length > 0
+          ? `已自动理顺：${parts.join(' · ')}${suffix}`
+          : `近期动态均已理顺，暂无新的待建事项${suffix}`,
+      )
+    } else {
+      setTidyRunBanner('已完成近期动态整理')
+    }
+    reloadMatters()
+    reloadTidy()
+    reloadEvents()
+  }
+
+  const handleUndoAutoMatter = async (matterId: string, opId: string) => {
+    if (matterOpBusyId) return
+    setMatterOpBusyId(matterId)
+    const r = await w5.undoMatterOp(opId)
+    setMatterOpBusyId(null)
+    if (r.ok) {
+      reloadMatters()
+      reloadTidy()
+      reloadEvents()
+    }
+  }
+
+  const handleDropMatter = async (matterId: string) => {
+    if (matterOpBusyId) return
+    setMatterOpBusyId(matterId)
+    const r = await w5.regroup(matterId, { op: 'status', status: 'dropped', why: '工作台一键放下' })
+    setMatterOpBusyId(null)
+    if (r.ok) {
+      reloadMatters()
+      reloadTidy()
+      reloadEvents()
+    }
+  }
+
+  const tidyBadgeCount =
+    tidyItems.length + openEvents.filter((e) => e.level === 'reply' || e.level === 'decide' || !e.matter_id).length
+
   const tabs: { id: WorkTab; label: string; count: number }[] = [
     { id: 'approvals', label: '等你点头', count: pendingApprovals.length },
     { id: 'matters', label: '在办的事', count: shownMatters.length },
     { id: 'tasks', label: '任务与节点', count: tasks.filter((t) => !isEnded(t.data)).length },
-    { id: 'tidy', label: '整理与收件', count: tidyItems.length + openEvents.length },
+    { id: 'tidy', label: '整理与收件', count: tidyBadgeCount },
   ]
 
   // #124: Wide-canvas single-matter primary view takes full main stage when a matter is opened.
@@ -476,7 +547,7 @@ export function WorkView({
           {/* 2. Matters */}
           {!showTraces && tab === 'matters' ? (
             <>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex gap-1.5">
                   {(['open', 'all'] as const).map((f) => (
                     <button
@@ -493,53 +564,172 @@ export function WorkView({
                     </button>
                   ))}
                 </div>
-                <button type="button" onClick={reloadMatters} className="ut-btn-ghost px-2.5 py-1 text-xs inline-flex items-center gap-1">
-                  <Icon name="refresh" size={12} />
-                  <span>刷新</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="work-tidy-now-btn"
+                    disabled={tidyRunBusy}
+                    onClick={() => void handleRunTidyNow()}
+                    className="ut-btn-sec px-2.5 py-1 text-xs inline-flex items-center gap-1 disabled:opacity-50"
+                  >
+                    <Icon name="sparkle" size={12} />
+                    <span>{tidyRunBusy ? '整理中…' : '立即整理'}</span>
+                  </button>
+                  <button type="button" onClick={reloadMatters} className="ut-btn-ghost px-2.5 py-1 text-xs inline-flex items-center gap-1">
+                    <Icon name="refresh" size={12} />
+                    <span>刷新</span>
+                  </button>
+                </div>
               </div>
 
+              {tidyRunBanner ? (
+                <div
+                  data-testid="work-tidy-summary-banner"
+                  className="px-3.5 py-2.5 rounded-[var(--r-inset)] bg-[var(--accent-soft)] border border-[var(--accent)]/25 text-xs text-[var(--ink-primary)] flex items-center justify-between gap-2"
+                >
+                  <span>{tidyRunBanner}</span>
+                  <button type="button" aria-label="关闭整理提示" onClick={() => setTidyRunBanner(null)} className="opacity-70 hover:opacity-100 shrink-0">
+                    <Icon name="close" size={11} />
+                  </button>
+                </div>
+              ) : null}
+
+              {tidyRunErr ? (
+                <div className="px-3 py-2 rounded-[var(--r-inset)] border border-[var(--status-danger)]/30 bg-[var(--status-danger)]/8 text-xs text-[var(--status-danger)]">
+                  {tidyRunErr}
+                </div>
+              ) : null}
+
               {shownMatters.length === 0 ? (
-                <div className="ut-card p-8 text-center text-xs text-[var(--ink-tertiary)]">暂无主线事项</div>
+                <div className="ut-card p-8 text-center flex flex-col items-center gap-2">
+                  <div className="text-xs text-[var(--ink-tertiary)]">暂无主线事项</div>
+                  <div className="text-[11.5px] text-[var(--ink-tertiary)]">
+                    可点击右上角「立即整理」，从近期消息与对话中自动理出需要跟进的事。
+                  </div>
+                </div>
               ) : (
-                <div ref={matterGridRef} className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {shownMatters.map((m) => {
-                    const selected = activeMatterId === m.id || (selection?.kind === 'matter' && selection.id === m.id)
-                    return (
-                      <button
-                        key={m.id}
-                        data-flip-key={m.id}
-                        type="button"
-                        data-testid={`matter-card-${m.id}`}
-                        onClick={() => {
-                          if (onOpenMatter) onOpenMatter(m.id)
-                          else onSelect({ kind: 'matter', id: m.id })
-                        }}
-                        className={`ut-card ut-card-hover p-4 text-left flex flex-col gap-2 ${
-                          selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/30' : ''
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] font-medium bg-[var(--accent-soft)] text-[var(--accent)]">
-                            {m.status}
-                          </span>
-                          <span className="text-[11px] text-[var(--ink-tertiary)] ut-num">
-                            {fmtTime(m.last_activity_at ?? m.opened_at)}
-                          </span>
-                        </div>
-                        <div className="text-[14px] font-semibold text-[var(--ink-primary)] line-clamp-2 leading-snug">
-                          {m.title || `事项 #${m.id}`}
-                        </div>
-                        {m.close_condition ? (
-                          <div className="text-xs text-[var(--ink-secondary)] line-clamp-2">{m.close_condition}</div>
-                        ) : null}
-                        <div className="mt-auto pt-1 flex items-center gap-2 text-[11px] text-[var(--ink-tertiary)]">
-                          {m.open_events ? <span>{m.open_events} 条未处理事件</span> : null}
-                          {m.domain ? <span className="ml-auto">{m.domain}</span> : null}
-                        </div>
-                      </button>
-                    )
-                  })}
+                <div ref={matterGridRef} className="flex flex-col gap-5">
+                  {matterSections.map((sec) => (
+                    <section key={sec.key} data-testid={`matter-section-${sec.key}`} className="flex flex-col gap-2.5">
+                      <div className="flex items-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
+                        <span>{sec.label}</span>
+                        <span className="text-[11px] text-[var(--ink-tertiary)] ut-num">· {sec.items.length}</span>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {sec.items.map((m) => {
+                          const selected = activeMatterId === m.id || (selection?.kind === 'matter' && selection.id === m.id)
+                          const meta = formatMatterFollowupMeta(m)
+                          const statusMeta = matterStatusMeta(m.status)
+                          const isClosed = m.status === 'done' || m.status === 'dropped' || m.status === 'merged' || m.status === 'reviewed'
+                          const opBusy = matterOpBusyId === m.id
+                          const preview = m.wait_summary || m.close_condition
+                          const openThisMatter = () => {
+                            if (onOpenMatter) onOpenMatter(m.id)
+                            else onSelect({ kind: 'matter', id: m.id })
+                          }
+                          return (
+                            <div
+                              key={m.id}
+                              data-flip-key={m.id}
+                              role="group"
+                              data-testid={`matter-card-${m.id}`}
+                              className={`ut-card ut-card-hover p-4 text-left flex flex-col gap-2 ${
+                                selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/30' : ''
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                                  <span
+                                    data-testid={`matter-wait-badge-${m.id}`}
+                                    className="inline-flex items-center gap-1 flex-wrap"
+                                  >
+                                    {meta.waitMe > 0 ? (
+                                      <span className="px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] font-medium bg-[var(--status-warn)]/14 text-[var(--status-warn)] ut-num">
+                                        等你 {meta.waitMe}
+                                      </span>
+                                    ) : null}
+                                    {meta.waitThem > 0 ? (
+                                      <span className="px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] font-medium bg-[var(--accent-soft)] text-[var(--accent)] ut-num">
+                                        等对方 {meta.waitThem}
+                                        {meta.waitMe === 0 && meta.waitDurationLabel && meta.waitDurationLabel !== '刚刚'
+                                          ? ` · ${meta.waitDurationLabel}`
+                                          : ''}
+                                      </span>
+                                    ) : null}
+                                    {meta.waitMe === 0 && meta.waitThem === 0 ? (
+                                      <span className="px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] font-medium bg-[var(--bg-subtle)] text-[var(--ink-secondary)]">
+                                        {statusMeta.label}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                  {m.auto_created ? (
+                                    <span className="text-[10.5px] text-[var(--ink-tertiary)]">自动理出</span>
+                                  ) : null}
+                                </div>
+                                <span className="text-[11px] text-[var(--ink-tertiary)] ut-num shrink-0">
+                                  {meta.activityLabel || fmtTime(m.last_activity_at ?? m.opened_at)}
+                                </span>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={openThisMatter}
+                                className="text-left flex flex-col gap-1.5 min-w-0 focus:outline-none group"
+                              >
+                                <div className="text-[14px] font-semibold text-[var(--ink-primary)] group-hover:text-[var(--accent)] transition-colors line-clamp-2 leading-snug">
+                                  {m.title || `事项 #${m.id}`}
+                                </div>
+                                {preview ? (
+                                  <div className="text-xs text-[var(--ink-secondary)] line-clamp-2 leading-relaxed">
+                                    {preview}
+                                  </div>
+                                ) : null}
+                              </button>
+
+                              <div className="mt-auto pt-1.5 flex items-center justify-between gap-2 text-[11px] text-[var(--ink-tertiary)]">
+                                <div className="flex items-center gap-2 min-w-0 truncate">
+                                  <span>{matterDomainLabel(m.domain)}</span>
+                                  {meta.waitMe > 0 && meta.waitThem > 0 ? (
+                                    <span className="ut-num">· 等你 {meta.waitMe} · 等对方 {meta.waitThem}</span>
+                                  ) : null}
+                                </div>
+                                {!isClosed ? (
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    {m.last_auto_op_id ? (
+                                      <button
+                                        type="button"
+                                        data-testid={`matter-undo-auto-${m.id}`}
+                                        disabled={opBusy}
+                                        onClick={(e) => {
+                                          e.stopPropagation()
+                                          void handleUndoAutoMatter(m.id, m.last_auto_op_id!)
+                                        }}
+                                        className="px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors disabled:opacity-50"
+                                      >
+                                        撤销
+                                      </button>
+                                    ) : null}
+                                    <button
+                                      type="button"
+                                      data-testid={`matter-drop-${m.id}`}
+                                      disabled={opBusy}
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        void handleDropMatter(m.id)
+                                      }}
+                                      className="px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors disabled:opacity-50"
+                                    >
+                                      放下
+                                    </button>
+                                  </div>
+                                ) : null}
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </section>
+                  ))}
                 </div>
               )}
             </>
@@ -728,10 +918,38 @@ export function WorkView({
               ) : null}
 
               <div>
-                <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center justify-between mb-2 gap-2">
                   <span className="text-xs font-semibold text-[var(--ink-primary)]">每日整理（{tidyItems.length}）</span>
-                  <button type="button" onClick={reloadTidy} className="text-xs text-[var(--accent)] hover:underline">刷新</button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="work-tidy-now-btn"
+                      disabled={tidyRunBusy}
+                      onClick={() => void handleRunTidyNow()}
+                      className="ut-btn-sec px-2.5 py-1 text-xs inline-flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <Icon name="sparkle" size={12} />
+                      <span>{tidyRunBusy ? '整理中…' : '立即整理'}</span>
+                    </button>
+                    <button type="button" onClick={reloadTidy} className="text-xs text-[var(--accent)] hover:underline">刷新</button>
+                  </div>
                 </div>
+                {tidyRunBanner ? (
+                  <div
+                    data-testid="work-tidy-summary-banner"
+                    className="mb-2.5 px-3.5 py-2.5 rounded-[var(--r-inset)] bg-[var(--accent-soft)] border border-[var(--accent)]/25 text-xs text-[var(--ink-primary)] flex items-center justify-between gap-2"
+                  >
+                    <span>{tidyRunBanner}</span>
+                    <button type="button" aria-label="关闭整理提示" onClick={() => setTidyRunBanner(null)} className="opacity-70 hover:opacity-100 shrink-0">
+                      <Icon name="close" size={11} />
+                    </button>
+                  </div>
+                ) : null}
+                {tidyRunErr ? (
+                  <div className="mb-2.5 px-3 py-2 rounded-[var(--r-inset)] border border-[var(--status-danger)]/30 bg-[var(--status-danger)]/8 text-xs text-[var(--status-danger)]">
+                    {tidyRunErr}
+                  </div>
+                ) : null}
                 {tidyItems.length === 0 ? (
                   <div className="ut-card p-5 text-xs text-[var(--ink-tertiary)]">今日整理队列已清空。</div>
                 ) : (

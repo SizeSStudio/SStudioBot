@@ -417,6 +417,20 @@ export const Matter = z.object({
   /** events still open at reply / decide level */
   open_events: int.nonnegative().optional(),
   children: int.nonnegative().optional(),
+  /** waiting posture across this matter and its open children: me | them | both | null */
+  waiting_on: z.enum(["me", "them", "both"]).nullable().optional(),
+  /** open reply/decide events + pending approvals on this matter family */
+  wait_me_count: int.nonnegative().optional(),
+  /** open watch events (waiting on others / follow-up) on this matter family */
+  wait_them_count: int.nonnegative().optional(),
+  /** earliest ts among active waiting items (prioritizing open watch when waiting on them) */
+  wait_since: ms.nullable().optional(),
+  /** redacted one-line preview of the top item currently waiting on me or them */
+  wait_summary: text.nullable().optional(),
+  /** true if created by auto_tidy and not undone */
+  auto_created: z.boolean().optional(),
+  /** latest undoable matter_op id by auto_tidy touching this matter */
+  last_auto_op_id: rowId.nullable().optional(),
 });
 export type Matter = z.infer<typeof Matter>;
 

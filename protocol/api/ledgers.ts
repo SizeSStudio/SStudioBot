@@ -247,6 +247,24 @@ export const TidyActReq = z.object({ a: z.string().min(1).max(40) });
 export const TidyActRes = z.object({ tidy: Tidy, op: MatterOp.nullable() });
 /** POST /api/v1/tidy/:id/undo — take the answer back: the op is undone, the question rests for a month. */
 export const TidyUndoRes = z.object({ tidy: Tidy });
+/** POST /api/v1/tidy/run — run auto-tidy immediately over the recent window (default 14 days). */
+export const TidyRunReq = z.object({ days: z.number().int().min(1).max(30).optional() });
+export type TidyRunReq = z.infer<typeof TidyRunReq>;
+export const TidyRunRes = z.object({
+  seq,
+  created_matters: int.nonnegative(),
+  attached_events: int.nonnegative(),
+  linked_threads: int.nonnegative(),
+  filtered_noise: int.nonnegative(),
+  settled_watches: int.nonnegative(),
+  questions_added: int.nonnegative(),
+  tidy_pending: int.nonnegative(),
+  matter_ids: z.array(z.string()),
+  op_ids: z.array(z.string()),
+  degraded_to_rules: z.boolean(),
+  model_error: text.nullable(),
+});
+export type TidyRunRes = z.infer<typeof TidyRunRes>;
 
 // ── 读: timeline, notes, people and the 因缘 graph, imports (§读4, §读5.3) ────────────────────────────────────────
 

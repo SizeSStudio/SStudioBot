@@ -11,6 +11,7 @@ import { CLIENT_OP_ID, WRITES } from "../../../protocol/api/write.ts";
 import { Store } from "../src/store/store.ts";
 import { newOpId, refusalText, routeOf, Writes, type WriteConn } from "../src/conn/writes.ts";
 import { makeActions } from "../src/conn/actions.ts";
+import { makeW5Actions } from "../src/w5/actions.ts";
 import { htmlRefOf, pullAndOpenHtml } from "../src/html/pull.ts";
 
 const LANE = "console:t:th_w1";
@@ -451,4 +452,46 @@ test("actions.retryApproval sends POST /api/v1/approvals/:id/retry with client_o
   const res = await p;
   assert.equal(res.ok, false);
   assert.equal(store.get("approval", "ap_1")?.data.delivery?.status, "unknown");
+});
+
+test("w5.runTidyNow sends confirmed POST /api/v1/tidy/run with client_op_id and days payload", async () => {
+  assert.deepEqual(routeOf("POST", "/api/v1/tidy/run"), {
+    route: "POST /api/v1/tidy/run",
+    kind: "confirmed",
+    locked: false,
+  });
+  const store = new Store();
+  store.bootstrap(boot(10));
+  const conn = new FakeConn();
+  const writes = new Writes({ conn, store, newId: () => "op_tidy_run_0001" });
+  const w5 = makeW5Actions(writes, store, () => 900);
+
+  const p = w5.runTidyNow(14);
+  assert.equal(writes.busy("tidy:run")?.state, "sent");
+  assert.equal(conn.sent.length, 1);
+  assert.equal(conn.sent[0]!.method, "POST");
+  assert.equal(conn.sent[0]!.path, "/api/v1/tidy/run");
+  assert.equal(conn.sent[0]!.client_op_id, "op_tidy_run_0001");
+  assert.deepEqual(conn.sent[0]!.body, { days: 14 });
+
+  const body = {
+    seq: 11,
+    created_matters: 2,
+    attached_events: 4,
+    linked_threads: 1,
+    filtered_noise: 3,
+    settled_watches: 1,
+    questions_added: 0,
+    tidy_pending: 0,
+    matter_ids: ["1", "2"],
+    op_ids: ["10", "11"],
+    degraded_to_rules: false,
+    model_error: null,
+  };
+  conn.answer(0, 200, body, 11);
+  store.beat(11);
+  const res = await p;
+  assert.equal(res.ok, true);
+  if (res.ok) assert.deepEqual(res.body, body);
+  assert.equal(writes.busy("tidy:run"), undefined);
 });

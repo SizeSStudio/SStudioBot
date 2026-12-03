@@ -12,8 +12,9 @@
 import { all, emit, one, run, tx } from "../db/ambient.ts";
 type Row = Record<string, any>;
 import { log } from "../log.ts";
+import { localStamp } from "../time.ts";
 import { OPEN_MATTER, deleteMatter, familyIds, inList, liveId, matterInUse, noteMatter, openMatter, rootId, stripMatterLines } from "./matters.ts";
-import { addMatterKeys, matterKeys, normTopic, setEventLevel, setEventState } from "./events.ts";
+import { BOT_ACTOR_RE, addMatterKeys, autoTidyFingerprints, matterKeys, normTopic, setEventLevel, setEventState, touchEventMatters } from "./events.ts";
 import { commitMemory, rebuildIndex } from "../memory/wiki.ts";
 import { markDirty } from "./graph.ts";
 import { OWNER_LANE } from "../timers/schedule.ts";
@@ -167,8 +168,53 @@ export function closeMatter(idIn: number, status: "closing" | "done" | "dropped"
     const now = Date.now();
     // my changing a status counts as activity (04 matters)
     for (const m of rows) run("UPDATE matters SET status=?, closed_at=?, last_activity_at=? WHERE id=?", m.id === M.id ? status : status === "dropped" ? "dropped" : "done", now, now, m.id);
+    let droppedEvents: { id: number; state: string; done_at: number | null; done_by: string | null }[] = [];
+    let mutedRef: string | undefined;
+    if (status === "dropped") {
+      const famIds = familyIds(M.id);
+      droppedEvents = famIds.length
+        ? all(`SELECT id, state, done_at, done_by FROM events WHERE matter_id IN (${inList(famIds)}) AND state='open'`, ...famIds)
+            .map((e) => ({ id: Number(e.id), state: String(e.state), done_at: e.done_at ?? null, done_by: e.done_by ?? null }))
+        : [];
+      if (droppedEvents.length) {
+        const eIds = droppedEvents.map((e) => e.id);
+        run(`UPDATE events SET state='dropped', done_at=?, done_by=? WHERE id IN (${inList(eIds)}) AND state='open'`, now, a.by, ...eIds);
+      }
+      const fps = new Set<string>(autoTidyFingerprints({ title: M.title }));
+      for (const mid of famIds) {
+        for (const k of matterKeys(mid)) fps.add(`topic:${k}`);
+      }
+      const autoCreateOps = all(
+        "SELECT undo_json FROM matter_ops WHERE kind='auto_create' AND touches_json LIKE ? ORDER BY id DESC LIMIT 5",
+        `%"m${M.id}"%`,
+      );
+      for (const opRow of autoCreateOps) {
+        try {
+          const parsed = JSON.parse(String(opRow.undo_json ?? "null"));
+          if (Array.isArray(parsed?.mute_fps)) {
+            for (const fp of parsed.mute_fps) if (typeof fp === "string" && fp) fps.add(fp);
+          }
+        } catch { /* ignore */ }
+      }
+      mutedRef = `matter:${M.id}`;
+      const reason = a.why?.slice(0, 500) ?? "放下事项";
+      const textLabel = String(M.title || `事项 #${M.id}`).slice(0, 1000);
+      for (const fp of fps) {
+        run(
+          `INSERT INTO dismissals(ts, kind, fp, text, ref, reason, src, status)
+           VALUES (?, 'auto_tidy', ?, ?, ?, ?, ?, 'active')
+           ON CONFLICT(kind, fp) DO UPDATE SET status='active', ts=excluded.ts, reason=excluded.reason, src=excluded.src, ref=excluded.ref`,
+          now, fp, textLabel, mutedRef, reason, a.by,
+        );
+      }
+    }
     if (a.why) { const before = one("SELECT status FROM matters WHERE id=?", M.id)!.status; noteMatter(M.id, "收", a.why, tagOf(id)); run("UPDATE matters SET status=? WHERE id=?", before, M.id); }
-    finish(id, rows.map((m) => `m${m.id}`), { rows, page: M.id });
+    finish(id, rows.map((m) => `m${m.id}`), {
+      rows,
+      page: M.id,
+      ...(droppedEvents.length ? { dropped_events: droppedEvents } : {}),
+      ...(mutedRef ? { muted_ref: mutedRef } : {}),
+    });
     return id;
   });
   return settled(op);
@@ -206,6 +252,7 @@ export function resumeMatter(idIn: number, a: Actor): number {
     const id = begin("status", `${label(M)} → 接着办`, a);
     const now = Date.now();
     for (const m of rows) run("UPDATE matters SET status='active', paused_at=NULL, last_activity_at=? WHERE id=?", now, m.id);
+    run("UPDATE dismissals SET status='lifted' WHERE kind='auto_tidy' AND ref=? AND status IN ('active','final')", `matter:${M.id}`);
     finish(id, rows.map((m) => `m${m.id}`), { rows, page: M.id });
     return id;
   });
@@ -275,6 +322,143 @@ export function renameMatter(idIn: number, title: string, a: Actor): number {
   return settled(op);
 }
 
+/**
+ * Automatically create an objective matter from clustered events/threads (by = 'auto_tidy').
+ * Never fabricates 「发心」 or 「方向」: close_condition stays null and those sections remain blank.
+ */
+export function autoCreateMatter(
+  o: {
+    title: string;
+    domain: "work" | "personal";
+    eventIds: number[];
+    threadIds?: string[];
+    keys?: string[];
+    muteFps?: string[];
+  },
+  a: Actor,
+): { op: number; id: number } {
+  const cleanTitle = String(o.title ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+  if (!cleanTitle) throw new Error("自动建事需要标题");
+  const r = tx(() => {
+    const uniqEventIds = [...new Set(o.eventIds.filter((n) => Number.isInteger(n) && n > 0))];
+    const evRows = uniqEventIds.length
+      ? all(`SELECT * FROM events WHERE id IN (${inList(uniqEventIds)}) AND matter_id IS NULL ORDER BY ts DESC, id DESC`, ...uniqEventIds)
+      : [];
+    const uniqThreadIds = [...new Set((o.threadIds ?? []).filter((t) => typeof t === "string" && t.length > 0))];
+    const thRows = uniqThreadIds.length
+      ? all(
+          `SELECT id, matter_id, kind FROM threads WHERE id IN (${inList(uniqThreadIds)}) AND matter_id IS NULL AND status='open' AND kind='general' AND lane LIKE 'console:t:%'`,
+          ...uniqThreadIds,
+        )
+      : [];
+    const M = openMatter({ title: cleanTitle, domain: o.domain, lane: OWNER_LANE });
+    const opId = begin("auto_create", `自动理出 #${M.id}「${cleanTitle}」（${evRows.length} 条动态）`, a);
+    const now = Date.now();
+    const evTs = evRows.map((e) => Number(e.ts)).filter((t) => Number.isFinite(t) && t > 0);
+    const lastTs = evTs.length ? Math.max(...evTs) : now;
+    const openTs = evTs.length ? Math.min(...evTs) : now;
+    run("UPDATE matters SET status='active', opened_at=?, last_activity_at=? WHERE id=?", openTs, lastTs, M.id);
+
+    const actors = [
+      ...new Set(
+        evRows
+          .flatMap((e) => String(e.actor ?? "").split(/[、,，]/).map((s) => s.trim()))
+          .filter((s) => s.length > 0 && !BOT_ACTOR_RE.test(s)),
+      ),
+    ];
+    if (actors.length) noteMatter(M.id, "关键人", actors.slice(0, 5).join("、"), tagOf(opId));
+    for (const e of evRows.slice(0, 3)) {
+      const line = `${localStamp(Number(e.ts)).slice(5, 16)} ${e.place ? `「${e.place}」` : ""}${e.actor ? `${e.actor}：` : ""}${String(e.summary ?? "").replace(/\s+/g, " ").trim().slice(0, 100)}`;
+      noteMatter(M.id, "事实盘点", line, tagOf(opId));
+    }
+
+    const prevEvents = evRows.map((e) => ({ id: Number(e.id), matter_id: e.matter_id ?? null, domain: e.domain ?? null }));
+    for (const e of prevEvents) {
+      run("UPDATE events SET matter_id=?, domain=COALESCE(domain, ?) WHERE id=?", M.id, o.domain, e.id);
+    }
+    const prevThreads = thRows.map((t) => ({ id: String(t.id), matter_id: t.matter_id ?? null, kind: String(t.kind) }));
+    for (const t of prevThreads) {
+      run("UPDATE threads SET matter_id=?, kind='matter' WHERE id=?", M.id, t.id);
+    }
+    const addedKeys = addKeysTracked(M.id, [cleanTitle, ...(o.keys ?? [])]);
+    const muteFps = [
+      ...new Set([
+        ...(o.muteFps ?? []),
+        ...autoTidyFingerprints({ title: cleanTitle }),
+        ...addedKeys.map((k) => `topic:${k}`),
+        ...evRows.flatMap((e) => autoTidyFingerprints(e)),
+      ]),
+    ].slice(0, 30);
+
+    const touches = [`m${M.id}`, ...prevEvents.map((e) => `e${e.id}`), ...prevThreads.map((t) => `th:${t.id}`)];
+    const undo = { matter: M.id, events: prevEvents, threads: prevThreads, keys: addedKeys, created: true, mute_fps: muteFps, title: cleanTitle };
+    finish(opId, touches, undo);
+    emit("matter", M.id);
+    return { op: opId, id: M.id };
+  });
+  settled(r.op, true);
+  return r;
+}
+
+/** Automatically attach loose events and/or topic threads to an existing open matter (by = 'auto_tidy'). */
+export function autoAttachToMatter(
+  o: {
+    matterId: number;
+    eventIds?: number[];
+    threadIds?: string[];
+    keys?: string[];
+    muteFps?: string[];
+  },
+  a: Actor,
+): number {
+  const op = tx(() => {
+    const M = openRow(o.matterId);
+    const uniqEventIds = [...new Set((o.eventIds ?? []).filter((n) => Number.isInteger(n) && n > 0))];
+    const evRows = uniqEventIds.length
+      ? all(`SELECT * FROM events WHERE id IN (${inList(uniqEventIds)}) AND matter_id IS NULL ORDER BY ts DESC, id DESC`, ...uniqEventIds)
+      : [];
+    const uniqThreadIds = [...new Set((o.threadIds ?? []).filter((t) => typeof t === "string" && t.length > 0))];
+    const thRows = uniqThreadIds.length
+      ? all(
+          `SELECT id, matter_id, kind FROM threads WHERE id IN (${inList(uniqThreadIds)}) AND matter_id IS NULL AND status='open' AND kind='general' AND lane LIKE 'console:t:%'`,
+          ...uniqThreadIds,
+        )
+      : [];
+    if (!evRows.length && !thRows.length) return 0;
+
+    const parts: string[] = [];
+    if (evRows.length) parts.push(`${evRows.length} 条动态`);
+    if (thRows.length) parts.push(`${thRows.length} 条对话`);
+    const opId = begin("auto_attach", `自动归入 ${label(M)}（${parts.join("、")}）`, a);
+
+    const prevEvents = evRows.map((e) => ({ id: Number(e.id), matter_id: e.matter_id ?? null, domain: e.domain ?? null }));
+    for (const e of prevEvents) {
+      run("UPDATE events SET matter_id=?, domain=COALESCE(domain, ?) WHERE id=?", M.id, M.domain, e.id);
+    }
+    const prevThreads = thRows.map((t) => ({ id: String(t.id), matter_id: t.matter_id ?? null, kind: String(t.kind) }));
+    for (const t of prevThreads) {
+      run("UPDATE threads SET matter_id=?, kind='matter' WHERE id=?", M.id, t.id);
+    }
+    const addedKeys = addKeysTracked(M.id, o.keys ?? []);
+    const muteFps = [
+      ...new Set([
+        ...(o.muteFps ?? []),
+        ...evRows.flatMap((e) => autoTidyFingerprints(e)),
+      ]),
+    ].slice(0, 30);
+
+    const touches = [`m${M.id}`, ...prevEvents.map((e) => `e${e.id}`), ...prevThreads.map((t) => `th:${t.id}`)];
+    const undo = { matter: M.id, events: prevEvents, threads: prevThreads, keys: addedKeys, created: false, mute_fps: muteFps, title: String(M.title ?? "") };
+    finish(opId, touches, undo);
+    emit("matter", M.id);
+    const root = rootId(M.id);
+    if (root && root !== M.id) emit("matter", root);
+    return opId;
+  });
+  if (op > 0) settled(op, false);
+  return op;
+}
+
 function reverse(o: Row) {
   const u = JSON.parse(o.undo_json ?? "null");
   if (!u) throw new Error(`操作 #${o.id} 没有可撤销的内容`);
@@ -303,14 +487,26 @@ function reverse(o: Row) {
       break;
     case "status":
       for (const m of u.rows) run("UPDATE matters SET status=?, closed_at=?, paused_at=?, last_activity_at=? WHERE id=?", m.status, m.closed_at ?? null, m.paused_at ?? null, m.last_activity_at ?? null, m.id);
+      if (Array.isArray(u.dropped_events) && u.dropped_events.length) {
+        for (const de of u.dropped_events as { id: number; state: string; done_at: number | null; done_by: string | null }[]) {
+          run("UPDATE events SET state=?, done_at=?, done_by=? WHERE id=? AND state='dropped'", de.state, de.done_at ?? null, de.done_by ?? null, de.id);
+        }
+        touchEventMatters(u.dropped_events.map((de: { id: number }) => Number(de.id)));
+      }
+      if (typeof u.muted_ref === "string" && u.muted_ref) {
+        run("UPDATE dismissals SET status='lifted' WHERE kind='auto_tidy' AND ref=? AND status IN ('active','final')", u.muted_ref);
+      }
       stripMatterLines(u.page, lineTag(o.id));
       run("DELETE FROM inbox WHERE source='matter' AND source_msg_id=? AND status='received'", `${u.page}:review`);
       break;
     case "event":
       run("UPDATE events SET state=?, level=?, done_at=?, done_by=? WHERE id=? AND state=? AND level=?", u.state, u.level, u.done_at, u.done_by, u.id, u.after.state, u.after.level);
+      touchEventMatters([Number(u.id)]);
       break;
     case "move":
       run("UPDATE events SET matter_id=? WHERE id=? AND matter_id IS ?", u.from, u.id, u.to);
+      if (u.from) emit("matter", Number(u.from));
+      if (u.to) emit("matter", Number(u.to));
       break;
     case "topic":
       if (u.events.length) run(`UPDATE events SET matter_id=NULL WHERE matter_id=? AND id IN (${inList(u.events)})`, u.matter, ...u.events);
@@ -320,6 +516,24 @@ function reverse(o: Row) {
     case "rename":
       run("UPDATE matters SET title=? WHERE id=?", u.title, u.id);
       dropKeys(u.id, u.keys);
+      break;
+    case "auto_create":
+    case "auto_attach":
+      for (const e of (u.events ?? []) as { id: number; matter_id: number | null; domain: string | null }[]) {
+        run("UPDATE events SET matter_id=?, domain=? WHERE id=? AND matter_id=?", e.matter_id ?? null, e.domain ?? null, e.id, u.matter);
+      }
+      for (const t of (u.threads ?? []) as { id: string; matter_id: number | null; kind: string }[]) {
+        run("UPDATE threads SET matter_id=?, kind=? WHERE id=? AND matter_id=?", t.matter_id ?? null, t.kind ?? "general", t.id, u.matter);
+      }
+      dropKeys(u.matter, u.keys ?? []);
+      stripMatterLines(u.matter, lineTag(o.id));
+      if (u.created) {
+        pages = true;
+        if (matterInUse(u.matter)) run("UPDATE matters SET status='dropped', closed_at=? WHERE id=?", Date.now(), u.matter);
+        else deleteMatter(u.matter);
+      } else {
+        emit("matter", Number(u.matter));
+      }
       break;
     default: throw new Error(`不认识的操作 ${o.kind}`);
   }
@@ -338,11 +552,30 @@ export function undoOp(id: number, by: string, o: { force?: boolean } = {}) {
   }
   const pages = tx(() => {
     const p = reverse(op);
-    run("UPDATE matter_ops SET undone_at=?, undone_by=? WHERE id=?", Date.now(), by, id);
+    const now = Date.now();
+    run("UPDATE matter_ops SET undone_at=?, undone_by=? WHERE id=?", now, by, id);
+    if (op.by === "auto_tidy") {
+      try {
+        const u = JSON.parse(op.undo_json ?? "null");
+        const muteFps: string[] = Array.isArray(u?.mute_fps)
+          ? u.mute_fps.filter((x: unknown): x is string => typeof x === "string" && x.length > 0)
+          : [];
+        const textLabel = String(u?.title || op.summary || "自动整理事项").slice(0, 1000);
+        const ref = `matter_op:${id}`;
+        for (const fp of [...new Set(muteFps)]) {
+          run(
+            `INSERT INTO dismissals(ts, kind, fp, text, ref, reason, src, status)
+             VALUES (?, 'auto_tidy', ?, ?, ?, '撤销自动整理', ?, 'active')
+             ON CONFLICT(kind, fp) DO UPDATE SET status='active', ts=excluded.ts, reason=excluded.reason, src=excluded.src, ref=excluded.ref`,
+            now, fp, textLabel, ref, by,
+          );
+        }
+      } catch { /* ignore malformed undo_json */ }
+    }
     // changed his mind about this one: it goes back in the queue, but not straight back in front of him
     // matter_reviews has no trigger (04 §10.1 explicit): the stream hears of it here
     for (const r of all("SELECT id FROM matter_reviews WHERE op_id=?", id)) emit("tidy", Number(r.id));
-    run("UPDATE matter_reviews SET status='pending', action=NULL, op_id=NULL, decided_at=NULL, decided_by=NULL, snooze_until=? WHERE op_id=?", Date.now() + 30 * 86400_000, id);
+    run("UPDATE matter_reviews SET status='pending', action=NULL, op_id=NULL, decided_at=NULL, decided_by=NULL, snooze_until=? WHERE op_id=?", now + 30 * 86400_000, id);
     return p;
   });
   settled(id, pages);

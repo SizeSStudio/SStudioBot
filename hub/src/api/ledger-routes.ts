@@ -12,7 +12,7 @@ import {
   MatterRegroupReq, MattersQuery, MorningQuery, NoteReq, OutlooksQuery, PersonMergeReq, PersonPatchReq, PersonSplitReq,
   PersonsQuery, ReadingAskReq, ReadingsQuery, RelationActReq, RelationReq, ReviewsQuery, RevisitReq, SelfItemCreateReq,
   SelfItemPatchReq, SelfItemsQuery, SelfMarkReq, SelfPagePutReq, SelfPageQuery, SelfPageRollbackReq, SuggestionActReq, SuggestionsQuery,
-  TidyActReq, TimelineQuery, TopicLinkReq, TopicQuery, TopicsQuery,
+  TidyActReq, TidyRunReq, TimelineQuery, TopicLinkReq, TopicQuery, TopicsQuery,
   type GraphEdge as GraphEdgeS, type GraphNode as GraphNodeS, type ImportRow as ImportRowS, type Person, type Relation,
 } from "../../../protocol/api/ledgers.ts";
 import { FormSaveReq } from "../../../protocol/api/itself.ts";
@@ -35,7 +35,7 @@ import {
   PageConflict, profileForm, rollbackProfile, rollbackSelfPage, saveProfileForm, selfCharts, selfPage, selfPageHistory, selfPages, writeSelfPage,
 } from "../ledgers/self.ts";
 import { SuggestError, actOnSuggestion, dismiss, dismissalView, dismissalsList, liftDismissal, suggestionsList } from "../ledgers/suggest.ts";
-import { TidyError, actOnTidy, tidyWaiting, undoTidy } from "../ledgers/tidy.ts";
+import { TidyError, actOnTidy, runTidy, tidyWaiting, undoTidy } from "../ledgers/tidy.ts";
 import { LensRefused, lensExecutorStatus, lensList, periodFor, requestReading, revisitReading } from "../lens/lens.ts";
 import type { Caller } from "./authz.ts";
 import {
@@ -268,6 +268,29 @@ export function ledgerRoutes(d: { db: Db; blobs: string }): LedgerRoute[] {
     }) },
 
     { method: "GET", path: "/api/v1/tidy", fn: read(() => ({ status: 200, body: { seq: seq(), items: tidyWaiting().map(tidyView) } })) },
+
+    { method: "POST", path: "/api/v1/tidy/run", fn: writeAsync("tidy.run", async (req) => {
+      const b = parse(TidyRunReq, req.body);
+      if (!b) return bad("body: { days?: 1..30 }");
+      const summary = await runTidy({ reason: "manual", windowDays: b.days ?? 14, forceModel: true });
+      return {
+        status: 200,
+        body: {
+          seq: seq(),
+          created_matters: summary.created_matters,
+          attached_events: summary.attached_events,
+          linked_threads: summary.linked_threads,
+          filtered_noise: summary.filtered_noise,
+          settled_watches: summary.settled_watches,
+          questions_added: summary.questions_added,
+          tidy_pending: summary.tidy_pending,
+          matter_ids: summary.matter_ids.map(String),
+          op_ids: summary.op_ids.map(String),
+          degraded_to_rules: summary.degraded_to_rules,
+          model_error: summary.model_error,
+        },
+      };
+    }) },
 
     { method: "POST", path: `/api/v1/tidy/${ID}`, fn: write("tidy.act", (req, c, m) => {
       const b = parse(TidyActReq, req.body);

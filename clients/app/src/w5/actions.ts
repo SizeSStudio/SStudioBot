@@ -54,6 +54,10 @@ export function makeW5Actions(w: Writes, _store: Store, now: () => number = Date
     undoTidy(id: string): Promise<WriteResult> {
       return w.write({ method: "POST", path: `/api/v1/tidy/${enc(id)}/undo`, body: {}, target: `tidy:${id}` });
     },
+    /** trigger an immediate auto-tidy pass over the recent window (default 14 days) */
+    runTidyNow(days = 14): Promise<WriteResult> {
+      return w.write({ method: "POST", path: "/api/v1/tidy/run", body: { days }, target: "tidy:run" });
+    },
 
     // ── 读: notes, persons, relations, graph, imports ──────────────────────────────────────────────────────────
     /** 随手记: shown at once as `op:<id>` until the hub's row is in. */

@@ -11,7 +11,7 @@
 // a silently closed ask is not.
 
 import { sourcesConf } from "../config/load.ts";
-import { all, one, run, tx } from "../db/ambient.ts";
+import { all, emit, one, run, tx } from "../db/ambient.ts";
 type Row = Record<string, any>;
 import { log } from "../log.ts";
 import { localStamp } from "../time.ts";
@@ -25,13 +25,110 @@ export const KIND_ZH: Record<string, string> = { ask: "找他", decision: "定�
 export const LEVEL_ZH: Record<string, string> = { fyi: "知道就行", watch: "要盯", reply: "要你回", decide: "要你拍板" };
 const RANK: Record<string, number> = { fyi: 0, watch: 1, reply: 2, decide: 3 };
 export const needsHim = (level: string) => level === "reply" || level === "decide";
+export const isTrackableLevel = (level: string) => level === "watch" || level === "reply" || level === "decide";
 export const maxLevel = (a: string, b: string) => ((RANK[a] ?? 0) >= (RANK[b] ?? 0) ? a : b);
 const DAY = 86400_000;
+
+export const BOT_ACTOR_RE = /(?:机器人|通知助手|监控助手|告警助手|日报助手|定时播报|bot|webhook|github\s*actions|gitlab\s*ci|jenkins|sentry|grafana|prometheus|dependabot|renovate)/i;
+export const BROADCAST_SUMMARY_RE = /(?:^(?:【[^】]{1,16}】\s*)?(?:每日|每周|每小时|定时|自动|早间|晚间|晨间)?(?:数据|统计|汇总|战报|看板|大盘|监控|巡检|构建|部署|备份|打卡|考勤|工单量|告警)(?:播报|日报|周报|月报|通知|简报|报告|汇总)|流水线(?:构建)?(?:成功|通过)|build\s+(?:passed|succeeded)|daily\s+digest|weekly\s+report)/i;
 
 /** a topic is a short label shared across places; keep it comparable (no quotes, no spaces, ≤ 24 chars) */
 export function normTopic(t: unknown): string | null {
   const s = String(t ?? "").replace(/["'“”‘’「」『』《》【】\[\]()（）#]/g, "").replace(/\s+/g, "").trim().slice(0, 24);
   return s.length >= 2 ? s : null;
+}
+
+/** Deterministic fingerprints used to keep undone/dropped auto_tidy matters from resurfacing. */
+export function autoTidyFingerprints(o: {
+  topic?: string | null;
+  title?: string | null;
+  place_id?: string | null;
+  actor?: string | null;
+  summary?: string | null;
+}): string[] {
+  const fps: string[] = [];
+  const nt = normTopic(o.topic);
+  if (nt) fps.push(`topic:${nt}`);
+  const nTitle = normTopic(o.title);
+  if (nTitle) fps.push(`topic:${nTitle}`);
+  if (o.place_id && o.actor && BOT_ACTOR_RE.test(o.actor)) {
+    fps.push(`bot:${o.place_id}:${o.actor.trim().toLowerCase().slice(0, 40)}`);
+  }
+  if (!nt && o.summary) {
+    const ns = normTopic(String(o.summary).slice(0, 18));
+    if (ns && ns.length >= 4) fps.push(`sum:${ns}`);
+  }
+  return [...new Set(fps)];
+}
+
+/** Check if any fingerprint has an active or final auto_tidy dismissal. */
+export function isMutedByDismissal(fps: readonly string[]): boolean {
+  const list = [...new Set(fps.filter((x) => typeof x === "string" && x.length > 0))];
+  if (!list.length) return false;
+  return !!one(
+    `SELECT 1 FROM dismissals WHERE kind='auto_tidy' AND status IN ('active','final') AND fp IN (${list.map(() => "?").join(",")}) LIMIT 1`,
+    ...list,
+  );
+}
+
+/** Deterministic broadcast noise guard: pure bot broadcasts & periodic digest/CI reports never become matters or tidy questions. */
+export function isBroadcastNoiseEvent(e: {
+  level?: string | null;
+  kind?: string | null;
+  actor?: string | null;
+  summary?: string | null;
+  topic?: string | null;
+  msg_ids?: readonly string[] | null;
+  msg_ids_json?: string | null;
+  source?: string | null;
+  ref?: string | null;
+}): boolean {
+  if (needsHim(String(e.level ?? ""))) return false;
+  if (BOT_ACTOR_RE.test(String(e.actor ?? ""))) return true;
+
+  const msgIds = new Set<string>();
+  if (Array.isArray(e.msg_ids)) {
+    for (const id of e.msg_ids) if (typeof id === "string" && id.trim()) msgIds.add(id.trim());
+  }
+  if (typeof e.msg_ids_json === "string" && e.msg_ids_json) {
+    for (const id of parseMsgIds(e.msg_ids_json)) msgIds.add(id);
+  }
+  if (!msgIds.size && e.source === "feishu" && typeof e.ref === "string") {
+    const base = e.ref.replace(/#\d+$/, "").trim();
+    if (base.startsWith("om_")) msgIds.add(base);
+  }
+  if (msgIds.size) {
+    const ids = [...msgIds];
+    const rows = all(`SELECT sender_kind FROM messages WHERE id IN (${ids.map(() => "?").join(",")})`, ...ids);
+    if (rows.length > 0 && rows.every((r) => r.sender_kind === "bot")) return true;
+  }
+
+  const kind = String(e.kind ?? "");
+  if (kind === "info" || kind === "progress") {
+    if (BROADCAST_SUMMARY_RE.test(String(e.summary ?? "")) || BROADCAST_SUMMARY_RE.test(String(e.topic ?? ""))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Emit matter change_log frames for matters owning these events (cl_events_u does not emit matter frames). */
+export function touchEventMatters(eventIds: readonly number[]) {
+  const ids = [...new Set(eventIds.filter((n) => Number.isInteger(n) && n > 0))];
+  if (!ids.length) return;
+  const rows = all(
+    `SELECT DISTINCT matter_id FROM events WHERE id IN (${ids.map(() => "?").join(",")}) AND matter_id IS NOT NULL`,
+    ...ids,
+  );
+  const touched = new Set<number>();
+  for (const r of rows) {
+    const mid = Number(r.matter_id);
+    if (!Number.isInteger(mid) || mid <= 0) continue;
+    touched.add(mid);
+    const root = rootId(mid);
+    if (root) touched.add(root);
+  }
+  for (const mid of touched) emit("matter", mid);
 }
 
 export interface EventIn {
@@ -46,7 +143,8 @@ export function recordEvent(e: EventIn): number {
   const level = (LEVELS as readonly string[]).includes(e.level) ? e.level : "fyi";
   const live = e.matter_id ? liveId(e.matter_id) : null;   // a matter merged away: its events land on what it became
   const matter = live ? one("SELECT id, domain FROM matters WHERE id=?", live) : undefined;
-  const state = e.state && (STATES as readonly string[]).includes(e.state) ? e.state : needsHim(level) ? "open" : "seen";
+  const defaultOpen = needsHim(level) || (level === "watch" && !isBroadcastNoiseEvent({ ...e, kind, level }));
+  const state = e.state && (STATES as readonly string[]).includes(e.state) ? e.state : defaultOpen ? "open" : "seen";
   const r = run(`INSERT OR IGNORE INTO events(ts, source, ref, place, place_id, actor, kind, level, summary, link, domain, matter_id, topic, state,
       done_at, done_by, msg_ids_json, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     e.ts, e.source, e.ref, e.place ?? null, e.place_id ?? null, e.actor ?? null, kind, level, String(e.summary).trim().slice(0, 500), e.link ?? null,
@@ -104,22 +202,33 @@ function answerKind(w: Word, said: Said[], chat: string): "direct" | "plain" | n
 /**
  * He said something at `ts` in this place: close what it answers. A direct reply closes its own event; a plain word
  * closes only the newest open ask it fits (one "好的" is not an answer to everything). `only` limits it to some events.
+ * Only closes reply/decide events so open `watch` follow-ups stay tracked when the user says "好的".
  */
 export function markReplied(placeId: string, ts: number, replyTo?: unknown, more: Omit<Word, "ts" | "replyTo"> = {}, only?: number[]): number {
-  const close = (id: number) => Number(run("UPDATE events SET state='done', done_at=?, done_by='replied' WHERE id=? AND state='open'", ts, id).changes);
+  const closedIds: number[] = [];
+  const close = (id: number) => {
+    const ch = Number(run("UPDATE events SET state='done', done_at=?, done_by='replied' WHERE id=? AND state='open' AND level IN ('reply','decide')", ts, id).changes);
+    if (ch) closedIds.push(id);
+    return ch;
+  };
   const reply = typeof replyTo === "string" && replyTo ? replyTo : undefined;
   const target = reply ? one("SELECT event_id FROM messages WHERE id=? AND event_id IS NOT NULL", reply)?.event_id : undefined;
-  if (target) return !only || only.includes(target) ? close(target) : 0;   // a source reply can sit under another `where`
+  if (target) {
+    const n = !only || only.includes(target) ? close(Number(target)) : 0;   // a source reply can sit under another `where`
+    if (closedIds.length) touchEventMatters(closedIds);
+    return n;
+  }
   const w: Word = { ...more, ts, replyTo: reply };
   // re-weighing an earlier word for new events: if it already closed something here, it is spent
   let n = 0, plainUsed = !!only && !!one("SELECT 1 FROM events WHERE place_id=? AND done_by='replied' AND done_at=?", placeId, ts);
-  for (const e of all("SELECT * FROM events WHERE place_id=? AND state='open' ORDER BY ts DESC, id DESC", placeId)) {
+  for (const e of all("SELECT * FROM events WHERE place_id=? AND state='open' AND level IN ('reply','decide') ORDER BY ts DESC, id DESC", placeId)) {
     if (only && !only.includes(e.id)) continue;
     const kind = answerKind(w, eventSaid(e), placeId);
     if (!kind || (kind === "plain" && plainUsed)) continue;
     plainUsed ||= kind === "plain";
-    n += close(e.id);
+    n += close(Number(e.id));
   }
+  if (closedIds.length) touchEventMatters(closedIds);
   return n;
 }
 
@@ -249,10 +358,91 @@ export function markRepliedByReaction(msgId: string, emoji: string, ts: number, 
     }
     return out;
   });
+  if (closed.length) touchEventMatters(closed.map((r) => r.eventId));
   for (const r of closed) {
     log("events", "closed by reaction", { event_id: r.eventId, msg_id: cleanMsgId, emoji: r.emoji, level: r.level, op_id: r.opId, reason: r.reason });
   }
   return closed;
+}
+
+/**
+ * When another party follows up with a new reply/decide or decision event on the same matter or (chat, topic),
+ * automatically settle earlier open `watch` events as progressed, recording undoable auto_tidy matter_ops.
+ */
+export function settleProgressedWatches(chat: string, newEventIds: readonly number[]): number {
+  const ids = [...new Set(newEventIds.filter((n) => Number.isInteger(n) && n > 0))];
+  if (!ids.length) return 0;
+  const idSet = new Set(ids);
+  const fresh = all(`SELECT * FROM events WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY ts ASC, id ASC`, ...ids);
+  const settledIds: number[] = [];
+  tx(() => {
+    for (const evNew of fresh) {
+      if (!evNew.actor) continue;
+      const progresses = needsHim(String(evNew.level)) || String(evNew.kind) === "decision";
+      if (!progresses) continue;
+      let candidates: Row[] = [];
+      if (evNew.matter_id != null) {
+        candidates = all(
+          "SELECT * FROM events WHERE state='open' AND level='watch' AND matter_id=? AND ts<? ORDER BY ts ASC, id ASC",
+          Number(evNew.matter_id), Number(evNew.ts),
+        );
+      } else if (evNew.topic != null) {
+        const placeId = evNew.place_id ?? chat;
+        if (placeId) {
+          candidates = all(
+            "SELECT * FROM events WHERE state='open' AND level='watch' AND place_id=? AND topic=? AND ts<? ORDER BY ts ASC, id ASC",
+            String(placeId), String(evNew.topic), Number(evNew.ts),
+          );
+        }
+      }
+      for (const old of candidates) {
+        const oldId = Number(old.id);
+        if (idSet.has(oldId) || settledIds.includes(oldId)) continue;
+        const ch = Number(run(
+          "UPDATE events SET state='done', done_at=?, done_by='progressed' WHERE id=? AND state='open' AND level='watch'",
+          Number(evNew.ts), oldId,
+        ).changes);
+        if (!ch) continue;
+        const touches = old.matter_id != null ? [`e${oldId}`, `m${old.matter_id}`] : [`e${oldId}`];
+        const undo = {
+          id: oldId,
+          state: String(old.state),
+          level: String(old.level),
+          done_at: old.done_at ?? null,
+          done_by: old.done_by ?? null,
+          after: { state: "done", level: String(old.level) },
+        };
+        run(
+          "INSERT INTO matter_ops(ts, kind, summary, why, by, review_id, touches_json, undo_json) VALUES(?,?,?,?,?,?,?,?)",
+          Date.now(),
+          "event",
+          `事件 #${oldId}：对方已有新进展（#${evNew.id}），自动收口要盯`.slice(0, 300),
+          `对方新动态 #${evNew.id}：${String(evNew.summary ?? "").slice(0, 140)}`.slice(0, 500),
+          "auto_tidy",
+          null,
+          JSON.stringify(touches),
+          JSON.stringify(undo),
+        );
+        settledIds.push(oldId);
+      }
+    }
+  });
+  if (settledIds.length) touchEventMatters(settledIds);
+  return settledIds.length;
+}
+
+/** Sweep recent window for any open `watch` events superseded by newer non-owner reply/decide/decision events. */
+export function settleRecentProgressedWatches(windowDays = 14): number {
+  const since = Date.now() - windowDays * DAY;
+  const triggers = all(
+    "SELECT id, place_id FROM events WHERE ts>=? AND actor IS NOT NULL AND state<>'dropped' AND (level IN ('reply','decide') OR kind='decision') ORDER BY ts ASC, id ASC LIMIT 300",
+    since,
+  );
+  let total = 0;
+  for (const r of triggers) {
+    total += settleProgressedWatches(String(r.place_id ?? ""), [Number(r.id)]);
+  }
+  return total;
 }
 
 /** New events: weigh what the user already said or reacted with there (word/reaction can land before Triage gets to the ask). */
@@ -322,15 +512,23 @@ export function takeHeldNotices(): { ts: number; text: string }[] {
 /** Close asks whose draft he decided: sent in his name → done (only once outbox sent, or no outbox row); rejected → dropped. */
 export function settleFromApprovals(): number {
   const now = Date.now();
-  const approved = Number(run(`UPDATE events SET state='done', done_at=?, done_by='approved' WHERE state='open' AND EXISTS (
+  const approvedIds = all(`SELECT id FROM events WHERE state='open' AND EXISTS (
       SELECT 1 FROM messages m JOIN approvals a ON a.trigger_msg_id=m.id
        WHERE m.event_id=events.id AND a.kind='send' AND a.status='approved'
          AND (NOT EXISTS (SELECT 1 FROM outbox o WHERE o.approval_id=a.id)
               OR EXISTS (SELECT 1 FROM outbox o WHERE o.approval_id=a.id AND o.status='sent'))
-    )`, now).changes);
-  const rejected = Number(run(`UPDATE events SET state='dropped', done_at=?, done_by='rejected' WHERE state='open' AND EXISTS (
-      SELECT 1 FROM messages m JOIN approvals a ON a.trigger_msg_id=m.id WHERE m.event_id=events.id AND a.kind='send' AND a.status='rejected')`,
-    now).changes);
+    )`).map((r) => Number(r.id));
+  const rejectedIds = all(`SELECT id FROM events WHERE state='open' AND EXISTS (
+      SELECT 1 FROM messages m JOIN approvals a ON a.trigger_msg_id=m.id WHERE m.event_id=events.id AND a.kind='send' AND a.status='rejected')`)
+    .map((r) => Number(r.id));
+  const approved = approvedIds.length
+    ? Number(run(`UPDATE events SET state='done', done_at=?, done_by='approved' WHERE state='open' AND id IN (${inList(approvedIds)})`, now, ...approvedIds).changes)
+    : 0;
+  const rejected = rejectedIds.length
+    ? Number(run(`UPDATE events SET state='dropped', done_at=?, done_by='rejected' WHERE state='open' AND id IN (${inList(rejectedIds)})`, now, ...rejectedIds).changes)
+    : 0;
+  const touched = [...approvedIds, ...rejectedIds];
+  if (touched.length) touchEventMatters(touched);
   return approved + rejected;
 }
 
@@ -338,6 +536,7 @@ export function setEventState(id: number, state: string, by: string): Record<str
   if (!(STATES as readonly string[]).includes(state)) throw new Error(`state must be one of ${STATES.join(" / ")}`);
   const done = state === "done" || state === "dropped";
   if (!run("UPDATE events SET state=?, done_at=?, done_by=? WHERE id=?", state, done ? Date.now() : null, done ? by : null, id).changes) throw new Error(`no event #${id}`);
+  touchEventMatters([id]);
   return one("SELECT * FROM events WHERE id=?", id)!;
 }
 
@@ -346,8 +545,9 @@ export function setEventLevel(id: number, level: string) {
   if (!(LEVELS as readonly string[]).includes(level)) throw new Error(`level must be one of ${LEVELS.join(" / ")}`);
   const e = one("SELECT * FROM events WHERE id=?", id);
   if (!e) throw new Error(`no event #${id}`);
-  const state = e.state === "done" || e.state === "dropped" ? e.state : needsHim(level) ? "open" : "seen";
+  const state = e.state === "done" || e.state === "dropped" ? e.state : isTrackableLevel(level) ? "open" : "seen";
   run("UPDATE events SET level=?, state=? WHERE id=?", level, state, id);
+  touchEventMatters([id]);
 }
 
 export const matterKeys = (id: number): string[] => JSON.parse(one("SELECT keys_json AS keys FROM matters WHERE id=?", id)?.keys ?? "[]");
@@ -421,12 +621,46 @@ export function resolveEventMatter(matter: unknown, topic: unknown): number | nu
   return keyed;
 }
 
-/** topics that keep coming up in more than one place without a matter: candidates for 起局. A topic some matter already answers to isn't one. */
-export const topicCandidates = (days = 7, minEvents = 3, minPlaces = 2, limit = 6) =>
-  all(`SELECT topic, COUNT(*) n, COUNT(DISTINCT COALESCE(place_id, place)) places, GROUP_CONCAT(DISTINCT place) where_, MAX(ts) last,
-      SUM(CASE WHEN level IN ('reply','decide') THEN 1 ELSE 0 END) asks FROM events
-    WHERE matter_id IS NULL AND topic IS NOT NULL AND ts>=? AND state<>'dropped' GROUP BY topic HAVING n>=? AND places>=? ORDER BY n DESC, last DESC LIMIT 40`,
-    Date.now() - days * DAY, minEvents, minPlaces).filter((t) => !matterByKey(t.topic)).slice(0, limit);
+/** topics that keep coming up in more than one place without a matter: candidates for 起局. Excludes broadcast noise and muted topics. */
+export function topicCandidates(days = 7, minEvents = 3, minPlaces = 2, limit = 6) {
+  const rows = all(
+    `SELECT * FROM events
+      WHERE matter_id IS NULL AND topic IS NOT NULL AND ts>=? AND state<>'dropped'
+      ORDER BY ts DESC, id DESC LIMIT 2000`,
+    Date.now() - days * DAY,
+  );
+  const grouped = new Map<string, { topic: string; n: number; placeKeys: Set<string>; placeNames: Set<string>; last: number; asks: number }>();
+  for (const e of rows) {
+    if (isBroadcastNoiseEvent(e)) continue;
+    const topic = String(e.topic ?? "");
+    if (!topic) continue;
+    if (isMutedByDismissal(autoTidyFingerprints(e))) continue;
+    let g = grouped.get(topic);
+    if (!g) {
+      g = { topic, n: 0, placeKeys: new Set(), placeNames: new Set(), last: 0, asks: 0 };
+      grouped.set(topic, g);
+    }
+    g.n++;
+    const pKey = e.place_id ?? e.place;
+    if (pKey) g.placeKeys.add(String(pKey));
+    if (e.place) g.placeNames.add(String(e.place));
+    const ts = Number(e.ts ?? 0);
+    if (ts > g.last) g.last = ts;
+    if (needsHim(String(e.level))) g.asks++;
+  }
+  return [...grouped.values()]
+    .filter((g) => g.n >= minEvents && g.placeKeys.size >= minPlaces && !matterByKey(g.topic) && !isMutedByDismissal([`topic:${g.topic}`]))
+    .sort((a, b) => b.n - a.n || b.last - a.last)
+    .slice(0, limit)
+    .map((g) => ({
+      topic: g.topic,
+      n: g.n,
+      places: g.placeKeys.size,
+      where_: [...g.placeNames].join(","),
+      last: g.last,
+      asks: g.asks,
+    }));
+}
 
 /**
  * What Triage sees about his ongoing matters and recent topics, so the same thing said in different chats lands on

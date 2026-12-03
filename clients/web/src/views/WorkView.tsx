@@ -11,6 +11,7 @@ import { useList } from '../../../app/src/store/hooks.ts'
 import { agentProbesOf, agentsOf, isEnded, nodeStatusText, quotaLines, taskLine, taskRank } from '../../../app/src/task/status.ts'
 import { ActionTracePanel } from '../components/ActionTracePanel.tsx'
 import { ApprovalCard } from '../components/ApprovalCard.tsx'
+import { MatterDetailView } from '../components/MatterDetailView.tsx'
 import {
   compareActiveApprovals,
   hasAlertDelivery,
@@ -42,10 +43,18 @@ export function WorkView({
   selection,
   onSelect,
   onOpenSettings,
+  activeMatterId = null,
+  onOpenMatter,
+  onOpenThread,
+  onNewMatterThread,
 }: {
   selection: InspectorSelection
   onSelect: (sel: InspectorSelection) => void
   onOpenSettings?: OpenSettingsHandler
+  activeMatterId?: string | null
+  onOpenMatter?: (id: string | null) => void
+  onOpenThread?: (threadId: string) => void
+  onNewMatterThread?: (matterId: number, domain: 'work' | 'personal') => void
 }) {
   useViewing('work')
   const [tab, setTab] = useState<WorkTab>('approvals')
@@ -275,6 +284,24 @@ export function WorkView({
     { id: 'tasks', label: '任务与节点', count: tasks.filter((t) => !isEnded(t.data)).length },
     { id: 'tidy', label: '整理与收件', count: tidyItems.length + openEvents.length },
   ]
+
+  // #124: Wide-canvas single-matter primary view takes full main stage when a matter is opened.
+  if (activeMatterId != null) {
+    return (
+      <MatterDetailView
+        matterId={activeMatterId}
+        onBack={() => {
+          setShowTraces(false)
+          setTab('matters')
+          onOpenMatter?.(null)
+        }}
+        onSelect={onSelect}
+        onOpenMatter={(id) => onOpenMatter?.(id)}
+        onOpenThread={(tid) => onOpenThread?.(tid)}
+        onNewMatterThread={(mid, domain) => onNewMatterThread?.(mid, domain)}
+      />
+    )
+  }
 
   return (
     <div className="h-full flex flex-col overflow-hidden">
@@ -544,14 +571,17 @@ export function WorkView({
               ) : (
                 <div ref={matterGridRef} className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {shownMatters.map((m) => {
-                    const selected = selection?.kind === 'matter' && selection.id === m.id
+                    const selected = activeMatterId === m.id || (selection?.kind === 'matter' && selection.id === m.id)
                     return (
                       <button
                         key={m.id}
                         data-flip-key={m.id}
                         type="button"
                         data-testid={`matter-card-${m.id}`}
-                        onClick={() => onSelect({ kind: 'matter', id: m.id })}
+                        onClick={() => {
+                          if (onOpenMatter) onOpenMatter(m.id)
+                          else onSelect({ kind: 'matter', id: m.id })
+                        }}
                         className={`ut-card ut-card-hover p-4 text-left flex flex-col gap-2 ${
                           selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/30' : ''
                         }`}
@@ -1047,7 +1077,10 @@ export function WorkView({
                                 {ev.matter_id ? (
                                   <button
                                     type="button"
-                                    onClick={() => onSelect({ kind: 'matter', id: String(ev.matter_id) })}
+                                    onClick={() => {
+                                      if (onOpenMatter) onOpenMatter(String(ev.matter_id))
+                                      else onSelect({ kind: 'matter', id: String(ev.matter_id) })
+                                    }}
                                     className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] text-[10.5px] hover:underline"
                                   >
                                     所属事项 #{ev.matter_id}

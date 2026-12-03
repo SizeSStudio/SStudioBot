@@ -24,11 +24,25 @@ function WorkbenchApp() {
   const [settingsPane, setSettingsPane] = useState<SettingsPane>('profile')
   const [settingsConfigFile, setSettingsConfigFile] = useState<string | null>(null)
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null)
+  const [activeMatterId, setActiveMatterId] = useState<string | null>(null)
   const [selection, setSelection] = useState<InspectorSelection>(null)
   const [incomingPairLink, setIncomingPairLink] = useState<string | null>(null)
 
   const onPairLink = useCallback((link: string) => {
     setIncomingPairLink(link)
+    setActiveTab('chat')
+  }, [])
+
+  const handleOpenMatter = useCallback((id: string | null) => {
+    setActiveMatterId(id)
+    if (id != null) {
+      setActiveTab('work')
+      setSelection((cur) => (cur?.kind === 'matter' ? null : cur))
+    }
+  }, [])
+
+  const handleOpenThread = useCallback((id: string) => {
+    setActiveThreadId(id)
     setActiveTab('chat')
   }, [])
 
@@ -44,11 +58,13 @@ function WorkbenchApp() {
     } else if (kind === 'task') {
       setActiveTab('work')
       setSelection({ kind: 'task', id })
+    } else if (kind === 'matter') {
+      handleOpenMatter(id)
     } else if (kind === 'thread') {
       setActiveThreadId(id)
       setActiveTab('chat')
     }
-  }, [])
+  }, [handleOpenMatter])
 
   useAppRuntime(onPairLink)
   useDesktopNotifications(handleNavigateRef)
@@ -70,15 +86,32 @@ function WorkbenchApp() {
     if (newest) setActiveThreadId(newest.data.id)
   }, [threads, activeThreadId])
 
-  const handleNewThread = useCallback((domain: 'work' | 'personal' = 'work') => {
-    setActiveTab('chat')
-    void actions.createThread({ domain }).then((r) => {
-      if (r.ok) {
-        const created = (r.body as { thread?: Thread } | null)?.thread
-        if (created?.id) setActiveThreadId(created.id)
-      }
-    })
-  }, [])
+  const handleNewThread = useCallback(
+    (opts: 'work' | 'personal' | { domain?: 'work' | 'personal'; matterId?: number } = 'work') => {
+      const domain = typeof opts === 'string' ? opts : (opts.domain ?? 'work')
+      const matterId = typeof opts === 'string' ? undefined : opts.matterId
+      setActiveTab('chat')
+      void actions
+        .createThread({
+          domain,
+          ...(matterId != null && Number.isFinite(matterId) && matterId > 0 ? { matter_id: matterId } : {}),
+        })
+        .then((r) => {
+          if (r.ok) {
+            const created = (r.body as { thread?: Thread } | null)?.thread
+            if (created?.id) setActiveThreadId(created.id)
+          }
+        })
+    },
+    [],
+  )
+
+  const handleNewMatterThread = useCallback(
+    (matterId: number, domain: 'work' | 'personal' = 'work') => {
+      handleNewThread({ domain, matterId })
+    },
+    [handleNewThread],
+  )
 
   const handleOpenSettings = useCallback((pane: SettingsPane, opts?: OpenSettingsOpts) => {
     setSettingsConfigFile(opts?.configFile ?? null)
@@ -93,6 +126,8 @@ function WorkbenchApp() {
       activeThreadId={activeThreadId}
       onSelectThread={setActiveThreadId}
       onNewThread={handleNewThread}
+      activeMatterId={activeMatterId}
+      onOpenMatter={handleOpenMatter}
       selection={selection}
       onSelect={setSelection}
       onOpenSettings={handleOpenSettings}
@@ -105,7 +140,15 @@ function WorkbenchApp() {
           onOpenSettings={handleOpenSettings}
         />
       ) : activeTab === 'work' ? (
-        <WorkView selection={selection} onSelect={setSelection} onOpenSettings={handleOpenSettings} />
+        <WorkView
+          selection={selection}
+          onSelect={setSelection}
+          onOpenSettings={handleOpenSettings}
+          activeMatterId={activeMatterId}
+          onOpenMatter={handleOpenMatter}
+          onOpenThread={handleOpenThread}
+          onNewMatterThread={handleNewMatterThread}
+        />
       ) : activeTab === 'reflect' ? (
         <ReflectView selection={selection} onSelect={setSelection} onOpenSettings={handleOpenSettings} />
       ) : activeTab === 'self' ? (

@@ -37,7 +37,7 @@ export function taskWriteRoutes(d: { db: Db; blobs: string; engine: TaskWrites }
   return [
     { method: "POST", path: "/api/v1/tasks", fn: client((req, c) => withOp(db, c, req, "task.start", () => {
       const b = parse(TaskStart, req.body);
-      if (!b) return bad("body: { goal, context?, node?, agent?, repo?, cwd?, mode?, origin_lane? }");
+      if (!b) return bad("body: { goal, context?, node?, agent?, repo?, cwd?, mode?, origin_lane?, matter_id? }");
       try { return { status: 200, body: { task: view(engine.start({ ...b, device_id: c.device_id })) } }; } catch (e) { return caught(e); }
     })) },
 

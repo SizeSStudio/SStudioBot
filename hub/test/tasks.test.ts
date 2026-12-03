@@ -622,3 +622,53 @@ test("#116 executor routing: default worker, per-task override, fallback, agent_
   await until(() => s.task(String(tWait.id)).status === "failed");
   assert.match(s.task(String(tWait.id)).error, /未找到 pi CLI/);
 });
+
+test("#124: task start binds explicit matter_id, degrades missing matter_id safely, and inherits from origin_lane thread", async () => {
+  const s = await setup();
+  await s.fake.hello();
+  const baseTs = Date.now() - 60_000;
+  const m1 = Number(s.db.run(
+    "INSERT INTO matters(title, domain, status, opened_at, last_activity_at) VALUES (?, 'work', 'active', ?, ?)",
+    "示例主线事项", baseTs, baseTs,
+  ).lastInsertRowid);
+  const m2 = Number(s.db.run(
+    "INSERT INTO matters(title, domain, status, opened_at, last_activity_at) VALUES (?, 'work', 'active', ?, ?)",
+    "由对话继承的事项", baseTs, baseTs,
+  ).lastInsertRowid);
+  s.db.run(
+    "INSERT INTO threads(id, lane, kind, domain, title, matter_id, status, pinned, created_at) VALUES (?, ?, 'matter', 'work', ?, ?, 'open', 0, ?)",
+    "th-m2", "console:t:th-m2", "事项推进讨论", m2, baseTs,
+  );
+
+  // 1) Explicit valid matter_id
+  const r1 = await s.writes({
+    t: "req", id: 201, method: "POST", path: "/api/v1/tasks",
+    body: { goal: "整理示例事项代码与文档", matter_id: m1 },
+  } as Req, s.cli);
+  assert.equal(r1.status, 200);
+  const task1 = (r1.body as any).task;
+  assert.equal(task1.matter_id, m1);
+  assert.equal(s.task(task1.id).matter_id, m1);
+  const m1After = s.db.one<any>("SELECT last_activity_at FROM matters WHERE id = ?", m1)!;
+  assert.ok(Number(m1After.last_activity_at) > baseTs, "explicit matter_id bumps matters.last_activity_at");
+
+  // 2) Missing matter_id degrades gracefully to null (never 500)
+  const r2 = await s.writes({
+    t: "req", id: 202, method: "POST", path: "/api/v1/tasks",
+    body: { goal: "引用不存在事项的派活", matter_id: 999999 },
+  } as Req, s.cli);
+  assert.equal(r2.status, 200);
+  const task2 = (r2.body as any).task;
+  assert.equal(task2.matter_id, null);
+
+  // 3) Omitted matter_id inherits from origin_lane thread
+  const r3 = await s.writes({
+    t: "req", id: 203, method: "POST", path: "/api/v1/tasks",
+    body: { goal: "从事项对话就地派活", origin_lane: "console:t:th-m2" },
+  } as Req, s.cli);
+  assert.equal(r3.status, 200);
+  const task3 = (r3.body as any).task;
+  assert.equal(task3.matter_id, m2);
+  const m2After = s.db.one<any>("SELECT last_activity_at FROM matters WHERE id = ?", m2)!;
+  assert.ok(Number(m2After.last_activity_at) > baseTs, "inherited matter_id bumps matters.last_activity_at");
+});

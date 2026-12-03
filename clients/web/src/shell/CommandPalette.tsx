@@ -22,6 +22,7 @@ export function CommandPalette({
   onNavigate,
   onSelectThread,
   onNewThread,
+  onOpenMatter,
   onToggleSidebar,
   onToggleInspector,
   onOpenSettings,
@@ -31,6 +32,7 @@ export function CommandPalette({
   onNavigate: (tab: NavTab) => void
   onSelectThread: (threadId: string) => void
   onNewThread: (domain?: 'work' | 'personal') => void
+  onOpenMatter?: (id: string) => void
   onToggleSidebar: () => void
   onToggleInspector: () => void
   onOpenSettings: (pane: SettingsPane) => void
@@ -102,11 +104,14 @@ export function CommandPalette({
       label: m.data.title || `事项 #${m.data.id}`,
       hint: m.data.status,
       icon: 'work',
-      run: () => onNavigate('work'),
+      run: () => {
+        if (onOpenMatter) onOpenMatter(m.data.id)
+        else onNavigate('work')
+      },
     }))
 
     return [...base, ...threadCmds, ...matterCmds]
-  }, [threads, matters, resolved, toggle, onNavigate, onSelectThread, onNewThread, onToggleSidebar, onToggleInspector, onOpenSettings])
+  }, [threads, matters, resolved, toggle, onNavigate, onSelectThread, onNewThread, onOpenMatter, onToggleSidebar, onToggleInspector, onOpenSettings])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()

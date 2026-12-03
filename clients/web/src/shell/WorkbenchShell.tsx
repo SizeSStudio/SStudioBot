@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import type { MattersRes } from '../../../../protocol/api/ledgers.ts'
 import { bridge, type LocalHubState, type Pairing as BridgePairing, type TunnelStatus } from '../../../app/src/bridge.ts'
 import { actions, conn, store, useConn, useHubMeta, usePairing } from '../../../app/src/conn/client.ts'
 import { isComposingKey } from '../../../app/src/render/ime.ts'
 import { useList } from '../../../app/src/store/hooks.ts'
 import { BrandMark, Icon, type IconName } from '../lib/icons.tsx'
+import {
+  buildMatterLookups,
+  buildSidebarThreadGroups,
+  shouldShowWorkbenchInspector,
+  SIDEBAR_GROUP_BY_MATTER_KEY,
+} from '../lib/matter-detail.ts'
 import { UpdateBanner } from '../lib/runtime.tsx'
 import { MotionIndicator, usePresence } from '../lib/motion.ts'
 import { useTheme } from '../lib/theme.ts'
 import {
+  useHubGet,
   usePersistedBool,
   usePersistedWidth,
   type InspectorSelection,
@@ -57,6 +65,8 @@ export function WorkbenchShell({
   activeThreadId,
   onSelectThread,
   onNewThread,
+  activeMatterId = null,
+  onOpenMatter,
   selection,
   onSelect,
   onOpenSettings,
@@ -66,7 +76,9 @@ export function WorkbenchShell({
   onNavigate: (tab: NavTab) => void
   activeThreadId: string | null
   onSelectThread: (id: string) => void
-  onNewThread: (domain?: 'work' | 'personal') => void
+  onNewThread: (opts?: 'work' | 'personal' | { domain?: 'work' | 'personal'; matterId?: number }) => void
+  activeMatterId?: string | null
+  onOpenMatter?: (id: string | null) => void
   selection: InspectorSelection
   onSelect: (sel: InspectorSelection) => void
   onOpenSettings: OpenSettingsHandler
@@ -87,8 +99,11 @@ export function WorkbenchShell({
     typeof window !== 'undefined' ? window.innerWidth < 1040 : false,
   )
 
-  // Sidebar thread search, inline rename, domain picker & archived drawer
+  // Sidebar thread search, inline rename, domain picker, matter grouping & archived drawer
   const [threadQuery, setThreadQuery] = useState('')
+  const [groupByMatter, setGroupByMatter] = usePersistedBool(SIDEBAR_GROUP_BY_MATTER_KEY, true)
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
+  const [inspectorManualInMatter, setInspectorManualInMatter] = useState(false)
   const [showArchived, setShowArchived] = useState(false)
   const [newMenuOpen, setNewMenuOpen] = useState(false)
   const [renamingId, setRenamingId] = useState<string | null>(null)
@@ -104,10 +119,19 @@ export function WorkbenchShell({
   const newMenuRef = useRef<HTMLDivElement>(null)
 
   const allThreads = useList(store, 'thread')
+  const allMatters = useList(store, 'matter')
   const reads = useList(store, 'read')
   const nodes = useList(store, 'node')
   const pendingApprovals = useList(store, 'approval', (r) => r.data.status === 'pending')
   const onlineNodesCount = useMemo(() => nodes.filter((n) => n.data.status === 'online').length, [nodes])
+
+  // #124: hydrate all matters once paired so sidebar matter group headers never fall back to "事项 #N" on initial Chat load.
+  const { data: mattersRes } = useHubGet<MattersRes>(pairing ? '/api/v1/matters' : null, { status: 'all' })
+  useEffect(() => {
+    if (mattersRes?.matters) {
+      for (const m of mattersRes.matters) store.current('matter', m, mattersRes.seq)
+    }
+  }, [mattersRes])
 
   const readMap = useMemo(() => {
     const m = new Map<string, number>()
@@ -132,6 +156,16 @@ export function WorkbenchShell({
     const archived = allThreads.filter((r) => r.data.status === 'archived' && matches(r.data)).sort(sortFn)
     return { openThreads: open, archivedThreads: archived }
   }, [allThreads, threadQuery])
+
+  const { titleMap: matterTitleMap, domainMap: matterDomainMap } = useMemo(
+    () => buildMatterLookups(allMatters.map((r) => r.data)),
+    [allMatters],
+  )
+
+  const groupedOpenThreads = useMemo(
+    () => buildSidebarThreadGroups(openThreads, matterTitleMap, matterDomainMap),
+    [openThreads, matterTitleMap, matterDomainMap],
+  )
 
   // Subscribe to SSH tunnel status updates from Electron main
   useEffect(() => {
@@ -184,18 +218,38 @@ export function WorkbenchShell({
     return () => document.removeEventListener('mousedown', onDown)
   }, [diagOpen, newMenuOpen])
 
-  // Auto-open inspector when user clicks an entity to inspect
+  // Auto-open inspector when user clicks an entity to inspect (except matter when wide canvas is active)
   useEffect(() => {
-    if (selection) setInspectorOpen(true)
-  }, [selection, setInspectorOpen])
+    if (selection && !(activeTab === 'work' && activeMatterId != null && selection.kind === 'matter')) {
+      setInspectorOpen(true)
+    }
+  }, [selection, activeTab, activeMatterId, setInspectorOpen])
+
+  // Reset manual inspector override whenever switching matter or leaving wide-canvas matter view
+  useEffect(() => {
+    setInspectorManualInMatter(false)
+  }, [activeMatterId, activeTab])
 
   // Inspector enter/exit presence (docked vs. narrow-window overlay) + focus hand-off.
-  // Keep Settings spacious 2-pane by default, but allow right Inspector drill-down when inspecting a trace from StatusPane.
-  const inspectorShown = (activeTab !== 'settings' || selection?.kind === 'trace') && inspectorOpen
+  // Keep Settings spacious 2-pane by default, and keep single-matter wide canvas free of a duplicate MatterTimeline.
+  const inWideMatterCanvas = activeTab === 'work' && activeMatterId != null
+  const inspectorShown = shouldShowWorkbenchInspector({
+    activeTab,
+    activeMatterId,
+    selection,
+    inspectorOpen,
+    inspectorManualInMatter,
+  })
   const handleCloseInspector = useCallback(() => {
+    setInspectorManualInMatter(false)
+    if (inWideMatterCanvas) {
+      if (selection) onSelect(null)
+      else setInspectorOpen(false)
+      return
+    }
     setInspectorOpen(false)
     if (activeTab === 'settings' && selection?.kind === 'trace') onSelect(null)
-  }, [activeTab, selection, onSelect, setInspectorOpen])
+  }, [inWideMatterCanvas, activeTab, selection, onSelect, setInspectorOpen])
   const docked = usePresence(inspectorShown && !narrowWindow)
   const overlay = usePresence(inspectorShown && narrowWindow)
   const inspectorHostRef = useRef<HTMLDivElement>(null)
@@ -204,9 +258,20 @@ export function WorkbenchShell({
   const focusInspectorRef = useRef(false)
   const toggleInspector = useCallback(() => {
     // Explicit open (button / ⌘\ / palette) moves focus into the panel; auto-open on selection doesn't.
+    if (inWideMatterCanvas) {
+      if (inspectorShown) {
+        setInspectorManualInMatter(false)
+        if (selection) onSelect(null)
+      } else {
+        focusInspectorRef.current = true
+        setInspectorOpen(true)
+        setInspectorManualInMatter(true)
+      }
+      return
+    }
     if (!inspectorOpen) focusInspectorRef.current = true
     setInspectorOpen((v) => !v)
-  }, [inspectorOpen, setInspectorOpen])
+  }, [inWideMatterCanvas, inspectorShown, selection, onSelect, inspectorOpen, setInspectorOpen])
   useEffect(() => {
     if (inspectorShown) {
       const active = document.activeElement
@@ -320,7 +385,9 @@ export function WorkbenchShell({
     activeTab === 'chat'
       ? activeThread?.title || (activeThread?.lane === 'console:main' ? '主对话' : '对话')
       : activeTab === 'work'
-        ? '办事工作台'
+        ? activeMatterId != null
+          ? matterTitleMap.get(Number(activeMatterId)) ?? `事项 #${activeMatterId}`
+          : '办事工作台'
         : activeTab === 'reflect'
           ? '回看工作台'
           : activeTab === 'self'
@@ -549,10 +616,10 @@ export function WorkbenchShell({
           </div>
         </div>
 
-        {/* Compact Sidebar Thread Search */}
+        {/* Compact Sidebar Thread Search + Group Mode Toggle (superset-compatible with e8d2014) */}
         {pairing && allThreads.length > 0 ? (
-          <div className="px-2.5 pb-1.5">
-            <div className="flex items-center gap-1.5 px-2 py-1 rounded-[var(--r-micro)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 focus-within:border-[var(--accent)]">
+          <div className="px-2.5 pb-1.5 flex items-center gap-1.5">
+            <div className="flex-1 min-w-0 flex items-center gap-1.5 px-2 py-1 rounded-[var(--r-micro)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 focus-within:border-[var(--accent)]">
               <Icon name="search" size={11} className="text-[var(--ink-tertiary)] shrink-0" />
               <input
                 type="text"
@@ -573,6 +640,20 @@ export function WorkbenchShell({
                 </button>
               ) : null}
             </div>
+            <button
+              type="button"
+              data-testid="toggle-group-by-matter"
+              aria-pressed={groupByMatter}
+              onClick={() => setGroupByMatter((v) => !v)}
+              title={groupByMatter ? '当前按事项维度分组，点击切回按时间' : '当前按时间排序，点击按事项维度分组'}
+              className={`shrink-0 px-1.5 py-1 rounded-[var(--r-micro)] border text-[10.5px] transition-colors ${
+                groupByMatter
+                  ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                  : 'border-[var(--border-subtle)] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              {groupByMatter ? '按事项' : '按时间'}
+            </button>
           </div>
         ) : null}
 
@@ -585,7 +666,107 @@ export function WorkbenchShell({
             </div>
           ) : (
             <>
-              {openThreads.map((rec) => renderThreadRow(rec, false))}
+              {groupByMatter ? (
+                groupedOpenThreads.groups.length > 0 ? (
+                  <>
+                    {groupedOpenThreads.pinned.map((rec) => renderThreadRow(rec, false))}
+                    {groupedOpenThreads.groups.map((g) => {
+                      const collapsed = Boolean(collapsedGroups[g.key])
+                      const isActiveMatter = activeTab === 'work' && activeMatterId === String(g.matterId)
+                      return (
+                        <div key={g.key} className="mt-1.5">
+                          <div
+                            className={`group flex items-center gap-0.5 px-1 py-0.5 rounded-[var(--r-micro)] border-l-2 transition-colors ${
+                              isActiveMatter
+                                ? 'border-l-[var(--accent)] bg-[var(--accent-soft)]/55 text-[var(--accent)]'
+                                : 'border-l-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]/70'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              data-testid={`matter-group-collapse-${g.matterId}`}
+                              aria-label={collapsed ? `展开 ${g.label}` : `折叠 ${g.label}`}
+                              aria-expanded={!collapsed}
+                              onClick={() => setCollapsedGroups((prev) => ({ ...prev, [g.key]: !prev[g.key] }))}
+                              className="p-1 rounded-[var(--r-micro)] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] shrink-0"
+                            >
+                              <Icon name={collapsed ? 'chevron' : 'chevronDown'} size={10} />
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`matter-group-open-${g.matterId}`}
+                              title={`打开单事主视图：${g.label}`}
+                              onClick={() => {
+                                onOpenMatter?.(String(g.matterId))
+                                setHoverPeek(false)
+                              }}
+                              className={`flex-1 min-w-0 py-0.5 text-left text-[11px] font-medium truncate transition-colors ${
+                                isActiveMatter
+                                  ? 'text-[var(--accent)]'
+                                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                              }`}
+                            >
+                              {g.label}
+                            </button>
+                            <span className="text-[10px] text-[var(--ink-tertiary)] font-mono ut-num px-1 shrink-0">
+                              {g.items.length}
+                            </span>
+                            <button
+                              type="button"
+                              data-testid={`matter-group-new-thread-${g.matterId}`}
+                              title={`在「${g.label}」下新建对话`}
+                              aria-label={`在 ${g.label} 下新建对话`}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                onNewThread({ matterId: g.matterId, domain: g.domain })
+                                setHoverPeek(false)
+                              }}
+                              className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-0.5 rounded-[var(--r-micro)] text-[var(--ink-tertiary)] hover:text-[var(--accent)] hover:bg-[var(--bg-surface)] transition-opacity shrink-0"
+                            >
+                              <Icon name="plus" size={11} />
+                            </button>
+                          </div>
+                          {!collapsed ? (
+                            <div className="mt-0.5 flex flex-col gap-0.5 pl-1.5">
+                              {g.items.map((rec) => renderThreadRow(rec, false))}
+                            </div>
+                          ) : null}
+                        </div>
+                      )
+                    })}
+                    {groupedOpenThreads.ungrouped.length > 0 ? (
+                      <div className="mt-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setCollapsedGroups((prev) => ({ ...prev, ungrouped: !prev.ungrouped }))}
+                          className="w-full px-2 py-1 flex items-center gap-1.5 text-[11px] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] transition-colors"
+                        >
+                          <Icon name={collapsedGroups.ungrouped ? 'chevron' : 'chevronDown'} size={10} className="shrink-0" />
+                          <span className="truncate flex-1 text-left">日常对话</span>
+                          <span className="text-[10px] font-mono ut-num">{groupedOpenThreads.ungrouped.length}</span>
+                        </button>
+                        {!collapsedGroups.ungrouped ? (
+                          <div className="flex flex-col gap-0.5 pl-1.5">
+                            {groupedOpenThreads.ungrouped.map((rec) => renderThreadRow(rec, false))}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    <div
+                      data-testid="sidebar-matter-group-empty-hint"
+                      className="px-2.5 py-1 text-[11px] text-[var(--ink-tertiary)]"
+                    >
+                      暂无归属事项的对话，可在事项视图发起
+                    </div>
+                    {openThreads.map((rec) => renderThreadRow(rec, false))}
+                  </>
+                )
+              ) : (
+                openThreads.map((rec) => renderThreadRow(rec, false))
+              )}
 
               {archivedThreads.length > 0 ? (
                 <div className="mt-2 pt-2 border-t border-[var(--border-subtle)]/70">
@@ -878,12 +1059,12 @@ export function WorkbenchShell({
               ref={inspectorToggleRef}
               type="button"
               data-testid="toggle-inspector"
-              aria-pressed={inspectorOpen}
+              aria-pressed={inspectorShown}
               aria-label="显示 / 隐藏右侧检查器"
               onClick={toggleInspector}
               title="显示 / 隐藏右侧检查器 (⌘\)"
               className={`p-1.5 rounded-[var(--r-inset)] transition-colors ${
-                inspectorOpen
+                inspectorShown
                   ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                   : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]'
               }`}
@@ -956,11 +1137,13 @@ export function WorkbenchShell({
               <div data-closing={docked.closing || undefined} className="ut-panel h-full">
                 <InspectorPane
                   selection={selection}
+                  activeMatterId={activeMatterId}
                   onClear={() => onSelect(null)}
                   onClose={handleCloseInspector}
                   onSelect={onSelect}
                   onNavigate={onNavigate}
                   onSelectThread={onSelectThread}
+                  onOpenMatter={(id) => onOpenMatter?.(id)}
                   onOpenSettings={onOpenSettings}
                 />
               </div>
@@ -985,11 +1168,13 @@ export function WorkbenchShell({
             >
               <InspectorPane
                 selection={selection}
+                activeMatterId={activeMatterId}
                 onClear={() => onSelect(null)}
                 onClose={handleCloseInspector}
                 onSelect={onSelect}
                 onNavigate={onNavigate}
                 onSelectThread={onSelectThread}
+                onOpenMatter={(id) => onOpenMatter?.(id)}
                 onOpenSettings={onOpenSettings}
               />
             </div>
@@ -1004,6 +1189,7 @@ export function WorkbenchShell({
         onNavigate={onNavigate}
         onSelectThread={onSelectThread}
         onNewThread={onNewThread}
+        onOpenMatter={(id) => onOpenMatter?.(id)}
         onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
         onToggleInspector={toggleInspector}
         onOpenSettings={onOpenSettings}

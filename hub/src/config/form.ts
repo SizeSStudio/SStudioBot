@@ -7,7 +7,7 @@
 
 import { parse as parseYaml, parseDocument, isMap, isSeq, isScalar } from "yaml";
 import { z } from "zod";
-import { SCHEMAS, LEGACY, OWN_PAGE } from "./schemas.ts";
+import { SCHEMAS, DEFAULTS, LEGACY, OWN_PAGE } from "./schemas.ts";
 import { FORM_SPECS } from "./form-specs.ts";
 import type { FormField, FormFieldError, FormSpec, FormUnknown, FieldCond, FieldWiden } from "../../../protocol/api/config-form.ts";
 
@@ -447,6 +447,21 @@ export function evaluateForm(file: string, text: string, draft: unknown, ctx: Fo
     seen.add(k);
     const at = fieldAt(spec, i.path);
     errors.push({ path: i.path, label: at.label, message: readable(i, at.field) });
+  }
+  if (file === "mcp.yaml") {
+    const limit = typeof after.soft_tool_limit === "number" && Number.isFinite(after.soft_tool_limit)
+      ? after.soft_tool_limit
+      : DEFAULTS.mcp.soft_tool_limit;
+    const baseTools = after.inject_untread === false ? 0 : 18;
+    const servers = Array.isArray(after.servers) ? after.servers.filter((s: any) => isObj(s) && s.enabled !== false) : [];
+    const extTools = servers.reduce((sum: number, s: any) => {
+      const n = typeof s.estimated_tools === "number" && Number.isFinite(s.estimated_tools) ? s.estimated_tools : 8;
+      return sum + Math.max(1, Math.round(n));
+    }, 0);
+    const total = baseTools + extTools;
+    if (total > limit) {
+      notes.push(`当前启用的 MCP 预计单轮暴露约 ${total} 个工具（超过软提醒线 ${limit}），可能增加首轮上下文 Token 开销；可按需停用低频服务。`);
+    }
   }
   result.changed = true;
   try { result.text = renderYaml(text, before, after); result.diff = changedLines(text, result.text); }

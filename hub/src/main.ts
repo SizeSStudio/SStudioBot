@@ -353,6 +353,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
       node: nodeRoutes({ blobs: h.blobs, nodes, engine: tasks }),
       itself: {
         status: {
+          home: () => h,
           kbNodes: kbTransport,
           runSource: (id) => { void runSourceNow(id).catch(() => {}); return true; },
           runJob: (name) => { const s = side.scheduler; if (!s) return false; void s.runNow(name).catch((e) => log("timer", "run now failed", { job: name, err: String((e as Error)?.message ?? e).slice(0, 200) })); return true; },

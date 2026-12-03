@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Channel, Table, errText, type AgentAdapter, type OpenOpts } from "./types.ts";
 import { killTree, readJsonl, spawnAgent, type Spawned } from "./rpc.ts";
 import { looksLikeQuota, resetFromText } from "./quota.ts";
+import { dedupeExternalMcp, toPiExtraMcpList } from "./mcp-translate.ts";
 
 type S = { ch: Channel; sp: Spawned; call: (m: object) => Promise<any>; error?: string; running: boolean; released: boolean; item: number };
 
@@ -63,7 +64,16 @@ export function piAdapter(o: PiOpts): AgentAdapter {
   function open(x: OpenOpts, extra: string[]): S {
     // the node's own session dir: may not exist yet on a fresh state dir
     if (o.sessionDir) mkdirSync(o.sessionDir, { recursive: true, mode: 0o700 });
-    const env = { ...x.env, SBOT_NODE_PI_MCP: JSON.stringify({ command: x.mcp.command, args: x.mcp.args, env: x.mcp.env }) };
+    const ext = !x.offline && x.externalMcp?.length
+      ? toPiExtraMcpList(dedupeExternalMcp(x.externalMcp, new Set(), x.mcpConflictPolicy ?? "untread"))
+      : [];
+    const env: Record<string, string> = {
+      ...x.env,
+      ...(x.offline || x.injectUntreadMcp !== false
+        ? { SBOT_NODE_PI_MCP: JSON.stringify({ command: x.mcp.command, args: x.mcp.args, env: x.mcp.env }) }
+        : {}),
+      ...(ext.length ? { UT_NODE_PI_EXTRA_MCP: JSON.stringify(ext) } : {}),
+    };
     const sp = spawnAgent(o.bin, [...(o.args ?? []), "--mode", "rpc", "--session-dir", o.sessionDir, "--no-approve", "-e", PI_EXTENSION, ...extra], { cwd: x.cwd, env });
     const wait = new Map<string, { ok: (v: any) => void; fail: (e: Error) => void }>();
     let next = 0;

@@ -19,6 +19,7 @@ import { feishuAuthFlows } from "../channels/feishu/auth-flow.ts";
 import { confirmGroupsReview } from "../channels/feishu/observer.ts";
 import { ConfigError } from "../config/write.ts";
 import { configChanges, formPayload, listConfig, previewForm, putRaw, readRaw, rollbackTo, saveForm, setGroupMode, setTierModel, type EditCtx, type Saved } from "../config/edit.ts";
+import { isOwnSecret, ownSecrets } from "../config/own-secrets.ts";
 import type { Db, Row } from "../db/db.ts";
 import { dismissalView } from "../improve/dismiss.ts";
 import { listLearned, veto } from "../improve/learned.ts";
@@ -52,12 +53,36 @@ const CONFIG_FILE = "([a-z][a-z0-9_-]{0,40}\\.yaml)";
 
 export function itselfWriteRoutes(d: ItselfWriteDeps): { method: Req["method"]; path: string; fn: H }[] {
   const { db, blobs } = d;
+  const formContext = (_file: string) => {
+    const all = listSecrets(d.secretsFile);
+    const own = ownSecrets();
+    const secretsOpts = all.map((s) => ({
+      value: s.name,
+      label: s.set ? s.name : `${s.name}（未设值）`,
+      ...(s.set ? {} : { warn: true }),
+    }));
+    const pluginSecretsOpts = all
+      .filter((s) => !isOwnSecret(s.name, own))
+      .map((s) => ({
+        value: s.name,
+        label: s.set ? s.name : `${s.name}（未设值）`,
+        ...(s.set ? {} : { warn: true }),
+      }));
+    return {
+      options: {
+        secrets: secretsOpts,
+        plugin_secrets: pluginSecretsOpts,
+      },
+      usage: {},
+    };
+  };
   const ctx = (c: Caller): EditCtx => ({
     actor: via(c),
     form: {
       // the groups form's widening check needs the effective activation, defaults included (form.ts formWidening)
       activation: (chat, conf) => activationIn(db, chat, conf as Parameters<typeof activationIn>[2]),
       chatName: (id) => db.one<{ name: string | null }>("SELECT name FROM chats WHERE chat_id = ?", id)?.name ?? undefined,
+      context: formContext,
     },
   });
   const proposalOut = (id: number) => proposalView(blobs, db.one<Row>("SELECT * FROM proposals WHERE id = ?", id)!);

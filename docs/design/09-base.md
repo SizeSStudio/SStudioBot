@@ -375,6 +375,7 @@ pending ──批准──► approved ──► 发件箱：sending ──► s
 - **强约束**：任意写入 `queued` / `blocked` / `failed` 时，记录层强制确保 `blocker_reason` 非空且可读；写入异常内部吞错不阻断主业务。
 - **隐私与脱敏底线（§读5.1）**：轨迹写入前统一经密钥打码与敏感字段过滤，`summary` / `reason` / `detail_json` 严禁落盘密钥、token、生辰八字原文、`self/` 私人正文或原始命令/草稿全文，只保留脱敏后的安全摘要与引用 ID。
 - **只读暴露与桌面端呈现**：`/api/v1` 增量暴露只读接口 `GET /api/v1/traces`（支持按分类、状态、关联实体过滤与阻塞计数）和 `GET /api/v1/traces/:traceId`（单条时间线下钻），并在 `GET /api/v1/status` 可选附带 `trace_summary`（`node` 角色照旧 403）。桌面端不破坏 4 主分区导航，在工作台顶部状态条提供轻量阻塞/轨迹胶囊，在 `设置 › 状态` 提供「胶水层行为轨迹」审阅面板，点击任意记录于右侧检查器下钻展示「输入 → 路由/执行器 → 步骤（阻塞高亮展开、正常折叠）→ 终态回执」及一键配置跳转。
+- **本机存储分项观测与白名单缓存清理（#145，AR-05/AR-02）**：新增只读接口 `GET /api/v1/system/storage` 与幂等写入接口 `POST /api/v1/system/storage/prune`（`confirmed`），在 `设置 › 状态` 提供紧凑的「本机存储与缓存清理」卡片，防 symlink 环有界统计并清晰区分「主权核心（迁 VPS 必带）」（`ut.db`、`agent-home/`、`config/`、活跃 `blobs/`）、「本机加密备份」（`backup-staging/`）与「本机可重建索引/缓存」（`kb.sqlite`、`runtime_cache`、孤儿载荷）。严守 AR-02 单写者边界：Hub 仅以只读方式观测 `kb.sqlite`（`reclaimable_bytes=0`，绝不写入或 `VACUUM`）；清理前每一处路径强制经 `assertPrunableTarget` 双重红线校验 + 严格 Hub 侧 5 项白名单，仅回收超 24h 孤儿载荷、`blobs/` 与 `backup-staging/` 半截临时残片（`.tmp*`/`.collect-*`/`*.tmp-*`）、超 7d 轮转旧日志（硬排除活跃 `hub.log`/`relay.log`）、超 24h 会话附件副本及例行统计表滚动，100% 不触碰任何主权数据、有效加密备份、活跃日志与 `kb.sqlite`，清理结果写入 `action_traces`（`stage='storage_prune'`）。
 
 ## 底4 定时器
 

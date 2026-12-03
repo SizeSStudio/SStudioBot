@@ -30,6 +30,9 @@ export const SCHEMAS: Record<string, z.ZodType> = {
   "frame.req": F.Req, "frame.res": F.Res, "frame.cancel": F.Cancel, "frame.ev": F.Ev, "frame.delta": F.Delta,
   "frame.snapshot": F.Snap, "frame.beat": F.Beat, "frame.reset": F.Reset, "frame.auth": F.Auth, "frame.pair": F.Pair,
   "api.meta.res": api.MetaRes, "api.status.res": status.StatusRes,
+  "api.system.storage.res": status.StorageRes,
+  "api.system.storage.prune.req": status.StoragePruneReq,
+  "api.system.storage.prune.res": status.StoragePruneRes,
   "api.config.form_spec": form.FormSpec, "api.config.form": form.FormPayload, "api.config.form_preview": form.FormPreview,
   "api.error": read.ErrorRes,
   "api.bootstrap.req": stream.BootstrapReq, "api.bootstrap.res": stream.BootstrapRes,
@@ -89,6 +92,7 @@ export const SCHEMAS: Record<string, z.ZodType> = {
 /** Routes implemented so far ("METHOD path"). 02's table is the plan; this is what exists. */
 export const ROUTES: readonly string[] = [
   "GET /api/v1/meta", "GET /api/v1/status",
+  "GET /api/v1/system/storage", "POST /api/v1/system/storage/prune",
   // W2b: read-only
   "POST /api/v1/bootstrap", "POST /api/v1/stream", "POST /api/v1/stream/expand", "POST /api/v1/stream/collapse",
   "GET /api/v1/threads", "GET /api/v1/threads/:id/items", "GET /api/v1/approvals", "GET /api/v1/devices",

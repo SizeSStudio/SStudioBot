@@ -266,5 +266,9 @@ export function makeW5Actions(w: Writes, _store: Store, now: () => number = Date
     rollbackMemory(sha: string): Promise<WriteResult> {
       return w.write({ method: "POST", path: "/api/v1/memory/rollback", body: { sha }, target: `commit:${sha}` });
     },
+    /** #145: safe whitelisted Hub-side cache prune (confirmed idempotent write) */
+    pruneStorage(): Promise<WriteResult> {
+      return w.write({ method: "POST", path: "/api/v1/system/storage/prune", body: {}, target: "system:storage" });
+    },
   };
 }

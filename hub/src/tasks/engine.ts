@@ -37,6 +37,7 @@ import { enqueue } from "../push/queue.ts";
 import { NodeOffline, type NodeRegistry } from "./nodes.ts";
 import { callNodeTool } from "./tools.ts";
 import { recordTrace } from "../audit/traces.ts";
+import { compileMcpForNode, recordMcpInjectTrace } from "../runner/mcp-inject.ts";
 
 const MIN = 60_000;
 /** ※ constants until they get config keys (§办3.4 says 「可改」): */
@@ -887,10 +888,34 @@ export class TaskEngine {
       db.run("UPDATE tasks SET status = 'running', attempt = ?, turn = 1, agent = ?, started = COALESCE(started, ?), ended = NULL, quota_until = NULL WHERE id = ?", attempt, agent, now, id);
       this.#runRow(id, attempt, 1, agent);
     });
+    const isOffline = prof?.offline === true;
+    // #145: compile external MCP specs for node-wire dispatch (NEVER sends Hub secrets.env; uses static env + host_env_refs only).
+    const mcpBundle = compileMcpForNode({
+      agent,
+      offline: isOffline,
+      ownToolCount: prof ? prof.tools().length : 12,
+    });
+    const reviewPatterns = !isOffline ? harnessConf().review_patterns : [];
+    if (
+      !isOffline
+      && (mcpBundle.servers.length > 0
+        || mcpBundle.skippedForbiddenSecrets.length > 0
+        || mcpBundle.skippedHubSecrets.length > 0
+        || mcpBundle.softLimitExceeded)
+    ) {
+      recordMcpInjectTrace(db, {
+        traceId: `task:${id}`,
+        bundle: mcpBundle,
+        refs: [`task:${id}`],
+      });
+    }
     const req: SessionOpen = {
       task_id: id, attempt, agent, cwd, prompt: redact(prompt), ...(t.mode ? { mode: String(t.mode) } : {}),
       ...(permissionOf(db, id) ? { permission: permissionOf(db, id) } : {}),
       ...(prof ? { tools: prof.tools(), ...(prof.offline ? { offline: true } : {}) } : {}),
+      ...(!isOffline && mcpBundle.servers.length ? { mcp_servers: mcpBundle.servers } : {}),
+      ...(!isOffline ? { mcp_conflict_policy: mcpBundle.conflictPolicy, inject_untread_mcp: mcpBundle.injectUntread } : {}),
+      ...(!isOffline && reviewPatterns.length ? { review_patterns: reviewPatterns } : {}),
       ...(busy ? { worktree: { repo: String(t.repo), branch: `sbot/${id}` } } : {}),
       ...(o.resume ? { resume_ref: o.resume } : {}),
       // ※ also on a resume: the node uses it only when the old session can't be resumed (res.fresh)
@@ -993,7 +1018,23 @@ export class TaskEngine {
       db.run("UPDATE timers SET status = 'cancelled' WHERE task_id = ? AND kind = 'task' AND status = 'pending' AND json_extract(payload_json, '$.op') = 'release'", id);
     });
     try {
-      const r = await nodes.request(String(t.node), "POST", `/node/v1/sessions/${encodeURIComponent(String(t.session_ref))}/turns`, { text: redact(text), attempt });
+      const prof = this.#profile(id);
+      const isOffline = prof?.offline === true;
+      const mcpBundle = !isOffline
+        ? compileMcpForNode({
+            agent: String(t.agent ?? ""),
+            offline: false,
+            ownToolCount: prof ? prof.tools().length : 12,
+          })
+        : undefined;
+      const reviewPatterns = !isOffline ? harnessConf().review_patterns : [];
+      const r = await nodes.request(String(t.node), "POST", `/node/v1/sessions/${encodeURIComponent(String(t.session_ref))}/turns`, {
+        text: redact(text),
+        attempt,
+        ...(mcpBundle?.servers.length ? { mcp_servers: mcpBundle.servers } : {}),
+        ...(mcpBundle ? { mcp_conflict_policy: mcpBundle.conflictPolicy, inject_untread_mcp: mcpBundle.injectUntread } : {}),
+        ...(reviewPatterns.length ? { review_patterns: reviewPatterns } : {}),
+      });
       if (r.status === 200) return true;
       throw new TaskError(r.status, `节点回 ${r.status}`);
     } catch (e) {

@@ -3,7 +3,7 @@
 // list each widening in `ack`, or the save is 409 need_ack and changes nothing (write.ts). `before` / `after`
 // are the parsed files. Each check reads the value the code would actually use (defaults and legacy keys applied), so
 // adding a key that equals its default is not a widening and deleting one that was tighter than its default is.
-import { DEFAULTS, DEFAULT_SENSITIVE_WORDS } from "./schemas.ts";
+import { DEFAULTS, DEFAULT_SENSITIVE_WORDS, MCP_ENGINES } from "./schemas.ts";
 
 type Obj = Record<string, any>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
@@ -194,6 +194,70 @@ export function widening(file: string, before: unknown, after: unknown): string[
       if (k === "owner" || !isObj(p)) continue;
       const o: Obj | undefined = b[k];
       for (const c of ["feishu", "wechat"]) if (p.ids?.[c] && p.ids[c] !== o?.ids?.[c]) out.push(`${p.name ?? k} 的${c === "feishu" ? "飞书" : "微信"} ID ${o?.ids?.[c] ? "换了" : "登记了"}`);
+    }
+  }
+
+  if (file === "mcp.yaml") {
+    const bw = num(b.soft_tool_limit, DEFAULTS.mcp.soft_tool_limit);
+    const aw = num(a.soft_tool_limit, DEFAULTS.mcp.soft_tool_limit);
+    if (aw > bw) out.push(`单轮 MCP 工具软提醒线 ${bw} → ${aw} 个`);
+
+    const secretRefsOf = (s: Obj | undefined): string[] => {
+      if (!s) return [];
+      const set = new Set<string>();
+      for (const n of strs(s.secret_env)) set.add(n);
+      if (isObj(s.secret_env_map)) {
+        for (const v of Object.values(s.secret_env_map)) if (typeof v === "string" && v) set.add(v);
+      }
+      if (typeof s.bearer_secret === "string" && s.bearer_secret) set.add(s.bearer_secret);
+      return [...set];
+    };
+    const enginesOf = (s: Obj | undefined): string[] => {
+      const list = strs(s?.engines);
+      return list.length ? [...new Set(list)] : [...MCP_ENGINES];
+    };
+    const entryTarget = (s: Obj) => {
+      const tr = s.transport === "http" ? "http" : "stdio";
+      const target = tr === "http"
+        ? String(s.url ?? "")
+        : [String(s.command ?? ""), ...strs(s.args)].filter(Boolean).join(" ");
+      return { tr, target };
+    };
+
+    const old = new Map(arr(b.servers).filter(isObj).map((s) => [String(s.id ?? ""), s]));
+    for (const s of arr(a.servers).filter(isObj)) {
+      if (s.enabled === false) continue;
+      const id = String(s.id ?? "");
+      const o = old.get(id);
+      const { tr, target } = entryTarget(s);
+      const wasActive = !!o && o.enabled !== false;
+
+      if (!wasActive) {
+        out.push(`新启用外部 MCP「${id}」（${tr}：${target}${s.write_capable ? " · 高权限/可写" : ""}）`);
+      } else {
+        const oldTr = o.transport === "http" ? "http" : "stdio";
+        const entryChanged = oldTr !== tr
+          || (tr === "stdio" && (String(o.command ?? "") !== String(s.command ?? "") || JSON.stringify(strs(o.args)) !== JSON.stringify(strs(s.args))))
+          || (tr === "http" && String(o.url ?? "") !== String(s.url ?? ""));
+        if (entryChanged) out.push(`外部 MCP「${id}」换了执行入口 → ${tr}：${target}`);
+        if (s.write_capable === true && o.write_capable !== true) {
+          out.push(`外部 MCP「${id}」开启了高权限/外部写入标记`);
+        }
+        const prevEngines = enginesOf(o);
+        const nextEngines = enginesOf(s);
+        const more = nextEngines.filter((e) => !prevEngines.includes(e));
+        if (more.length) out.push(`外部 MCP「${id}」扩大下发引擎：新增 ${more.join("、")}`);
+      }
+
+      const prevHostEnv = strs(wasActive ? o?.host_env_refs : undefined);
+      const addedHostEnv = strs(s.host_env_refs).filter((n) => !prevHostEnv.includes(n));
+      if (addedHostEnv.length) {
+        out.push(`外部 MCP「${id}」允许读取节点本机环境变量：${addedHostEnv.join("、")}`);
+      }
+
+      const prevSecrets = secretRefsOf(wasActive ? o : undefined);
+      const added = secretRefsOf(s).filter((n) => !prevSecrets.includes(n));
+      if (added.length) out.push(`外部 MCP「${id}」能拿到密钥：${added.join("、")}`);
     }
   }
   return out;

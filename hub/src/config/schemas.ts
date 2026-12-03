@@ -28,6 +28,19 @@ export const DEFAULT_SENSITIVE_WORDS = ["HR", "人事", "薪酬", "绩效", "财
 export const DEFAULT_REACTION_ACK_EMOJIS = ["OK", "Get", "THUMBSUP", "DONE", "APPLAUSE", "CHECK", "JIAYI", "ROGER"];
 export const REACTION_ACK_LEVELS = ["reply", "decide"] as const;
 export const EXECUTOR_CHOICES = ["auto", "agy", "claude", "codex", "pi"] as const;
+export const MCP_GROUPS = ["calendar", "mail", "docs", "code", "knowledge", "custom"] as const;
+export const MCP_TRANSPORTS = ["stdio", "http"] as const;
+export const MCP_ENGINES = ["agy", "claude", "codex", "pi", "acp"] as const;
+export const MCP_CONFLICT_POLICIES = ["untread", "native"] as const;
+/** Reserved built-in bridge names that user entries must not shadow (case-insensitive) */
+export const RESERVED_MCP_IDS = new Set(["untread", "ut", "sbot", "untread-kb", "ut-kb", "sbot-kb"]);
+/** Core link/channel secrets statically refused at schema time (runtime also enforces full ownSecrets() incl. model key_refs) */
+export const FORBIDDEN_MCP_SECRETS = new Set(["RELAY_TOKEN", "FEISHU_APP_ID", "FEISHU_APP_SECRET", "FCM_PRIVATE_KEY"]);
+export const MCP_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/i;
+
+const envVarName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/, "合法环境变量名（字母或下划线开头）");
+const SENSITIVE_KEY_RE = /(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|AUTHORIZATION|COOKIE)/i;
+const INLINE_SECRET_VAL_RE = /^(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[abposr]-[A-Za-z0-9-]{10,}|Bearer\s+\S+)/i;
 
 /**
  * Defaults as the code reads them; never wider than what ran before (docs/tech 「底线」: entries and permissions off).
@@ -85,6 +98,12 @@ export const DEFAULTS = {
     },
   },
   channels: { outlets: { main: ["client", "feishu:dm"], admin: ["client", "feishu:chat:admin"] } },
+  mcp: {
+    inject_untread: true,
+    conflict_policy: "untread" as (typeof MCP_CONFLICT_POLICIES)[number],
+    soft_tool_limit: 40,
+    servers: [] as unknown[],
+  },
 };
 
 const pushSchema = z.object({
@@ -256,6 +275,84 @@ export const SCHEMAS: Record<string, z.ZodType> = {
     const ids = (c?.sources ?? []).map((s) => s.id);
     const dup = ids.find((id, i) => ids.indexOf(id) !== i);
     if (dup) ctx.addIssue({ code: "custom", path: ["sources"], message: `id 重复：${dup}` });
+  }),
+  // #145 (AR-05): single-source-of-truth external MCP registry dispatched across engines
+  "mcp.yaml": z.object({
+    /** 默认向外部引擎注入 UnTread 上下文与受控只读 KB 桥接（主对话 untread shim / 节点任务 sbot MCP） */
+    inject_untread: z.boolean().optional(),
+    /** 与各引擎本机原装同名 MCP 冲突时的优先级：untread（默认，以本清单为准）| native（保留本机原装） */
+    conflict_policy: z.enum(MCP_CONFLICT_POLICIES).optional(),
+    /** 单轮活跃工具数软提醒线（默认 40，仅记提醒与 trace，不阻断运行） */
+    soft_tool_limit: z.number().int().min(5).max(500).optional(),
+    servers: z.array(z.object({
+      id: z.string().regex(/^[a-z][a-z0-9_-]{1,31}$/, "小写字母开头，字母数字 _ -，2～32 个字符"),
+      enabled: z.boolean().optional(),
+      group: z.enum(MCP_GROUPS).optional(),
+      transport: z.enum(MCP_TRANSPORTS).optional(),
+      // stdio fields
+      command: z.string().min(1).max(500).regex(/^[^\r\n\0]+$/).optional(),
+      args: z.array(z.string().min(1).max(1000)).max(32).optional(),
+      env: z.record(envVarName, z.string().max(1000)).optional(),
+      // streamable http fields
+      url: z.string().regex(/^https?:\/\/[^\s]+$/, "http(s) 地址").max(1000).optional(),
+      headers: z.record(z.string().min(1).max(100), z.string().max(1000)).optional(),
+      bearer_secret: secretName.optional(),
+      // Hub-local secret references (names in secrets.env ONLY, never plaintext, NEVER sent across /node/v1)
+      secret_env: z.array(secretName).max(16).optional(),
+      secret_env_map: z.record(envVarName, secretName).optional(),
+      // Node-local host environment variable name allowlist (resolved from node's own childEnv() at spawn time)
+      host_env_refs: z.array(envVarName).max(12).optional(),
+      // governance & routing
+      write_capable: z.boolean().optional(),
+      engines: z.array(z.enum(MCP_ENGINES)).optional(),
+      estimated_tools: z.number().int().min(1).max(200).optional(),
+    }).passthrough().superRefine((s, ctx) => {
+      if (RESERVED_MCP_IDS.has(s.id.toLowerCase())) {
+        ctx.addIssue({ code: "custom", path: ["id"], message: `${s.id} 是内置上下文/知识库保留名，请换用其他名称` });
+      }
+      const tr = s.transport ?? "stdio";
+      if (tr === "stdio" && !s.command?.trim()) {
+        ctx.addIssue({ code: "custom", path: ["command"], message: "stdio 要写 command" });
+      }
+      if (tr === "http") {
+        if (!s.url?.trim()) ctx.addIssue({ code: "custom", path: ["url"], message: "http 要写 url" });
+        else {
+          try {
+            const u = new URL(s.url);
+            if (u.username || u.password) {
+              ctx.addIssue({ code: "custom", path: ["url"], message: "url 中严禁内嵌账号密码，请改用 bearer_secret" });
+            }
+          } catch {
+            ctx.addIssue({ code: "custom", path: ["url"], message: "合法的 http(s) URL" });
+          }
+        }
+      }
+      for (const [k, v] of Object.entries(s.env ?? {})) {
+        if (SENSITIVE_KEY_RE.test(k) || INLINE_SECRET_VAL_RE.test(v)) {
+          ctx.addIssue({ code: "custom", path: ["env", k], message: "机密凭证严禁明文写入 env，请存入「模型与密钥」并在 secret_env 中按名称引用" });
+        }
+      }
+      for (const [k, v] of Object.entries(s.headers ?? {})) {
+        if (/^(?:authorization|x-api-key|proxy-authorization|cookie)$/i.test(k) || INLINE_SECRET_VAL_RE.test(v)) {
+          ctx.addIssue({ code: "custom", path: ["headers", k], message: "鉴权头严禁明文写入 headers，请存入「模型与密钥」并在 bearer_secret 中按名称引用" });
+        }
+      }
+      const allRefs = [...(s.secret_env ?? []), ...Object.values(s.secret_env_map ?? {}), ...(s.bearer_secret ? [s.bearer_secret] : [])];
+      for (const ref of allRefs) {
+        if (FORBIDDEN_MCP_SECRETS.has(ref) || /^FCM_/.test(ref)) {
+          ctx.addIssue({ code: "custom", path: ["secret_env"], message: `${ref} 是系统核心通信密钥，不能授权给外部 MCP` });
+        }
+      }
+      for (const ref of s.host_env_refs ?? []) {
+        if (FORBIDDEN_MCP_SECRETS.has(ref) || /^FCM_/.test(ref) || /^(?:UT|SBOT)_/.test(ref)) {
+          ctx.addIssue({ code: "custom", path: ["host_env_refs"], message: `${ref} 是系统保留环境变量，不能写入 host_env_refs` });
+        }
+      }
+    })).nullable().optional(),
+  }).passthrough().superRefine((c, ctx) => {
+    const ids = (c?.servers ?? []).map((s) => s.id.toLowerCase());
+    const dup = ids.find((id, i) => ids.indexOf(id) !== i);
+    if (dup) ctx.addIssue({ code: "custom", path: ["servers"], message: `id 重复：${dup}` });
   }),
 };
 

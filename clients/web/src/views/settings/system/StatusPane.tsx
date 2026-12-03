@@ -1,11 +1,13 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type { z } from 'zod'
 import type { HealthRes, OverviewRes, UsageRes } from '../../../../../../protocol/api/itself.ts'
-import { useHubMeta } from '../../../conn/client.ts'
+import type { StoragePruneRes, StorageRes } from '../../../../../../protocol/api/status.ts'
+import { useHubMeta, w5 } from '../../../conn/client.ts'
 import { ActionTracePanel } from '../../../components/ActionTracePanel.tsx'
 import { EmptyCard, SettingsPageHeader, SettingsRow, SettingsSection, StatusPill } from '../../../components/ui.tsx'
 import { Icon } from '../../../lib/icons.tsx'
 import { fmtTime } from '../../../lib/runtime.tsx'
+import { fmtStorageBytes, formatPruneSummary, storageTierMeta } from '../../../lib/storage.ts'
 import { useHubGet, type InspectorSelection, type OpenSettingsHandler } from '../../../lib/workbench.ts'
 
 type OverviewData = z.infer<typeof OverviewRes>
@@ -26,6 +28,30 @@ export function StatusPane({
   const { data: ov, loading: ovLoading, reload: reloadOv } = useHubGet<OverviewData>('/api/v1/overview')
   const { data: usage, reload: reloadUsage } = useHubGet<UsageRes>('/api/v1/usage', { days: '14' })
   const { data: health, reload: reloadHealth } = useHubGet<HealthData>('/api/v1/health', { weeks: '6' })
+  const { data: storage, reload: reloadStorage } = useHubGet<StorageRes>('/api/v1/system/storage')
+  const [pruneBusy, setPruneBusy] = useState(false)
+  const [pruneResult, setPruneResult] = useState<StoragePruneRes | null>(null)
+  const [pruneError, setPruneError] = useState<string | null>(null)
+
+  const handlePruneStorage = async () => {
+    if (pruneBusy) return
+    setPruneBusy(true)
+    setPruneError(null)
+    try {
+      const r = await w5.pruneStorage()
+      if (r.ok) {
+        const body = r.body as StoragePruneRes | undefined
+        if (body && typeof body.freed_bytes === 'number') setPruneResult(body)
+        reloadStorage()
+      } else {
+        setPruneError(r.error || '缓存清理失败，请稍后重试')
+      }
+    } catch (e) {
+      setPruneError(String((e as Error)?.message ?? e))
+    } finally {
+      setPruneBusy(false)
+    }
+  }
 
   const topModels = useMemo(() => {
     if (!usage?.by_model) return []
@@ -38,7 +64,7 @@ export function StatusPane({
     <div className="flex flex-col gap-6">
       <SettingsPageHeader
         title="运行状态与周体检"
-        description="实时监控主节点健康探针、近 14 天模型费用分布与自我改进周体检指标。"
+        description="实时监控主节点健康探针、本机存储分层、近 14 天模型费用分布与自我改进周体检指标。"
         actions={
           <div className="flex items-center gap-2">
             {hubMeta ? (
@@ -48,7 +74,7 @@ export function StatusPane({
             ) : null}
             <button
               type="button"
-              onClick={() => { reloadOv(); reloadUsage(); reloadHealth() }}
+              onClick={() => { reloadOv(); reloadUsage(); reloadHealth(); reloadStorage() }}
               className="ut-btn-ghost px-2.5 py-1.5 text-xs inline-flex items-center gap-1"
             >
               <Icon name="refresh" size={12} />
@@ -94,6 +120,92 @@ export function StatusPane({
               </div>
             </div>
           </div>
+
+          <SettingsSection
+            title="本机存储与缓存清理"
+            description="一眼分清未来迁 VPS 必带的主权核心与留在 Mac 本机的可重建索引/缓存；清理只回收 Hub 侧白名单缓存，绝不碰主权数据、有效备份、活跃日志与 kb.sqlite。"
+          >
+            <div data-testid="storage-card" className="divide-y divide-[var(--border-subtle)]">
+              {!storage ? (
+                <div className="p-4 text-xs text-[var(--ink-tertiary)]">正在测量本机存储占用…</div>
+              ) : (
+                <>
+                  <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-[var(--bg-subtle)]/40">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        data-testid="storage-sovereign-summary"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-medium bg-[var(--status-ok)]/10 text-[var(--status-ok)] ut-num"
+                      >
+                        主权核心（迁 VPS 必带）：{fmtStorageBytes(storage.sovereign_bytes)}
+                      </span>
+                      <span
+                        data-testid="storage-reconstructible-summary"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-medium bg-[var(--status-warn)]/12 text-[var(--status-warn)] ut-num"
+                      >
+                        本机可重建索引/缓存：{fmtStorageBytes(storage.reconstructible_bytes)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="storage-prune-btn"
+                      disabled={pruneBusy}
+                      onClick={() => { void handlePruneStorage() }}
+                      className="ut-btn-ghost px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <span>
+                        {pruneBusy
+                          ? '清理中…'
+                          : storage.reclaimable_bytes > 0
+                            ? `清理可重建缓存（约 ${fmtStorageBytes(storage.reclaimable_bytes)}）`
+                            : '清理可重建缓存'}
+                      </span>
+                    </button>
+                  </div>
+
+                  {pruneResult ? (
+                    <div
+                      data-testid="storage-prune-result"
+                      className="px-4 py-2.5 text-xs bg-[var(--status-ok)]/8 text-[var(--status-ok)] leading-relaxed"
+                    >
+                      {formatPruneSummary(pruneResult)}
+                    </div>
+                  ) : null}
+
+                  {pruneError ? (
+                    <div className="px-4 py-2.5 text-xs bg-[var(--status-danger)]/8 text-[var(--status-danger)]">
+                      {pruneError}
+                    </div>
+                  ) : null}
+
+                  {storage.items.map((item) => {
+                    const tierMeta = storageTierMeta(item.tier)
+                    const desc = item.detail ? `${item.hint} ${item.detail}` : item.hint
+                    return (
+                      <div key={item.key} data-testid={`storage-row-${item.key}`}>
+                        <SettingsRow
+                          title={item.label}
+                          badge={<StatusPill tone={tierMeta.tone}>{tierMeta.label}</StatusPill>}
+                          description={desc}
+                          control={
+                            <div className="text-right font-mono ut-num">
+                              <div className="text-[12.5px] font-medium text-[var(--ink-primary)]">
+                                {fmtStorageBytes(item.bytes)}
+                              </div>
+                              {item.reclaimable_bytes > 0 ? (
+                                <div className="text-[11px] text-[var(--status-warn)]">
+                                  可清 {fmtStorageBytes(item.reclaimable_bytes)}
+                                </div>
+                              ) : null}
+                            </div>
+                          }
+                        />
+                      </div>
+                    )
+                  })}
+                </>
+              )}
+            </div>
+          </SettingsSection>
 
           <SettingsSection
             title="胶水层行为轨迹"

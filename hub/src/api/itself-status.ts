@@ -21,7 +21,8 @@ import { alertLines, cached, dreamConf, executorsConf, gateConf, groupsConf, har
 import { getCachedAgyDetection, refreshAgyDetection } from "../runner/agy-acp.ts";
 import { readConfigFile } from "../config/write.ts";
 import type { Db, Row } from "../db/db.ts";
-import { home } from "../home.ts";
+import { home, type Home } from "../home.ts";
+import { inspectStorage, pruneStorage } from "../storage.ts";
 import { HEALTH_METRICS, metricsWindow } from "../improve/metrics.ts";
 import { log } from "../log.ts";
 import { git, repoQueue } from "../memory/repo.ts";
@@ -54,6 +55,8 @@ export interface StatusDeps {
   runJob?: (name: string) => boolean | Promise<boolean>;
   /** agent-home; default home().agentHome */
   memoryDir?: () => string;
+  /** home directory layout for storage inspection & safe cache pruning; default home() */
+  home?: () => Home;
   /** KB transport (local read-only kb.sqlite + remote node fallback) for /api/v1/memory/kb-status and kb-query */
   kbNodes?: KbNodeTransport;
   /** one line per channel plugin / relay, from whoever owns them (main.ts) */
@@ -547,6 +550,8 @@ export function itselfStatusRoutes(d: StatusDeps): { method: Req["method"]; path
   const { db, blobs } = d;
   const now = () => d.now?.() ?? Date.now();
   const mem = () => d.memoryDir?.() ?? home().agentHome;
+  const resolveHome = () => d.home?.() ?? home();
+  const via = (c: Caller) => (c.device_id === "cli" ? "cli" : `device:${c.device_id}`);
   const kick = (what: string, f: (() => boolean | Promise<boolean>) | undefined) => () => {
     if (!f) return;
     Promise.resolve().then(f).catch((e) => log("api", `${what} failed`, { err: String((e as Error)?.message ?? e).slice(0, 200) }));
@@ -609,6 +614,13 @@ export function itselfStatusRoutes(d: StatusDeps): { method: Req["method"]; path
     { method: "GET", path: "/api/v1/runs/([A-Za-z0-9_:-]{1,80})/requests", fn: (_q, _c, m) => runRequests(db, m[1]!) },
 
     { method: "GET", path: "/api/v1/overview", fn: async () => ok(await overview(d, now())) },
+
+    // #145: local storage breakdown & whitelisted cache pruning
+    { method: "GET", path: "/api/v1/system/storage", fn: () => ok(inspectStorage(db, resolveHome(), now())) },
+    { method: "POST", path: "/api/v1/system/storage/prune", fn: (req, c) => withOp(db, c, req, "system.storage.prune", () => {
+      const res = pruneStorage(db, resolveHome(), { now: now(), actor: via(c) });
+      return { status: 200, body: res };
+    }) },
 
     { method: "GET", path: "/api/v1/sources", fn: () => ok(sources(db, now())) },
     { method: "POST", path: "/api/v1/sources/([A-Za-z0-9][A-Za-z0-9_-]{0,63})/run", fn: (req, c, m) => withOp(db, c, req, "source.run", () => {

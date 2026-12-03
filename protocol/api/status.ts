@@ -21,3 +21,65 @@ export const StatusRes = z.object({
   }).optional(),
 });
 export type StatusRes = z.infer<typeof StatusRes>;
+
+// ── #145: local storage breakdown & safe cache pruning (GET /api/v1/system/storage, POST /api/v1/system/storage/prune) ──
+
+export const StorageTier = z.enum(["sovereign", "reconstructible", "archive"]);
+export type StorageTier = z.infer<typeof StorageTier>;
+
+export const StorageItemKey = z.enum([
+  "ut_db", "agent_home", "config", "blobs", "backups", "kb_sqlite", "runtime_cache",
+]);
+export type StorageItemKey = z.infer<typeof StorageItemKey>;
+
+export const StorageItem = z.object({
+  key: StorageItemKey,
+  label: z.string(),
+  hint: z.string(),
+  tier: StorageTier,
+  bytes: z.number().int().nonnegative(),
+  wal_bytes: z.number().int().nonnegative().optional(),
+  files: z.number().int().nonnegative(),
+  exists: z.boolean(),
+  reclaimable_bytes: z.number().int().nonnegative(),
+  truncated: z.boolean().optional(),
+  detail: z.string().nullable().optional(),
+});
+export type StorageItem = z.infer<typeof StorageItem>;
+
+export const StorageRes = z.object({
+  measured_at: z.number().int(),
+  total_bytes: z.number().int().nonnegative(),
+  /** ut_db + agent_home + config + (blobs - reclaimable_blobs): core data required when migrating to a VPS */
+  sovereign_bytes: z.number().int().nonnegative(),
+  /** kb_sqlite + runtime_cache + reclaimable_blobs: local reconstructible index and cache footprint */
+  reconstructible_bytes: z.number().int().nonnegative(),
+  /** backups: local encrypted archive snapshots */
+  archive_bytes: z.number().int().nonnegative(),
+  /** estimated bytes safely reclaimable right now via POST /api/v1/system/storage/prune */
+  reclaimable_bytes: z.number().int().nonnegative(),
+  items: z.array(StorageItem),
+  kb_parse_cache: z.object({
+    available: z.boolean(),
+    rows: z.number().int().nonnegative(),
+    est_bytes: z.number().int().nonnegative(),
+  }),
+});
+export type StorageRes = z.infer<typeof StorageRes>;
+
+export const StoragePruneReq = z.object({});
+export type StoragePruneReq = z.infer<typeof StoragePruneReq>;
+
+export const StoragePruneRes = z.object({
+  pruned_at: z.number().int(),
+  freed_bytes: z.number().int().nonnegative(),
+  deleted: z.object({
+    orphan_blobs: z.number().int().nonnegative(),
+    stale_tmp_files: z.number().int().nonnegative(),
+    expired_backups: z.number().int().nonnegative(),
+    lane_attachments: z.number().int().nonnegative(),
+    kb_parse_cache_rows: z.number().int().nonnegative(),
+  }),
+  storage: StorageRes,
+});
+export type StoragePruneRes = z.infer<typeof StoragePruneRes>;

@@ -110,6 +110,7 @@ type Pair   = { t: "pair"; secret: string; public_key: string; name: string; pla
 | `GET /api/v1/local-image?path=&offset=&len=&if_match=` | 受控只读本地图片代理：仅限已认证 `client` 角色按 512 KiB 分片读取允许根目录内通过路径黑名单、魔数与 SVG 审计的本机图片（最大 10 MiB，SVG 1 MiB，#143） | — |
 | W5 读参觉改：`GET /api/v1/morning`、`/tidy`、`/topics`、`/notes`、`/persons/:id`、`/relations`、`/graph`、`/imports`、`/self/{items,pages,page,charts,profile}`、`/lenses`、`/disagreements`、`/suggestions`、`/dismissals` 及其写 | 今天、整理、人和因缘、导入、它对我的看法、`self/`、命盘、镜头、对不上、建议、不要了（`protocol/api/ledgers.ts`） | 见 `WRITES` |
 | W5 它自己：`GET /api/v1/overview`、`/runs`、`/runs/:id/requests`、`/config`、`/config/changes`、`/secrets`、`/models`、`/sources`、`/jobs`、`/dream`、`/health`、`/groups`、`/memory/*` 及其写；`DELETE /api/v1/secrets/:name` | 状态、运行和链路、配置、密钥、模型、信息源、定时、dream、体检、群、记忆（`protocol/api/itself.ts`） | 见 `WRITES` |
+| `GET /api/v1/system/storage`、`POST /api/v1/system/storage/prune` | 本机存储分项观测（主权核心 / 本机可重建索引与缓存 / 加密备份）与白名单缓存安全清理（`protocol/api/status.ts`，#145） | 确认后才算 |
 
 具体字段写在 `protocol/api/` 的 zod schema 里，那里是唯一出处；这张表只是第一版清单，后面只加不删。写路由的类型在 `protocol/api/write.ts` 的 `WRITES`（客户端照它显示）。
 

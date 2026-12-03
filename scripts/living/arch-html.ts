@@ -66,7 +66,7 @@ export function renderArchHtml(snapshot: ArchSnapshot): string {
               <span class="chip accent">${esc(snapshot.git.branch)}@${esc(snapshot.git.shortSha)}</span>
               <span class="chip ${snapshot.totals.importViolations === 0 ? "ok" : "danger"}">${snapshot.totals.importViolations} 依赖违规</span>
               <span class="chip ${anchorOk ? "ok" : "danger"}">代码锚点 ${v.verifiedAnchors}/${v.totalAnchors}</span>
-              <span class="chip">${snapshot.totals.activeSrcFiles} 文件 · ${snapshot.totals.apiRoutes} 路由 · ${snapshot.totals.sqlTables} 表</span>
+              <span class="chip">${snapshot.totals.activeSrcFiles} 文件 · ${snapshot.totals.apiRoutes} 路由 · ${snapshot.totals.sqlTables} 表${snapshot.totals.ftsTables ? ` (+${snapshot.totals.ftsTables} FTS5)` : ""}</span>
             </div>
           </div>
         </div>
@@ -583,8 +583,8 @@ export function renderArchHtml(snapshot: ArchSnapshot): string {
 
         <section class="card">
           <div class="card-head">
-            <h2>实盘 SQLite 数据表（\${DATA.tables.length} 张）</h2>
-            <span class="hint">扫描自 hub/src/db/v1.sql 与 kb/src/db.ts</span>
+            <h2>实盘 SQLite 数据表（\${DATA.totals.sqlTables} 常规表 + \${DATA.totals.ftsTables || 0} FTS5）</h2>
+            <span class="hint">扫描自 hub/src/db/v*.sql 与 kb/src/db.ts</span>
           </div>
           <div class="filter-bar">
             <input id="q-table" type="search" placeholder="搜索表名或领域…">
@@ -618,7 +618,7 @@ export function renderArchHtml(snapshot: ArchSnapshot): string {
         const rows = DATA.tables.filter((t) => (!dom || t.domain === dom) && (!q || (t.name + " " + t.domain + " " + t.db).toLowerCase().includes(q)));
         document.getElementById("tb-tables").innerHTML = rows.map((t) => \`
           <tr>
-            <td class="mono"><strong>\${esc(t.name)}</strong></td>
+            <td class="mono"><strong>\${esc(t.name)}</strong>\${t.kind === "fts5" ? ' <span class="chip warn">FTS5</span>' : ""}</td>
             <td><span class="chip \${t.db === "kb" ? "ok" : "accent"}">\${esc(t.db)}</span></td>
             <td>\${esc(t.domain)}</td>
             <td class="mono">\${t.columns}</td>

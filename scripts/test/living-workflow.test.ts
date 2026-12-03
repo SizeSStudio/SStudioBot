@@ -45,8 +45,30 @@ test("arch-scan produces real codebase metrics and clean self-contained HTML", (
     const snap = scanArchitecture(REPO, tmp);
     assert.ok(snap.totals.activeSrcFiles > 50, "expected active source files");
     assert.ok(snap.totals.apiRoutes > 50, "expected real API routes");
-    assert.ok(snap.totals.sqlTables >= 50, "expected real SQLite tables");
+    assert.equal(snap.totals.sqlTables, 71, "expected 71 regular SQLite tables (v1 57 + v2 1 + v3 1 + kb 12)");
+    assert.equal(snap.totals.ftsTables, 3, "expected 3 FTS5 virtual tables (messages_fts, pages_fts, chunks_fts)");
     assert.equal(snap.totals.importViolations, 0, "expected clean import-check");
+
+    const matterKb = snap.tables.find((t) => t.name === "matter_kb");
+    assert.ok(matterKb, "expected hub/src/db/v2.sql table matter_kb");
+    assert.equal(matterKb.file, "hub/src/db/v2.sql");
+    assert.equal(matterKb.kind, "table");
+    assert.equal(matterKb.domain, "阅读、事项与图谱");
+
+    const actionTraces = snap.tables.find((t) => t.name === "action_traces");
+    assert.ok(actionTraces, "expected hub/src/db/v3.sql table action_traces");
+    assert.equal(actionTraces.file, "hub/src/db/v3.sql");
+    assert.equal(actionTraces.kind, "table");
+    assert.equal(actionTraces.domain, "运行、会话与配置");
+
+    const ftsNames = snap.tables.filter((t) => t.kind === "fts5").map((t) => t.name).sort();
+    assert.deepEqual(ftsNames, ["chunks_fts", "messages_fts", "pages_fts"]);
+
+    const hubSub = snap.architecture.subsystems.find((s) => s.id === "hub");
+    const kbSub = snap.architecture.subsystems.find((s) => s.id === "kb");
+    assert.equal(hubSub?.sqlTables, 59, "expected 59 regular hub tables");
+    assert.equal(kbSub?.sqlTables, 12, "expected 12 regular kb tables");
+
     assert.deepEqual(snap.notes[0]?.missingFiles, ["does/not/exist.ts"]);
     assert.equal(snap.architecture.subsystems.length, 6, "expected 6 active subsystems");
     assert.equal(snap.architecture.dataFlows.length, 6, "expected 6 core dataflows");
@@ -56,10 +78,17 @@ test("arch-scan produces real codebase metrics and clean self-contained HTML", (
       "all architecture model file anchors must exist in the real codebase",
     );
 
+    const archJson = JSON.stringify(snap.architecture);
+    assert.ok(!archJson.includes("Noise IK"), "architecture model must not mention Noise IK");
+    assert.ok(archJson.includes("Noise NK"), "architecture model must reference Noise NK");
+    assert.ok(archJson.includes("Noise_NK_25519_ChaChaPoly_SHA256"), "architecture model must include exact Noise NK suite");
+
     const html = renderArchHtml(snap);
     assert.ok(html.includes("UnTread 现实架构工作台"));
     assert.ok(html.includes("系统整体架构与信任边界"));
     assert.ok(html.includes("核心数据流转"));
+    assert.ok(html.includes("Noise NK"));
+    assert.ok(!html.includes("Noise IK"), "rendered arch HTML must not mention Noise IK");
     assert.ok(html.includes("storage-banner"));
     assert.ok(html.includes('closedby="any"'));
   } finally {

@@ -464,11 +464,19 @@ export class AgyAcpRunner implements Runner {
 
     const toolSig = `col:${o.ctx.col}|native:${includeNative ? 1 : 0}|tools:${o.tools.map((t) => t.name).sort().join(",")}|mcp:${mcpSignature(compiledMcp)}`;
     const existingLane = this.#lanes.get(laneKey);
-    // If a lane's toolset or MCP registry/secrets changed (e.g. col switched or mcp.yaml edited),
-    // cycle the warm ACP process and session/resume so agy reloads the exact fresh MCP servers.
+    // If a lane's session rolled (/new cleared session_ref or switched to another session),
+    // drop the warm process immediately so a fresh ACP session and clean sessionAllow start.
+    // Otherwise, if only the toolset or MCP registry/secrets changed, cycle the warm process and resume.
     let resumeRef = keepWarm ? o.session_ref : undefined;
-    if (existingLane && !existingLane.closed && existingLane.declaredToolSig !== toolSig) {
-      if (existingLane.sessionId) resumeRef = `${SESSION_PREFIX}${existingLane.sessionId}`;
+    if (keepWarm && existingLane && !existingLane.closed) {
+      const expectedRef = existingLane.sessionId ? `${SESSION_PREFIX}${existingLane.sessionId}` : "";
+      if (!o.session_ref || o.session_ref !== expectedRef) {
+        this.#dropLane(laneKey);
+      } else if (existingLane.declaredToolSig !== toolSig) {
+        if (existingLane.sessionId) resumeRef = expectedRef;
+        this.#dropLane(laneKey);
+      }
+    } else if (existingLane && !existingLane.closed && existingLane.declaredToolSig !== toolSig) {
       this.#dropLane(laneKey);
     }
 
@@ -590,6 +598,7 @@ export class AgyAcpRunner implements Runner {
       o.signal.removeEventListener("abort", onAbort);
       lane.running = false;
       lane.turn = null;
+      this.#wakeLaneWaiters(laneKey);
       if (!keepWarm) {
         this.#dropLane(laneKey);
       } else if (!lane.closed) {

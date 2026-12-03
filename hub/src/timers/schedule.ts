@@ -8,11 +8,12 @@
 // New: the `check` contract. A job with `check: <cmd>` runs it first (on the local node, /node/v1/exec, injected):
 //   exit 0 + empty stdout → nothing to do, `skipped_by_check`, no model; exit 0 + output → stdout goes into the run;
 //   any other exit → the run happens anyway with the exit code and the first 2 KB of stderr, plus an ops alert ※.
-import { jobsConf, type JobSpec } from "../config/load.ts";
+import { gateConf, jobsConf, type JobSpec } from "../config/load.ts";
 import { all, db, kvGet, kvSet, one, run, tx } from "../db/ambient.ts";
 import { ingest } from "../inbox.ts";
 import { log } from "../log.ts";
 import * as notify from "../notify.ts";
+import { inNightWindow, lastOwnerTs, OWNER_LANES } from "../push/queue.ts";
 import { localStamp, parseLocal } from "../time.ts";
 import type { TurnContext } from "../turn.ts";
 import { OWNER_DM_KEY, OWNER_DM_LANE } from "../channels/feishu/state.ts";
@@ -20,11 +21,70 @@ import { classifyUpstream, failureText, nextAttempt, retryDeadline } from "../re
 import { redact } from "../tools/redact.ts";
 
 const TICK_MS = 30_000;
-const GRACE_MS = 15 * 60_000;
+const MIN = 60_000;
+const GRACE_MS = 15 * MIN;
+const RECENT_TOPIC_MS = 30 * MIN;
 export const OWNER_LANE = OWNER_DM_LANE;
 export const CONSOLE_MAIN_LANE = "console:main";
 const CHECK_STDERR = 2048;
 const BROKE = "出错了，这一轮没跑成";
+
+export interface DeferredState {
+  orig_due: number;
+  deferred_until: number;
+  count: number;
+  reason: string;
+  lane: string;
+  last_active: number;
+}
+
+const deferredKey = (name: string) => `job.${name}.deferred`;
+const isUrgentJob = (j: JobSpec) => j.urgent === true;
+
+function readDeferred(name: string): DeferredState | undefined {
+  const raw = kvGet(deferredKey(name));
+  if (!raw) return undefined;
+  try {
+    const v = JSON.parse(raw) as Partial<DeferredState> | null;
+    if (!v || typeof v.orig_due !== "number" || typeof v.deferred_until !== "number" || typeof v.count !== "number") return undefined;
+    return {
+      orig_due: v.orig_due,
+      deferred_until: v.deferred_until,
+      count: v.count,
+      reason: typeof v.reason === "string" ? v.reason : "",
+      lane: typeof v.lane === "string" ? v.lane : OWNER_LANE,
+      last_active: typeof v.last_active === "number" ? v.last_active : 0,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function buildTopicBoundaryNote(o: {
+  deferred?: DeferredState;
+  maxDelayReached?: boolean;
+  targetLastActive: number;
+  now: number;
+}): { note?: string; meta?: Record<string, unknown> } {
+  const recentOnTarget = o.targetLastActive > 0 && o.now - o.targetLastActive <= RECENT_TOPIC_MS;
+  if (!o.deferred && !o.maxDelayReached && !recentOnTarget) return {};
+  const origLabel = o.deferred ? localStamp(o.deferred.orig_due).slice(11, 16) : undefined;
+  let note: string;
+  if (o.maxDelayReached) {
+    note = `【话题边界提示：用户近期会话持续活跃，本定时任务${origLabel ? `原定 ${origLabel}，` : ""}已达最大推迟上限于现在触发。请用清晰轻巧的话题切换另起一段，不要延续或混入刚才的对话内容，避免串台。】`;
+  } else if (o.deferred) {
+    note = `【话题边界提示：用户刚结束另一段对话，本定时任务原定 ${origLabel}，已顺延至安静窗口后触发。请另起自然过渡开启本话题，不要延续或混入刚才的对话内容，避免串台。】`;
+  } else {
+    note = "【话题边界提示：用户近期刚在这条会话聊过另一段内容，目前已安静满窗口。请另起自然过渡开启本定时话题，不要延续或混入刚才的对话内容，避免串台。】";
+  }
+  const meta: Record<string, unknown> = {
+    deferred: !!o.deferred,
+    ...(o.deferred ? { orig_due: o.deferred.orig_due, deferred_count: o.deferred.count } : {}),
+    ...(o.maxDelayReached ? { max_delay_reached: true } : {}),
+    ...(o.targetLastActive > 0 ? { last_active: o.targetLastActive } : {}),
+  };
+  return { note, meta };
+}
 
 /** what the jobs page and Sentinel show of an error: one line, no keys */
 const errLine = (e: unknown) => redact(String((e as Error)?.message ?? e)).split("\n")[0]!.slice(0, 200);
@@ -91,6 +151,10 @@ export interface SchedulerOpts {
   texts?: Record<string, EventText>;
   hooks?: SchedulerHooks;
   check?: CheckRunner;
+  /** whether a lane currently has an active run in memory (Dispatcher.activeRun); DB runs.status='running' is also checked */
+  replying?: (lane: string) => boolean;
+  /** wall-clock override for deterministic tests; defaults to Date.now */
+  now?: () => number;
 }
 
 const enabledJobs = () => Object.fromEntries(Object.entries(jobsConf()).filter(([, j]) => j.enabled !== false));
@@ -105,6 +169,8 @@ export class Scheduler {
   start() { this.#timer = setInterval(() => this.tick(), TICK_MS); this.tick(); }
   stop() { clearInterval(this.#timer); }
 
+  #now() { return this.#o.now?.() ?? Date.now(); }
+
   /** the hooks are bookkeeping: they must not stop a job, and a throw inside the interval would take the hub down */
   #hook<T>(what: string, f: () => T): T | undefined {
     try { return f(); } catch (e) { log("timer", `${what} hook failed`, { err: String((e as Error)?.message ?? e).slice(0, 300) }); return undefined; }
@@ -117,17 +183,24 @@ export class Scheduler {
     const sig = JSON.stringify(jobs);
     if (sig === this.#synced) return;
     this.#synced = sig;
+    const now = this.#now();
     tx(() => {
       const rows = all("SELECT * FROM timers WHERE kind='schedule' AND status='pending'");
-      for (const r of rows) if (!jobs[r.job]) run("UPDATE timers SET status='cancelled' WHERE id=?", r.id);
+      for (const r of rows) {
+        if (!jobs[r.job]) {
+          run("UPDATE timers SET status='cancelled' WHERE id=?", r.id);
+          run("DELETE FROM kv WHERE k=?", deferredKey(String(r.job)));
+        }
+      }
       for (const [name, j] of Object.entries(jobs)) {
         const spec = JSON.stringify(j);
         const cur = rows.find((r) => r.job === name);
         if (cur && cur.cron === spec) continue;
-        const due = nextDue(j);
+        run("DELETE FROM kv WHERE k=?", deferredKey(name));
+        const due = nextDue(j, now);
         if (!due) { log("timer", "bad job spec, ignored", { job: name }); if (cur) run("UPDATE timers SET status='cancelled' WHERE id=?", cur.id); continue; }
         if (cur) run("UPDATE timers SET cron=?, due_at=? WHERE id=?", spec, due, cur.id);
-        else run("INSERT INTO timers(kind, lane, cron, job, due_at, created_by, ts) VALUES(?,?,?,?,?,?,?)", "schedule", j.lane ?? OWNER_LANE, spec, name, due, "jobs.yaml", Date.now());
+        else run("INSERT INTO timers(kind, lane, cron, job, due_at, created_by, ts) VALUES(?,?,?,?,?,?,?)", "schedule", j.lane ?? OWNER_LANE, spec, name, due, "jobs.yaml", now);
       }
     });
     log("timer", "jobs synced", { jobs: Object.keys(jobs).length });
@@ -136,7 +209,7 @@ export class Scheduler {
   tick() {
     try { this.syncJobs(); } catch (e) { log("timer", "jobs.yaml sync failed", { err: String((e as Error)?.message ?? e) }); }
     this.#hook("beforeTick", () => this.#o.hooks?.beforeTick?.());
-    const now = Date.now();
+    const now = this.#now();
     const due = all("SELECT * FROM timers WHERE status='pending' AND due_at<=? ORDER BY due_at LIMIT 50", now);
     // §底4.3: events waiting out an upstream failure, and code jobs doing the same
     let fired = !!one("SELECT 1 FROM inbox WHERE status='received' AND not_before IS NOT NULL AND not_before<=? LIMIT 1", now);
@@ -167,27 +240,182 @@ export class Scheduler {
 
   #last(name: string, o: Record<string, unknown>) { kvSet(`job.${name}.last`, JSON.stringify(o)); }
 
+  /**
+   * Inspect live activity on the target lane and owner main lanes (§触1.1 / #119):
+   * - `busy`: any running run in memory (`replying`) or DB (`runs.status='running'`)
+   * - `lastActive`: most recent owner turn (inbox/messages) or finished run across target + owner main lanes
+   * - `targetLastActive`: most recent owner turn or finished run specifically on the target lane (for topic boundary hints)
+   */
+  #laneActivity(lane: string, now: number): { busy: boolean; lastActive: number; targetLastActive: number } {
+    const lanes = [...new Set([lane, ...OWNER_LANES])];
+    const qs = lanes.map(() => "?").join(",");
+    const busy = (this.#o.replying ? lanes.some((l) => this.#o.replying!(l)) : false)
+      || !!one(`SELECT 1 FROM runs WHERE status='running' AND lane IN (${qs}) LIMIT 1`, ...lanes);
+    const lastInboxOwner = lastOwnerTs(db(), now);
+    const lastOwnerMsg = Number(one(`SELECT MAX(ts) AS t FROM messages WHERE lane IN (${qs}) AND sender_kind='owner' AND ts<=?`, ...lanes, now)?.t ?? 0);
+    const lastRunEnded = Number(one(`SELECT MAX(ended) AS t FROM runs WHERE lane IN (${qs}) AND status!='running' AND ended IS NOT NULL AND ended<=?`, ...lanes, now)?.t ?? 0);
+    const lastActive = Math.max(lastInboxOwner, lastOwnerMsg, lastRunEnded);
+
+    const targetInboxOwner = Number(one(
+      `SELECT MAX(ts) AS t FROM inbox WHERE lane=? AND kind IN ('user','command') AND status!='dropped' AND ts<=?
+         AND ((device_id IS NOT NULL AND device_id != '') OR json_extract(payload_json, '$.owner') = 1)`,
+      lane, now,
+    )?.t ?? 0);
+    const targetOwnerMsg = Number(one("SELECT MAX(ts) AS t FROM messages WHERE lane=? AND sender_kind='owner' AND ts<=?", lane, now)?.t ?? 0);
+    const targetRunEnded = Number(one("SELECT MAX(ended) AS t FROM runs WHERE lane=? AND status!='running' AND ended IS NOT NULL AND ended<=?", lane, now)?.t ?? 0);
+    const targetLastActive = Math.max(targetInboxOwner, targetOwnerMsg, targetRunEnded);
+    return { busy, lastActive, targetLastActive };
+  }
+
   #fireJob(t: Record<string, any>, now: number): boolean {
     const j: JobSpec = JSON.parse(t.cron);
     const name = t.job as string;
-    const next = nextDue(j, Math.max(now, t.due_at));
-    const advance = (outcome: string, more: Record<string, unknown> = {}) => {
+    const rawDeferred = readDeferred(name);
+    const deferred = rawDeferred && rawDeferred.deferred_until === t.due_at ? rawDeferred : undefined;
+    if (rawDeferred && !deferred) run("DELETE FROM kv WHERE k=?", deferredKey(name));
+    const origDue = deferred ? deferred.orig_due : Number(t.due_at);
+    const next = nextDue(j, Math.max(now, origDue));
+    const pushCfg = gateConf().push;
+    const quietMs = Math.max(0, pushCfg.quiet_minutes) * MIN;
+    const maxDelayMs = Math.max(0, pushCfg.max_delay_minutes) * MIN;
+
+    const advance = (outcome: string, more: Record<string, unknown> = {}, logExtra: Record<string, unknown> = {}) => {
+      run("DELETE FROM kv WHERE k=?", deferredKey(name));
       run("UPDATE timers SET due_at=?, fired_at=? WHERE id=?", next ?? now + 86400_000, now, t.id);
-      this.#last(name, { at: now, due: t.due_at, outcome, ...more });
-      log("timer", `job ${outcome}`, { job: name, next: next ? localStamp(next) : null });
+      this.#last(name, { at: now, due: origDue, outcome, ...more });
+      log("timer", `job ${outcome}`, { job: name, next: next ? localStamp(next) : null, ...logExtra });
     };
-    if (now - t.due_at > GRACE_MS) { advance("missed"); this.#notRun(name, j, t.due_at, "主当时不在线，错过了"); return false; }
+
+    // Active quiet-window deferrals must not be falsely dropped as `missed` when total deferral exceeds GRACE_MS (15m).
+    const isMissed = deferred
+      ? now - t.due_at > GRACE_MS && now > origDue + maxDelayMs + GRACE_MS
+      : now - t.due_at > GRACE_MS;
+    if (isMissed) {
+      advance("missed", deferred ? { orig_due: origDue, deferred_count: deferred.count } : {});
+      this.#notRun(name, j, origDue, "主当时不在线，错过了");
+      return false;
+    }
+
     const texts = this.#o.texts ?? {}, h = this.#o.handlers?.[j.do];
     const isEvent = j.do === "event" || j.do === "morning" || !!texts[j.do];
     if (!isEvent && !h) { advance(`no handler for do: ${j.do}`); return false; }
     if (this.#busy.has(name) || (isEvent && one("SELECT 1 FROM inbox WHERE source='job' AND source_msg_id LIKE ? AND status IN ('received','processing')", `${name}:%`))) {
-      advance("skipped"); this.#notRun(name, j, t.due_at, "上一轮还没结束，这一轮跳过了"); return false;
+      advance("skipped");
+      this.#notRun(name, j, origDue, "上一轮还没结束，这一轮跳过了");
+      return false;
     }
-    if (j.check) { advance("checking"); void this.#checkThenFire(name, j, t.due_at, next); return false; }
-    if (!isEvent) { advance("started"); this.#startHandler(name, j, h!, t.due_at, now, 0, retryDeadline(t.due_at, next, j.retry_hours)); return false; }
-    const { outcome, ...more } = this.#tryEvent(name, j, `${name}:${t.due_at}`, now, j.quota ?? (j.do === "event"));
-    advance(outcome, more);
-    if (outcome !== "fired") this.#notRun(name, j, t.due_at, whyNot(outcome));
+
+    let topicHint: string | undefined;
+    const eventExtra: Record<string, unknown> = {};
+    const auditMore: Record<string, unknown> = {};
+
+    if (isEvent && !isUrgentJob(j)) {
+      const turn = ownerTurn(`job@${name}`);
+      const lane = j.lane ?? turn.lane ?? CONSOLE_MAIN_LANE;
+      const deadline = origDue + maxDelayMs;
+
+      // Crossed into the night quiet window due to deferral (§触1.1): record clearly and skip this cycle.
+      if (deferred && !inNightWindow(origDue) && inNightWindow(now)) {
+        const reason = `因会话活跃推迟后已跨入夜间静默（${pushCfg.night.from}），本轮跳过`;
+        advance(
+          "deferred_night",
+          { orig_due: origDue, deferred_count: deferred.count, reason },
+          { lane, orig_due: localStamp(origDue), deferred_count: deferred.count, reason },
+        );
+        this.#notRun(name, j, origDue, reason);
+        return false;
+      }
+
+      const { busy, lastActive, targetLastActive } = this.#laneActivity(lane, now);
+      const inQuietWait = busy || (quietMs > 0 && lastActive > 0 && now - lastActive < quietMs);
+      let maxDelayReached = false;
+
+      if (inQuietWait) {
+        if (now < deadline) {
+          const rawTarget = busy
+            ? Math.max(now, lastActive) + Math.max(quietMs, TICK_MS)
+            : lastActive + quietMs;
+          const deferredUntil = Math.min(rawTarget, deadline);
+          const count = (deferred?.count ?? 0) + 1;
+          const hhmm = localStamp(deferredUntil).slice(11, 16);
+          const reason = busy
+            ? `因会话正在进行中，推迟至 ${hhmm} 触发`
+            : `因会话刚活跃，推迟至 ${hhmm} 触发`;
+          const state: DeferredState = {
+            orig_due: origDue,
+            deferred_until: deferredUntil,
+            count,
+            reason,
+            lane,
+            last_active: lastActive || now,
+          };
+          kvSet(deferredKey(name), JSON.stringify(state));
+          run("UPDATE timers SET due_at=? WHERE id=?", deferredUntil, t.id);
+          this.#last(name, {
+            at: now,
+            due: origDue,
+            orig_due: origDue,
+            outcome: "deferred",
+            deferred_until: deferredUntil,
+            deferred_count: count,
+            reason,
+          });
+          log("timer", "job deferred", {
+            job: name,
+            lane,
+            busy,
+            orig_due: localStamp(origDue),
+            deferred_until: localStamp(deferredUntil),
+            deferred_count: count,
+            reason,
+          });
+          return false;
+        }
+        // Reached max_delay_minutes ceiling:
+        // - If a run is still actively executing on the lane, avoid colliding and close deterministically.
+        // - If no run is currently executing, fire at the ceiling with a clear topic-switch boundary note so the job isn't lost.
+        if (busy) {
+          const reason = "已达最大推迟上限且会话仍在进行中，本轮跳过";
+          advance(
+            "deferred_expired",
+            { orig_due: origDue, deferred_count: deferred?.count ?? 0, max_delay_reached: true, reason },
+            { lane, orig_due: localStamp(origDue), deferred_count: deferred?.count ?? 0, reason },
+          );
+          this.#notRun(name, j, origDue, reason);
+          return false;
+        }
+        maxDelayReached = true;
+      }
+
+      const boundary = buildTopicBoundaryNote({ deferred, maxDelayReached, targetLastActive, now });
+      if (boundary.note) topicHint = boundary.note;
+      if (boundary.meta) eventExtra.topic_boundary = boundary.meta;
+      if (deferred || maxDelayReached) {
+        auditMore.orig_due = origDue;
+        if (deferred) {
+          auditMore.deferred_count = deferred.count;
+          auditMore.deferred_ms = Math.max(0, now - origDue);
+        }
+        if (maxDelayReached) {
+          auditMore.max_delay_reached = true;
+          auditMore.reason = "已达最大推迟上限，按上限补发";
+        }
+      }
+    }
+
+    if (j.check) {
+      advance("checking", auditMore);
+      void this.#checkThenFire(name, j, origDue, next, eventExtra, topicHint, auditMore);
+      return false;
+    }
+    if (!isEvent) {
+      advance("started");
+      this.#startHandler(name, j, h!, origDue, now, 0, retryDeadline(origDue, next, j.retry_hours));
+      return false;
+    }
+    const { outcome, ...more } = this.#tryEvent(name, j, `${name}:${origDue}`, now, j.quota ?? (j.do === "event"), eventExtra, topicHint);
+    advance(outcome, { ...auditMore, ...more }, deferred ? { orig_due: localStamp(origDue), deferred_count: deferred.count } : {});
+    if (outcome !== "fired") this.#notRun(name, j, origDue, whyNot(outcome));
     return outcome === "fired";
   }
 
@@ -198,17 +426,18 @@ export class Scheduler {
   }
 
   /** #putEvent with a throw (building the text, say) as the outcome `failed`: out of the tick it would take the hub down, and the jobs page has to show it */
-  #tryEvent(name: string, j: JobSpec, key: string, now: number, quota: boolean, extra: Record<string, unknown> = {}): { outcome: string; err?: string } {
-    try { return { outcome: this.#putEvent(name, j, key, now, quota, extra) }; }
+  #tryEvent(name: string, j: JobSpec, key: string, now: number, quota: boolean, extra: Record<string, unknown> = {}, topicHint?: string): { outcome: string; err?: string } {
+    try { return { outcome: this.#putEvent(name, j, key, now, quota, extra, topicHint) }; }
     catch (e) { return { outcome: "failed", err: this.#failed(name, e) }; }
   }
 
   /** an event job's inbox row; returns the outcome */
-  #putEvent(name: string, j: JobSpec, key: string, now: number, quota: boolean, extra: Record<string, unknown> = {}): string {
+  #putEvent(name: string, j: JobSpec, key: string, now: number, quota: boolean, extra: Record<string, unknown> = {}, topicHint?: string): string {
     const texts = this.#o.texts ?? {};
-    const text = texts[j.do] ? texts[j.do]!(name, j) : j.text;
+    const rawText = texts[j.do] ? texts[j.do]!(name, j) : j.text;
     const turn = ownerTurn(`job@${name}`);
-    if (!text) return "nothing to say";
+    if (!rawText) return "nothing to say";
+    const text = topicHint ? `${topicHint}\n\n${rawText}` : rawText;
     const lane = j.lane ?? turn.lane ?? CONSOLE_MAIN_LANE;
     const opened = this.#hook("opened", () => this.#o.hooks?.opened?.(name, j, key));
     ingest(db(), { lane, kind: "timer", source: "job", source_msg_id: key, turn: { ...turn, lane },
@@ -216,28 +445,37 @@ export class Scheduler {
     return "fired";
   }
 
-  async #checkThenFire(name: string, j: JobSpec, due: number, next: number | undefined) {
+  async #checkThenFire(
+    name: string,
+    j: JobSpec,
+    due: number,
+    next: number | undefined,
+    eventExtra: Record<string, unknown> = {},
+    topicHint?: string,
+    lastExtra: Record<string, unknown> = {},
+  ) {
     this.#busy.add(name);
     let extra: Record<string, unknown>;
     try {
       const r = this.#o.check ? await this.#o.check(j.check!) : { code: -1, stdout: "", stderr: "本机节点没接上，check 没法跑" };
-      if (r.code === 0 && !r.stdout.trim()) { this.#last(name, { at: Date.now(), due, outcome: "skipped_by_check" }); return; }
-      if (r.code === 0) extra = { check: { out: r.stdout } };
+      if (r.code === 0 && !r.stdout.trim()) { this.#last(name, { at: this.#now(), due, ...lastExtra, outcome: "skipped_by_check" }); return; }
+      if (r.code === 0) extra = { ...eventExtra, check: { out: r.stdout } };
       else {
-        extra = { check: { broken: true, code: r.code, stderr: r.stderr.slice(0, CHECK_STDERR) } };
+        extra = { ...eventExtra, check: { broken: true, code: r.code, stderr: r.stderr.slice(0, CHECK_STDERR) } };
         void notify.admin(`**定时任务的 check 坏了**：${name}（退出码 ${r.code}）。这一轮照常跑了，把错误带进去了。`);
       }
     } catch (e) {
-      extra = { check: { broken: true, code: -1, stderr: String((e as Error)?.message ?? e).slice(0, CHECK_STDERR) } };
+      extra = { ...eventExtra, check: { broken: true, code: -1, stderr: String((e as Error)?.message ?? e).slice(0, CHECK_STDERR) } };
       void notify.admin(`**定时任务的 check 坏了**：${name}（没跑起来）。这一轮照常跑了。`);
     } finally { this.#busy.delete(name); }
     const h = this.#o.handlers?.[j.do];
     if (h && !(j.do === "event" || j.do === "morning" || this.#o.texts?.[j.do])) {
-      this.#startHandler(name, j, h, due, Date.now(), 0, retryDeadline(due, next, j.retry_hours));
+      this.#startHandler(name, j, h, due, this.#now(), 0, retryDeadline(due, next, j.retry_hours));
       return;
     }
-    const r = this.#tryEvent(name, j, `${name}:${due}`, Date.now(), j.quota ?? (j.do === "event"), extra);
-    this.#last(name, { at: Date.now(), due, ...r });
+    const now = this.#now();
+    const r = this.#tryEvent(name, j, `${name}:${due}`, now, j.quota ?? (j.do === "event"), extra, topicHint);
+    this.#last(name, { at: now, due, ...lastExtra, ...r });
     if (r.outcome === "fired") this.#o.onFire?.();
     else this.#notRun(name, j, due, whyNot(r.outcome));
   }

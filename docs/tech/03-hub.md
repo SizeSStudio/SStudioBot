@@ -179,6 +179,7 @@ interface OutboxRow { id; approval_id; run_id; lane; channel; kind: "text" | "ca
 ## timers 和 Sentinel（§底4）
 
 - 30 秒一次：到期的投 `timer` 事件（去重 `timer_id:due_at`），定时器自己不起 run。停机错过的记 `missed`，上一次还在跑记 `skipped`。
+- **非紧急定时对话静默窗口（#119）**：`isEvent` 路径中未标 `urgent: true` 的定时对话（`review_day/week/month`、`morning`、普通 `event`）触发前检查目标 lane 与主会话是否有 running run（`replying` + `runs.status='running'`）或距最近用户发言（复用 `push/queue.ts` `lastOwnerTs` 与 `messages`）/ 刚结束的 run 不足 `gate.yaml` `push.quiet_minutes`；活跃期内把原定时间落 kv `job.<name>.deferred` 并顺延 `timers.due_at`（上限 `orig_due + max_delay_minutes`，合法顺延期内不受 15 分钟 `GRACE_MS` 误判 `missed`），写 `job.<name>.last`（`outcome: "deferred"` 及 `reason`）与结构化日志；静默满窗口后以 `${name}:${orig_due}` 补发、清 `deferred` 并注入话题边界提示（文本 + `payload.topic_boundary`）；到上限若 lane 无运行中 run 则按上限补发，仍有运行中 run 则记 `deferred_expired` 调 `notRun`，顺延跨入 `inNightWindow`（`push.night`）则记 `deferred_night` 调 `notRun`。`syncJobs()` 取消或修改任务 spec 时清理陈旧 `job.<name>.deferred`。
 - 主是唯一的调度器：任务的续跑、CI 查询、空闲释放、worktree 扫描都是 `timers` 的 `kind=task` 行，到点给节点发单次指令（04 tasks 节）。
 - **`check` 契约**（新，旧代码没有）：job 写 `check: <命令>`，到点在本机节点 `/node/v1/exec` 跑。
   - 退出 0 且 stdout 为空 → 没事，记 `skipped_by_check`，不叫模型。

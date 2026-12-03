@@ -20,7 +20,7 @@ import type { FcmResult, FcmSender } from "./fcm.ts";
 
 const MIN = 60_000, DAY = 86_400_000;
 const OPEN = "('wait','counted','night','sent')";
-const OWNER_LANES = ["console:main", "feishu:dm:owner"];
+export const OWNER_LANES: readonly string[] = ["console:main", "feishu:dm:owner"];
 
 export interface PushItem {
   cat: string;
@@ -71,19 +71,28 @@ export function nightEnd(now: number): number {
   return at > now ? at : wallTime(Number(s.slice(0, 4)), Number(s.slice(5, 7)), Number(s.slice(8, 10)) + 1, Math.floor(t / 60), t % 60);
 }
 
-/** my last line on any end (a turn I typed) */
-export function lastOwnerTs(db: Db): number {
+/** Whether wall-clock time `at` falls inside gate.yaml push.night [from, to). Equal endpoints mean no night window. */
+export function inNightWindow(at: number): boolean {
+  const n = gateConf().push.night, f = hhmm(n.from), t = hhmm(n.to);
+  if (f === t) return false;
+  const m = minuteOf(at);
+  return f < t ? m >= f && m < t : m >= f || m < t;
+}
+
+/** my last line on any end (a turn I typed), ignoring dropped inputs and optional future timestamps */
+export function lastOwnerTs(db: Db, upTo?: number): number {
   return Number(db.one<{ t: number | null }>(
-    `SELECT MAX(ts) AS t FROM inbox WHERE kind IN ('user','command')
-       AND ((device_id IS NOT NULL AND device_id != '') OR json_extract(payload_json, '$.owner') = 1)`)?.t ?? 0);
+    `SELECT MAX(ts) AS t FROM inbox WHERE kind IN ('user','command') AND status != 'dropped'
+       AND ((device_id IS NOT NULL AND device_id != '') OR json_extract(payload_json, '$.owner') = 1)${upTo !== undefined ? " AND ts <= ?" : ""}`,
+    ...(upTo !== undefined ? [upTo] : []),
+  )?.t ?? 0);
 }
 
 /** 22:30–08:00 in my timezone, unless I wrote at night in the last awake_minutes (then it is day for me) */
 export function isNight(db: Db, now: number): boolean {
-  const n = gateConf().push.night, m = minuteOf(now), f = hhmm(n.from), t = hhmm(n.to);
-  const inside = f < t ? m >= f && m < t : m >= f || m < t;
-  if (!inside) return false;
-  return now - lastOwnerTs(db) >= n.awake_minutes * MIN;
+  if (!inNightWindow(now)) return false;
+  const n = gateConf().push.night;
+  return now - lastOwnerTs(db, now) >= n.awake_minutes * MIN;
 }
 
 // ───────── 省心 (§寸6) ─────────
@@ -270,7 +279,7 @@ export class Push {
     const ease = easeOf(db, now).on;
     const present = this.presence.present(now), viewing = this.presence.viewing(now);
     const night = isNight(db, now);
-    const quiet = now - lastOwnerTs(db) >= g.push.quiet_minutes * MIN;
+    const quiet = now - lastOwnerTs(db, now) >= g.push.quiet_minutes * MIN;
     const send: { r: Row; fcm: boolean }[] = [];
     db.tx(() => {
       let used = usedToday(db, now);

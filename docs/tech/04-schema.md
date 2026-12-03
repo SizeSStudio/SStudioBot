@@ -365,7 +365,7 @@ CREATE INDEX timers_task ON timers(task_id, status) WHERE task_id IS NOT NULL;
 ```sql
 CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT) STRICT, WITHOUT ROWID;
 ```
-- 照旧用的键：`job.<name>.last`、`job.<name>.retry`、`dream.*`、`quiet.held`、`matter_review.*`、`self.changes`、`seed.state`、`observer.*`、`sentinel.*`、`improve.last_run`、`source.<id>.*`、`task.seq`、`triage.notified_at`、`release.*`、`graph.built`、`upgrade.lens_jobs`、`groupcard:<msgid>`。
+- 照旧用的键：`job.<name>.last`、`job.<name>.retry`、`job.<name>.deferred`（#119：非紧急定时对话因会话活跃顺延时的 `{orig_due, deferred_until, count, reason, lane, last_active}`，补发/跳过/改配后清除）、`dream.*`、`quiet.held`、`matter_review.*`、`self.changes`、`seed.state`、`observer.*`、`sentinel.*`、`improve.last_run`、`source.<id>.*`、`task.seq`、`triage.notified_at`、`release.*`、`graph.built`、`upgrade.lens_jobs`、`groupcard:<msgid>`。
 - W5d 加：`task.profile:<id>` = 任务种类（`lens`；没有这个键就是普通任务，不加列 ※）；`task.tc:<id>:<attempt>:<call>` = 种类任务一次工具调用的回答（节点重发时照回，不再跑）；`dream.last` = 上一晚（几晚没发出去就累加）的 `DreamRes.last` 形状，多带 `candidates`、`paths`；`dream.last_at` = 读 journal 读到哪儿（ms）。
 - W6a 加（`sbot import`，09）：`import.plan`（最近一次 plan，run 照它的窗口和估算）、`import.run`（run 的状态和进度）、`import.carry.done`、`import.reapplied`（`[{old_id, new_id}]`）、`import.mail.<源>.<文件夹>`、`import.source.<源>.*`（各自的续跑游标）。W6b 加：`import.held`（`{n, items:[{at, text}]}`，导入里压下的管理通知，留最近 100 条、每条前 1000 字；`import status` 列）。
 - W3 加：`ease` = `{on, since}`（省心，§寸6；只有 push 写，同事务显式发 `ease` 实体 ※；切换另记 `config_changes`，`file = ease`）；`ease.asked` = 第 3 天问过的那次省心的 `since` ※（一次省心只问一次）。

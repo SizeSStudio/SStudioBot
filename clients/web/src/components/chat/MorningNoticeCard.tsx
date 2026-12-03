@@ -5,6 +5,7 @@
 import { useId, useMemo, useState } from 'react'
 import type { MorningRes } from '../../../../../protocol/api/ledgers.ts'
 import { Icon } from '../../lib/icons.tsx'
+import { openReflectCompare } from '../../lib/reflect-compare.ts'
 import type { InspectorSelection } from '../../lib/workbench.ts'
 import { buildMorningViewModel } from './morning.ts'
 
@@ -179,6 +180,19 @@ export function MorningNoticeCard({ data, onSelect }: MorningNoticeCardProps) {
                 ) : null}
               </div>
             ) : null}
+
+            {/* 跳转回看按日对照轻链接（US-26，零侵入 ChatView/App） */}
+            <div className="pt-2 border-t border-[var(--border-subtle)]/80 flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-[var(--ink-tertiary)]">晚间可与当日真实轨迹并排互参</span>
+              <button
+                type="button"
+                data-testid="morning-jump-compare"
+                onClick={() => openReflectCompare(model.date)}
+                className="text-[var(--accent)] hover:underline underline-offset-2 font-medium shrink-0"
+              >
+                去回看对照 →
+              </button>
+            </div>
           </div>
         ) : null}
       </section>

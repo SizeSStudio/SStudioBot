@@ -135,20 +135,21 @@ test("setSecret: the op forgets the value once the hub answered, refused or not"
   void p2;
 });
 
-test("setSecret dropped before an answer goes out again with the same id, then is forgotten", async () => {
+test("setSecret dropped before an answer fails immediately, zeroes body, and never resends on reconnect", async () => {
   const { conn, writes, a } = setup();
   const p = a.setSecret("DEMO_KEY", "fictional-value-4");
   const id = conn.sent[0]!.client_op_id!;
   conn.drop();
-  await flush();
+  const out = await p;
+  assert.equal(out.ok, false);
+  assert.equal(out.status, 0);
+  assert.equal(out.error, "disconnected");
+  assert.equal(writes.op(id)?.state, "failed");
+  assert.equal(writes.op(id)?.body, null);
+  assert.ok(!JSON.stringify(writes.op(id) ?? {}).includes("fictional-value-4"));
   conn.reconnect();
   await flush();
-  assert.equal(conn.sent.length, 2);
-  assert.equal(conn.sent[1]!.client_op_id, id);
-  conn.answer(1, 200, { name: "DEMO_KEY", set: true, replaced: false }, 11);
-  await flush();
-  assert.ok(!JSON.stringify(writes.op(id) ?? {}).includes("fictional-value-4"));
-  void p;
+  assert.equal(conn.sent.length, 1);
 });
 
 test("clear() (unpairing) leaves no secret body behind", async () => {

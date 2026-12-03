@@ -100,7 +100,7 @@ export function renderSystemOverviewSvg(snap: ArchSnapshot): string {
   const hubSub = snap.architecture.subsystems.find((s) => s.id === "hub");
   const kbSub = snap.architecture.subsystems.find((s) => s.id === "kb");
   const hubRoutes = hubSub?.apiRoutes ?? snap.totals.apiRoutes;
-  const hubTables = hubSub?.sqlTables ?? 57;
+  const hubTables = hubSub?.sqlTables ?? 59;
   const kbTables = kbSub?.sqlTables ?? 12;
   const protoIn = edgeTotal(snap, "protocol");
   const violOk = snap.totals.importViolations === 0;
@@ -271,7 +271,7 @@ export function renderSystemOverviewSvg(snap: ArchSnapshot): string {
   <g class="svg-click" data-jump-sub="protocol" role="button" tabindex="0" aria-label="查看 Protocol 线协议底座">
     <rect x="14" y="454" width="1132" height="56" rx="12" fill="var(--bg-surface)" stroke="${violOk ? "var(--accent)" : "var(--danger)"}" stroke-width="1.6"/>
     <text x="32" y="478" font-size="13.5" font-weight="700" fill="var(--ink-primary)">Protocol 共享线协议底座 (protocol/)</text>
-    <text x="32" y="497" font-size="11" fill="var(--ink-secondary)">Noise IK 加密 · Envelope 最小信封 · 512KiB 帧分片 · 319+ /api/v1 &amp; /node/v1 只增 Schema · 零运行态</text>
+    <text x="32" y="497" font-size="11" fill="var(--ink-secondary)">Noise NK 加密（Noise_NK_25519_ChaChaPoly_SHA256）· Envelope 最小信封 · 512KiB 帧分片 · 342+ /api/v1 &amp; /node/v1 只增 Schema · 零运行态</text>
     <rect x="816" y="468" width="314" height="28" rx="7" fill="${violOk ? "var(--ok-soft)" : "var(--danger-soft)"}"/>
     <text x="973" y="486" text-anchor="middle" font-size="11" font-family="var(--font-mono)" font-weight="600" fill="${violOk ? "var(--ok)" : "var(--danger)"}">${esc(unitMetricLine(snap, "protocol"))} · ${protoIn} 条单向依赖 · ${snap.totals.importViolations} 违规</text>
   </g>

@@ -70,6 +70,35 @@ export interface ApiDeps {
   itself?: { status?: Omit<StatusDeps, "db" | "blobs">; writes?: Omit<ItselfWriteDeps, "db" | "blobs"> };
   /** the KB node (#107 matter timeline); missing: the timeline has the hub's own strands only */
   kbNodes?: KbNodeTransport;
+  /** low-frequency route hit telemetry (ARCH-05); flushed to kv on interval, threshold, or stop() */
+  routeHits?: { flushEveryMs?: number; flushThreshold?: number };
+}
+
+export const ROUTE_HITS_KV_KEY = "api.route_hits";
+export interface RouteHitsSnapshot {
+  version: 1;
+  updated_at: number;
+  hits: Record<string, number>;
+}
+
+const ROUTE_HITS_FLUSH_MS = 60_000;
+const ROUTE_HITS_FLUSH_THRESHOLD = 100;
+const ROUTE_HITS_MAX_KEYS = 512;
+
+/** Normalize a registered regex route pattern into a static template without dynamic values or query strings. */
+export function normalizeRouteTemplate(raw: string): string {
+  const pathOnly = raw.split("?", 1)[0] ?? raw;
+  return pathOnly
+    .replace(/\(t\\d\{[^}]+\}\)/g, ":taskId")
+    .replace(/\(\\d\{[^}]+\}\)/g, ":id")
+    .replace(/\(\[0-9a-f\]\{[^}]+\}\)/g, ":sha")
+    .replace(/\(\[a-z\]\[a-z0-9_-\]\{[^}]+\}\\\.yaml\)/g, ":file")
+    .replace(/\(\[a-z\]\{[^}]+\}\)/g, ":tier")
+    .replace(/\(\[A-Za-z0-9_:\-]+\{[^}]+\}\)/g, ":id")
+    .replace(/\(\[A-Za-z0-9_\-]+\{[^}]+\}\)/g, ":id")
+    .replace(/\(\[A-Za-z0-9_]+\{[^}]+\}\)/g, ":id")
+    .replace(/\(\[\^\/\]\{[^}]+\}\)/g, ":id")
+    .replace(/\([^)]+\)/g, ":param");
 }
 
 const TIMELINE_BOOT = 20, PAGE = 50, PAGE_MAX = 200, LIST_MAX = 200;
@@ -88,14 +117,27 @@ export class Api {
   readonly db: Db; readonly blobs: string; readonly pump: Pump; readonly push: Push;
   readonly #d: ApiDeps;
   readonly #authorize: Authorize;
-  readonly #routes: { method: Req["method"]; re: RegExp; fn: Handler }[];
+  readonly #routes: { method: Req["method"]; key: string; re: RegExp; fn: Handler }[];
+  readonly #hitBuffer = new Map<string, number>();
+  readonly #hitFlushMs: number;
+  readonly #hitThreshold: number;
+  #hitPending = 0;
+  #hitFlushQueued = false;
+  #hitTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(d: ApiDeps) {
     this.#d = d; this.db = d.db; this.blobs = d.blobs;
     this.#authorize = d.authorize ?? authorize;
+    this.#hitFlushMs = d.routeHits?.flushEveryMs ?? ROUTE_HITS_FLUSH_MS;
+    this.#hitThreshold = Math.max(1, d.routeHits?.flushThreshold ?? ROUTE_HITS_FLUSH_THRESHOLD);
     this.pump = new Pump(d.db, d.blobs, d.pump);
     this.push = d.push ?? new Push({ db: d.db });
-    const r = (method: Req["method"], path: string, fn: Handler) => ({ method, re: new RegExp(`^${path}$`), fn });
+    const r = (method: Req["method"], path: string, fn: Handler) => ({
+      method,
+      key: `${method} ${normalizeRouteTemplate(path)}`,
+      re: new RegExp(`^${path}$`),
+      fn,
+    });
     this.#routes = [
       r("GET", "/api/v1/meta", () => ({ status: 200, body: this.meta() })),
       r("GET", "/api/v1/status", () => (d.status ? { status: 200, body: d.status() } : bad("no status here", 404))),
@@ -145,6 +187,7 @@ export class Api {
       const m = rt.re.exec(path);
       if (!m) continue;
       if (rt.method !== req.method) { methodOk = true; continue; }
+      this.#recordRouteHit(rt.key);
       // await: a task write waits for its node, and its rejection must land in this catch too
       try { return await rt.fn(req, caller, m); } catch (e) {
         log("api", "handler failed", { path, err: String((e as Error)?.message ?? e).slice(0, 200) });
@@ -154,11 +197,70 @@ export class Api {
     return methodOk ? bad(`${req.method} not allowed on ${path}`, 405) : bad(`no route ${req.method} ${path}`, 404);
   }
 
+  #recordRouteHit(key: string) {
+    // Only pre-normalized static route keys enter memory; query params, bodies, and path values are never stored.
+    if (!this.#hitBuffer.has(key) && this.#hitBuffer.size >= ROUTE_HITS_MAX_KEYS) return;
+    this.#hitBuffer.set(key, (this.#hitBuffer.get(key) ?? 0) + 1);
+    this.#hitPending++;
+    if (this.#hitPending >= this.#hitThreshold && !this.#hitFlushQueued) {
+      this.#hitFlushQueued = true;
+      queueMicrotask(() => {
+        this.#hitFlushQueued = false;
+        this.flushRouteHits();
+      });
+    }
+  }
+
+  /** Best-effort batch flush of buffered normalized route hit counts into kv; never throws. */
+  flushRouteHits(): void {
+    if (this.#hitBuffer.size === 0) return;
+    const batch = new Map(this.#hitBuffer);
+    this.#hitBuffer.clear();
+    this.#hitPending = 0;
+    try {
+      this.db.tx(() => {
+        const raw = this.db.kvGet(ROUTE_HITS_KV_KEY);
+        const hits: Record<string, number> = {};
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw) as Partial<RouteHitsSnapshot>;
+            if (parsed && typeof parsed.hits === "object" && parsed.hits !== null) {
+              for (const [k, v] of Object.entries(parsed.hits)) {
+                if (typeof v === "number" && Number.isFinite(v) && v > 0) hits[k] = Math.trunc(v);
+              }
+            }
+          } catch { /* ignore corrupt prior telemetry and rebuild from this batch */ }
+        }
+        for (const [k, delta] of batch) hits[k] = (hits[k] ?? 0) + delta;
+        const snap: RouteHitsSnapshot = { version: 1, updated_at: Date.now(), hits };
+        this.db.kvSet(ROUTE_HITS_KV_KEY, JSON.stringify(snap));
+      });
+    } catch {
+      // Never affect request handling or shutdown; restore bounded delta for next flush opportunity.
+      for (const [k, delta] of batch) {
+        if (!this.#hitBuffer.has(k) && this.#hitBuffer.size >= ROUTE_HITS_MAX_KEYS) continue;
+        this.#hitBuffer.set(k, (this.#hitBuffer.get(k) ?? 0) + delta);
+        this.#hitPending += delta;
+      }
+    }
+  }
+
   /** The link calls this when a connection closes. */
   closeConn(conn: Conn) { this.pump.close(conn); }
 
-  start() { this.pump.start(); }
-  stop() { this.pump.stop(); }
+  start() {
+    this.pump.start();
+    if (!this.#hitTimer && this.#hitFlushMs > 0) {
+      this.#hitTimer = setInterval(() => this.flushRouteHits(), this.#hitFlushMs);
+      this.#hitTimer.unref?.();
+    }
+  }
+
+  stop() {
+    if (this.#hitTimer) { clearInterval(this.#hitTimer); this.#hitTimer = null; }
+    this.flushRouteHits();
+    this.pump.stop();
+  }
 
   meta(): MetaRes { return { protocol: { current: PROTOCOL.current, min: PROTOCOL.min }, hub_sha: this.#d.hubSha() }; }
 

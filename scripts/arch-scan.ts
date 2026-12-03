@@ -47,6 +47,7 @@ export type ApiRoute = {
 export type SqlTable = {
   name: string;
   db: "hub" | "kb";
+  kind: "table" | "fts5";
   domain: string;
   columns: number;
   file: string;
@@ -105,6 +106,7 @@ export type ArchSnapshot = {
     frozenLines: number;
     apiRoutes: number;
     sqlTables: number;
+    ftsTables: number;
     importViolations: number;
   };
   importProblems: { file: string; spec: string; why: string }[];
@@ -218,8 +220,8 @@ function classifyRouteDomain(path: string): string {
   if (path.startsWith("/node/v1/")) return "节点内部协议";
   if (/^\/api\/v1\/(threads|inputs|runs|stream|presence|reads|ease|devices\/self\/push)/.test(path)) return "对话与实时流";
   if (/^\/api\/v1\/(approvals|tasks|nodes)/.test(path)) return "办事、审批与节点";
-  if (/^\/api\/v1\/(memory|sources|dream)/.test(path)) return "记忆与联邦 KB";
-  if (/^\/api\/v1\/(morning|matters|events|topics|tidy|timeline|notes|persons|relations|graph|imports|body|self|noticings|readings|crosschecks|outlooks|reviews|lens)/.test(path)) return "五环账本与自我";
+  if (/^\/api\/v1\/(memory|sources|dream|kb\/)/.test(path)) return "记忆与联邦 KB";
+  if (/^\/api\/v1\/(morning|matters|events|topics|tidy|timeline|notes|persons|relations|graph|imports|body|self|noticings|readings|crosschecks|disagreements|outlooks|reviews|lenses|lens|suggestions|dismissals)/.test(path)) return "五环账本与自我";
   if (/^\/api\/v1\/(learned|proposals)/.test(path)) return "自我改进 RSI";
   if (/^\/api\/v1\/(connectors|groups)/.test(path)) return "渠道与连接器";
   return "配置、模型与系统";
@@ -298,43 +300,69 @@ function scanRoutes(codeDir: string): ApiRoute[] {
 
 function classifyTableDomain(name: string, db: "hub" | "kb"): string {
   if (db === "kb") return "联邦知识库 KB";
-  if (/^(inbox|runs|run_tokens|sessions|run_items|usage|requests|threads|client_ops|change_log|kv|timers|config_changes)$/.test(name)) return "运行、会话与配置";
+  if (/^(inbox|runs|run_tokens|sessions|run_items|usage|requests|threads|client_ops|change_log|kv|timers|config_changes|action_traces)$/.test(name)) return "运行、会话与配置";
   if (/^(approvals|outbox|push_queue|reads|suggestions)$/.test(name)) return "审批、外发与推送";
   if (/^(tasks|task_sessions|worktrees|task_prs|nodes|devices|device_invites|device_audit)$/.test(name)) return "任务、节点与设备";
-  if (/^(messages|chat_cursors|chats|events|matters|matter_ops|matter_reviews|persons|person_aliases|relations|graph_nodes|graph_edges|raw_sources|pages|imports)$/.test(name)) return "阅读、事项与图谱";
+  if (/^(messages|messages_fts|chat_cursors|chats|events|matters|matter_ops|matter_reviews|matter_kb|persons|person_aliases|relations|graph_nodes|graph_edges|raw_sources|pages|pages_fts|imports)$/.test(name)) return "阅读、事项与图谱";
   return "参、觉、改与 RSI";
 }
 
+const FTS_OPT_RE = /^(content|content_rowid|tokenize|prefix|columnsize|detail)\s*=/i;
+
 function scanSqlTables(codeDir: string): SqlTable[] {
   const tables: SqlTable[] = [];
-  const sources: { file: string; db: "hub" | "kb" }[] = [
-    { file: "hub/src/db/v1.sql", db: "hub" },
-    { file: "kb/src/db.ts", db: "kb" },
-  ];
+  const sources: { file: string; db: "hub" | "kb" }[] = [];
+  const hubDbDir = join(codeDir, "hub/src/db");
+  if (existsSync(hubDbDir)) {
+    const versioned = readdirSync(hubDbDir)
+      .filter((f) => /^v\d+\.sql$/i.test(f))
+      .sort((a, b) => Number(a.slice(1, -4)) - Number(b.slice(1, -4)));
+    for (const f of versioned) sources.push({ file: `hub/src/db/${f}`, db: "hub" });
+  }
+  sources.push({ file: "kb/src/db.ts", db: "kb" });
+
+  const seen = new Set<string>();
   for (const s of sources) {
     const abs = join(codeDir, s.file);
     if (!existsSync(abs)) continue;
     const text = readFileSync(abs, "utf8");
     const lines = text.split("\n");
     for (let i = 0; i < lines.length; i++) {
-      const m = lines[i]!.match(/CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+([a-z_][a-z0-9_]*)\s*\(/i);
+      const line = lines[i]!;
+      const reg = line.match(/CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+([a-z_][a-z0-9_]*)\s*\(/i);
+      const virt = !reg
+        ? line.match(/CREATE\s+VIRTUAL\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+([a-z_][a-z0-9_]*)\s+USING\s+fts5\s*\(/i)
+        : null;
+      const m = reg ?? virt;
       if (!m || !m[1]) continue;
       const name = m[1];
+      const kind: SqlTable["kind"] = virt ? "fts5" : "table";
+      const dedupeKey = `${s.db}:${name}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
       // Count approximate column definitions until closing `);`
       let cols = 0;
-      if (lines[i]!.includes(");")) {
-        cols = Math.max(1, lines[i]!.split(",").length - (lines[i]!.includes("WITHOUT ROWID") ? 1 : 0));
+      if (line.includes(");")) {
+        const inner = line.slice(line.indexOf("(") + 1, line.lastIndexOf(")"));
+        const parts = inner.split(",").map((p) => p.trim()).filter(Boolean);
+        cols = Math.max(
+          1,
+          parts.filter((p) => !(kind === "fts5" && FTS_OPT_RE.test(p)) && !/^(PRIMARY|FOREIGN|UNIQUE|CHECK|CONSTRAINT)\b/i.test(p)).length,
+        );
       } else {
         for (let j = i + 1; j < lines.length; j++) {
           const l = lines[j]!.trim();
           if (l.startsWith(")")) break;
           if (!l || l.startsWith("--") || /^(PRIMARY|FOREIGN|UNIQUE|CHECK|CONSTRAINT)\b/i.test(l)) continue;
+          if (kind === "fts5" && FTS_OPT_RE.test(l)) continue;
           cols++;
         }
       }
       tables.push({
         name,
         db: s.db,
+        kind,
         domain: classifyTableDomain(name, s.db),
         columns: cols,
         file: s.file,
@@ -579,7 +607,8 @@ export function scanArchitecture(codeDir: string, livingDir: string, opts?: Scan
       testLines: units.reduce((s, u) => s + u.testLines, 0),
       frozenLines: frozenUnit.srcLines + frozenUnit.testLines,
       apiRoutes: routes.length,
-      sqlTables: tables.length,
+      sqlTables: tables.filter((t) => t.kind === "table").length,
+      ftsTables: tables.filter((t) => t.kind === "fts5").length,
       importViolations: importProblems.length,
     },
     importProblems,
@@ -615,7 +644,7 @@ if (import.meta.main) {
   writeFileSync(join(livingDir, "arch.html"), html, "utf8");
   console.log(
     `arch-scan: ${snap.git.branch}@${snap.git.shortSha} | active ${snap.totals.activeSrcFiles} files (${snap.totals.activeSrcLines} LOC) | ` +
-    `tests ${snap.totals.testFiles} | routes ${snap.totals.apiRoutes} | tables ${snap.totals.sqlTables} | ` +
+    `tests ${snap.totals.testFiles} | routes ${snap.totals.apiRoutes} | tables ${snap.totals.sqlTables} (+${snap.totals.ftsTables} fts5) | ` +
     `importViolations ${snap.totals.importViolations} | notes ${snap.notes.length} -> ${join(livingDir, "arch.html")}`,
   );
 }

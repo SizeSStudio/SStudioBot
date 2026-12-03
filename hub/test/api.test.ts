@@ -11,7 +11,15 @@ import { openDb, type Db } from "../src/db/db.ts";
 import { putBlob } from "../src/blobs.ts";
 import { ingest } from "../src/inbox.ts";
 import { itemEnd, itemStart } from "../src/items.ts";
-import { createApi, type Api, type Conn, type DispatchCaller } from "../src/api/index.ts";
+import {
+  createApi,
+  normalizeRouteTemplate,
+  ROUTE_HITS_KV_KEY,
+  type Api,
+  type Conn,
+  type DispatchCaller,
+  type RouteHitsSnapshot,
+} from "../src/api/index.ts";
 import { isEntity, view } from "../src/api/views.ts";
 import { tempHome } from "./helpers.ts";
 
@@ -447,4 +455,92 @@ test("tool output streams only to connections that expanded it", async () => {
   itemEnd(db, blobs, Number(item), "done", { args: { cmd: "ls" }, result: "file1\nfile2\nfile3\n" });
   api.pump.tick();
   assert.deepEqual((await api.dispatch(req("POST", "/api/v1/stream/expand", { body: { item } }), { ...CLIENT, conn: b })).body, { live: false });
+});
+
+// ── route hit telemetry (ARCH-05) ─────────────────────────────────────────────────────────────────────────────
+test("normalizeRouteTemplate strips dynamic patterns and query strings into static templates", () => {
+  assert.equal(normalizeRouteTemplate("/api/v1/matters/(\\d{1,15})/timeline"), "/api/v1/matters/:id/timeline");
+  assert.equal(normalizeRouteTemplate("/api/v1/tasks/(t\\d{1,15})/steer"), "/api/v1/tasks/:taskId/steer");
+  assert.equal(normalizeRouteTemplate("/api/v1/threads/([^/]{1,80})/items"), "/api/v1/threads/:id/items");
+  assert.equal(normalizeRouteTemplate("/api/v1/config/([a-z][a-z0-9_-]{0,40}\\.yaml)/form"), "/api/v1/config/:file/form");
+  assert.equal(normalizeRouteTemplate("/api/v1/models/([a-z]{1,20})"), "/api/v1/models/:tier");
+  assert.equal(normalizeRouteTemplate("/api/v1/secrets/([A-Za-z0-9_]{1,64})"), "/api/v1/secrets/:id");
+  assert.equal(normalizeRouteTemplate("/api/v1/meta?secret=never_keep"), "/api/v1/meta");
+});
+
+test("route hit telemetry buffers in memory, never stores query/sensitive values, flushes to kv cumulatively, and never throws", async () => {
+  const h = tempHome("api-route-hits");
+  const db = openDb(h.db);
+  const api = createApi({
+    db,
+    blobs: h.blobs,
+    hubSha: () => "testsha",
+    pump: { batch: 7, beatMs: 0 },
+    routeHits: { flushEveryMs: 60_000, flushThreshold: 4 },
+  });
+
+  // 3 matched hits: still buffered in memory, zero kv write on the hot path
+  const r1 = await api.dispatch(req("GET", "/api/v1/matters/42871/timeline?kinds=comms&secret=super_secret_tok"), CLIENT);
+  assert.equal(r1.status, 404);
+  const r2 = await api.dispatch(req("GET", "/api/v1/matters/99357/timeline", { query: { limit: "5", token: "priv_99357" } }), CLIENT);
+  assert.equal(r2.status, 404);
+  const r3 = await api.dispatch(req("GET", "/api/v1/threads/th_private_abc/items?before=123"), CLIENT);
+  assert.equal(r3.status, 404);
+
+  // Unmatched 404 and unauthorized 403 must never be recorded or trigger flush
+  assert.equal((await api.dispatch(req("GET", "/api/v1/nonexistent_probe?k=v"), CLIENT)).status, 404);
+  assert.equal((await api.dispatch(req("GET", "/api/v1/meta"), NODE)).status, 403);
+  assert.equal(db.kvGet(ROUTE_HITS_KV_KEY), undefined, "must not write to kv before threshold/timer/stop");
+
+  // 4th matched hit crosses threshold and flushes asynchronously without altering response
+  const r4 = await api.dispatch(req("GET", "/api/v1/meta?api_key=sk-fake-999"), CLIENT);
+  assert.equal(r4.status, 200);
+  assert.equal(MetaRes.parse(r4.body).hub_sha, "testsha");
+  await new Promise<void>((r) => queueMicrotask(r));
+
+  const raw1 = db.kvGet(ROUTE_HITS_KV_KEY);
+  assert.ok(raw1, "threshold flush should persist normalized hits into kv");
+  const snap1 = JSON.parse(raw1) as RouteHitsSnapshot;
+  assert.equal(snap1.version, 1);
+  assert.equal(snap1.hits["GET /api/v1/matters/:id/timeline"], 2);
+  assert.equal(snap1.hits["GET /api/v1/threads/:id/items"], 1);
+  assert.equal(snap1.hits["GET /api/v1/meta"], 1);
+  assert.equal(Object.keys(snap1.hits).length, 3);
+
+  // Strict sanitization: no query strings, no raw IDs, no sensitive tokens, no unmatched paths
+  const hitsJson = JSON.stringify(snap1.hits);
+  for (const forbidden of ["42871", "99357"]) {
+    assert.ok(!hitsJson.includes(forbidden), `hits map must not contain raw id ${forbidden}`);
+  }
+  for (const forbidden of ["?", "th_private_abc", "super_secret_tok", "priv_99357", "sk-fake-999", "nonexistent_probe"]) {
+    assert.ok(!raw1.includes(forbidden), `kv route hits must not contain ${forbidden}`);
+  }
+
+  // Graceful stop flushes remaining hits cumulatively onto existing kv totals
+  await api.dispatch(req("GET", "/api/v1/meta"), CLIENT);
+  api.stop();
+  const snap2 = JSON.parse(db.kvGet(ROUTE_HITS_KV_KEY)!) as RouteHitsSnapshot;
+  assert.equal(snap2.hits["GET /api/v1/meta"], 2);
+  assert.equal(snap2.hits["GET /api/v1/matters/:id/timeline"], 2);
+
+  // Fresh Api instance on the same DB accumulates on top of persisted kv snapshot
+  const api2 = createApi({
+    db,
+    blobs: h.blobs,
+    hubSha: () => "testsha",
+    pump: { batch: 7, beatMs: 0 },
+    routeHits: { flushEveryMs: 60_000, flushThreshold: 100 },
+  });
+  await api2.dispatch(req("GET", "/api/v1/meta"), CLIENT);
+  await api2.dispatch(req("GET", "/api/v1/matters/7/timeline"), CLIENT);
+  api2.stop();
+  const snap3 = JSON.parse(db.kvGet(ROUTE_HITS_KV_KEY)!) as RouteHitsSnapshot;
+  assert.equal(snap3.hits["GET /api/v1/meta"], 3);
+  assert.equal(snap3.hits["GET /api/v1/matters/:id/timeline"], 3);
+
+  // Fault tolerance: flushing after DB close must never throw
+  await api2.dispatch(req("GET", "/api/v1/meta"), CLIENT);
+  db.close();
+  assert.doesNotThrow(() => api2.flushRouteHits());
+  assert.doesNotThrow(() => api2.stop());
 });

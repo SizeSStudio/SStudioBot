@@ -5,6 +5,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { buildAgyChildEnv } from "../../../executors/acp-wire.ts";
 import { harnessConf } from "../config/load.ts";
 import { CHECK_SYSTEM, parseCheck, type CommitChecker } from "../commit-check.ts";
 import { jsonOf, type TierCall } from "../triage/complete.ts";
@@ -131,7 +132,7 @@ export class AgyTriagePool {
     const proc = this.#spawn(binary, args, {
       cwd: this.#workDir,
       stdio: ["pipe", "pipe", "pipe"],
-      env: process.env,
+      env: buildAgyChildEnv(),
     });
     const w: WarmWorker = { key, model, proc, closed: false, stderr: [], queue: Promise.resolve(), current: null };
     this.#workers.set(key, w);

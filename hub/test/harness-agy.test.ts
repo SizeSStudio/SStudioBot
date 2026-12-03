@@ -10,7 +10,7 @@ import { harnessConf, loadAll, parseText, useConfigDir } from "../src/config/loa
 import { widening } from "../src/config/widening.ts";
 import { AgyAcpRunner, buildAcpPromptBlocks, buildAgentsMd, formatDeniedTurnNotice, parseAgyModelsOutput, resolveAgyTierModel, splitAgyModel } from "../src/runner/agy-acp.ts";
 import { classifyNative, type PermissionEnv } from "../src/runner/agy-permission.ts";
-import { choose, decide, draftProblem } from "../src/approvals.ts";
+import { choose, decide, draftProblem, invalidateForOwnerMessage, onCardClosed, submitApproval, voidCard, voidTaskCards } from "../src/approvals.ts";
 import { AgyTriagePool, agyCommitChecker, agyComplete } from "../src/runner/agy-triage.ts";
 import { getBlob } from "../src/blobs.ts";
 import { writeRoutes } from "../src/api/writes.ts";
@@ -820,6 +820,319 @@ rl.on("line", (line) => {
     assert.equal(r3.output, preOnly);
     assert.equal(r3.fullText, preOnly);
     assert.deepEqual(msgs3, [preOnly]);
+  } finally {
+    runner.close();
+    db.close();
+    useConfigDir(undefined);
+  }
+});
+
+test("#148 buildAgyChildEnv strips UT_FAKE_SECRET / FEISHU_APP_SECRET from both agy acp and agy-triage child processes", async () => {
+  const h = tempHome("agy-env-isolation");
+  useConfigDir(h.config);
+  writeFileSync(
+    join(h.config, "models.yaml"),
+    "harness:\n  kind: agy-acp\n  model: gemini-4-neon\n  thought_level: high\n  triage_via_harness: true\n  triage_model: gemini-4-hydrogen-low\n",
+  );
+  loadAll();
+  const db = openDb(h.db);
+
+  const prev = {
+    UT_FAKE_SECRET: process.env.UT_FAKE_SECRET,
+    FEISHU_APP_SECRET: process.env.FEISHU_APP_SECRET,
+    SBOT_FAKE_SECRET: process.env.SBOT_FAKE_SECRET,
+    XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
+    HTTPS_PROXY: process.env.HTTPS_PROXY,
+  };
+  process.env.UT_FAKE_SECRET = "ut_fake_secret_value_148";
+  process.env.FEISHU_APP_SECRET = "feishu_fake_secret_value_148";
+  process.env.SBOT_FAKE_SECRET = "sbot_fake_secret_value_148";
+  process.env.XDG_CONFIG_HOME = "/tmp/fake-xdg-148";
+  process.env.HTTPS_PROXY = "http://127.0.0.1:7890";
+
+  const fakeAcpEnv = join(h.root, "fake-agy-env.mjs");
+  writeFileSync(
+    fakeAcpEnv,
+    `
+let buf = "";
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (d) => {
+  buf += d;
+  let i;
+  while ((i = buf.indexOf("\\n")) >= 0) {
+    const line = buf.slice(0, i).trim();
+    buf = buf.slice(i + 1);
+    if (!line.startsWith("{")) continue;
+    const msg = JSON.parse(line);
+    if (msg.method === "initialize") {
+      send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+    } else if (msg.method === "session/new") {
+      send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "env-sess-1" } });
+    } else if (msg.method === "session/set_config_option") {
+      send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    } else if (msg.method === "session/prompt") {
+      const snapshot = {
+        hasUt: "UT_FAKE_SECRET" in process.env,
+        hasFeishu: "FEISHU_APP_SECRET" in process.env,
+        hasSbot: "SBOT_FAKE_SECRET" in process.env,
+        xdg: process.env.XDG_CONFIG_HOME ?? null,
+        proxy: process.env.HTTPS_PROXY ?? null,
+        hasPath: Boolean(process.env.PATH),
+      };
+      send({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(snapshot) } } } });
+      send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+    }
+  }
+});
+`,
+    "utf8",
+  );
+
+  const fakeTriageEnv = join(h.root, "fake-triage-env.mjs");
+  writeFileSync(
+    fakeTriageEnv,
+    `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", () => {
+  const snapshot = {
+    hasUt: "UT_FAKE_SECRET" in process.env,
+    hasFeishu: "FEISHU_APP_SECRET" in process.env,
+    hasSbot: "SBOT_FAKE_SECRET" in process.env,
+    xdg: process.env.XDG_CONFIG_HOME ?? null,
+    proxy: process.env.HTTPS_PROXY ?? null,
+    hasPath: Boolean(process.env.PATH),
+  };
+  process.stdout.write(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: JSON.stringify(snapshot) } }) + "\\n");
+});
+`,
+    "utf8",
+  );
+
+  const runner = new AgyAcpRunner(h.pi, {
+    spawnFn: ((_cmd: string, _args: readonly string[], opts: any) => spawn(process.execPath, [fakeAcpEnv], opts)) as typeof spawn,
+  });
+  const pool = new AgyTriagePool(h.pi, {
+    spawnFn: ((_cmd: string, _args: readonly string[], opts: any) => spawn(process.execPath, [fakeTriageEnv], opts)) as typeof spawn,
+  });
+
+  try {
+    const ctx: ToolCtx = {
+      db, h, run_id: "r-env", lane: "console:main", src: "owner@console", col: "typed",
+      turn: { channel: "client", surface: "console:chat", lane: "console:main", src: "owner@console" },
+      replies: 0,
+    };
+    const rAcp = await runner.run({
+      lane: "console:main", role: "main", tier: "chat", system: "SOUL", input: "check-env",
+      tools: [], ctx, token: "t", signal: new AbortController().signal, onItem: () => {},
+    });
+    assert.equal(rAcp.stop, "done");
+    assert.deepEqual(JSON.parse(rAcp.output), {
+      hasUt: false,
+      hasFeishu: false,
+      hasSbot: false,
+      xdg: "/tmp/fake-xdg-148",
+      proxy: "http://127.0.0.1:7890",
+      hasPath: true,
+    });
+
+    const triageRes = await agyComplete(pool)({ tier: "light", system: "s", user: "check-env", json: true });
+    assert.deepEqual(triageRes, {
+      hasUt: false,
+      hasFeishu: false,
+      hasSbot: false,
+      xdg: "/tmp/fake-xdg-148",
+      proxy: "http://127.0.0.1:7890",
+      hasPath: true,
+    });
+  } finally {
+    runner.close();
+    pool.close();
+    db.close();
+    useConfigDir(undefined);
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test("#148 event-driven approval wakeup (<100ms on decide & voidCard), multi-listener hooks, and zero waiter leaks on close/#closeLane", async () => {
+  const h = tempHome("agy-event-wakeup");
+  useConfigDir(h.config);
+  writeFileSync(
+    join(h.config, "models.yaml"),
+    "harness:\n  kind: agy-acp\n  model: gemini-4-neon\n  thought_level: high\n  review_patterns:\n    - rm -rf\n",
+  );
+  loadAll();
+  const db = openDb(h.db);
+
+  // Verify multi-listener onCardClosed + unsubscribe + voidCard / invalidateForOwnerMessage / voidTaskCards coverage
+  const seenA: string[] = [];
+  const seenB: string[] = [];
+  const unsubA = onCardClosed("glance", (_db, a, status) => { seenA.push(`${a.id}:${status}`); });
+  const unsubB = onCardClosed("glance", (_db, a, status) => { seenB.push(`${a.id}:${status}`); });
+  try {
+    const id1 = submitApproval(db, { kind: "glance", title: "void test", trigger: { chat: "c1", msg_id: "m1", ts: 1 } });
+    assert.equal(invalidateForOwnerMessage(db, { trigger_msg_id: "m1" }), 1);
+    const id2 = submitApproval(db, { kind: "glance", title: "task void test", task_id: "t_void_1", attempt: 1 });
+    assert.equal(voidTaskCards(db, "t_void_1", { status: "invalidated", by: "test:reset" }).length, 1);
+    unsubA();
+    const id3 = submitApproval(db, { kind: "glance", title: "single void test" });
+    assert.equal(voidCard(db, id3, { status: "invalidated", by: "test:void" }), true);
+
+    assert.deepEqual(seenA, [`${id1}:invalidated`, `${id2}:invalidated`]);
+    assert.deepEqual(seenB, [`${id1}:invalidated`, `${id2}:invalidated`, `${id3}:invalidated`]);
+  } finally {
+    unsubA();
+    unsubB();
+  }
+
+  // Mock ACP process that requests permission requiring a glance card and records child-side completion
+  const fakeScript = join(h.root, "fake-agy-wakeup.mjs");
+  writeFileSync(
+    fakeScript,
+    `
+let buf = "";
+let seq = 100;
+const pending = new Map();
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+function ask(method, params) {
+  const id = ++seq;
+  return new Promise((resolve) => {
+    pending.set(id, resolve);
+    send({ jsonrpc: "2.0", id, method, params });
+  });
+}
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (d) => {
+  buf += d;
+  let i;
+  while ((i = buf.indexOf("\\n")) >= 0) {
+    const line = buf.slice(0, i).trim();
+    buf = buf.slice(i + 1);
+    if (!line.startsWith("{")) continue;
+    const msg = JSON.parse(line);
+    void handle(msg);
+  }
+});
+async function handle(msg) {
+  if (msg.id !== undefined && !msg.method) {
+    const r = pending.get(msg.id);
+    if (r) { pending.delete(msg.id); r(msg.result); }
+    return;
+  }
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (msg.method === "session/new") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "wake-sess-1" } });
+  } else if (msg.method === "session/set_config_option") {
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+  } else if (msg.method === "session/prompt") {
+    const txt = msg.params?.prompt?.[0]?.text || "";
+    const res = await ask("session/request_permission", {
+      toolCall: { toolCallId: "tc-" + txt, title: "rm -rf /tmp/" + txt, kind: "execute", rawInput: { command: "rm -rf /tmp/" + txt } },
+      options: [{ optionId: "allow", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }],
+    });
+    send({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "perm=" + (res?.outcome?.optionId ?? "cancelled") } } } });
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+}
+`,
+    "utf8",
+  );
+
+  // Do NOT pass approvalPollMs — verifies true event-driven wakeup (not 1000ms polling).
+  const spawnedProcs: ReturnType<typeof spawn>[] = [];
+  const runner = new AgyAcpRunner(h.pi, {
+    spawnFn: ((_cmd: string, _args: readonly string[], opts: any) => {
+      const child = spawn(process.execPath, [fakeScript], opts);
+      spawnedProcs.push(child);
+      return child;
+    }) as typeof spawn,
+    approvalWaitMs: 30_000,
+  });
+  const ctx: ToolCtx = {
+    db, h, run_id: "r-wake", lane: "console:main", src: "owner@console", col: "typed",
+    turn: { channel: "client", surface: "console:chat", lane: "console:main", src: "owner@console" },
+    replies: 0,
+  };
+  db.run("INSERT INTO runs(id, lane, role, tier, status, started) VALUES ('r-wake', 'console:main', 'main', 'chat', 'running', ?)", Date.now());
+
+  const waitForPendingCard = async (): Promise<number> => {
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      const row = db.one<{ id: number }>("SELECT id FROM approvals WHERE kind = 'glance' AND status = 'pending' ORDER BY id DESC LIMIT 1");
+      if (row) return row.id;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    throw new Error("timed out waiting for pending glance card");
+  };
+
+  try {
+    // 1) decide() wakes parked permission request in < 100ms
+    const pDecide = runner.run({
+      lane: "console:main", role: "main", tier: "chat", system: "SOUL", input: "wake-decide",
+      tools: [], ctx, token: "t", signal: new AbortController().signal, onItem: () => {},
+    });
+    const card1 = await waitForPendingCard();
+    assert.equal(runner.pendingApprovalWaiterCount, 1);
+    const t0 = Date.now();
+    const chosen = choose(db.one("SELECT * FROM approvals WHERE id = ?", card1)!, { action: "answer", option_id: "allow_once" });
+    assert.equal("ok" in chosen, false);
+    if (!("ok" in chosen)) {
+      const dec = decide(db, card1, { ...chosen, by: { kind: "device", device_id: "cli" } });
+      assert.equal(dec.ok, true);
+    }
+    const rDecide = await pDecide;
+    const dtDecide = Date.now() - t0;
+    assert.equal(rDecide.stop, "done");
+    assert.equal(rDecide.output, "perm=allow");
+    assert.ok(dtDecide < 100, `expected decide() wakeup < 100ms, got ${dtDecide}ms`);
+    assert.equal(runner.pendingApprovalWaiterCount, 0);
+
+    // 2) voidCard() wakes parked permission request in < 100ms
+    const pVoid = runner.run({
+      lane: "console:main", role: "main", tier: "chat", session_ref: rDecide.session_ref,
+      system: "SOUL", input: "wake-void",
+      tools: [], ctx, token: "t", signal: new AbortController().signal, onItem: () => {},
+    });
+    const card2 = await waitForPendingCard();
+    assert.equal(runner.pendingApprovalWaiterCount, 1);
+    const t1 = Date.now();
+    assert.equal(voidCard(db, card2, { status: "invalidated", by: "test:void_wakeup" }), true);
+    const rVoid = await pVoid;
+    const dtVoid = Date.now() - t1;
+    assert.equal(rVoid.stop, "done");
+    assert.equal(rVoid.output, "perm=deny");
+    assert.ok(dtVoid < 100, `expected voidCard() wakeup < 100ms, got ${dtVoid}ms`);
+    assert.equal(runner.pendingApprovalWaiterCount, 0);
+
+    // 3) Unexpected child exit (#closeLane / onClose) wakes parked waiter with zero waiter leaks
+    const pLaneDrop = runner.run({
+      lane: "console:main", role: "main", tier: "chat", session_ref: rDecide.session_ref,
+      system: "SOUL", input: "wake-exit",
+      tools: [], ctx, token: "t", signal: new AbortController().signal, onItem: () => {},
+    });
+    await waitForPendingCard();
+    assert.equal(runner.pendingApprovalWaiterCount, 1);
+    spawnedProcs.at(-1)?.kill("SIGKILL");
+    const rDrop = await pLaneDrop;
+    assert.equal(rDrop.stop, "error");
+    assert.equal(runner.pendingApprovalWaiterCount, 0);
+
+    // 4) close() wakes parked waiter & cleans up with zero waiter leaks
+    const pClose = runner.run({
+      lane: "console:main", role: "main", tier: "chat", session_ref: rDecide.session_ref,
+      system: "SOUL", input: "wake-close",
+      tools: [], ctx, token: "t", signal: new AbortController().signal, onItem: () => {},
+    });
+    await waitForPendingCard();
+    assert.equal(runner.pendingApprovalWaiterCount, 1);
+    runner.close();
+    await pClose;
+    assert.equal(runner.pendingApprovalWaiterCount, 0);
   } finally {
     runner.close();
     db.close();

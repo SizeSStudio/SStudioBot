@@ -7,13 +7,14 @@
   },
   "workspaces": [
     "protocol",
+    "executors",
     "hub",
     "node",
     "relay",
     "kb"
   ],
   "scripts": {
-    "test": "node --test 'protocol/test/*.test.ts' 'hub/test/*.test.ts' 'node/test/*.test.ts' 'relay/test/*.test.ts' 'scripts/test/*.test.ts' 'kb/test/*.test.ts'",
+    "test": "node --test 'protocol/test/*.test.ts' 'executors/test/*.test.ts' 'hub/test/*.test.ts' 'node/test/*.test.ts' 'relay/test/*.test.ts' 'scripts/test/*.test.ts' 'kb/test/*.test.ts'",
     "typecheck": "tsc -p tsconfig.json",
     "import-check": "node scripts/import-check.ts",
     "protocol-check": "node scripts/protocol-check.ts",

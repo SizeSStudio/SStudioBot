@@ -20,6 +20,10 @@ test("allowed directions", () => {
   assert.deepEqual(probs("kb/src/x.ts", `import type { KbScope } from "../../protocol/node/kb.ts";`), []);
   assert.deepEqual(probs("node/src/x.ts", `import { openKb } from "../../kb/src/index.ts";`), []);
   assert.deepEqual(probs("hub/src/kb/local-transport.ts", `import { dispatchKbTool, getKbStatus } from "../../../kb/src/dispatch.ts"; import { loadKbConfig } from "../../../kb/src/config.ts";`), []);
+  assert.deepEqual(probs("hub/src/runner/agy-acp.ts", `import { AcpRpcClient, buildAgyChildEnv } from "../../../executors/acp-wire.ts";`), []);
+  assert.deepEqual(probs("node/src/adapters/acp.ts", `import { AcpRpcClient, isOwnAcpToolTitle } from "../../../executors/acp-wire.ts";`), []);
+  assert.deepEqual(probs("scripts/x.ts", `import { buildAgyChildEnv } from "../executors/acp-wire.ts";`), []);
+  assert.deepEqual(probs("executors/acp-wire.ts", `import type { ExternalMcpServer } from "../protocol/node/v1.ts"; import "node:child_process";`), []);
 });
 
 test("clients sub-workspace allowed directions", () => {
@@ -60,6 +64,16 @@ test("forbidden directions", () => {
   assert.match(probs("core/src/x.ts", `import a from "../../protocol/frames.ts";`)[0]!, /core\/ must not import protocol/);
   assert.match(probs("clients/x.ts", `import a from "../hub/a.ts";`)[0]!, /clients\/ must not import hub/);
   assert.match(probs("hub/src/x.ts", `import a from "@ut-clients/shared";`)[0]!, /hub\/ must not import clients\//);
+  // executors/ boundary: only hub, node, scripts may import executors; executors may only import protocol
+  assert.match(probs("clients/web/src/x.ts", `import a from "../../../executors/acp-wire.ts";`)[0]!, /clients\/ must not import executors\//);
+  assert.match(probs("clients/shared/src/x.ts", `import a from "@ut/executors/acp-wire.ts";`)[0]!, /clients\/ must not import executors\//);
+  assert.match(probs("relay/src/x.ts", `import a from "../../executors/acp-wire.ts";`)[0]!, /relay\/ must not import executors\//);
+  assert.match(probs("protocol/x.ts", `import a from "../executors/acp-wire.ts";`)[0]!, /protocol\/ must not import executors\//);
+  assert.match(probs("kb/src/x.ts", `import a from "../../executors/acp-wire.ts";`)[0]!, /kb\/ must not import executors\//);
+  assert.match(probs("core/src/x.ts", `import a from "../../executors/acp-wire.ts";`)[0]!, /core\/ must not import executors\//);
+  assert.match(probs("executors/x.ts", `import a from "../hub/src/log.ts";`)[0]!, /executors\/ must not import hub\//);
+  assert.match(probs("executors/x.ts", `import a from "../node/src/adapters/rpc.ts";`)[0]!, /executors\/ must not import node\//);
+  assert.match(probs("executors/x.ts", `import a from "./acp-wire";`)[0]!, /end in \.ts/);
 });
 
 test("clients sub-workspace forbidden directions and zero-framework shared guard", () => {

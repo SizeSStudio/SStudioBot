@@ -7,14 +7,14 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { AcpRpcClient, buildAgyChildEnv, isOwnAcpToolTitle } from "../../../executors/acp-wire.ts";
 import { harnessConf, type HarnessConf, type ThoughtLevel, type Tier } from "../config/load.ts";
 import { log } from "../log.ts";
 import { StreamRedactor } from "../tools/redact.ts";
 import { callTool, type ToolCtx, type ToolDef } from "../tools/registry.ts";
-import { submitApproval, voidCard } from "../approvals.ts";
+import { onCardClosed, submitApproval, voidCard } from "../approvals.ts";
 import { classifyNative, NATIVE_OPTIONS, recordNativePermissionTrace, type PermissionMode } from "./agy-permission.ts";
 import { compileMcpForAgy, mcpSignature, recordMcpInjectTrace, toAcpMcpServers, type CompiledMcpBundle } from "./mcp-inject.ts";
 import { recordTrace } from "../audit/traces.ts";
@@ -82,48 +82,22 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const MCP_SHIM = join(HERE, "mcp-shim.ts");
 const SESSION_PREFIX = "agy:";
 const IDLE_RELEASE_MS = 15 * 60_000;
-const OWN_HUB_SERVERS = new Set(["untread", "ut", "sbot", "untread-kb", "ut-kb", "sbot-kb"]);
-const PREFIXED_MCP_RE = /^(?:run\s+)?(?:mcp\s+tool\s+)?(?:mcp__([a-z0-9_-]+?)__|mcp_([a-z0-9_-]+?)_|([a-z0-9_-]+):)(.+)$/i;
 
 /**
  * Determine whether a tool call title + optional ACP `_meta` belongs to UnTread's own bridged MCP.
- * Any tool carrying an external server prefix (`<ext>:`, `mcp__<ext>__`, `mcp_<ext>_`) or external
- * `_meta.serverName` MUST return false immediately and NEVER fall through to bare tool-name matching.
+ * Delegates to shared `isOwnAcpToolTitle` (#145 / ARCH-08): any external server prefix or non-own
+ * `_meta.serverName` returns false immediately and never falls through to bare tool-name matching.
  */
 export function isOwnHubToolTitle(
   title: string,
   turn: Pick<ActiveTurn, "tools"> | null,
   meta?: Record<string, unknown> | null,
 ): boolean {
-  const srvMeta = typeof meta?.serverName === "string"
-    ? meta.serverName.trim()
-    : typeof meta?.server === "string"
-      ? meta.server.trim()
-      : "";
-  if (srvMeta && !OWN_HUB_SERVERS.has(srvMeta.toLowerCase())) return false;
-
-  const trimmed = title.trim();
-  if (!trimmed) return false;
-
-  const pm = PREFIXED_MCP_RE.exec(trimmed);
-  if (pm) {
-    const server = (pm[1] ?? pm[2] ?? pm[3] ?? "").toLowerCase();
-    const bare = (pm[4] ?? "").trim();
-    if (!OWN_HUB_SERVERS.has(server)) return false;
-    // For single-underscore `mcp_<server>_<tool>` syntax, also verify bare matches a declared own tool
-    // when turn context is present so an external server named `untread_evil` cannot slip through.
-    if (pm[2] && turn) {
-      return turn.tools.some((t) => t.name === bare);
-    }
-    return true;
-  }
-
-  const bareMatch = /^(?:run\s+)?mcp\s+tool\s+([a-z0-9_-]+)$/i.exec(trimmed);
-  if (bareMatch && turn) {
-    const name = bareMatch[1]!;
-    return turn.tools.some((t) => t.name === name);
-  }
-  return false;
+  const ownTools = turn ? new Set(turn.tools.map((t) => t.name)) : null;
+  return isOwnAcpToolTitle(meta ? { _meta: meta } : null, title, {
+    ownTools,
+    allowUnwrappedBare: false,
+  });
 }
 
 export interface AgyModelEntry { id: string; name: string }
@@ -171,7 +145,7 @@ let cachedDetect: { binary: string; at: number; val: AgyDetection; inflight?: Pr
 
 function execText(bin: string, args: string[], timeout = 8000): Promise<{ ok: boolean; out: string }> {
   return new Promise((resolve) => {
-    execFile(bin, args, { timeout, maxBuffer: 512 * 1024 }, (err, stdout) => {
+    execFile(bin, args, { timeout, maxBuffer: 512 * 1024, env: buildAgyChildEnv() }, (err, stdout) => {
       if (err) resolve({ ok: false, out: "" });
       else resolve({ ok: true, out: String(stdout ?? "").trim() });
     });
@@ -308,8 +282,7 @@ interface AcpLane {
   lane: string;
   workspaceDir: string;
   proc: ChildProcess;
-  seq: number;
-  pending: Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>;
+  rpc: AcpRpcClient;
   bridge: Server;
   bridgeUrl: string;
   bridgeToken: string;
@@ -324,8 +297,14 @@ interface AcpLane {
   stderr: string[];
   turn: ActiveTurn | null;
   idleTimer?: ReturnType<typeof setTimeout>;
-  /** 本会话允许 (#94): risk classes I allowed on a card; used only on turns I typed, gone with the warm process */
+  /** 本会话允许 (#94): risk classes allowed on a card; used only on user-typed turns, gone with the warm process */
   sessionAllow: Set<string>;
+}
+
+interface ApprovalWaiter {
+  approvalId: number;
+  laneKey: string;
+  wake: () => void;
 }
 
 const laneSlug = (lane: string) =>
@@ -402,8 +381,9 @@ export interface AgyAcpRunnerOpts {
   spawnFn?: typeof spawn;
   idleMs?: number;
   nodeExec?: string;
-  /** how often a waiting native request looks at its card, and how long it waits (under session/prompt's 15 min) */
+  /** @deprecated No longer polls SQLite; kept optional for caller compatibility. */
   approvalPollMs?: number;
+  /** How long a waiting native permission request waits for its glance card (under session/prompt's 15 min). */
   approvalWaitMs?: number;
 }
 
@@ -412,18 +392,33 @@ export class AgyAcpRunner implements Runner {
   readonly #spawn: typeof spawn;
   readonly #idleMs: number;
   readonly #nodeExec: string;
-  readonly #pollMs: number;
   readonly #waitMs: number;
   #lanes = new Map<string, AcpLane>();
+  #approvalWaiters = new Map<number, ApprovalWaiter>();
+  #unsubApproval: (() => void) | null = null;
 
   constructor(rootDir: string, opts: AgyAcpRunnerOpts = {}) {
     this.#lanesDir = join(rootDir, "agy-lanes");
     this.#spawn = opts.spawnFn ?? spawn;
     this.#idleMs = opts.idleMs ?? IDLE_RELEASE_MS;
     this.#nodeExec = opts.nodeExec ?? process.execPath;
-    this.#pollMs = opts.approvalPollMs ?? 1000;
     this.#waitMs = opts.approvalWaitMs ?? 14 * 60_000;
     mkdirSync(this.#lanesDir, { recursive: true });
+    this.#unsubApproval = onCardClosed("glance", (_db, row) => {
+      const aid = Number(row.id);
+      const waiter = this.#approvalWaiters.get(aid);
+      if (!waiter) return;
+      // Leave the synchronous db.tx() stack before resuming async permission handlers.
+      queueMicrotask(() => {
+        const current = this.#approvalWaiters.get(aid);
+        if (current === waiter) current.wake();
+      });
+    });
+  }
+
+  /** Number of currently parked glance-card permission waiters (for leak assertions in tests). */
+  get pendingApprovalWaiterCount(): number {
+    return this.#approvalWaiters.size;
   }
 
   async steer(lane: string, text: string, inbox_id: number): Promise<boolean> {
@@ -432,7 +427,7 @@ export class AgyAcpRunner implements Runner {
     try {
       // Official `agy acp` docs: sending a session/prompt while a turn runs steers that turn.
       l.turn.steered.push(inbox_id);
-      void this.#rpc(l, "session/prompt", { sessionId: l.sessionId, prompt: [{ type: "text", text }] }, 120_000).catch((e) => {
+      void l.rpc.call("session/prompt", { sessionId: l.sessionId, prompt: [{ type: "text", text }] }, 120_000).catch((e) => {
         log("agy-acp", "steer prompt rejected", { lane, err: String((e as Error)?.message ?? e).slice(0, 160) });
       });
       return true;
@@ -534,14 +529,14 @@ export class AgyAcpRunner implements Runner {
     let error: string | undefined;
     const onAbort = () => {
       aborted = true;
-      this.#notify(lane, "session/cancel", { sessionId: lane.sessionId });
+      lane.rpc.notify("session/cancel", { sessionId: lane.sessionId });
     };
     if (o.signal.aborted) onAbort();
     else o.signal.addEventListener("abort", onAbort, { once: true });
 
     try {
       const prompt = buildAcpPromptBlocks(o.input, o.attachments, workspaceDir);
-      const r = await this.#rpc(lane, "session/prompt", {
+      const r = await lane.rpc.call("session/prompt", {
         sessionId: lane.sessionId,
         prompt,
       }, 15 * 60_000);
@@ -617,7 +612,11 @@ export class AgyAcpRunner implements Runner {
   }
 
   close() {
+    this.#unsubApproval?.();
+    this.#unsubApproval = null;
     for (const key of [...this.#lanes.keys()]) this.#dropLane(key);
+    for (const waiter of [...this.#approvalWaiters.values()]) waiter.wake();
+    this.#approvalWaiters.clear();
   }
 
   async #ensureLane(
@@ -709,15 +708,39 @@ export class AgyAcpRunner implements Runner {
     const proc = this.#spawn(cfg.binary || "agy", args, {
       cwd: workspaceDir,
       stdio: ["pipe", "pipe", "pipe"],
-      env: process.env,
+      env: buildAgyChildEnv(),
+    });
+
+    const stderr: string[] = [];
+    proc.stderr?.on("data", (d) => {
+      stderr.push(String(d));
+      if (stderr.length > 40) stderr.shift();
+    });
+
+    const rpc = new AcpRpcClient(proc, {
+      label: "agy acp",
+      stderrTail: () => stderr.join("").slice(-300),
+      onNotify: (method, params) => {
+        if (laneRef) this.#onNotify(laneRef, method, params);
+      },
+      onRequest: (method, params, id) => {
+        if (!laneRef) throw Object.assign(new Error(`lane not ready for ${method}`), { code: -32603 });
+        return this.#onRequest(laneRef, method, params, id);
+      },
+      onClose: () => {
+        if (!laneRef) return;
+        laneRef.closed = true;
+        this.#wakeLaneWaiters(laneRef.lane);
+        try { laneRef.bridge.close(); } catch { /* ignore */ }
+        if (this.#lanes.get(key) === laneRef) this.#lanes.delete(key);
+      },
     });
 
     const lane: AcpLane = {
       lane: key,
       workspaceDir,
       proc,
-      seq: 0,
-      pending: new Map(),
+      rpc,
       bridge,
       bridgeUrl,
       bridgeToken,
@@ -727,29 +750,14 @@ export class AgyAcpRunner implements Runner {
       caps: {},
       running: false,
       closed: false,
-      stderr: [],
+      stderr,
       turn: null,
       sessionAllow: new Set(),
     };
     laneRef = lane;
 
-    proc.stderr?.on("data", (d) => {
-      lane.stderr.push(String(d));
-      if (lane.stderr.length > 40) lane.stderr.shift();
-    });
-
-    const rl = createInterface({ input: proc.stdout! });
-    rl.on("line", (line) => this.#onLine(lane, line));
-    proc.on("exit", (code, signal) => {
-      lane.closed = true;
-      for (const [, p] of lane.pending) p.reject(new Error(`agy acp exited (${signal ?? code ?? "unknown"}) ${lane.stderr.join("").slice(-300)}`));
-      lane.pending.clear();
-      try { lane.bridge.close(); } catch { /* ignore */ }
-      if (this.#lanes.get(key) === lane) this.#lanes.delete(key);
-    });
-
     try {
-      const init = await this.#rpc(lane, "initialize", {
+      const init = await lane.rpc.call("initialize", {
         protocolVersion: 1,
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
         clientInfo: { name: "UnTread", version: "0.1.0" },
@@ -785,7 +793,7 @@ export class AgyAcpRunner implements Runner {
         const canLoad = Boolean(lane.caps?.loadSession);
         if (wantId && (canResume || canLoad)) {
           try {
-            await this.#rpc(lane, canResume ? "session/resume" : "session/load", { sessionId: wantId, cwd: workspaceDir, mcpServers }, 30_000);
+            await lane.rpc.call(canResume ? "session/resume" : "session/load", { sessionId: wantId, cwd: workspaceDir, mcpServers }, 30_000);
             sessionId = wantId;
           } catch (e) {
             log("agy-acp", "session resume failed; opening fresh session", { lane: key, err: String((e as Error)?.message ?? e).slice(0, 160) });
@@ -793,7 +801,7 @@ export class AgyAcpRunner implements Runner {
         }
       }
       if (!sessionId) {
-        const s = await this.#rpc(lane, "session/new", { cwd: workspaceDir, mcpServers }, 30_000);
+        const s = await lane.rpc.call("session/new", { cwd: workspaceDir, mcpServers }, 30_000);
         sessionId = String(s?.sessionId ?? "");
         if (!sessionId) throw new Error("agy acp 未返回 sessionId");
       }
@@ -808,97 +816,109 @@ export class AgyAcpRunner implements Runner {
 
   async #applyConfig(lane: AcpLane, model: string, thought: ThoughtLevel) {
     if (lane.appliedModel !== model) {
-      await this.#rpc(lane, "session/set_config_option", { sessionId: lane.sessionId, configId: "model", value: model }, 10_000);
+      await lane.rpc.call("session/set_config_option", { sessionId: lane.sessionId, configId: "model", value: model }, 10_000);
       lane.appliedModel = model;
     }
     if (lane.appliedThought !== thought) {
-      await this.#rpc(lane, "session/set_config_option", { sessionId: lane.sessionId, configId: "thought_level", value: thought }, 10_000);
+      await lane.rpc.call("session/set_config_option", { sessionId: lane.sessionId, configId: "thought_level", value: thought }, 10_000);
       lane.appliedThought = thought;
     }
   }
 
-  #onLine(lane: AcpLane, raw: string) {
-    const s = raw.trim();
-    if (!s) return;
-    let msg: any;
-    try { msg = JSON.parse(s); } catch { return; }
-
-    if (msg.id !== undefined && msg.method === undefined) {
-      const p = lane.pending.get(msg.id);
-      if (!p) return;
-      lane.pending.delete(msg.id);
-      if (msg.error) p.reject(new Error(`${msg.error.code ?? -1}: ${msg.error.message ?? "ACP error"}`));
-      else p.resolve(msg.result);
-      return;
-    }
-
-    if (msg.method === "session/update") {
-      const up = msg.params?.update ?? msg.params;
-      const turn = lane.turn;
-      if (!turn || !up) return;
-      if (up.sessionUpdate === "agent_message_chunk") {
-        const text = typeof up.content?.text === "string" ? up.content.text : "";
-        if (text) {
-          turn.textBuf += text;
-          turn.stream.push(text);
-        }
-      } else if (up.sessionUpdate === "tool_call") {
-        // Flush text accumulated before tool execution as its own assistant block
-        turn.stream.flush();
-        const t = turn.textBuf.trim();
-        if (t) {
-          turn.fullText = turn.fullText ? `${turn.fullText}\n\n${t}` : t;
-          turn.lastMessage = t;
-          turn.onItem({ k: "message", text: t });
-          turn.textBuf = "";
-        }
-        const title = String(up.title ?? up.name ?? "tool");
-        if (!isOwnHubToolTitle(title, turn, up._meta)) {
-          turn.onItem({ k: "tool_start", name: title, call_id: String(up.toolCallId ?? "agy_tool") });
-        }
-      } else if (up.sessionUpdate === "tool_call_update" && (up.status === "completed" || up.status === "failed")) {
-        const title = String(up.title ?? up.name ?? "tool");
-        if (!isOwnHubToolTitle(title, turn, up._meta)) {
-          turn.onItem({ k: "tool_end", name: title, call_id: String(up.toolCallId ?? "agy_tool"), error: up.status === "failed" });
-        }
+  #onNotify(lane: AcpLane, method: string, params: any) {
+    if (method !== "session/update") return;
+    const up = params?.update ?? params;
+    const turn = lane.turn;
+    if (!turn || !up) return;
+    if (up.sessionUpdate === "agent_message_chunk") {
+      const text = typeof up.content?.text === "string" ? up.content.text : "";
+      if (text) {
+        turn.textBuf += text;
+        turn.stream.push(text);
       }
-      return;
-    }
-
-    if (msg.method === "session/request_permission") {
-      void this.#onPermission(lane, msg);
-      return;
-    }
-
-    if (msg.id !== undefined && msg.method) {
-      try { lane.proc.stdin?.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `unhandled ${msg.method}` } }) + "\n"); } catch { /* ignore */ }
+    } else if (up.sessionUpdate === "tool_call") {
+      // Flush text accumulated before tool execution as its own assistant block
+      turn.stream.flush();
+      const t = turn.textBuf.trim();
+      if (t) {
+        turn.fullText = turn.fullText ? `${turn.fullText}\n\n${t}` : t;
+        turn.lastMessage = t;
+        turn.onItem({ k: "message", text: t });
+        turn.textBuf = "";
+      }
+      const title = String(up.title ?? up.name ?? "tool");
+      if (!isOwnHubToolTitle(title, turn, up._meta)) {
+        turn.onItem({ k: "tool_start", name: title, call_id: String(up.toolCallId ?? "agy_tool") });
+      }
+    } else if (up.sessionUpdate === "tool_call_update" && (up.status === "completed" || up.status === "failed")) {
+      const title = String(up.title ?? up.name ?? "tool");
+      if (!isOwnHubToolTitle(title, turn, up._meta)) {
+        turn.onItem({ k: "tool_end", name: title, call_id: String(up.toolCallId ?? "agy_tool"), error: up.status === "failed" });
+      }
     }
   }
 
-  #reply(lane: AcpLane, id: unknown, result: unknown) {
-    try { lane.proc.stdin?.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n"); } catch { /* ignore */ }
+  #onRequest(lane: AcpLane, method: string, params: any, id: number | string): Promise<unknown> {
+    if (method === "session/request_permission") {
+      return this.#onPermission(lane, params, id);
+    }
+    return Promise.reject(Object.assign(new Error(`unhandled ${method}`), { code: -32601 }));
+  }
+
+  #waitForApproval(lane: AcpLane, turn: ActiveTurn, approvalId: number, until: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        turn.signal.removeEventListener("abort", done);
+        if (this.#approvalWaiters.get(approvalId) === waiter) {
+          this.#approvalWaiters.delete(approvalId);
+        }
+        resolve();
+      };
+      const waiter: ApprovalWaiter = { approvalId, laneKey: lane.lane, wake: done };
+      this.#approvalWaiters.set(approvalId, waiter);
+      turn.signal.addEventListener("abort", done, { once: true });
+      const remain = Math.max(0, until - Date.now());
+      timer = setTimeout(done, remain);
+      timer.unref();
+      // Re-check immediately after registering the waiter to avoid missing a synchronous close race.
+      const row = turn.ctx.db.one<{ status: string }>("SELECT status FROM approvals WHERE id = ?", approvalId);
+      if ((row && row.status !== "pending") || turn.signal.aborted || lane.closed || lane.turn !== turn) {
+        done();
+      }
+    });
+  }
+
+  #wakeLaneWaiters(laneKey: string) {
+    for (const waiter of [...this.#approvalWaiters.values()]) {
+      if (waiter.laneKey === laneKey) waiter.wake();
+    }
   }
 
   /**
    * #94 能力优先、分级受控 (agy-permission.ts). allow → allow_once; deny → reject; ask → a glance card in the admin outlets
-   * and the client, and this request waits for it while the turn stays open. allow_always is never forwarded: agy
-   * would keep it for the warm session, where later system turns run too.
+   * and the client, and this request waits for it via onCardClosed("glance") without polling SQLite. allow_always is never
+   * forwarded: agy would keep it for the warm session, where later system turns run too.
    */
-  async #onPermission(lane: AcpLane, msg: any) {
-    const tc = msg.params?.toolCall ?? {};
+  async #onPermission(lane: AcpLane, params: any, reqId: number | string): Promise<unknown> {
+    const tc = params?.toolCall ?? {};
     const title = String(tc.title ?? "");
     const kind = String(tc.kind ?? "");
     const turn = lane.turn;
-    const options = msg.params?.options;
+    const options = params?.options;
     const answer = (allow: boolean, why?: string, source: "hard" | "card" = "hard") => {
       if (!allow) {
         turn?.denied.push({ source, action: summarizeAction(title, kind), why: (why ?? "").trim() });
         log("agy-acp", "native permission not granted", { lane: lane.lane, kind, source, title: summarizeAction(title, kind, 120) });
       }
-      this.#reply(lane, msg.id, selectPermissionOption(options, allow));
+      return selectPermissionOption(options, allow);
     };
     if (!turn) return answer(false, "没有进行中的一轮", "hard");
-    const traceId = `guard:${turn.ctx.run_id}:${String(tc.toolCallId ?? msg.id ?? Date.now())}`;
+    const traceId = `guard:${turn.ctx.run_id}:${String(tc.toolCallId ?? reqId ?? Date.now())}`;
     const v = classifyNative({ title, kind, rawInput: tc.rawInput, locations: Array.isArray(tc.locations) ? tc.locations : [] }, {
       col: turn.ctx.col, lane: turn.ctx.lane, mode: turn.mode, workspaceDir: lane.workspaceDir, sbotHome: turn.ctx.h.root,
       ownTool: isOwnHubToolTitle(title, turn, tc._meta), reviewPatterns: turn.reviewPatterns, writeCapableMcpIds: turn.writeCapableMcpIds,
@@ -933,12 +953,14 @@ export class AgyAcpRunner implements Runner {
       const a = turn.ctx.db.one("SELECT status, answer_json FROM approvals WHERE id = ?", id);
       if (a && a.status !== "pending") {
         if (a.status !== "approved") {
+          const isRejected = a.status === "rejected";
           recordTrace(turn.ctx.db, {
             trace_id: traceId, category: "guard", actor: "agy-permission", stage: "card_result", status: "blocked",
-            summary: `原生权限审批卡 #${id} 被拒绝`, blocker_reason: "用户在看一眼审批卡上拒绝了本次原生操作",
+            summary: isRejected ? `原生权限审批卡 #${id} 被拒绝` : `原生权限审批卡 #${id} 已作废（${String(a.status)}）`,
+            blocker_reason: isRejected ? "用户在看一眼审批卡上拒绝了本次原生操作" : `审批卡已变为 ${String(a.status)}，操作未放行`,
             refs: [`run:${turn.ctx.run_id}`, `approval:${id}`],
           });
-          return answer(false, "我在卡上拒绝了", "card");
+          return answer(false, isRejected ? "我在卡上拒绝了" : "审批卡已作废", "card");
         }
         let opt = "";
         try { opt = String(JSON.parse(String(a.answer_json ?? "{}")).option_id ?? ""); } catch { /* fail closed below */ }
@@ -953,38 +975,20 @@ export class AgyAcpRunner implements Runner {
         });
         return answer(allowed, allowed ? undefined : "我在卡上拒绝了", "card");
       }
-      await new Promise((r) => setTimeout(r, this.#pollMs));
+      await this.#waitForApproval(lane, turn, id, until);
     }
     // the turn ended or nobody answered in time: the card is moot, the request is refused
-    voidCard(turn.ctx.db, id, { status: Date.now() >= until ? "expired" : "invalidated", by: "code:agy_turn_over" });
-    recordTrace(turn.ctx.db, {
-      trace_id: traceId, category: "guard", actor: "agy-permission", stage: "card_result", status: "blocked",
-      summary: `原生权限审批卡 #${id} 未等到回复`, blocker_reason: "审批卡超时或本轮结束，操作未放行",
-      refs: [`run:${turn.ctx.run_id}`, `approval:${id}`],
-    });
-    return answer(false, "审批卡没等到回复", "card");
-  }
-
-  #rpc(lane: AcpLane, method: string, params: unknown, timeoutMs: number): Promise<any> {
-    if (lane.closed || !lane.proc.stdin?.writable) return Promise.reject(new Error("agy acp process is closed"));
-    const id = ++lane.seq;
-    return new Promise((resolve, reject) => {
-      const t = setTimeout(() => {
-        lane.pending.delete(id);
-        reject(new Error(`agy acp ${method} timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
-      t.unref();
-      lane.pending.set(id, {
-        resolve: (v) => { clearTimeout(t); resolve(v); },
-        reject: (e) => { clearTimeout(t); reject(e); },
+    try {
+      voidCard(turn.ctx.db, id, { status: Date.now() >= until ? "expired" : "invalidated", by: "code:agy_turn_over" });
+      recordTrace(turn.ctx.db, {
+        trace_id: traceId, category: "guard", actor: "agy-permission", stage: "card_result", status: "blocked",
+        summary: `原生权限审批卡 #${id} 未等到回复`, blocker_reason: "审批卡超时或本轮结束，操作未放行",
+        refs: [`run:${turn.ctx.run_id}`, `approval:${id}`],
       });
-      lane.proc.stdin!.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-    });
-  }
-
-  #notify(lane: AcpLane, method: string, params: unknown) {
-    if (lane.closed || !lane.proc.stdin?.writable) return;
-    try { lane.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n"); } catch { /* ignore */ }
+    } catch {
+      // ignore DB errors if runner was closed during shutdown
+    }
+    return answer(false, "审批卡没等到回复", "card");
   }
 
   #dropLane(key: string) {
@@ -997,8 +1001,8 @@ export class AgyAcpRunner implements Runner {
   #closeLane(lane: AcpLane) {
     lane.closed = true;
     if (lane.idleTimer) { clearTimeout(lane.idleTimer); lane.idleTimer = undefined; }
-    for (const [, p] of lane.pending) p.reject(new Error("agy acp lane closed"));
-    lane.pending.clear();
+    this.#wakeLaneWaiters(lane.lane);
+    lane.rpc.close("agy acp lane closed");
     try { lane.bridge.close(); } catch { /* ignore */ }
     try { lane.proc.stdin?.end(); } catch { /* ignore */ }
     try { lane.proc.kill("SIGTERM"); } catch { /* ignore */ }

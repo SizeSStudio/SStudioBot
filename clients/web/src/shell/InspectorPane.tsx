@@ -64,13 +64,13 @@ export function InspectorPane({
             <button
               type="button"
               onClick={onClear}
-              className="text-[11px] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] transition-colors"
+              className="text-xs text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] transition-colors"
             >
               概览
             </button>
           ) : null}
           {selection ? <span className="text-[var(--ink-tertiary)]">/</span> : null}
-          <span className="text-[12.5px] font-semibold text-[var(--ink-primary)] truncate">
+          <span className="text-[13px] font-semibold text-[var(--ink-primary)] truncate">
             {selection ? SELECTION_TITLES[selection.kind] : '当下焦点'}
           </span>
         </div>

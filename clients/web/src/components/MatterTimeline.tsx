@@ -72,7 +72,7 @@ function ClaimLine({ c }: { c: KbClaim }) {
   return (
     <li className="flex items-start gap-2 text-xs leading-relaxed">
       <span
-        className={`shrink-0 mt-px px-1.5 rounded-[var(--r-micro)] text-[10.5px] font-medium ${
+        className={`shrink-0 mt-px px-1.5 rounded-[var(--r-micro)] text-xs font-medium ${
           settled
             ? 'bg-[var(--bg-subtle)] text-[var(--ink-tertiary)]'
             : c.status === 'disputed'
@@ -86,7 +86,7 @@ function ClaimLine({ c }: { c: KbClaim }) {
         <span className="font-medium">{c.topic}</span>
         <span className="mx-1 text-[var(--ink-tertiary)]">·</span>
         {c.text}
-        {c.doc_date ? <span className="ml-1.5 text-[10.5px] text-[var(--ink-tertiary)] ut-num no-underline">{c.doc_date}</span> : null}
+        {c.doc_date ? <span className="ml-1.5 text-xs text-[var(--ink-tertiary)] ut-num no-underline">{c.doc_date}</span> : null}
       </span>
     </li>
   )
@@ -118,18 +118,18 @@ export function KbBindingBar({ matterId, bindings, onChanged }: { matterId: stri
     <div data-testid="matter-kb-bindings" className="flex flex-col gap-2">
       <div className="flex items-center flex-wrap gap-1.5">
         <Icon name="book" size={12} className="text-[var(--ink-tertiary)]" />
-        {bindings.length === 0 ? <span className="text-[11.5px] text-[var(--ink-tertiary)]">还没关联知识库项目</span> : null}
+        {bindings.length === 0 ? <span className="text-xs text-[var(--ink-tertiary)]">还没关联知识库项目</span> : null}
         {bindings.map((b) => {
           const inherited = b.matter_id !== matterId
           return (
             <span
               key={`${b.matter_id}:${b.entity_id}`}
               title={inherited ? `继承自主线 #${b.matter_id}` : b.entity_id}
-              className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[11.5px] text-[var(--ink-secondary)]"
+              className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-xs text-[var(--ink-secondary)]"
             >
               <span className="truncate max-w-[160px]">{b.entity_name || b.entity_id}</span>
               {inherited ? (
-                <span className="text-[10px] text-[var(--ink-tertiary)] pr-1">主线</span>
+                <span className="text-xs text-[var(--ink-tertiary)] pr-1">主线</span>
               ) : (
                 <button
                   type="button"
@@ -148,7 +148,7 @@ export function KbBindingBar({ matterId, bindings, onChanged }: { matterId: stri
           type="button"
           data-testid="matter-kb-bind-open"
           onClick={() => setPicking((v) => !v)}
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11.5px] text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs text-[var(--accent)] hover:bg-[var(--accent-soft)]"
         >
           <Icon name={picking ? 'close' : 'plus'} size={11} />
           {picking ? '收起' : '关联项目'}
@@ -163,12 +163,12 @@ export function KbBindingBar({ matterId, bindings, onChanged }: { matterId: stri
             placeholder="按名字筛选知识库项目 / 仓库"
             className="ut-input px-2.5 py-1.5 text-xs"
           />
-          {loading && !data ? <div className="text-[11.5px] text-[var(--ink-tertiary)]">读取知识库实体…</div> : null}
+          {loading && !data ? <div className="text-xs text-[var(--ink-tertiary)]">读取知识库实体…</div> : null}
           {data && !data.kb.connected ? (
-            <div className="text-[11.5px] text-[var(--ink-tertiary)]">知识库节点没连上，暂时选不了；连上后再来。</div>
+            <div className="text-xs text-[var(--ink-tertiary)]">知识库节点没连上，暂时选不了；连上后再来。</div>
           ) : null}
-          {data?.kb.error ? <div className="text-[11.5px] text-[var(--status-warn)]">{data.kb.error}</div> : null}
-          {data?.kb.connected && shown.length === 0 ? <div className="text-[11.5px] text-[var(--ink-tertiary)]">没有匹配的实体</div> : null}
+          {data?.kb.error ? <div className="text-xs text-[var(--status-warn)]">{data.kb.error}</div> : null}
+          {data?.kb.connected && shown.length === 0 ? <div className="text-xs text-[var(--ink-tertiary)]">没有匹配的实体</div> : null}
           <ul className="flex flex-col max-h-[220px] overflow-y-auto">
             {shown.map((c) => (
               <li key={c.id}>
@@ -180,9 +180,9 @@ export function KbBindingBar({ matterId, bindings, onChanged }: { matterId: stri
                   className="w-full text-left flex items-center gap-2 px-2 py-1.5 rounded-[var(--r-inset)] hover:bg-[var(--bg-subtle)] text-xs"
                 >
                   <span className="truncate text-[var(--ink-primary)]">{c.name}</span>
-                  <span className="text-[10.5px] text-[var(--ink-tertiary)] shrink-0">{c.kind} · {c.domain}</span>
+                  <span className="text-xs text-[var(--ink-tertiary)] shrink-0">{c.kind} · {c.domain}</span>
                   {c.score > 0 ? (
-                    <span className="ml-auto shrink-0 px-1.5 rounded-[var(--r-micro)] text-[10px] bg-[var(--accent-soft)] text-[var(--accent)]">建议</span>
+                    <span className="ml-auto shrink-0 px-1.5 rounded-[var(--r-micro)] text-xs bg-[var(--accent-soft)] text-[var(--accent)]">建议</span>
                   ) : null}
                 </button>
               </li>
@@ -288,7 +288,7 @@ export function MatterTimeline({
 
       {/* overview: where it stands, decisions in force, what's waiting */}
       <div className="p-3 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col gap-2.5">
-        <div className="flex items-center gap-2 flex-wrap text-[11.5px] text-[var(--ink-secondary)]">
+        <div className="flex items-center gap-2 flex-wrap text-xs text-[var(--ink-secondary)]">
           <span className="font-medium text-[var(--ink-primary)]">{STATUS_ZH[data.overview.status] ?? data.overview.status}</span>
           <span className="text-[var(--ink-tertiary)]">·</span>
           <span>{total} 条动静</span>
@@ -298,18 +298,18 @@ export function MatterTimeline({
               <span className="text-[var(--status-warn)]">{data.overview.waiting.length} 项等着</span>
             </>
           ) : null}
-          {bound && !data.kb.connected ? <span className="ml-auto text-[10.5px] text-[var(--ink-tertiary)]">知识库离线，只显示本地记录</span> : null}
+          {bound && !data.kb.connected ? <span className="ml-auto text-xs text-[var(--ink-tertiary)]">知识库离线，只显示本地记录</span> : null}
         </div>
-        {data.kb.error ? <div className="text-[11px] text-[var(--status-warn)]">{data.kb.error}</div> : null}
+        {data.kb.error ? <div className="text-xs text-[var(--status-warn)]">{data.kb.error}</div> : null}
         {data.overview.decisions.length ? (
           <div>
-            <div className="text-[10.5px] text-[var(--ink-tertiary)] mb-1">现行决策</div>
+            <div className="text-xs text-[var(--ink-tertiary)] mb-1">现行决策</div>
             <ul className="flex flex-col gap-1">{data.overview.decisions.slice(0, 4).map((c) => <ClaimLine key={c.id} c={c} />)}</ul>
           </div>
         ) : null}
         {data.overview.settled.length ? (
           <div>
-            <button type="button" onClick={() => setShowSettled((v) => !v)} className="text-[10.5px] text-[var(--ink-tertiary)] hover:text-[var(--ink-secondary)] inline-flex items-center gap-1">
+            <button type="button" onClick={() => setShowSettled((v) => !v)} className="text-xs text-[var(--ink-tertiary)] hover:text-[var(--ink-secondary)] inline-flex items-center gap-1">
               <Icon name="chevron" size={10} className={showSettled ? 'rotate-90' : ''} />
               已否决 / 已替代的路线 ({data.overview.settled.length})
             </button>
@@ -318,7 +318,7 @@ export function MatterTimeline({
         ) : null}
         {data.overview.waiting.length ? (
           <div>
-            <div className="text-[10.5px] text-[var(--ink-tertiary)] mb-1">还等着</div>
+            <div className="text-xs text-[var(--ink-tertiary)] mb-1">还等着</div>
             <ul className="flex flex-col gap-0.5">
               {data.overview.waiting.slice(0, 5).map((it) => {
                 const go = open(it)
@@ -327,7 +327,7 @@ export function MatterTimeline({
                     <button type="button" disabled={!go} onClick={() => go?.()} className="w-full text-left flex items-center gap-1.5 text-xs text-[var(--ink-primary)] hover:text-[var(--accent)] disabled:hover:text-[var(--ink-primary)]">
                       <Icon name={KIND_ICON[it.kind] ?? 'clock'} size={11} className="shrink-0 text-[var(--ink-tertiary)]" />
                       <span className="truncate">{it.title}</span>
-                      <span className="ml-auto shrink-0 text-[10.5px] text-[var(--ink-tertiary)]">{sourceLabel(it.source)}</span>
+                      <span className="ml-auto shrink-0 text-xs text-[var(--ink-tertiary)]">{sourceLabel(it.source)}</span>
                     </button>
                   </li>
                 )
@@ -350,7 +350,7 @@ export function MatterTimeline({
               aria-selected={on}
               data-testid={`timeline-filter-${f.id}`}
               onClick={() => setFilter(f.id)}
-              className={`px-2 py-0.5 rounded-full text-[11.5px] border ${
+              className={`px-2 py-0.5 rounded-full text-xs border ${
                 on
                   ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/25'
                   : 'border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
@@ -372,7 +372,7 @@ export function MatterTimeline({
         <ol className="flex flex-col gap-3">
           {groups.map((g) => (
             <li key={g.day}>
-              <div className="text-[10.5px] text-[var(--ink-tertiary)] ut-num mb-1">{g.day}</div>
+              <div className="text-xs text-[var(--ink-tertiary)] ut-num mb-1">{g.day}</div>
               <ol className="relative flex flex-col gap-1.5 pl-3.5 border-l border-[var(--border-subtle)]">
                 {g.items.map((it) => {
                   const go = open(it)
@@ -387,7 +387,7 @@ export function MatterTimeline({
                         onClick={() => go?.()}
                         className="w-full text-left p-2 rounded-[var(--r-inset)] hover:bg-[var(--bg-subtle)] disabled:hover:bg-transparent disabled:cursor-default"
                       >
-                        <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--ink-tertiary)]">
+                        <div className="flex items-center gap-1.5 text-xs text-[var(--ink-tertiary)]">
                           <Icon name={KIND_ICON[it.kind] ?? 'clock'} size={11} />
                           <span>{sourceLabel(it.source)}</span>
                           {claimStatus ? <span className="px-1 rounded-[var(--r-micro)] bg-[var(--bg-subtle)]">{CLAIM_ZH[claimStatus] ?? claimStatus}</span> : null}
@@ -398,7 +398,7 @@ export function MatterTimeline({
                         <div className={`mt-0.5 text-xs leading-relaxed ${claimStatus === 'rejected' || claimStatus === 'superseded' ? 'text-[var(--ink-tertiary)] line-through decoration-[var(--ink-tertiary)]/40' : 'text-[var(--ink-primary)]'}`}>
                           {it.title}
                         </div>
-                        {it.summary ? <div className="mt-0.5 text-[11.5px] text-[var(--ink-secondary)] leading-relaxed line-clamp-2">{it.summary}</div> : null}
+                        {it.summary ? <div className="mt-0.5 text-xs text-[var(--ink-secondary)] leading-relaxed line-clamp-2">{it.summary}</div> : null}
                       </button>
                     </li>
                   )

@@ -36,7 +36,7 @@ function FileDiffBody({ file }: { file: DiffFile }) {
   if (!fd) return <CodeBlock text={file.text} lang="diff" open={false} />
   return (
     <DiffFallback text={file.text}>
-      <div className="overflow-x-auto text-[12px]">
+      <div className="overflow-x-auto text-xs">
         <FileDiff
           fileDiff={fd}
           disableWorkerPool
@@ -78,7 +78,7 @@ export const DiffView = memo(function DiffView({
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between text-[11px] text-[var(--ink-tertiary)] px-0.5">
+      <div className="flex items-center justify-between text-xs text-[var(--ink-tertiary)] px-0.5">
         <span className="ut-num">
           {diff.files.length} 个文件 · <span className="text-[var(--status-ok)]">+{diff.added}</span>{' '}
           <span className="text-[var(--status-danger)]">−{diff.removed}</span>
@@ -105,7 +105,7 @@ export const DiffView = memo(function DiffView({
               <span className="font-mono text-xs text-[var(--ink-primary)] truncate flex-1">
                 {f.old ? `${f.old} → ${f.path}` : f.path}
               </span>
-              <span className="font-mono text-[11px] ut-num shrink-0 flex items-center gap-1.5">
+              <span className="font-mono text-xs ut-num shrink-0 flex items-center gap-1.5">
                 {f.added ? <span className="text-[var(--status-ok)]">+{f.added}</span> : null}
                 {f.removed ? <span className="text-[var(--status-danger)]">−{f.removed}</span> : null}
               </span>

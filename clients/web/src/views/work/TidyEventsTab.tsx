@@ -123,7 +123,7 @@ export function TidyEventsTab({
                 <span className="text-[13.5px] font-semibold text-[var(--ink-primary)]">
                   飞书群与私聊观察待确认
                 </span>
-                <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[var(--status-warn)]/15 text-[var(--status-warn)]">
+                <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--status-warn)]/15 text-[var(--status-warn)]">
                   已识别本机 lark-cli · 待开启
                 </span>
               </div>
@@ -272,7 +272,7 @@ export function TidyEventsTab({
                 type="button"
                 data-testid={`events-source-${sf.id}`}
                 onClick={() => onChangeEventSourceFilter(sf.id)}
-                className={`px-2 py-0.5 rounded-full text-[11px] border transition-colors ${
+                className={`px-2 py-0.5 rounded-full text-xs border transition-colors ${
                   eventSourceFilter === sf.id
                     ? 'bg-[var(--bg-surface)] border-[var(--border-strong)] text-[var(--ink-primary)] font-medium shadow-[var(--shadow-sm)]'
                     : 'border-transparent text-[var(--ink-tertiary)] hover:text-[var(--ink-secondary)]'
@@ -309,20 +309,20 @@ export function TidyEventsTab({
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-[var(--ink-tertiary)]">
-                        <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] font-mono text-[10.5px] text-[var(--ink-secondary)]">
+                      <div className="flex items-center gap-1.5 flex-wrap text-xs text-[var(--ink-tertiary)]">
+                        <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] font-mono text-xs text-[var(--ink-secondary)]">
                           {ev.source}
                         </span>
-                        <span className={`px-1.5 py-0.5 rounded-[var(--r-micro)] text-[10.5px] font-medium ${lvl.cls}`}>
+                        <span className={`px-1.5 py-0.5 rounded-[var(--r-micro)] text-xs font-medium ${lvl.cls}`}>
                           {lvl.label}
                         </span>
                         {ev.topic ? (
-                          <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] border border-[var(--border-subtle)] text-[10.5px] text-[var(--ink-secondary)]">
+                          <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] border border-[var(--border-subtle)] text-xs text-[var(--ink-secondary)]">
                             #{ev.topic}
                           </span>
                         ) : null}
                         {effectiveEventView === 'all' ? (
-                          <span className="text-[10.5px] text-[var(--ink-tertiary)]">
+                          <span className="text-xs text-[var(--ink-tertiary)]">
                             · {STATE_ZH[ev.state] ?? ev.state}
                           </span>
                         ) : null}
@@ -333,7 +333,7 @@ export function TidyEventsTab({
                               if (onOpenMatter) onOpenMatter(String(ev.matter_id))
                               else onSelect({ kind: 'matter', id: String(ev.matter_id) })
                             }}
-                            className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] text-[10.5px] hover:underline"
+                            className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] text-xs hover:underline"
                           >
                             所属事项 #{ev.matter_id}
                           </button>
@@ -352,7 +352,7 @@ export function TidyEventsTab({
                           type="button"
                           data-testid={`event-watch-${ev.id}`}
                           onClick={() => void w5.patchEvent(ev.id, { level: 'watch', state: 'open' }).then(() => onReloadEvents())}
-                          className="ut-btn-sec px-2.5 py-1 text-[11px]"
+                          className="ut-btn-sec px-2.5 py-1 text-xs"
                         >
                           标为要盯
                         </button>
@@ -364,7 +364,7 @@ export function TidyEventsTab({
                             setLinkingEventId(isLinking ? null : ev.id)
                             setLinkTargetMatterId(shownMatters[0]?.id ?? '')
                           }}
-                          className="ut-btn-ghost px-2.5 py-1 text-[11px] text-[var(--accent)]"
+                          className="ut-btn-ghost px-2.5 py-1 text-xs text-[var(--accent)]"
                         >
                           转为在办的事
                         </button>
@@ -374,14 +374,14 @@ export function TidyEventsTab({
                           <button
                             type="button"
                             onClick={() => void w5.patchEvent(ev.id, { state: 'done' }).then(() => onReloadEvents())}
-                            className="ut-btn-primary px-2.5 py-1 text-[11px]"
+                            className="ut-btn-primary px-2.5 py-1 text-xs"
                           >
                             已办
                           </button>
                           <button
                             type="button"
                             onClick={() => void w5.patchEvent(ev.id, { state: 'seen' }).then(() => onReloadEvents())}
-                            className="ut-btn-ghost px-2 py-1 text-[11px]"
+                            className="ut-btn-ghost px-2 py-1 text-xs"
                           >
                             已看
                           </button>
@@ -410,14 +410,14 @@ export function TidyEventsTab({
                         type="button"
                         disabled={!linkTargetMatterId}
                         onClick={() => void linkEventTopicToMatter(ev.topic!, linkTargetMatterId)}
-                        className="ut-btn-primary px-2.5 py-1 text-[11px]"
+                        className="ut-btn-primary px-2.5 py-1 text-xs"
                       >
                         确认归入
                       </button>
                       <button
                         type="button"
                         onClick={() => setLinkingEventId(null)}
-                        className="ut-btn-ghost px-2 py-1 text-[11px]"
+                        className="ut-btn-ghost px-2 py-1 text-xs"
                       >
                         取消
                       </button>

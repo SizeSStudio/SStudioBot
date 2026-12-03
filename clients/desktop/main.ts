@@ -5,10 +5,10 @@
 //   --selftest  load /selftest (the P11 ③ evil samples) on a throwaway profile, count every request that isn't
 //               ut-app:// and every CSP violation, exit 0 only if both are zero (the CI `clients` job runs this).
 import {
-  app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, protocol, safeStorage, screen, session, shell,
+  app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, protocol, safeStorage, screen, session, shell,
   type MenuItemConstructorOptions, type WebContents,
 } from 'electron'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -32,6 +32,7 @@ import {
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const WEB = path.join(here, 'web')
+const APP_ICON = path.join(here, 'assets', 'icon.png')
 const SELFTEST = process.argv.includes('--selftest')
 
 const isPairLink = (url: string | undefined): url is string =>
@@ -137,6 +138,7 @@ function createWindow(): BrowserWindow {
     minWidth: MIN_WINDOW_WIDTH,
     minHeight: MIN_WINDOW_HEIGHT,
     show: !SELFTEST,
+    ...(existsSync(APP_ICON) ? { icon: APP_ICON } : {}),
     backgroundColor: dark ? '#0e1115' : '#f4f6f8',
     ...(mac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 16 } } : {}),
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, preload: path.join(here, 'preload.cjs') },
@@ -530,6 +532,10 @@ app.whenReady().then(async () => {
   protocol.handle(SCHEME, makeHandler(WEB, csp))
   registerBridge()
   if (process.platform === 'darwin') {
+    if (!SELFTEST && existsSync(APP_ICON)) {
+      const dockIcon = nativeImage.createFromPath(APP_ICON)
+      if (!dockIcon.isEmpty()) app.dock?.setIcon(dockIcon)
+    }
     const template: MenuItemConstructorOptions[] = [
       {
         label: 'UnTread',

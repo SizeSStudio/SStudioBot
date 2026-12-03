@@ -175,7 +175,7 @@ export function HarnessSection({
                   </div>
                 ) : null}
               </div>
-              <p className="text-[11px] text-[var(--ink-tertiary)] leading-relaxed">
+              <p className="text-xs text-[var(--ink-tertiary)] leading-relaxed">
                 开启后，飞书消息分拣、承诺检测与轻量整理会复用一个常驻的 <code className="font-mono">agy --input-format stream-json</code> 暖进程，零额外 API 账单。
               </p>
             </div>

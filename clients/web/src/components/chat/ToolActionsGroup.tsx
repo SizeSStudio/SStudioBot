@@ -127,22 +127,22 @@ function ToolRow({
         className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left hover:bg-[var(--bg-subtle)]/65 transition-colors rounded-[var(--r-micro)]"
       >
         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotCls}`} />
-        <span className="text-[12px] font-medium text-[var(--ink-primary)] shrink-0">
+        <span className="text-xs font-medium text-[var(--ink-primary)] shrink-0">
           {friendlyToolName(head.name)}
         </span>
         {friendlyToolName(head.name) !== head.name ? (
-          <span className="font-mono text-[10.5px] text-[var(--ink-tertiary)] shrink-0">
+          <span className="font-mono text-xs text-[var(--ink-tertiary)] shrink-0">
             {head.name}
           </span>
         ) : null}
         {head.arg ? (
-          <span className="font-mono text-[11px] text-[var(--ink-tertiary)] truncate min-w-0 flex-1">
+          <span className="font-mono text-xs text-[var(--ink-tertiary)] truncate min-w-0 flex-1">
             {head.arg}
           </span>
         ) : (
           <span className="flex-1" />
         )}
-        <span className="text-[10.5px] text-[var(--ink-tertiary)] ut-num shrink-0">
+        <span className="text-xs text-[var(--ink-tertiary)] ut-num shrink-0">
           {item.status === 'running' ? '执行中…' : duration ?? fmtTime(item.ts)}
         </span>
         <Icon name={open ? 'chevronDown' : 'chevron'} size={12} className="text-[var(--ink-tertiary)] shrink-0" />
@@ -152,13 +152,13 @@ function ToolRow({
         <div className="px-2.5 pb-2.5 pt-1 flex flex-col gap-2">
           {argsText ? (
             <div>
-              <div className="text-[10.5px] text-[var(--ink-tertiary)] mb-0.5">输入参数</div>
+              <div className="text-xs text-[var(--ink-tertiary)] mb-0.5">输入参数</div>
               <CodeBlock text={argsText} lang="json" />
             </div>
           ) : null}
           {resultText ? (
             <div>
-              <div className="text-[10.5px] text-[var(--ink-tertiary)] mb-0.5">
+              <div className="text-xs text-[var(--ink-tertiary)] mb-0.5">
                 返回结果{item.truncated ? '（已截断）' : ''}
               </div>
               <CodeBlock text={resultText} lang="text" />
@@ -235,7 +235,7 @@ export function ToolActionsGroup({
             <>
               正在{friendlyToolName(summary.runningHead.name)}
               {summary.runningHead.arg ? (
-                <span className="ml-1.5 font-mono text-[11px] text-[var(--ink-tertiary)]">
+                <span className="ml-1.5 font-mono text-xs text-[var(--ink-tertiary)]">
                   {summary.runningHead.arg}
                 </span>
               ) : null}
@@ -250,7 +250,7 @@ export function ToolActionsGroup({
           )}
         </span>
         {summary.totalDur ? (
-          <span className="text-[11px] font-mono ut-num text-[var(--ink-tertiary)] shrink-0">
+          <span className="text-xs font-mono ut-num text-[var(--ink-tertiary)] shrink-0">
             {summary.totalDur}
           </span>
         ) : null}

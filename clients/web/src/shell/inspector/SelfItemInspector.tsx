@@ -26,15 +26,15 @@ export function SelfItemInspector({ id, onDeleted }: { id: string; onDeleted: ()
     <div className="flex flex-col gap-4">
       <div>
         <div className="flex items-center gap-1.5 mb-1.5">
-          <span className="px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] font-medium bg-[var(--accent-soft)] text-[var(--accent)]">
+          <span className="px-2 py-0.5 rounded-[var(--r-micro)] text-xs font-medium bg-[var(--accent-soft)] text-[var(--accent)]">
             {item.kind === 'habit' ? '习气' : '节律'}
           </span>
           {item.side ? (
-            <span className="px-2 py-0.5 rounded-[var(--r-micro)] text-[11px] bg-[var(--bg-subtle)] text-[var(--ink-secondary)]">
+            <span className="px-2 py-0.5 rounded-[var(--r-micro)] text-xs bg-[var(--bg-subtle)] text-[var(--ink-secondary)]">
               {item.side === 'drain' ? '耗神' : '养神'}
             </span>
           ) : null}
-          <span className="text-[11px] text-[var(--ink-tertiary)] ml-auto">{item.status}</span>
+          <span className="text-xs text-[var(--ink-tertiary)] ml-auto">{item.status}</span>
         </div>
         <h3 className="text-[15px] font-semibold leading-snug text-[var(--ink-primary)]">{item.text}</h3>
       </div>
@@ -103,7 +103,7 @@ export function SelfItemInspector({ id, onDeleted }: { id: string; onDeleted: ()
         ) : (
           <div className="flex flex-col gap-1">
             {item.evidence.map((ev, i) => (
-              <div key={i} className="px-2.5 py-1.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)] font-mono text-[11px] text-[var(--ink-secondary)] break-all">
+              <div key={i} className="px-2.5 py-1.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)] font-mono text-xs text-[var(--ink-secondary)] break-all">
                 {ev}
               </div>
             ))}

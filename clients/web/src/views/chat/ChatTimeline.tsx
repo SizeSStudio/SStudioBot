@@ -190,7 +190,7 @@ export function ChatTimeline({
                           type="button"
                           data-testid="retry-failed-run"
                           onClick={() => onSend(lastOwnerText)}
-                          className="ut-btn-sec px-2.5 py-1 text-[11px] shrink-0 text-[var(--ink-primary)]"
+                          className="ut-btn-sec px-2.5 py-1 text-xs shrink-0 text-[var(--ink-primary)]"
                         >
                           重试
                         </button>
@@ -248,7 +248,7 @@ export function ChatTimeline({
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="font-medium">这一轮回复未能完成</div>
-                  <div className="mt-1 font-mono text-[11.5px] opacity-90 break-words">
+                  <div className="mt-1 font-mono text-xs opacity-90 break-words">
                     {latestFailedRun.error || '主节点运行出错（未返回错误详情）'}
                   </div>
                 </div>
@@ -258,7 +258,7 @@ export function ChatTimeline({
                       type="button"
                       data-testid="retry-failed-banner"
                       onClick={() => onSend(lastOwnerText)}
-                      className="ut-btn-primary px-2.5 py-1 text-[11px] font-medium"
+                      className="ut-btn-primary px-2.5 py-1 text-xs font-medium"
                     >
                       重试
                     </button>
@@ -266,14 +266,14 @@ export function ChatTimeline({
                   <button
                     type="button"
                     onClick={() => onOpenSettings('models')}
-                    className="ut-btn-sec px-2.5 py-1 text-[11px] text-[var(--ink-primary)]"
+                    className="ut-btn-sec px-2.5 py-1 text-xs text-[var(--ink-primary)]"
                   >
                     检查模型配置
                   </button>
                 </div>
               </div>
               {latestFailedRun.error && /not configured|models\.yaml|endpoint|tier/i.test(latestFailedRun.error) ? (
-                <div className="text-[11.5px] text-[var(--ink-secondary)] leading-relaxed">
+                <div className="text-xs text-[var(--ink-secondary)] leading-relaxed">
                   提示：请确认 <code className="font-mono">{latestFailedRun.tier || 'chat'}</code> 档位已绑定有效端点与模型；若主节点版本偏旧，可在「设置 → 设备、节点与配对」一键升级或重启主节点。
                 </div>
               ) : null}

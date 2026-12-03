@@ -306,34 +306,34 @@ export function ConnectorsPane({
       {/* Summary Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="ut-card p-3.5">
-          <div className="text-[11px] text-[var(--ink-tertiary)]">已配置信息源</div>
+          <div className="text-xs text-[var(--ink-tertiary)]">已配置信息源</div>
           <div className="text-[20px] font-semibold ut-num mt-0.5">{sources.length}</div>
-          <div className="text-[11px] text-[var(--ink-tertiary)]">启用 {sources.filter((s) => s.enabled).length} 个</div>
+          <div className="text-xs text-[var(--ink-tertiary)]">启用 {sources.filter((s) => s.enabled).length} 个</div>
         </div>
         <div className="ut-card p-3.5">
-          <div className="text-[11px] text-[var(--ink-tertiary)]">监听中群聊</div>
+          <div className="text-xs text-[var(--ink-tertiary)]">监听中群聊</div>
           <div className="text-[20px] font-semibold ut-num mt-0.5">{groups.filter((g) => g.mode !== 'off').length}</div>
-          <div className="text-[11px] text-[var(--ink-tertiary)]">共发现 {groups.length} 个群</div>
+          <div className="text-xs text-[var(--ink-tertiary)]">共发现 {groups.length} 个群</div>
         </div>
         <div className="ut-card p-3.5">
-          <div className="text-[11px] text-[var(--ink-tertiary)]">飞书双轨状态</div>
+          <div className="text-xs text-[var(--ink-tertiary)]">飞书双轨状态</div>
           <div className="text-[15px] font-semibold mt-1">
             {feishuStatus
               ? (feishuStatus.bot_connected ? 'Bot 在线' : hasAppId ? '凭据就绪' : '待接入')
               : hasAppId && hasAppSecret ? 'SDK 凭据已备' : '待接入'}
           </div>
-          <div className="text-[11px] text-[var(--ink-tertiary)]">
+          <div className="text-xs text-[var(--ink-tertiary)]">
             {feishuStatus
               ? `个人身份：${feishuStatus.lark_user_ready ? '已授权' : feishuStatus.lark_cli_installed ? '待扫码登录' : '未装 lark-cli'}`
               : 'Bot: 官方 SDK · User: lark-cli'}
           </div>
         </div>
         <div className="ut-card p-3.5">
-          <div className="text-[11px] text-[var(--ink-tertiary)]">密钥依赖检查</div>
+          <div className="text-xs text-[var(--ink-tertiary)]">密钥依赖检查</div>
           <div className={`text-[20px] font-semibold ut-num mt-0.5 ${missingSecretsCount > 0 ? 'text-[var(--status-warn)]' : 'text-[var(--status-ok)]'}`}>
             {missingSecretsCount === 0 ? '完备' : `缺 ${missingSecretsCount}`}
           </div>
-          <div className="text-[11px] text-[var(--ink-tertiary)]">插件仅可访问声明密钥</div>
+          <div className="text-xs text-[var(--ink-tertiary)]">插件仅可访问声明密钥</div>
         </div>
       </div>
 

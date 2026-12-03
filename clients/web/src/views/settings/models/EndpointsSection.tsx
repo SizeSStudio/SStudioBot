@@ -163,7 +163,7 @@ export function EndpointsSection({
                           value={catalogSearch}
                           onChange={(e) => setCatalogSearch(e.target.value)}
                           placeholder="筛选模型 ID…"
-                          className="flex-1 min-w-0 bg-transparent text-[11px] focus:outline-none"
+                          className="flex-1 min-w-0 bg-transparent text-xs focus:outline-none"
                         />
                       </div>
                     ) : null}
@@ -180,7 +180,7 @@ export function EndpointsSection({
                           <div key={m.id} className="px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-[var(--bg-surface)]/80">
                             <div className="min-w-0">
                               <div className="font-mono text-[var(--ink-primary)] truncate">{m.id}</div>
-                              {m.name ? <div className="text-[11px] text-[var(--ink-tertiary)] truncate">{m.name}</div> : null}
+                              {m.name ? <div className="text-xs text-[var(--ink-tertiary)] truncate">{m.name}</div> : null}
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
                               {ASSIGNABLE_TIERS.map((tn) => {
@@ -191,7 +191,7 @@ export function EndpointsSection({
                                     type="button"
                                     disabled={saving}
                                     onClick={() => onQuickAssignTier(tn, ep.name, m.id)}
-                                    className={`px-1.5 py-0.5 rounded-[var(--r-micro)] text-[10.5px] font-mono border transition-colors ${
+                                    className={`px-1.5 py-0.5 rounded-[var(--r-micro)] text-xs font-mono border transition-colors ${
                                       active
                                         ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-transparent'
                                         : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]'

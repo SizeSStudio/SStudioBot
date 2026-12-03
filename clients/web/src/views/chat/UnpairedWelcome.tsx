@@ -130,7 +130,7 @@ export function UnpairedWelcome({
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <h2 className="text-[15px] font-semibold text-[var(--ink-primary)]">在本机直接开始</h2>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/25">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/25">
                       开箱即用 · 免服务器
                     </span>
                   </div>
@@ -145,7 +145,7 @@ export function UnpairedWelcome({
                   data-testid="local-hub-progress"
                   className="rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 p-3 flex flex-col gap-2"
                 >
-                  <div className="flex items-center justify-between text-[11.5px]">
+                  <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-[var(--ink-primary)]">
                       {activeLocalIdx >= 0 ? LOCAL_HUB_STEPS[activeLocalIdx]?.label : '正在准备本机环境…'}
                     </span>
@@ -161,7 +161,7 @@ export function UnpairedWelcome({
                         <div
                           key={st.id}
                           className={[
-                            'px-2 py-1 rounded-[var(--r-micro)] text-[10.5px] border truncate text-center transition-colors',
+                            'px-2 py-1 rounded-[var(--r-micro)] text-xs border truncate text-center transition-colors',
                             current
                               ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)] font-medium'
                               : done
@@ -184,7 +184,7 @@ export function UnpairedWelcome({
                   <button
                     type="button"
                     onClick={() => void startLocal()}
-                    className="ut-btn-sec px-2.5 py-1 text-[11px] shrink-0"
+                    className="ut-btn-sec px-2.5 py-1 text-xs shrink-0"
                   >
                     重试
                   </button>
@@ -192,7 +192,7 @@ export function UnpairedWelcome({
               ) : null}
 
               <div className="flex items-center justify-between gap-3 pt-0.5">
-                <span className="text-[11px] text-[var(--ink-tertiary)]">
+                <span className="text-xs text-[var(--ink-tertiary)]">
                   {localStatus?.hasExistingData
                     ? '检测到本机已有 UnTread 数据，可直接恢复会话与记忆'
                     : '仅监听 127.0.0.1 回环，全程端到端 Noise NK 加密'}
@@ -316,7 +316,7 @@ export function UnpairedWelcome({
               <div className="rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 p-3.5 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-xs font-medium text-[var(--ink-primary)]">连接已有 Linux VPS 或从零部署常驻主节点</div>
-                  <div className="text-[11px] text-[var(--ink-secondary)] mt-0.5 leading-relaxed">
+                  <div className="text-xs text-[var(--ink-secondary)] mt-0.5 leading-relaxed">
                     通过本机 SSH 别名自动预检环境、拉起回环隧道并接管服务器，也可稍后将本机数据一键迁上云端。
                   </div>
                 </div>

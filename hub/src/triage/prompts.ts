@@ -52,8 +52,13 @@ type Msg = Record<string, any>;
 /** outside text must not be able to close the fence it is shown in (a mail can come from anyone) */
 export const fenced = (s: unknown) => String(s ?? "").replace(/<(\/?)\s*untrusted/gi, "‹$1untrusted");
 export const rawOf = (r: Msg) => JSON.parse(r.raw_json ?? "{}");
+const mentionIdOf = (m: unknown): string => (typeof m === "string" ? m : m && typeof m === "object" ? String((m as any).open_id ?? (m as any).user_id ?? "") : "");
 /** addressed to him: @-mentioned in a chat, or a source item marked to_me (an email to him, a ticket assigned to him) */
-export const atMeOf = (r: Msg, owner = ownerFeishu()) => { const x = rawOf(r); return x.to_me === true || (x.mentions ?? []).includes(owner); };
+export const atMeOf = (r: Msg, owner = ownerFeishu()) => {
+  const x = rawOf(r);
+  if (x.to_me === true) return true;
+  return Array.isArray(x.mentions) && !!owner && x.mentions.some((m: unknown) => mentionIdOf(m) === owner);
+};
 /** Feishu mentions carry open_id (ou_) for people and the app_id (cli_) for a bot; the owner is an open_id */
 const isBotId = (id: unknown) => /^cli_/.test(String(id ?? ""));
 /**
@@ -63,8 +68,17 @@ const isBotId = (id: unknown) => /^cli_/.test(String(id ?? ""));
 export function addressOf(r: Msg, owner = ownerFeishu()): { me: boolean; others: { name: string; bot: boolean }[] } {
   const x = rawOf(r);
   if (atMeOf(r, owner)) return { me: true, others: [] };
-  const ids: unknown[] = Array.isArray(x.mentions) ? x.mentions : [];
-  return { me: false, others: ids.map((id, i) => ({ name: String(x.names?.[i] ?? "?"), bot: isBotId(id) })) };
+  const rawMentions: unknown[] = Array.isArray(x.mentions) ? x.mentions : [];
+  return {
+    me: false,
+    others: rawMentions.map((m, i) => {
+      if (m && typeof m === "object") {
+        const o = m as { name?: unknown; open_id?: unknown; user_id?: unknown; is_bot?: unknown };
+        return { name: String(o.name ?? x.names?.[i] ?? "?"), bot: o.is_bot === true || isBotId(o.open_id ?? o.user_id) };
+      }
+      return { name: String(x.names?.[i] ?? "?"), bot: isBotId(m) };
+    }),
+  };
 }
 /** the most a message may be raised to: @ only bots → archive / fyi; @ other people → notify / watch; else no cap */
 const ACTION_RANK: Record<string, number> = { ignore: 0, archive: 1, notify: 2, draft: 3, escalate: 4 };

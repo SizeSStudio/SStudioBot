@@ -62,7 +62,13 @@ type Timed = { ts: number; pos?: number };
 
 const rawOf = (m: Row) => JSON.parse(m.raw_json ?? "{}");
 const saidOf = (m: Row): Said => ({ id: m.id, ts: Number(m.ts), pos: rawOf(m).pos, thread: m.thread_id, sender: m.sender_id, surface: m.surface, chat: m.chat_id });
-export const wordOf = (m: Row): Word => { const x = rawOf(m); return { id: m.id, ts: Number(m.ts), pos: x.pos, replyTo: x.reply_to, thread: m.thread_id, mentions: x.mentions }; };
+export const wordOf = (m: Row): Word => {
+  const x = rawOf(m);
+  const mentions = Array.isArray(x.mentions)
+    ? x.mentions.map((v: unknown) => (typeof v === "string" ? v : v && typeof v === "object" ? String((v as any).open_id ?? (v as any).user_id ?? "") : "")).filter(Boolean)
+    : undefined;
+  return { id: m.id, ts: Number(m.ts), pos: x.pos, replyTo: x.reply_to, thread: m.thread_id, mentions };
+};
 const later = (a: Timed, b: Timed) => a.pos != null && b.pos != null ? a.pos > b.pos : a.ts >= b.ts;
 /** a DM, or one named thing in a source (a ticket): anything he says there is about it. A source with no `where` is a feed. */
 const oneConversation = (m: Said) => m.surface === "feishu:p2p" || (!!m.surface?.startsWith("source:") && m.chat !== `${m.surface.slice(7)}:${m.surface.slice(7)}`);

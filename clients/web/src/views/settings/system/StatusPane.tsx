@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import type { z } from 'zod'
 import type { HealthRes, OverviewRes, UsageRes } from '../../../../../../protocol/api/itself.ts'
-import { useHubMeta } from '../../../../../app/src/conn/client.ts'
+import { useHubMeta } from '../../../conn/client.ts'
 import { ActionTracePanel } from '../../../components/ActionTracePanel.tsx'
 import { EmptyCard, SettingsPageHeader, SettingsRow, SettingsSection, StatusPill } from '../../../components/ui.tsx'
 import { Icon } from '../../../lib/icons.tsx'

@@ -8,8 +8,8 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const clientsRoot = path.resolve(here, '..')
 const repoRoot = path.resolve(clientsRoot, '..')
 const nm = path.join(clientsRoot, 'node_modules')
-const noWasm = path.join(clientsRoot, 'app/src/task/no-wasm.js')
-const patchesJsdiff = path.join(clientsRoot, 'app/src/task/patches-jsdiff.js')
+const noWasm = path.join(clientsRoot, 'shared/src/task/no-wasm.js')
+const patchesJsdiff = path.join(clientsRoot, 'shared/src/task/patches-jsdiff.js')
 
 const KEEP_SHIKI_LANGS = new Set([
   'javascript', 'js', 'typescript', 'ts', 'tsx', 'jsx', 'json', 'jsonc',

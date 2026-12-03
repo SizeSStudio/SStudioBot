@@ -14,7 +14,7 @@ const MIME: Record<string, string> = {
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
 
-/** Exact WebSocket origin allowed for a paired relay (matches app/src/conn/pairCode.ts): wss:// anywhere, ws:// loopback only. */
+/** Exact WebSocket origin allowed for a paired relay (matches shared/src/conn/pairCode.ts): wss:// anywhere, ws:// loopback only. */
 export function relayOrigin(relayUrl: string | null | undefined): string | null {
   if (!relayUrl) return null
   let u: URL

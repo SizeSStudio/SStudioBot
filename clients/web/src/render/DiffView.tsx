@@ -1,7 +1,7 @@
 import { Component, memo, useMemo, useState, type ReactNode } from 'react'
 import { parsePatchFiles, type FileDiffMetadata } from '@pierre/diffs'
 import { FileDiff } from '@pierre/diffs/react'
-import type { DiffFile, SplitDiff } from '../../../app/src/task/diff.ts'
+import type { DiffFile, SplitDiff } from '../../../shared/src/task/diff.ts'
 import { Icon } from '../lib/icons.tsx'
 import { useTheme } from '../lib/theme.ts'
 import { CodeBlock } from './CodeBlock.tsx'

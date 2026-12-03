@@ -1,21 +1,33 @@
 // Dependency direction (docs/tech/01): relay, clients, kb import only protocol/ (never each other);
 // hub imports protocol/ and read-only kb/ modules (config, dispatch, query, tokenize, types);
 // node imports protocol/ and kb/; relay imports only protocol/envelope.ts; protocol/ imports nothing of ours;
-// core/ and the new dirs never import each other.
+// core/ and the new dirs never import each other;
+// inside clients/: shared is zero-framework, web/app/desktop may import shared, web/desktop/scripts must not import app.
 // Server-side relative imports end in .ts (type stripping). Usage: node scripts/import-check.ts [root]
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, dirname, sep } from "node:path";
 
 const UNITS = ["protocol", "hub", "node", "relay", "clients", "core", "kb", "scripts"] as const;
 type Unit = (typeof UNITS)[number];
-const SKIP = new Set(["node_modules", ".expo", "dist", "build", "out", ".git", "android", "ios"]);
+const CLIENT_SUBS = ["shared", "app", "web", "desktop", "scripts"] as const;
+type ClientSub = (typeof CLIENT_SUBS)[number];
+const SKIP = new Set(["node_modules", ".expo", "dist", "build", "out", ".git", "android", "ios", "stage", "release"]);
 const EXT = /\.(m?[jt]sx?)$/;
 
 export type Problem = { file: string; spec: string; why: string };
 
+const toPosix = (p: string): string => p.split(sep).join("/");
+
 const unitOf = (rel: string): Unit | null => {
-  const top = rel.split(sep)[0] ?? rel.split("/")[0];
+  const top = toPosix(rel).split("/")[0];
   return (UNITS as readonly string[]).includes(top!) ? (top as Unit) : null;
+};
+
+const clientSubOf = (rel: string): ClientSub | null => {
+  const parts = toPosix(rel).split("/");
+  if (parts[0] !== "clients") return null;
+  const sub = parts[1];
+  return sub && (CLIENT_SUBS as readonly string[]).includes(sub) ? (sub as ClientSub) : null;
 };
 
 // which units a unit may reach with a relative path or our own package name
@@ -28,6 +40,13 @@ const ALLOWED: Record<Unit, readonly Unit[]> = {
   core: ["core"],
   kb: ["kb", "protocol"],
   scripts: ["scripts", "protocol", "hub", "node", "relay", "kb"],  // tooling may look at everything server-side
+};
+const CLIENT_ALLOWED: Record<ClientSub, readonly ClientSub[]> = {
+  shared: ["shared"],
+  app: ["app", "shared"],
+  web: ["web", "shared"],
+  desktop: ["desktop", "shared"],  // clients/desktop/test/** may also import scripts (packaging tests)
+  scripts: ["scripts", "shared", "desktop"],
 };
 const HUB_KB_READONLY = new Set([
   "kb/src/config.ts",
@@ -47,7 +66,18 @@ const PKG: Record<string, Unit> = {
   "@sbot/node": "node",
   "@sbot/relay": "relay",
   "@sbot/kb": "kb",
+  "@ut-clients/shared": "clients",
+  "@ut-clients/app": "clients",
+  "@ut-clients/web": "clients",
+  "@ut-clients/desktop": "clients",
 };
+const CLIENT_PKG: Record<string, ClientSub> = {
+  "@ut-clients/shared": "shared",
+  "@ut-clients/app": "app",
+  "@ut-clients/web": "web",
+  "@ut-clients/desktop": "desktop",
+};
+const SHARED_FORBIDDEN_PKG = /^(?:react(?:-dom|-native(?:-[^/]+)?)?|expo(?:-[^/]+)?|@expo\/[^/]+|electron|@electron\/[^/]+|uniwind)(?:\/|$)/;
 
 export function specifiers(src: string): string[] {
   const out: string[] = [];
@@ -60,29 +90,52 @@ export function specifiers(src: string): string[] {
 
 export function checkFile(root: string, file: string, src: string): Problem[] {
   const rel = relative(root, file);
+  const normRel = toPosix(rel);
   const from = unitOf(rel);
   if (!from) return [];
+  const fromSub = from === "clients" ? clientSubOf(rel) : null;
   const probs: Problem[] = [];
   for (const spec of specifiers(src)) {
-    let target: Unit | null = null, targetRel = "";
+    let target: Unit | null = null, targetRel = "", targetSub: ClientSub | null = null;
     if (spec.startsWith(".")) {
       targetRel = relative(root, resolve(dirname(file), spec));
       if (targetRel.startsWith("..")) { probs.push({ file: rel, spec, why: "leaves the repo" }); continue; }
       target = unitOf(targetRel);
+      if (target === "clients") targetSub = clientSubOf(targetRel);
       if (from !== "clients" && from !== "core" && !/\.ts$/.test(spec) && !/\.json$/.test(spec))
         probs.push({ file: rel, spec, why: "relative import must end in .ts" });
+      if (fromSub === "shared" && !/\.(?:ts|js|json)$/.test(spec))
+        probs.push({ file: rel, spec, why: "clients/shared/ relative import must end in .ts, .js, or .json" });
     } else {
+      if (fromSub === "shared" && SHARED_FORBIDDEN_PKG.test(spec)) {
+        probs.push({ file: rel, spec, why: `clients/shared/ must remain zero-framework (must not import ${spec})` });
+        continue;
+      }
       const pkg = Object.keys(PKG).find((p) => spec === p || spec.startsWith(p + "/"));
       if (!pkg) continue;  // node:, npm packages
       target = PKG[pkg]!;
-      targetRel = join(target, spec.slice(pkg.length + 1));
+      const rest = spec.slice(pkg.length + 1);
+      if (pkg in CLIENT_PKG) {
+        targetSub = CLIENT_PKG[pkg]!;
+        targetRel = join("clients", targetSub, rest);
+      } else {
+        targetRel = join(target, rest);
+      }
     }
     if (!target) continue;
     if (!ALLOWED[from].includes(target)) { probs.push({ file: rel, spec, why: `${from}/ must not import ${target}/` }); continue; }
-    if (from === "relay" && target === "protocol" && targetRel.split(sep).join("/") !== "protocol/envelope.ts")
+    if (from === "clients" && target === "clients" && fromSub && targetSub) {
+      const allowed = CLIENT_ALLOWED[fromSub].includes(targetSub)
+        || (fromSub === "desktop" && targetSub === "scripts" && normRel.startsWith("clients/desktop/test/"));
+      if (!allowed) {
+        probs.push({ file: rel, spec, why: `clients/${fromSub}/ must not import clients/${targetSub}/` });
+        continue;
+      }
+    }
+    if (from === "relay" && target === "protocol" && toPosix(targetRel) !== "protocol/envelope.ts")
       probs.push({ file: rel, spec, why: "relay/ may only import protocol/envelope.ts" });
     if (from === "hub" && target === "kb") {
-      const norm = targetRel.split(sep).join("/");
+      const norm = toPosix(targetRel);
       if (!HUB_KB_READONLY.has(norm))
         probs.push({ file: rel, spec, why: "hub/ may only import read-only kb modules (config, dispatch, query, tokenize, types)" });
     }
@@ -90,21 +143,22 @@ export function checkFile(root: string, file: string, src: string): Problem[] {
   return probs;
 }
 
-function* walk(dir: string): Generator<string> {
+function* walk(dir: string, root: string): Generator<string> {
   let names: string[];
   try { names = readdirSync(dir); } catch { return; }
   for (const n of names) {
     if (SKIP.has(n)) continue;
     const p = join(dir, n);
+    if (toPosix(relative(root, p)) === "clients/desktop/web") continue;
     const st = statSync(p);
-    if (st.isDirectory()) yield* walk(p);
+    if (st.isDirectory()) yield* walk(p, root);
     else if (EXT.test(n)) yield p;
   }
 }
 
 export function checkTree(root: string): Problem[] {
   const probs: Problem[] = [];
-  for (const u of UNITS) for (const f of walk(join(root, u))) probs.push(...checkFile(root, f, readFileSync(f, "utf8")));
+  for (const u of UNITS) for (const f of walk(join(root, u), root)) probs.push(...checkFile(root, f, readFileSync(f, "utf8")));
   return probs;
 }
 

@@ -10,12 +10,12 @@ import {
   type LocalHubProgressStep,
   type LocalHubState,
   type SavedModelProfileSummary,
-} from '../../../app/src/bridge.ts'
-import { actions, conn, defaultName, pair, store, useConn, useHubMeta, usePairing } from '../../../app/src/conn/client.ts'
-import { htmlRefOf, pullAndOpenHtml } from '../../../app/src/html/pull.ts'
-import { isComposingKey } from '../../../app/src/render/ime.ts'
-import { parseMarkdown, StreamingMarkdown } from '../../../app/src/render/md.ts'
-import { useEntity, useList, useTimeline } from '../../../app/src/store/hooks.ts'
+} from '../../../shared/src/bridge.ts'
+import { actions, conn, defaultName, pair, store, useConn, useHubMeta, usePairing } from '../conn/client.ts'
+import { htmlRefOf, pullAndOpenHtml } from '../../../shared/src/html/pull.ts'
+import { isComposingKey } from '../../../shared/src/render/ime.ts'
+import { parseMarkdown, StreamingMarkdown } from '../../../shared/src/render/md.ts'
+import { useEntity, useList, useTimeline } from '../store/hooks.ts'
 import inkDark from '../assets/ink-hero-dark.jpg'
 import inkLight from '../assets/ink-hero-light.jpg'
 import { ApprovalCard } from '../components/ApprovalCard.tsx'

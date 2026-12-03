@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { MattersRes } from '../../../../protocol/api/ledgers.ts'
-import { bridge, type LocalHubState, type Pairing as BridgePairing, type TunnelStatus } from '../../../app/src/bridge.ts'
-import { actions, conn, store, useConn, useHubMeta, usePairing } from '../../../app/src/conn/client.ts'
-import { isComposingKey } from '../../../app/src/render/ime.ts'
-import { useList } from '../../../app/src/store/hooks.ts'
+import { bridge, type LocalHubState, type Pairing as BridgePairing, type TunnelStatus } from '../../../shared/src/bridge.ts'
+import { actions, conn, store, useConn, useHubMeta, usePairing } from '../conn/client.ts'
+import { isComposingKey } from '../../../shared/src/render/ime.ts'
+import { useList } from '../store/hooks.ts'
 import { BrandMark, Icon, type IconName } from '../lib/icons.tsx'
 import {
   buildMatterLookups,

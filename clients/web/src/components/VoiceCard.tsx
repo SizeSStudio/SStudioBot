@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { w5, writes } from '../../../app/src/conn/client.ts'
-import { parseMarkdown } from '../../../app/src/render/md.ts'
+import { w5, writes } from '../conn/client.ts'
+import { parseMarkdown } from '../../../shared/src/render/md.ts'
 import { Icon } from '../lib/icons.tsx'
 import { fmtTime, RefusalBanner, useTarget } from '../lib/runtime.tsx'
 import { VOICE_MAX, VOICE_PATH } from '../lib/voice.ts'

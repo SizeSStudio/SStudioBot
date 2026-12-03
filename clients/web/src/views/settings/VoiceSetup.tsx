@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { w5, writes } from '../../../../app/src/conn/client.ts'
+import { w5, writes } from '../../conn/client.ts'
 import { SettingsSection, StatusPill } from '../../components/ui.tsx'
 import { Icon } from '../../lib/icons.tsx'
 import { RefusalBanner, useTarget } from '../../lib/runtime.tsx'

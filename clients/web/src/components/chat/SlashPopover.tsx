@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react'
-import { isComposingKey } from '../../../../app/src/render/ime.ts'
+import { isComposingKey } from '../../../../shared/src/render/ime.ts'
 import { Icon, type IconName } from '../../lib/icons.tsx'
 import { usePresence } from '../../lib/motion.ts'
 

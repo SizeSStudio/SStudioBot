@@ -1,8 +1,8 @@
 // React on top of the store: useSyncExternalStore on one version key, then a memo on that version, so a component
 // re-renders only when the rows it selected changed (07 「store」).
 import { useMemo, useSyncExternalStore } from "react";
-import type { EntityName, Live, Rec, Store, TimelineRow } from "./store.ts";
-import type { Writes } from "../conn/writes.ts";
+import type { Writes } from "../../../shared/src/conn/writes.ts";
+import type { EntityName, Live, Rec, Store, TimelineRow } from "../../../shared/src/store/store.ts";
 
 function useVersion(store: Store, key: string): number {
   return useSyncExternalStore(store.subscribe, () => store.version(key), () => store.version(key));

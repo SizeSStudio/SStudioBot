@@ -1,4 +1,4 @@
-import { bridge } from '../../../../../app/src/bridge.ts'
+import { bridge } from '../../../../../shared/src/bridge.ts'
 import {
   SegmentedControl,
   SettingsPageHeader,

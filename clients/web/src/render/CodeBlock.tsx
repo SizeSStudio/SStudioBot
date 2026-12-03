@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from 'react'
-import { FOLD_PREVIEW, foldLines, highlight, splitRuns, TOKEN_COLORS, type Run } from '../../../app/src/render/code.ts'
+import { FOLD_PREVIEW, foldLines, highlight, splitRuns, TOKEN_COLORS, type Run } from '../../../shared/src/render/code.ts'
 import { Icon } from '../lib/icons.tsx'
 
 const FOLD_LINES = foldLines('web')

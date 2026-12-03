@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { z } from 'zod'
-import type { FormPayload } from '../../../../../../protocol/api/config-form.ts'
+import type { FormFieldError, FormPayload } from '../../../../../../protocol/api/config-form.ts'
 import type { ConfigListRes, ConfigRawRes, ConfigRefused } from '../../../../../../protocol/api/itself.ts'
-import { w5, writes } from '../../../../../app/src/conn/client.ts'
-import { keyPath, visible } from '../../../../../app/src/w5/form.ts'
+import { w5, writes } from '../../../conn/client.ts'
+import { keyPath, visible } from '../../../../../shared/src/w5/form.ts'
 import {
   ModalSheet,
   SegmentedControl,
@@ -28,6 +28,7 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
   const [formValues, setFormValues] = useState<unknown>(null)
   const [rawYaml, setRawYaml] = useState('')
   const [needAck, setNeedAck] = useState<string[] | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<FormFieldError[]>([])
   const [saveMsg, setSaveMsg] = useState<string | null>(null)
 
   useEffect(() => {
@@ -56,7 +57,7 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
   )
 
   useEffect(() => { if (isOwnerProfile && rawMode) setRawMode(false) }, [isOwnerProfile, rawMode])
-  useEffect(() => { if (formRes) setFormValues(formRes.values) }, [formRes])
+  useEffect(() => { if (formRes) { setFormValues(formRes.values); setFieldErrors([]) } }, [formRes])
   useEffect(() => { if (rawRes) setRawYaml(rawRes.yaml) }, [rawRes])
 
   const targetKey = isOwnerProfile ? 'profile' : `config:${selectedFile}`
@@ -65,6 +66,7 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
   const doSave = async (ack?: string[]) => {
     setSaveMsg(null)
     setNeedAck(null)
+    setFieldErrors([])
     const r =
       effectiveRaw || !formPath
         ? await w5.saveConfigRaw(selectedFile, rawYaml, rawRes?.hash ?? '', ack)
@@ -75,6 +77,7 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
     if (r.ok) {
       const stale = writes.refusal(targetKey)
       if (stale) writes.dismiss(stale.id)
+      setFieldErrors([])
       setSaveMsg('已保存并写入配置仓库 git 版本')
       if (effectiveRaw || !formPath) reloadRaw()
       else reloadForm()
@@ -84,6 +87,8 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
         const stale = writes.refusal(targetKey)
         if (stale) writes.dismiss(stale.id)
         setNeedAck(body.need_ack)
+      } else if (body?.errors?.length) {
+        setFieldErrors(body.errors)
       }
     }
   }
@@ -110,6 +115,7 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
             ) : null}
             <button
               type="button"
+              data-testid="config-save-btn"
               disabled={Boolean(busy)}
               onClick={() => void doSave()}
               className="ut-btn-primary px-3.5 py-1.5 text-xs font-medium"
@@ -127,7 +133,8 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
             <button
               key={f.file}
               type="button"
-              onClick={() => { setSelectedFile(f.file); setSaveMsg(null); setNeedAck(null) }}
+              data-testid={`config-file-${f.file}`}
+              onClick={() => { setSelectedFile(f.file); setSaveMsg(null); setNeedAck(null); setFieldErrors([]) }}
               className={`px-3 py-1.5 rounded-[var(--r-inset)] border text-xs transition-colors ${
                 selectedFile === f.file
                   ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium'
@@ -141,7 +148,12 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
         {!effectiveRaw && formPath ? (
           <div className="flex items-center gap-2 text-xs text-[var(--ink-secondary)]">
             <span>显示高级字段</span>
-            <Switch checked={showAdvanced} onChange={setShowAdvanced} label="显示高级字段" />
+            <Switch
+              checked={showAdvanced}
+              onChange={setShowAdvanced}
+              label="显示高级字段"
+              testId="config-advanced-switch"
+            />
           </div>
         ) : null}
       </div>
@@ -156,6 +168,11 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
       {/* Structured Sections or Raw YAML */}
       {!effectiveRaw && formPath && formRes ? (
         <div className="flex flex-col gap-5">
+          {formRes.broken ? (
+            <div className="px-3.5 py-2.5 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] border border-[var(--status-danger)]/25 text-xs text-[var(--status-danger)]">
+              当前配置文件解析失败（已设为只读，请切到「原始 YAML」修复）：{formRes.broken}
+            </div>
+          ) : null}
           {formRes.spec.sections
             .filter((s) => showAdvanced || !s.advanced)
             .map((sec) => {
@@ -173,6 +190,9 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
                       rootValues={formValues}
                       setRootValues={setFormValues}
                       contextOptions={formRes.context.options}
+                      errors={fieldErrors}
+                      showAdvanced={showAdvanced}
+                      readonly={Boolean(formRes.broken)}
                     />
                   ))}
                 </SettingsSection>

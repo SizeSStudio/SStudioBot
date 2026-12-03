@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { bridge } from '../../../app/src/bridge.ts'
-import type { LinkVerdict } from '../../../app/src/render/links.ts'
+import { bridge } from '../../../shared/src/bridge.ts'
+import type { LinkVerdict } from '../../../shared/src/render/links.ts'
 
 type Ask = (v: LinkVerdict, text?: string) => void
 const Ctx = createContext<Ask>(() => {})

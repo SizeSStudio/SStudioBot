@@ -1,6 +1,6 @@
 import { memo, type ReactNode } from 'react'
-import type { LinkVerdict } from '../../../app/src/render/links.ts'
-import type { MdNode } from '../../../app/src/render/md.ts'
+import type { LinkVerdict } from '../../../shared/src/render/links.ts'
+import type { MdNode } from '../../../shared/src/render/md.ts'
 import { useLinkGate } from '../shell/LinkGate.tsx'
 import { LocalMarkdownImage } from '../components/LocalMarkdownImage.tsx'
 import { parseLocalImageSrc } from '../lib/local-image.ts'

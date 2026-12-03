@@ -2,7 +2,7 @@
 // active-area retention, and signature-scoped dismissal (US-24 / #125).
 import { useSyncExternalStore } from 'react'
 import type { Approval } from '../../../../protocol/api/entities.ts'
-import { classifyLink, type LinkVerdict } from '../../../app/src/render/links.ts'
+import { classifyLink, type LinkVerdict } from '../../../shared/src/render/links.ts'
 
 export const IN_FLIGHT_DELIVERY = new Set(['queued', 'streaming', 'sending'])
 export const ALERT_DELIVERY = new Set(['failed', 'unrouted', 'unknown'])

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { bridge, type UpdateState } from '../../../app/src/bridge.ts'
-import { boot, conn, presence, store, useConn, writes } from '../../../app/src/conn/client.ts'
-import { refusalText, type Op } from '../../../app/src/conn/writes.ts'
-import { device } from '../../../app/src/device/device'
-import { useList, useWrites } from '../../../app/src/store/hooks.ts'
+import { bridge, type UpdateState } from '../../../shared/src/bridge.ts'
+import { boot, conn, presence, store, useConn, writes } from '../conn/client.ts'
+import { refusalText, type Op } from '../../../shared/src/conn/writes.ts'
+import { webDevice as device } from '../../../shared/src/device/web.ts'
+import { useList, useWrites } from '../store/hooks.ts'
 
 export { conn, useConn }
 

@@ -6,9 +6,9 @@
 //   highlights 「发心 / 方向 / 完成标准」 and offers a calm 「事 + 心双维度复盘」 entry.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { MatterRes, MatterTimelineRes, TimelineRes } from '../../../../protocol/api/ledgers.ts'
-import { store, w5 } from '../../../app/src/conn/client.ts'
-import { isComposingKey } from '../../../app/src/render/ime.ts'
-import { useEntity, useList } from '../../../app/src/store/hooks.ts'
+import { store, w5 } from '../conn/client.ts'
+import { isComposingKey } from '../../../shared/src/render/ime.ts'
+import { useEntity, useList } from '../store/hooks.ts'
 import { Icon } from '../lib/icons.tsx'
 import {
   formatDualReflectionNote,

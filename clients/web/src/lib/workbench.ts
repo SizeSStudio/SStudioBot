@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { conn, useConn } from '../../../app/src/conn/client.ts'
+import { conn, useConn } from '../conn/client.ts'
 
 export type NavTab = 'chat' | 'work' | 'reflect' | 'self' | 'settings'
 export type SettingsPane =

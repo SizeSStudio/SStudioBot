@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import {
+  parseCodesigningIdentities,
+  pickMacSignIdentity,
+  resolveMacSignIdentity,
+} from '../../scripts/sign-mac.ts'
+import { resolveDesktopAppVersion } from '../../scripts/stage-desktop.ts'
+
+describe('sign-mac identity resolution', () => {
+  it('parses valid security find-identity output and skips annotated invalid entries', () => {
+    const raw = [
+      '  1) 1111111111111111111111111111111111111111 "UnTread Local Dev"',
+      '  2) 2222222222222222222222222222222222222222 "Apple Development: Example Dev (TEAM123456)"',
+      '  3) 3333333333333333333333333333333333333333 "Apple Development: Untrusted (BAD0000000)" (CSSMERR_TP_NOT_TRUSTED)',
+      '     2 valid identities found',
+    ].join('\n')
+    assert.deepEqual(parseCodesigningIdentities(raw), [
+      { hash: '1111111111111111111111111111111111111111', name: 'UnTread Local Dev' },
+      { hash: '2222222222222222222222222222222222222222', name: 'Apple Development: Example Dev (TEAM123456)' },
+    ])
+  })
+
+  it('prefers UT_MAC_SIGN_IDENTITY > Developer ID Application > Apple Development > UnTread Local Dev > ad-hoc', () => {
+    const all = [
+      { hash: '1111111111111111111111111111111111111111', name: 'UnTread Local Dev' },
+      { hash: '2222222222222222222222222222222222222222', name: 'Apple Development: Example Dev (TEAM123456)' },
+      { hash: '3333333333333333333333333333333333333333', name: 'Developer ID Application: Example Studio (TEAM999999)' },
+    ]
+    assert.equal(pickMacSignIdentity(all, { UT_MAC_SIGN_IDENTITY: '-' }), '-')
+    assert.equal(pickMacSignIdentity(all, { UT_MAC_SIGN_IDENTITY: 'Custom Cert' }), 'Custom Cert')
+    assert.equal(pickMacSignIdentity(all, {}), 'Developer ID Application: Example Studio (TEAM999999)')
+    assert.equal(pickMacSignIdentity(all.slice(0, 2), {}), 'Apple Development: Example Dev (TEAM123456)')
+    assert.equal(pickMacSignIdentity(all.slice(0, 1), {}), 'UnTread Local Dev')
+    assert.equal(pickMacSignIdentity([], {}), '-')
+  })
+
+  it('returns the SHA-1 hash when multiple valid identities share the same name', () => {
+    const dupes = [
+      { hash: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'Apple Development: Example Dev (TEAM123456)' },
+      { hash: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB', name: 'Apple Development: Example Dev (TEAM123456)' },
+    ]
+    assert.equal(pickMacSignIdentity(dupes, {}), 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA')
+  })
+
+  it('resolveMacSignIdentity bypasses keychain lookup when UT_MAC_SIGN_IDENTITY is set and handles errors cleanly', () => {
+    let called = false
+    assert.equal(
+      resolveMacSignIdentity({ UT_MAC_SIGN_IDENTITY: '-' }, () => { called = true; return '' }),
+      '-',
+    )
+    assert.equal(called, false)
+    assert.equal(
+      resolveMacSignIdentity({}, () => { throw new Error('no security binary') }),
+      '-',
+    )
+    assert.equal(
+      resolveMacSignIdentity(
+        {},
+        () => '  1) 2222222222222222222222222222222222222222 "Apple Development: Example Dev (TEAM123456)"\n',
+      ),
+      'Apple Development: Example Dev (TEAM123456)',
+    )
+  })
+})
+
+describe('stage-desktop version resolution', () => {
+  it('picks max(package.json version, highest client-v* tag) and ignores non-client tags', () => {
+    assert.equal(
+      resolveDesktopAppVersion('0.2.0', ['v9.9.9', 'client-v0.1.2', 'client-v0.2.1', 'client-v0.2.0'], {}),
+      '0.2.1',
+    )
+    assert.equal(
+      resolveDesktopAppVersion('0.3.0', ['client-v0.2.1', 'client-v0.2.9'], {}),
+      '0.3.0',
+    )
+    assert.equal(resolveDesktopAppVersion('0.2.1', [], {}), '0.2.1')
+  })
+
+  it('honors explicit UT_APP_VERSION override (with or without client-v/v prefix)', () => {
+    assert.equal(
+      resolveDesktopAppVersion('0.2.1', ['client-v0.9.0'], { UT_APP_VERSION: '0.1.5' }),
+      '0.1.5',
+    )
+    assert.equal(
+      resolveDesktopAppVersion('0.2.1', ['client-v0.9.0'], { UT_APP_VERSION: 'client-v0.2.4' }),
+      '0.2.4',
+    )
+    // Invalid UT_APP_VERSION falls back to normal resolution.
+    assert.equal(
+      resolveDesktopAppVersion('0.2.0', ['client-v0.2.1'], { UT_APP_VERSION: 'not-a-semver' }),
+      '0.2.1',
+    )
+  })
+})

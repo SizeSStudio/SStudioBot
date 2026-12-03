@@ -3,148 +3,212 @@
 // (`hub/src/main.ts`, `relay/src/main.ts`) resolve all relative imports (`../../protocol/…`) and transitive
 // production dependencies cleanly inside the packaged .app bundle, while automatically excluding heavy dev/worker
 // packages like @anthropic-ai/claude-agent-sdk*, typescript, and electron.
+import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const here = path.dirname(fileURLToPath(import.meta.url))
-const clientsDir = path.resolve(here, '..')
-const repoDir = path.resolve(clientsDir, '..')
-const desktopDir = path.join(clientsDir, 'desktop')
-const stageDir = path.join(desktopDir, 'stage')
+const SEMVER_RE = /^(?:client-v|v)?(\d+)\.(\d+)\.(\d+)$/
 
-const EXCLUDED_PKG = (name: string) =>
-  name === 'electron' ||
-  name === 'typescript' ||
-  name.startsWith('@typescript/') ||
-  name.startsWith('@anthropic-ai/claude-agent-sdk')
-
-const pkg = JSON.parse(readFileSync(path.join(desktopDir, 'package.json'), 'utf8')) as {
-  name: string
-  version: string
-  productName?: string
+function parseSemver(raw: string): [number, number, number] | null {
+  const m = SEMVER_RE.exec(raw.trim())
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
 }
 
-const webDir = path.join(desktopDir, 'web')
-if (!existsSync(path.join(webDir, 'index.html'))) {
-  console.error('stage-desktop: clients/desktop/web/index.html missing; run `npm run web && npm run desktop:web` first')
-  process.exit(1)
+function compareSemver(a: [number, number, number], b: [number, number, number]): number {
+  for (let i = 0; i < 3; i++) if (a[i]! !== b[i]!) return a[i]! - b[i]!
+  return 0
 }
 
-rmSync(stageDir, { recursive: true, force: true })
-mkdirSync(stageDir, { recursive: true })
-
-function copyFile(relFromRepo: string) {
-  const src = path.join(repoDir, relFromRepo)
-  const dst = path.join(stageDir, relFromRepo)
-  if (!existsSync(src)) throw new Error(`stage-desktop: missing ${relFromRepo}`)
-  mkdirSync(path.dirname(dst), { recursive: true })
-  cpSync(src, dst)
-}
-
-function copyDir(relFromRepo: string, filter?: (srcPath: string) => boolean) {
-  const src = path.join(repoDir, relFromRepo)
-  const dst = path.join(stageDir, relFromRepo)
-  if (!existsSync(src)) throw new Error(`stage-desktop: missing dir ${relFromRepo}`)
-  mkdirSync(path.dirname(dst), { recursive: true })
-  cpSync(src, dst, { recursive: true, ...(filter ? { filter } : {}) })
-}
-
-// 1) Full shared protocol (excluding test/) + embedded hub/, relay/, node/, and kb/ runtime trees
-copyDir('protocol', (p) => path.basename(p) !== 'test')
-copyDir('hub/src')
-copyDir('hub/seed')
-copyFile('hub/package.json')
-copyDir('relay/src')
-copyFile('relay/package.json')
-copyDir('node/src')
-copyFile('node/package.json')
-copyDir('kb', (p) => {
-  const base = path.basename(p)
-  return base !== 'test' && base !== 'data' && base !== 'node_modules'
-})
-
-// 2) Client helpers imported by desktop main process
-for (const rel of [
-  'clients/app/src/conn/pairCode.ts',
-  'clients/app/src/render/links.ts',
-]) copyFile(rel)
-
-// 3) Desktop main/preload sources (no tests, no tsconfig) + built web assets
-for (const name of readdirSync(desktopDir)) {
-  if (name.endsWith('.ts') || name === 'preload.cjs') copyFile(`clients/desktop/${name}`)
-}
-cpSync(webDir, path.join(stageDir, 'clients/desktop/web'), { recursive: true })
-
-// 4) Resolve transitive production dependencies for hub + relay + node + protocol from root node_modules
-//    (automatically excludes devDependencies and @anthropic-ai/claude-agent-sdk*)
-const rootNm = path.join(repoDir, 'node_modules')
-const clientsNm = path.join(clientsDir, 'node_modules')
-const seedPkgs = new Set<string>(['zod', '@noble/hashes'])
-for (const manifestRel of ['protocol/package.json', 'hub/package.json', 'relay/package.json', 'node/package.json']) {
-  const m = JSON.parse(readFileSync(path.join(repoDir, manifestRel), 'utf8')) as {
-    dependencies?: Record<string, string>
-    optionalDependencies?: Record<string, string>
+/**
+ * Resolve the effective desktop version for packaging:
+ * - Explicit `UT_APP_VERSION` (strict X.Y.Z, optional `v`/`client-v` prefix) always wins.
+ * - Otherwise takes max(desktop package.json version, highest `client-vX.Y.Z` git tag) so local builds
+ *   from main never report a stale version behind the latest tagged GitHub release.
+ */
+export function resolveDesktopAppVersion(
+  pkgVersion: string,
+  gitTags: readonly string[] = [],
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const explicit = env.UT_APP_VERSION?.trim()
+  if (explicit) {
+    const parsed = parseSemver(explicit)
+    if (parsed) return parsed.join('.')
   }
-  for (const dep of [...Object.keys(m.dependencies ?? {}), ...Object.keys(m.optionalDependencies ?? {})]) {
-    if (!EXCLUDED_PKG(dep)) seedPkgs.add(dep)
+  let best = parseSemver(pkgVersion)
+  let bestStr = best ? best.join('.') : pkgVersion
+  for (const raw of gitTags) {
+    const tag = raw.trim()
+    if (!tag.startsWith('client-v')) continue
+    const parsed = parseSemver(tag)
+    if (!parsed) continue
+    if (!best || compareSemver(parsed, best) > 0) {
+      best = parsed
+      bestStr = parsed.join('.')
+    }
+  }
+  return bestStr
+}
+
+function readClientReleaseTags(cwd: string): string[] {
+  try {
+    const out = execFileSync('git', ['tag', '-l', 'client-v*'], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    return out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+  } catch {
+    return []
   }
 }
 
-const resolved = new Set<string>()
-const queue = [...seedPkgs]
-while (queue.length > 0) {
-  const dep = queue.shift()!
-  if (resolved.has(dep) || EXCLUDED_PKG(dep)) continue
-  const srcRoot = path.join(rootNm, dep)
-  const srcClient = path.join(clientsNm, dep)
-  const src = existsSync(srcRoot) ? srcRoot : existsSync(srcClient) ? srcClient : null
-  if (!src) continue
-  resolved.add(dep)
-  const pkgJsonPath = path.join(src, 'package.json')
-  if (existsSync(pkgJsonPath)) {
-    try {
-      const meta = JSON.parse(readFileSync(pkgJsonPath, 'utf8')) as {
-        dependencies?: Record<string, string>
-        optionalDependencies?: Record<string, string>
-      }
-      for (const next of [...Object.keys(meta.dependencies ?? {}), ...Object.keys(meta.optionalDependencies ?? {})]) {
-        if (!resolved.has(next) && !EXCLUDED_PKG(next)) queue.push(next)
-      }
-    } catch { /* malformed package.json */ }
+export function stageDesktop(): void {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  const clientsDir = path.resolve(here, '..')
+  const repoDir = path.resolve(clientsDir, '..')
+  const desktopDir = path.join(clientsDir, 'desktop')
+  const stageDir = path.join(desktopDir, 'stage')
+
+  const EXCLUDED_PKG = (name: string) =>
+    name === 'electron' ||
+    name === 'typescript' ||
+    name.startsWith('@typescript/') ||
+    name.startsWith('@anthropic-ai/claude-agent-sdk')
+
+  const pkg = JSON.parse(readFileSync(path.join(desktopDir, 'package.json'), 'utf8')) as {
+    name: string
+    version: string
+    productName?: string
   }
+  const appVersion = resolveDesktopAppVersion(pkg.version, readClientReleaseTags(repoDir))
+
+  const webDir = path.join(desktopDir, 'web')
+  if (!existsSync(path.join(webDir, 'index.html'))) {
+    console.error('stage-desktop: clients/desktop/web/index.html missing; run `npm run web && npm run desktop:web` first')
+    process.exit(1)
+  }
+
+  rmSync(stageDir, { recursive: true, force: true })
+  mkdirSync(stageDir, { recursive: true })
+
+  function copyFile(relFromRepo: string) {
+    const src = path.join(repoDir, relFromRepo)
+    const dst = path.join(stageDir, relFromRepo)
+    if (!existsSync(src)) throw new Error(`stage-desktop: missing ${relFromRepo}`)
+    mkdirSync(path.dirname(dst), { recursive: true })
+    cpSync(src, dst)
+  }
+
+  function copyDir(relFromRepo: string, filter?: (srcPath: string) => boolean) {
+    const src = path.join(repoDir, relFromRepo)
+    const dst = path.join(stageDir, relFromRepo)
+    if (!existsSync(src)) throw new Error(`stage-desktop: missing dir ${relFromRepo}`)
+    mkdirSync(path.dirname(dst), { recursive: true })
+    cpSync(src, dst, { recursive: true, ...(filter ? { filter } : {}) })
+  }
+
+  // 1) Full shared protocol (excluding test/) + embedded hub/, relay/, node/, and kb/ runtime trees
+  copyDir('protocol', (p) => path.basename(p) !== 'test')
+  copyDir('hub/src')
+  copyDir('hub/seed')
+  copyFile('hub/package.json')
+  copyDir('relay/src')
+  copyFile('relay/package.json')
+  copyDir('node/src')
+  copyFile('node/package.json')
+  copyDir('kb', (p) => {
+    const base = path.basename(p)
+    return base !== 'test' && base !== 'data' && base !== 'node_modules'
+  })
+
+  // 2) Client helpers imported by desktop main process
+  for (const rel of [
+    'clients/app/src/conn/pairCode.ts',
+    'clients/app/src/render/links.ts',
+  ]) copyFile(rel)
+
+  // 3) Desktop main/preload sources (no tests, no tsconfig) + built web assets
+  for (const name of readdirSync(desktopDir)) {
+    if (name.endsWith('.ts') || name === 'preload.cjs') copyFile(`clients/desktop/${name}`)
+  }
+  cpSync(webDir, path.join(stageDir, 'clients/desktop/web'), { recursive: true })
+
+  // 4) Resolve transitive production dependencies for hub + relay + node + protocol from root node_modules
+  //    (automatically excludes devDependencies and @anthropic-ai/claude-agent-sdk*)
+  const rootNm = path.join(repoDir, 'node_modules')
+  const clientsNm = path.join(clientsDir, 'node_modules')
+  const seedPkgs = new Set<string>(['zod', '@noble/hashes'])
+  for (const manifestRel of ['protocol/package.json', 'hub/package.json', 'relay/package.json', 'node/package.json']) {
+    const m = JSON.parse(readFileSync(path.join(repoDir, manifestRel), 'utf8')) as {
+      dependencies?: Record<string, string>
+      optionalDependencies?: Record<string, string>
+    }
+    for (const dep of [...Object.keys(m.dependencies ?? {}), ...Object.keys(m.optionalDependencies ?? {})]) {
+      if (!EXCLUDED_PKG(dep)) seedPkgs.add(dep)
+    }
+  }
+
+  const resolved = new Set<string>()
+  const queue = [...seedPkgs]
+  while (queue.length > 0) {
+    const dep = queue.shift()!
+    if (resolved.has(dep) || EXCLUDED_PKG(dep)) continue
+    const srcRoot = path.join(rootNm, dep)
+    const srcClient = path.join(clientsNm, dep)
+    const src = existsSync(srcRoot) ? srcRoot : existsSync(srcClient) ? srcClient : null
+    if (!src) continue
+    resolved.add(dep)
+    const pkgJsonPath = path.join(src, 'package.json')
+    if (existsSync(pkgJsonPath)) {
+      try {
+        const meta = JSON.parse(readFileSync(pkgJsonPath, 'utf8')) as {
+          dependencies?: Record<string, string>
+          optionalDependencies?: Record<string, string>
+        }
+        for (const next of [...Object.keys(meta.dependencies ?? {}), ...Object.keys(meta.optionalDependencies ?? {})]) {
+          if (!resolved.has(next) && !EXCLUDED_PKG(next)) queue.push(next)
+        }
+      } catch { /* malformed package.json */ }
+    }
+  }
+
+  const keepRuntimeNodeModuleFile = (srcPath: string): boolean => {
+    const base = path.basename(srcPath)
+    if (base === 'dist-types' || base === '.bin') return false
+    if (/\.(?:d\.[cm]?ts|map|md)$/i.test(base)) return false
+    return true
+  }
+
+  for (const dep of resolved) {
+    const srcRoot = path.join(rootNm, dep)
+    const src = existsSync(srcRoot) ? srcRoot : path.join(clientsNm, dep)
+    const dst = path.join(stageDir, 'node_modules', dep)
+    mkdirSync(path.dirname(dst), { recursive: true })
+    cpSync(src, dst, { recursive: true, dereference: true, filter: keepRuntimeNodeModuleFile })
+  }
+
+  // 5) Minimal stage package.json pointing main at the mirrored desktop entry
+  writeFileSync(
+    path.join(stageDir, 'package.json'),
+    JSON.stringify(
+      {
+        name: pkg.name,
+        private: true,
+        version: appVersion,
+        productName: pkg.productName ?? 'UnTread',
+        type: 'module',
+        main: 'clients/desktop/main.ts',
+      },
+      null,
+      2,
+    ) + '\n',
+  )
+
+  console.log(`stage-desktop: staged ${pkg.productName ?? 'UnTread'} v${appVersion} (${resolved.size} prod packages) into ${path.relative(repoDir, stageDir)}`)
 }
 
-const keepRuntimeNodeModuleFile = (srcPath: string): boolean => {
-  const base = path.basename(srcPath)
-  if (base === 'dist-types' || base === '.bin') return false
-  if (/\.(?:d\.[cm]?ts|map|md)$/i.test(base)) return false
-  return true
+if (import.meta.main) {
+  stageDesktop()
 }
-
-for (const dep of resolved) {
-  const srcRoot = path.join(rootNm, dep)
-  const src = existsSync(srcRoot) ? srcRoot : path.join(clientsNm, dep)
-  const dst = path.join(stageDir, 'node_modules', dep)
-  mkdirSync(path.dirname(dst), { recursive: true })
-  cpSync(src, dst, { recursive: true, dereference: true, filter: keepRuntimeNodeModuleFile })
-}
-
-// 5) Minimal stage package.json pointing main at the mirrored desktop entry
-writeFileSync(
-  path.join(stageDir, 'package.json'),
-  JSON.stringify(
-    {
-      name: pkg.name,
-      private: true,
-      version: pkg.version,
-      productName: pkg.productName ?? 'UnTread',
-      type: 'module',
-      main: 'clients/desktop/main.ts',
-    },
-    null,
-    2,
-  ) + '\n',
-)
-
-console.log(`stage-desktop: staged ${pkg.productName ?? 'UnTread'} v${pkg.version} (${resolved.size} prod packages) into ${path.relative(repoDir, stageDir)}`)

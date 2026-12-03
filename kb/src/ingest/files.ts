@@ -36,7 +36,11 @@ export function indexPendingFiles(ctx: IngestContext): void {
       prev.domain === resolved.domain &&
       prev.entity_id === resolved.entityId
     ) {
-      touchSeen.run(runId, resolved.entityId, resolved.domain, domainDefaultSensitivity(resolved.domain), pf.id);
+      const nextSens =
+        prev.sensitivity === "private_self" || pf.domain === "study:personal"
+          ? "private_self"
+          : domainDefaultSensitivity(resolved.domain);
+      touchSeen.run(runId, resolved.entityId, resolved.domain, nextSens, pf.id);
       n.incrementalSkipped++;
     } else {
       changedFiles.push(pf);

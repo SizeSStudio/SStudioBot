@@ -436,25 +436,43 @@ interface MetaRow {
 }
 
 export function getKbStatus(db: DatabaseSync): KbStatus {
-  const count = (tbl: string) =>
-    Number((db.prepare(`SELECT COUNT(*) AS n FROM ${tbl}`).get() as unknown as CountRow | undefined)?.n ?? 0);
-  const lastIngestAt = String(
-    (db.prepare("SELECT val FROM meta WHERE key = 'last_ingest_at'").get() as unknown as MetaRow | undefined)?.val ?? "",
-  );
-  const artifacts = count("artifacts");
-  const entities = count("entities");
-  const claims = count("claims");
-  const events = count("events");
-  const views = count("views");
-  return {
-    ready: artifacts > 0 || entities > 0,
-    version: KB_VERSION,
-    artifacts,
-    entities,
-    claims,
-    events,
-    views,
-    lastIngestAt,
-    tools: [...KB_TOOLS],
-  };
+  try {
+    const count = (tbl: string) =>
+      Number((db.prepare(`SELECT COUNT(*) AS n FROM ${tbl}`).get() as unknown as CountRow | undefined)?.n ?? 0);
+    const lastIngestAt = String(
+      (db.prepare("SELECT val FROM meta WHERE key = 'last_ingest_at'").get() as unknown as MetaRow | undefined)?.val ?? "",
+    );
+    const artifacts = count("artifacts");
+    const entities = count("entities");
+    const claims = count("claims");
+    const events = count("events");
+    const views = count("views");
+    return {
+      ready: artifacts > 0 || entities > 0,
+      version: KB_VERSION,
+      artifacts,
+      entities,
+      claims,
+      events,
+      views,
+      lastIngestAt,
+      tools: [...KB_TOOLS],
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/no such table/i.test(msg)) {
+      return {
+        ready: false,
+        version: KB_VERSION,
+        artifacts: 0,
+        entities: 0,
+        claims: 0,
+        events: 0,
+        views: 0,
+        lastIngestAt: "",
+        tools: [...KB_TOOLS],
+      };
+    }
+    throw err;
+  }
 }

@@ -109,7 +109,11 @@ export function loadKbConfig(
   }
   if (!resolved) return null;
 
-  const parsed = JSON.parse(readFileSync(resolved, "utf8")) as KbConfig;
+  const raw = JSON.parse(readFileSync(resolved, "utf8")) as unknown;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(`Invalid KB config in ${resolved}: expected a JSON object`);
+  }
+  const parsed = raw as KbConfig;
   const configDir = dirname(resolved);
   return {
     cfg: normalizeConfig(parsed, configDir, KB_ROOT),

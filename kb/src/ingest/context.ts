@@ -185,7 +185,7 @@ export function createIngestContext(db: DatabaseSync, cfg: KbConfig, rootDir: st
 
   const existingById = new Map<string, ExistingArtifactRow>();
   for (const r of db
-    .prepare("SELECT id, uri, mtime, bytes, entity_id, domain, parsed_chars, content_sha256, parse_status, parse_note FROM artifacts")
+    .prepare("SELECT id, uri, mtime, bytes, entity_id, domain, parsed_chars, content_sha256, parse_status, parse_note, sensitivity FROM artifacts")
     .all() as unknown as ExistingArtifactRow[]) {
     existingById.set(String(r.id), r);
   }

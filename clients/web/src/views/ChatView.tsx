@@ -466,7 +466,7 @@ export function ChatView({
                   if (t) void actions.patchThread(thread.id, { title: t })
                   setEditingTitle(false)
                 }}
-                className="ut-btn-primary px-2 py-0.5 text-[11px]"
+                className="ut-btn-primary px-2.5 py-0.5 text-xs"
               >
                 保存
               </button>
@@ -479,12 +479,12 @@ export function ChatView({
               title="点击重命名对话"
             >
               <span className="font-medium truncate">{thread.title || `对话 ${thread.id.slice(0, 6)}`}</span>
-              <Icon name="edit" size={11} className="text-[var(--ink-tertiary)]" />
+              <Icon name="edit" size={12} className="text-[var(--ink-tertiary)]" />
             </button>
           )}
           <span className="inline-flex items-center gap-2 shrink-0 min-w-0">
             <ThreadMatterPicker thread={thread} matters={matterList} />
-            <span className="text-[11px] text-[var(--ink-tertiary)] shrink-0">
+            <span className="text-xs text-[var(--ink-tertiary)] shrink-0">
               {thread.domain === 'personal' ? '私人域' : '工作域'}
             </span>
           </span>

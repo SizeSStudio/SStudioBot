@@ -71,7 +71,7 @@
   --selection-bg: light-dark(rgba(27, 75, 107, 0.18), rgba(99, 172, 224, 0.28));
 
   --r-win: 15px;
-  --r-composer: 14px;
+  --r-composer: 18px;
   --r-card: 12px;
   --r-inset: 8px;
   --r-btn: 7px;
@@ -151,16 +151,16 @@
   box-shadow: var(--specular-top), var(--shadow-md);
 }
 
-/* Cindy-grade Floating Island Composer */
+/* Floating Island Composer (aligned to quiet desktop AI workbench benchmark) */
 .ut-composer {
   background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--r-composer);
-  box-shadow: var(--specular-top), var(--shadow-md);
+  box-shadow: var(--specular-top), var(--shadow-card);
   transition: border-color 160ms ease, box-shadow 180ms ease;
 }
 .ut-composer:focus-within {
-  border-color: var(--accent);
+  border-color: var(--border-strong);
   box-shadow: var(--specular-top), 0 0 0 3px var(--accent-soft), var(--shadow-md);
 }
 

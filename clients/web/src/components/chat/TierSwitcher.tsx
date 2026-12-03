@@ -29,6 +29,13 @@ export type TierSwitcherProps = {
   onToggleThinking: (next: boolean) => void
   /** Optional shortcut to jump straight into Settings → Models. */
   onOpenModels?: () => void
+  /** Optional engine indicator & ease-mode toggle surfaced inside the popover instead of cluttering the bar. */
+  isAgyHarness?: boolean
+  easeOn?: boolean
+  easeBusy?: boolean
+  onToggleEase?: () => void
+  /** When true, caller renders the thinking toggle separately in the left tool group. */
+  hideThinkingToggle?: boolean
   disabled?: boolean
 }
 
@@ -36,12 +43,12 @@ function shortModelLabel(model: string | null | undefined): string {
   if (!model) return '未配置'
   const idx = model.lastIndexOf('/')
   const base = idx >= 0 ? model.slice(idx + 1) : model
-  return base.length > 26 ? `${base.slice(0, 24)}…` : base
+  return base.length > 24 ? `${base.slice(0, 22)}…` : base
 }
 
 /**
- * Compact Cindy-style in-composer Tier/Model & Thinking toggle pill.
- * Pure props-driven so Wave 2B wires it directly into ChatView's composer bar.
+ * Quiet borderless model/tier dropdown aligned next to the primary composer action button.
+ * Houses tier selection, engine badge, and ease-mode toggle inside the popover so the bar stays single-row.
  */
 export function TierSwitcher({
   tier,
@@ -50,6 +57,11 @@ export function TierSwitcher({
   thinking,
   onToggleThinking,
   onOpenModels,
+  isAgyHarness = false,
+  easeOn = false,
+  easeBusy = false,
+  onToggleEase,
+  hideThinkingToggle = false,
   disabled = false,
 }: TierSwitcherProps) {
   const [open, setOpen] = useState(false)
@@ -70,6 +82,14 @@ export function TierSwitcher({
       }))
 
   const active = resolvedTiers.find((t) => t.tier === tier) ?? resolvedTiers[0]!
+  const compactTriggerText =
+    tier === 'chat'
+      ? active.model
+        ? shortModelLabel(active.model)
+        : active.label
+      : active.model
+        ? `${active.label} · ${shortModelLabel(active.model)}`
+        : active.label
 
   useEffect(() => {
     if (!open) return
@@ -77,7 +97,6 @@ export function TierSwitcher({
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false)
     }
     document.addEventListener('mousedown', onPointerDown)
-    // Focus the checked option so arrow keys work right away (menu button pattern).
     const menu = menuRef.current
     const first = menu?.querySelector<HTMLElement>('[aria-checked="true"]') ?? menu?.querySelector<HTMLElement>('[role="menuitemradio"]')
     first?.focus({ preventScroll: true })
@@ -91,7 +110,6 @@ export function TierSwitcher({
 
   const onMenuKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
-      // Handled here: keep the workbench's global Escape (clear inspector selection) out of it.
       e.preventDefault()
       e.stopPropagation()
       closeToTrigger()
@@ -115,7 +133,7 @@ export function TierSwitcher({
   }
 
   return (
-    <div ref={rootRef} className="relative inline-flex items-center gap-1">
+    <div ref={rootRef} className="relative inline-flex items-center gap-1 min-w-0">
       <button
         ref={triggerRef}
         type="button"
@@ -134,47 +152,66 @@ export function TierSwitcher({
             setOpen(true)
           }
         }}
-        title={`当前档位：${active.label} (${active.tier})${active.model ? ` · ${active.model}` : ''}`}
-        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 hover:border-[var(--border-strong)] text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors disabled:opacity-50"
-      >
-        <Icon name="cpu" size={11} className="text-[var(--accent)]" />
-        <span className="font-medium text-[var(--ink-primary)]">{active.label}</span>
-        <span className="font-mono text-xs text-[var(--ink-tertiary)] max-w-[140px] truncate">
-          {shortModelLabel(active.model)}
-        </span>
-        <Icon name="chevronDown" size={11} className={`ut-chevron text-[var(--ink-tertiary)] transition-transform duration-150 ease-[var(--ease-ui)] ${open ? 'rotate-180' : ''}`} />
-      </button>
-
-      <button
-        type="button"
-        data-testid="thinking-toggle"
-        disabled={disabled}
-        aria-pressed={thinking}
-        onClick={() => onToggleThinking(!thinking)}
-        title={thinking ? '深度思考已开启（消耗更多推理 Token）' : '点击开启深度思考'}
-        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs transition-colors disabled:opacity-50 ${
-          thinking
-            ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent)] font-medium'
-            : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+        title={`当前档位：${active.label}${active.model ? ` · ${active.model}` : ''}${isAgyHarness ? ' · agy 订阅' : ''}${easeOn ? ' · 省心模式已开' : ''}`}
+        className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-[13px] transition-colors whitespace-nowrap disabled:opacity-50 ${
+          open
+            ? 'bg-[var(--bg-subtle)] text-[var(--ink-primary)]'
+            : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]'
         }`}
       >
-        <Icon name="sparkle" size={11} />
-        <span>思考</span>
+        {easeOn ? (
+          <span
+            className="w-1.5 h-1.5 rounded-full bg-[var(--status-ok)] shrink-0"
+            aria-label="省心模式已开启"
+          />
+        ) : null}
+        <span className="max-w-[175px] truncate">{compactTriggerText}</span>
+        <Icon
+          name="chevronDown"
+          size={13}
+          className={`ut-chevron shrink-0 text-[var(--ink-tertiary)] transition-transform duration-150 ease-[var(--ease-ui)] ${open ? 'rotate-180' : ''}`}
+        />
       </button>
+
+      {!hideThinkingToggle ? (
+        <button
+          type="button"
+          data-testid="thinking-toggle"
+          disabled={disabled}
+          aria-pressed={thinking}
+          onClick={() => onToggleThinking(!thinking)}
+          title={thinking ? '深度思考已开启（消耗更多推理 Token）' : '点击开启深度思考'}
+          className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-[13px] whitespace-nowrap transition-colors disabled:opacity-50 ${
+            thinking
+              ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+              : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]'
+          }`}
+        >
+          <Icon name="sparkle" size={14} />
+          <span>思考</span>
+        </button>
+      ) : null}
 
       {mounted ? (
         <div
           ref={menuRef}
           role="menu"
-          aria-label="对话档位"
+          aria-label="对话档位与偏好"
           data-testid="tier-switcher-menu"
           data-closing={closing || undefined}
           onKeyDown={onMenuKeyDown}
-          className="ut-pop ut-pop-up origin-bottom-left absolute left-0 bottom-full mb-2 z-30 w-[290px] ut-card shadow-[var(--shadow-lg)] overflow-hidden py-1"
+          className="ut-pop ut-pop-up origin-bottom-right absolute right-0 bottom-full mb-2 z-30 w-[304px] ut-card shadow-[var(--shadow-lg)] overflow-hidden py-1"
         >
-          <div className="px-3 py-1.5 text-xs font-medium text-[var(--ink-tertiary)] border-b border-[var(--border-subtle)] flex items-center justify-between">
+          <div className="px-3 py-2 text-xs font-medium text-[var(--ink-tertiary)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
             <span>本轮对话档位</span>
-            <span className="font-mono">tier</span>
+            {isAgyHarness ? (
+              <span className="inline-flex items-center gap-1 text-xs text-[var(--accent)] font-medium">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+                <span>agy 订阅</span>
+              </span>
+            ) : (
+              <span className="font-mono">tier</span>
+            )}
           </div>
           <div className="py-1 flex flex-col">
             {resolvedTiers.map((opt) => {
@@ -198,11 +235,11 @@ export function TierSwitcher({
                   }`}
                 >
                   <span className="mt-0.5 w-3.5 h-3.5 flex items-center justify-center shrink-0">
-                    {selected ? <Icon name="check" size={12} className="text-[var(--accent)]" /> : null}
+                    {selected ? <Icon name="check" size={13} className="text-[var(--accent)]" /> : null}
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium">{opt.label}</span>
+                      <span className="text-[13px] font-medium">{opt.label}</span>
                       <span className="font-mono text-xs text-[var(--ink-tertiary)]">{opt.tier}</span>
                     </div>
                     <div className="text-xs text-[var(--ink-tertiary)] truncate mt-0.5">
@@ -213,6 +250,32 @@ export function TierSwitcher({
               )
             })}
           </div>
+          {onToggleEase ? (
+            <div className="px-2 py-1.5 border-t border-[var(--border-subtle)]">
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="composer-ease-toggle"
+                disabled={easeBusy}
+                onClick={() => onToggleEase()}
+                className="w-full px-2 py-1.5 rounded-[var(--r-micro)] text-left flex items-center justify-between gap-2 hover:bg-[var(--bg-subtle)] transition-colors disabled:opacity-50"
+              >
+                <div className="min-w-0">
+                  <div className="text-[13px] font-medium text-[var(--ink-primary)]">省心模式</div>
+                  <div className="text-xs text-[var(--ink-tertiary)]">只推必须你拍板的事项，减少打扰</div>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-xs shrink-0 ${
+                    easeOn
+                      ? 'bg-[var(--status-online-bg)] text-[var(--status-ok)] font-medium'
+                      : 'bg-[var(--bg-subtle)] text-[var(--ink-tertiary)]'
+                  }`}
+                >
+                  {easeOn ? '已开' : '关闭'}
+                </span>
+              </button>
+            </div>
+          ) : null}
           {onOpenModels ? (
             <div className="px-2 py-1.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40">
               <button
@@ -222,7 +285,7 @@ export function TierSwitcher({
                   setOpen(false)
                   onOpenModels()
                 }}
-                className="w-full px-2 py-1 rounded-[var(--r-micro)] text-left text-xs text-[var(--ink-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-surface)] inline-flex items-center justify-between transition-colors"
+                className="w-full px-2 py-1.5 rounded-[var(--r-micro)] text-left text-xs text-[var(--ink-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-surface)] inline-flex items-center justify-between transition-colors"
               >
                 <span>管理供应商与分档模型…</span>
                 <Icon name="chevron" size={12} />

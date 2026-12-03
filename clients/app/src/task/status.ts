@@ -76,12 +76,71 @@ export function steerOutcome(r: { applied?: unknown; queued?: unknown } | null |
 
 // ── nodes ─────────────────────────────────────────────────────────────────────────────────────────────────────
 export type AgentInfo = { kind: string; version: string | null }
+export type AgentProbeInfo = {
+  kind: string
+  available: boolean
+  version: string | null
+  bin: string | null
+  offline: boolean
+  reason: string | null
+}
+const KNOWN_OFFLINE_AGENTS = new Set(['claude', 'agy'])
+
 /** Node.agents is [{kind, version}] as the node said; anything else is skipped. */
 export function agentsOf(n: Pick<Node, 'agents'> | undefined): AgentInfo[] {
   const v = n?.agents
   return (Array.isArray(v) ? v : [])
     .filter((a): a is Record<string, unknown> => !!a && typeof a === 'object' && typeof (a as { kind?: unknown }).kind === 'string')
     .map((a) => ({ kind: String(a.kind).slice(0, 100), version: typeof a.version === 'string' ? a.version.slice(0, 40) : null }))
+}
+
+/**
+ * Normalize a node's per-executor probe list (`Node.agent_probes`), falling back gracefully to `Node.agents`
+ * for older nodes that don't report `agent_probes` yet. All strings are treated as untrusted text and capped.
+ */
+export function agentProbesOf(n: Pick<Node, 'agents' | 'agent_probes'> | undefined): AgentProbeInfo[] {
+  const raw = n?.agent_probes
+  if (Array.isArray(raw) && raw.length > 0) {
+    const out: AgentProbeInfo[] = []
+    const seen = new Set<string>()
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue
+      const r = item as Record<string, unknown>
+      if (typeof r.kind !== 'string' || !r.kind.trim()) continue
+      const kind = r.kind.trim().slice(0, 100)
+      if (seen.has(kind)) continue
+      seen.add(kind)
+      out.push({
+        kind,
+        available: r.available === true,
+        version: typeof r.version === 'string' && r.version.trim() ? r.version.trim().slice(0, 60) : null,
+        bin: typeof r.bin === 'string' && r.bin.trim() ? r.bin.trim().slice(0, 300) : null,
+        offline: typeof r.offline === 'boolean' ? r.offline : KNOWN_OFFLINE_AGENTS.has(kind),
+        reason: typeof r.reason === 'string' && r.reason.trim() ? r.reason.trim().slice(0, 500) : null,
+      })
+    }
+    if (out.length > 0) return out
+  }
+  const rawAgents = Array.isArray(n?.agents) ? n.agents : []
+  const out: AgentProbeInfo[] = []
+  const seen = new Set<string>()
+  for (const item of rawAgents) {
+    if (!item || typeof item !== 'object') continue
+    const r = item as Record<string, unknown>
+    if (typeof r.kind !== 'string' || !r.kind.trim()) continue
+    const kind = r.kind.trim().slice(0, 100)
+    if (seen.has(kind)) continue
+    seen.add(kind)
+    out.push({
+      kind,
+      available: true,
+      version: typeof r.version === 'string' && r.version.trim() ? r.version.trim().slice(0, 60) : null,
+      bin: null,
+      offline: typeof r.offline === 'boolean' ? r.offline : KNOWN_OFFLINE_AGENTS.has(kind),
+      reason: null,
+    })
+  }
+  return out
 }
 
 const NODE_STATUS: Record<string, string> = { online: '在线', offline: '离线', draining: '收尾中（不接新活）', outdated: '版本旧了（在升级）' }

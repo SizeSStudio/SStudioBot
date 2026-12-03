@@ -504,7 +504,19 @@ export const Lens = z.object({
   /** missing birth info, script not installed… */
   unavailable: text.nullable(),
 });
-export const LensesRes = z.object({ lenses: z.array(Lens) });
+export const LensExecutorStatus = z.object({
+  configured: z.string(),
+  active: z.string().nullable(),
+  ready: z.boolean(),
+  reason: text.nullable(),
+});
+export type LensExecutorStatus = z.infer<typeof LensExecutorStatus>;
+
+export const LensesRes = z.object({
+  lenses: z.array(Lens),
+  executor: LensExecutorStatus.optional(),
+});
+export type LensesRes = z.infer<typeof LensesRes>;
 
 // ── 参: readings, crosschecks, disagreements (§参1, §参2, §进3.1) ────────────────────────────────────────────────
 

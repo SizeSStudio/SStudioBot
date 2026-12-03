@@ -7,11 +7,11 @@ import { homedir, platform } from "node:os";
 import { fileURLToPath } from "node:url";
 import { PROTOCOL } from "../../protocol/version.ts";
 import { CLOSE_AUTH, CLOSE_REMOVED } from "../../protocol/pair.ts";
-import { Exec, FsRead, FsWrite, HelloRes, type Hello } from "../../protocol/node/hello.ts";
+import { Exec, FsRead, FsWrite, HelloRes, type AgentProbe, type Hello } from "../../protocol/node/hello.ts";
 import { GitChecks, TaskEventsRes, WorktreeCleanup } from "../../protocol/node/v1.ts";
 import type { Req } from "../../protocol/frames.ts";
 import { configDir, ensureDir, loadConf, stateDir } from "./config.ts";
-import { detect, type Found } from "./adapters/index.ts";
+import { detectAll, type Found } from "./adapters/index.ts";
 import { readFile, runExec, writeFile } from "./exec.ts";
 import { connectLocal, connectRelay, type Conn, type Logger } from "./link.ts";
 import { keyStore, loadKey } from "./keys.ts";
@@ -71,7 +71,7 @@ export function targetOf(env = process.env): Target {
 
 /** stop.exit is set by runNode: stops the agents it started, then exits (SIGTERM). */
 export type Stop = { now: boolean; exit?: (code: number) => Promise<void> };
-export interface NodeOpts { target: Target; stop?: Stop; agents?: Found[]; env?: NodeJS.ProcessEnv }
+export interface NodeOpts { target: Target; stop?: Stop; agents?: Found[]; agentProbes?: AgentProbe[]; env?: NodeJS.ProcessEnv }
 
 /** The daemon. Resolves when stopped (or the device was removed: { removed: true }). */
 export async function runNode(o: NodeOpts): Promise<{ removed?: boolean }> {
@@ -80,7 +80,9 @@ export async function runNode(o: NodeOpts): Promise<{ removed?: boolean }> {
   const local = o.target.kind === "local";
   const conf = loadConf(configDir(env));
   const state = ensureDir(stateDir(env));
-  const agents = o.agents ?? detect(conf, state);
+  const detected = o.agents ? undefined : detectAll(conf, state, { env });
+  const agents = o.agents ?? detected!.agents;
+  const agentProbes = o.agentProbes ?? detected?.probes;
   const nodeRoot = env.UT_NODE_ROOT ?? env.SBOT_NODE_ROOT;
   const root = nodeRoot ? up.layout(resolve(nodeRoot)) : undefined;
   const me = sha();
@@ -127,7 +129,8 @@ export async function runNode(o: NodeOpts): Promise<{ removed?: boolean }> {
     const kbStatus = kb.status();
     return {
       ...helloOf(), sha: me, cwd: defaultCwd(env),
-      agents: agents.map((a) => ({ kind: a.kind, ...(a.version ? { version: a.version } : {}) })),
+      agents: agents.map((a) => ({ kind: a.kind, ...(a.version ? { version: a.version } : {}), ...(a.offline !== undefined ? { offline: a.offline } : {}) })),
+      ...(agentProbes ? { agent_probes: agentProbes } : {}),
       capabilities: sessions.caps(), quotas: sessions.quotas,
       ...(conf.max_parallel ? { max_parallel: conf.max_parallel } : {}),
       ...(appVersion() ? { app_version: appVersion()! } : {}),

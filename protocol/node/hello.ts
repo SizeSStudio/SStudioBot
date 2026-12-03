@@ -2,12 +2,32 @@
 import { z } from "zod";
 import { KbCapability } from "./kb.ts";
 
-export const AgentInfo = z.object({ kind: z.string(), version: z.string().optional() });
+export const AgentInfo = z.object({
+  kind: z.string(),
+  version: z.string().optional(),
+  /** true when this adapter supports restricted offline lens sessions (e.g. claude, agy) */
+  offline: z.boolean().optional(),
+});
+export type AgentInfo = z.infer<typeof AgentInfo>;
+
+/** Per-executor probe report from a node so the hub & UI can show both ready and unavailable executors with reasons. */
+export const AgentProbe = z.object({
+  kind: z.string(),
+  available: z.boolean(),
+  version: z.string().optional(),
+  bin: z.string().optional(),
+  offline: z.boolean().optional(),
+  reason: z.string().optional(),
+});
+export type AgentProbe = z.infer<typeof AgentProbe>;
+
 export const Hello = z.object({
   version: z.number().int(),          // the node's PROTOCOL.current
   sha: z.string(),                    // commit the node runs
   os: z.string(),
   agents: z.array(AgentInfo),
+  /** Full probe results for built-in and configured executors (ready & unavailable reasons). */
+  agent_probes: z.array(AgentProbe).optional(),
   capabilities: z.record(z.string(), z.record(z.string(), z.boolean())),  // per agent, P5–P8: only 3/3 is true
   quotas: z.record(z.string(), z.unknown()),
   max_parallel: z.number().int().positive().optional(),

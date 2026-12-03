@@ -66,7 +66,7 @@
   - 写的工具（按代码里的名字）：`outlook_submit`、`review_submit`、`followup_set`、`matter_note`、`self_candidate`（习气和节律都用它提候选，`kind` 分 `habit`/`rhythm`；只能提候选）。
 - **lens**：三件套。只给只读工具就没有外传通道，全平台都能断网跑，不靠 Linux 沙箱。
   - **确定性脚本排盘**：八字、紫微、六爻的盘由脚本算，不让模型算。
-  - **断网 Claude Code 解读**（W5d ※，原写 pi）：主自己节点上的一个任务（走 §办3 的任务机制，不另开通道），Claude Code 以断网方式开（内置工具全关、不读那台机器的设置，只有主给的工具，别的一律拒）；拿盘面、`self/lens-notes/<lens>.md` 和镜头的 skill 写解读。只在主自己的节点 ※：材料可能带出生信息，不出主这台机器。pi 等答应不了断网的 agent 不接。
+  - **断网受限执行器解读**（#116 解耦原写死的 Claude Code 绑定）：主自己节点上的一个任务（走 §办3 的任务机制，不另开通道），按 `models.yaml executors.lens`（`auto | agy | claude | codex | pi`，默认 `auto`）在所有支持受限断网模式的本机执行器（`agy` / `claude` 或节点声明 `offline: true` 的适配器）中按优先级挑选并自动回退；`claude` 关闭内置工具与本机设置，`agy` 启动 `agy acp --stdio --include-default-customizations=false` 且在 `session/request_permission` 仅放行本次 session 的 hub MCP 工具（`kb_read` / `submit_reading`）、其余原生工具/shell/文件/联网请求全部直接硬拒不发卡。只在主自己的节点 ※：材料可能带出生信息，不出主这台机器。`codex` / `pi` 等无法保证受限断网的适配器仍由节点 422 拒接，并在 UI 与 `/api/v1/lenses` 明确透出原因与切换建议。
   - **只读 `kb_read`**：读这次的材料（脚本排好的盘、`lens-notes`、skill 的说明、要生辰时的 `self.yaml` 切片），在主上答；没有 bash、没有文件写、没有网络。排盘、起卦在开 session 之前由主跑脚本 ※。
   - **断网**：它可能拿到出生信息，不能有任何外传通道。需要生辰的方法才拿到 `config/self.yaml`（含换算好的 `chart_input`）。
   - 输出：用 `submit_reading` 交回统一格式的结果（§参1）。无特权的活复用 `sbot-w`（R5）。

@@ -16,7 +16,7 @@ import {
   usePairing,
 } from '../../../../../app/src/conn/client.ts'
 import { useList } from '../../../../../app/src/store/hooks.ts'
-import { agentsOf, nodeStatusText } from '../../../../../app/src/task/status.ts'
+import { agentProbesOf, agentsOf, nodeStatusText } from '../../../../../app/src/task/status.ts'
 import { ModalSheet, SettingsPageHeader, SettingsRow, SettingsSection, StatusPill } from '../../../components/ui.tsx'
 import { Icon } from '../../../lib/icons.tsx'
 import { fmtTime } from '../../../lib/runtime.tsx'
@@ -798,10 +798,12 @@ export function DevicesPane() {
 
       {/* 4. Connected Execution Nodes */}
       {nodes.length > 0 ? (
-        <SettingsSection title={`执行节点（${nodes.length}）`} description="主动连上主节点的干活机器（运行 Claude Code / Codex / pi 等 Agent）。">
+        <SettingsSection title={`执行节点（${nodes.length}）`} description="主动连上主节点的干活机器（运行 Antigravity / Claude Code / Codex / Pi 等执行器）。">
           {nodes.map((r) => {
             const n = r.data
             const agents = agentsOf(n)
+            const probes = agentProbesOf(n)
+            const unavailable = probes.filter((p) => !p.available && p.reason)
             return (
               <SettingsRow
                 key={n.id}
@@ -815,11 +817,54 @@ export function DevicesPane() {
                 description={
                   <span>
                     {n.os || n.platform || 'host'} · 运行中任务 {n.running}
-                    {agents.length ? ` · Agent: ${agents.map((a) => a.kind).join(', ')}` : ''}
+                    {agents.length ? ` · 就绪执行器 ${agents.length} 个` : ' · 暂无就绪执行器'}
                   </span>
                 }
                 control={<span className="font-mono text-[11px] text-[var(--ink-tertiary)]">{n.version || ''}</span>}
-              />
+              >
+                {probes.length > 0 ? (
+                  <div className="flex flex-col gap-2" data-testid={`node-probes-${n.id}`}>
+                    <div className="flex flex-wrap gap-1.5">
+                      {probes.map((p) => (
+                        <span
+                          key={p.kind}
+                          title={p.reason ?? p.bin ?? undefined}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--r-micro)] border text-[11px] font-mono ${
+                            p.available
+                              ? 'border-[var(--status-ok)]/30 bg-[var(--status-online-bg)]/60 text-[var(--ink-primary)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 text-[var(--ink-tertiary)]'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              p.available ? 'bg-[var(--status-ok)]' : 'bg-[var(--status-warn)]'
+                            }`}
+                          />
+                          <span>{p.kind}</span>
+                          {p.version ? (
+                            <span className="text-[10px] opacity-75">
+                              {/^\d/.test(p.version) ? `v${p.version}` : p.version}
+                            </span>
+                          ) : null}
+                          {p.offline ? <span className="font-sans text-[10px] text-[var(--accent)]">· 镜头</span> : null}
+                          {!p.available ? <span className="font-sans text-[10px] text-[var(--status-warn)]">未就绪</span> : null}
+                        </span>
+                      ))}
+                    </div>
+                    {unavailable.length > 0 ? (
+                      <div className="p-2.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/65 border border-[var(--border-subtle)] flex flex-col gap-1 text-[11px] text-[var(--ink-secondary)]">
+                        {unavailable.map((p) => (
+                          <div key={p.kind} className="leading-relaxed">
+                            <span className="font-mono font-medium text-[var(--ink-primary)]">{p.kind}</span>
+                            <span className="text-[var(--ink-tertiary)]">：</span>
+                            <span>{p.reason}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </SettingsRow>
             )
           })}
         </SettingsSection>

@@ -89,6 +89,13 @@ export class NodeRegistry {
       const extra = { ...parseJson(prev?.extra_json), sha: hello.sha, target_sha: target } as Record<string, unknown>;
       if (hello.kb) extra.kb = hello.kb;
       else delete extra.kb;
+      if (hello.agent_probes) {
+        extra.agent_probes = hello.agent_probes.map((p) => ({
+          ...p,
+          ...(p.bin ? { bin: redact(p.bin).slice(0, 300) } : {}),
+          ...(p.reason ? { reason: redact(p.reason).slice(0, 500) } : {}),
+        }));
+      } else delete extra.agent_probes;
       if (hello.upgrade) extra.upgrade_failed = hello.upgrade.ok ? null : { from: hello.upgrade.from, to: hello.upgrade.to, error: hello.upgrade.error ? redact(hello.upgrade.error).slice(0, 500) : null, at: now };
       db.run(
         `INSERT INTO nodes(device_id, os, version, caps_json, agents_json, quota_json, max_parallel, status, status_at, extra_json)

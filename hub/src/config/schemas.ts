@@ -27,6 +27,7 @@ export const PUSH_CATS = [
 export const DEFAULT_SENSITIVE_WORDS = ["HR", "人事", "薪酬", "绩效", "财务", "法务", "董事会"];
 export const DEFAULT_REACTION_ACK_EMOJIS = ["OK", "Get", "THUMBSUP", "DONE", "APPLAUSE", "CHECK", "JIAYI", "ROGER"];
 export const REACTION_ACK_LEVELS = ["reply", "decide"] as const;
+export const EXECUTOR_CHOICES = ["auto", "agy", "claude", "codex", "pi"] as const;
 
 /**
  * Defaults as the code reads them; never wider than what ran before (docs/tech 「底线」: entries and permissions off).
@@ -60,6 +61,10 @@ export const DEFAULTS = {
       // #94 / PD-01: bold = 用户亲手轮次默认放手干活（仅显式配置的 review_patterns 弹审批卡）；controlled / strict 为可选保守档
       permission_mode: "bold" as "bold" | "controlled" | "strict",
       review_patterns: [] as string[],
+    },
+    executors: {
+      worker: "auto" as (typeof EXECUTOR_CHOICES)[number],
+      lens: "auto" as (typeof EXECUTOR_CHOICES)[number],
     },
   },
   dream: { max_delete: 0.2, max_add: 6, archive_days: 90 },
@@ -127,6 +132,10 @@ export const SCHEMAS: Record<string, z.ZodType> = {
       include_default_customizations: z.boolean().optional(),
       permission_mode: z.enum(["bold", "controlled", "strict"]).optional(),
       review_patterns: z.array(z.string().min(1)).optional(),
+    }).passthrough().optional(),
+    executors: z.object({
+      worker: z.enum(EXECUTOR_CHOICES).optional(),
+      lens: z.enum(EXECUTOR_CHOICES).optional(),
     }).passthrough().optional(),
     endpoints: z.record(z.string(), z.object({ base_url: z.string().min(1), auth: z.enum(["bearer", "x-api-key"]), key_ref: secretName }).passthrough()).optional(),
     tiers: z.object({ chat: tier.optional(), work: tier.optional(), light: tier.optional(), expert: tier.optional(), bulk: tier.optional() }).passthrough().optional(),

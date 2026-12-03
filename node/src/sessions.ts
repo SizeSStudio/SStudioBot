@@ -11,7 +11,7 @@ import {
   type AgentEvent, type PermissionRequest, type SessionOpenRes, type SessionState,
 } from "../../protocol/node/v1.ts";
 import type { AgentAdapter, Caps, McpMount } from "./adapters/types.ts";
-import type { Found } from "./adapters/index.ts";
+import { augmentedPath, type Found } from "./adapters/index.ts";
 import { Outbox, type Send } from "./outbox.ts";
 import { finalDiff, headOf, makeWorktree, prFrom } from "./git.ts";
 import { newMcpKey, type Tool } from "./mcp.ts";
@@ -150,11 +150,24 @@ export class Sessions {
 
   #mount(s: Sess): McpMount {
     const m = this.#d.mcpCommand;
-    return { command: m.command, args: m.args, env: { SBOT_NODE_CTL: m.ctl, SBOT_NODE_MCP_KEY: s.key }, tools: s.tools.map((t) => t.name) };
+    const isElectron = Boolean((process.versions as Record<string, string | undefined>).electron || process.env.ELECTRON_RUN_AS_NODE === "1");
+    return {
+      command: m.command,
+      args: m.args,
+      env: {
+        SBOT_NODE_CTL: m.ctl,
+        SBOT_NODE_MCP_KEY: s.key,
+        ...(isElectron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+      },
+      tools: s.tools.map((t) => t.name),
+    };
   }
 
   #opts(s: Sess) {
-    return { cwd: s.cwd, mcp: this.#mount(s), env: childEnv(), ...(s.mode ? { mode: s.mode } : {}), ...(s.offline ? { offline: true } : {}),
+    const env = childEnv();
+    delete env.ELECTRON_RUN_AS_NODE;
+    env.PATH = augmentedPath(env);
+    return { cwd: s.cwd, mcp: this.#mount(s), env, ...(s.mode ? { mode: s.mode } : {}), ...(s.offline ? { offline: true } : {}),
       permission: s.permission ?? this.#d.workerPermission ?? "strict" };
   }
 

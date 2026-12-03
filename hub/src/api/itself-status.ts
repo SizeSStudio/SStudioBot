@@ -17,7 +17,7 @@ import { feishuAuthFlows } from "../channels/feishu/auth-flow.ts";
 import { probeModelEndpoint } from "../models-probe.ts";
 import type { Req } from "../../../protocol/frames.ts";
 import { putBlob } from "../blobs.ts";
-import { alertLines, cached, dreamConf, gateConf, groupsConf, harnessConf, sourcesConf, TIERS, type Activation, type ModelsConf } from "../config/load.ts";
+import { alertLines, cached, dreamConf, executorsConf, gateConf, groupsConf, harnessConf, sourcesConf, TIERS, type Activation, type ModelsConf } from "../config/load.ts";
 import { getCachedAgyDetection, refreshAgyDetection } from "../runner/agy-acp.ts";
 import { readConfigFile } from "../config/write.ts";
 import type { Db, Row } from "../db/db.ts";
@@ -484,6 +484,7 @@ function modelsView(db: Db, now: number): ModelsRes {
       agy_version: det.version,
       agy_models: det.models,
     },
+    executors: executorsConf(),
   };
 }
 

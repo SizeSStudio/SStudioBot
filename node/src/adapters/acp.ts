@@ -15,16 +15,71 @@ import { TaskPolicy, type WorkerAsk } from "./policy.ts";
 import { JsonRpc, killTree, spawnAgent, type Spawned } from "./rpc.ts";
 import { looksLikeQuota } from "./quota.ts";
 
-type S = { ch: Channel; pol: TaskPolicy; rpc: JsonRpc; sp: Spawned; caps: any; running: boolean; released: boolean; text: string; item: number; resetsAt?: number; bound: boolean };
+type S = {
+  ch: Channel; pol: TaskPolicy; rpc: JsonRpc; sp: Spawned; caps: any; running: boolean; released: boolean;
+  text: string; item: number; resetsAt?: number; bound: boolean; offline: boolean; ownTools: Set<string>;
+};
 
-export interface AcpOpts { name: string; cmd: string[] }
+export interface AcpOpts {
+  name: string;
+  cmd: string[];
+  /** Explicit adapter kind (e.g. "agy" for first-class Antigravity adapter); defaults to `acp:${name}`. */
+  kind?: string;
+  /** Extra CLI flags appended when `OpenOpts.offline` is true (e.g. `--include-default-customizations=false`). */
+  offlineArgs?: readonly string[];
+  /** Optional default model id to apply via ACP `session/set_config_option`. */
+  model?: string;
+}
 
 const servers = (x: OpenOpts) => [{ name: "sbot", command: x.mcp.command, args: x.mcp.args, env: Object.entries(x.mcp.env).map(([name, value]) => ({ name, value })) }];
-const OWN = /^(?:ut|sbot):|mcp__(?:ut|sbot)__/;
+const OWN_PREFIX = /^(?:run\s+)?(?:(?:ut|sbot):|mcp__(?:ut|sbot)__|mcp_(?:ut|sbot)_)/i;
+const MCP_TOOL_TITLE = /^(?:run\s+)?mcp\s+tool\s+([a-z0-9_:-]+)$/i;
+const NATIVE_MUTATING_KINDS = new Set(["execute", "edit", "delete", "move"]);
+
+function parseToolTitle(raw: string): { prefixed: boolean; mcpWrapped: boolean; bare: string } | null {
+  const s = raw.trim();
+  if (!s) return null;
+  const m = MCP_TOOL_TITLE.exec(s);
+  if (m) {
+    const inner = m[1]!;
+    if (OWN_PREFIX.test(inner)) return { prefixed: true, mcpWrapped: true, bare: inner.replace(OWN_PREFIX, "") };
+    return { prefixed: false, mcpWrapped: true, bare: inner };
+  }
+  if (OWN_PREFIX.test(s)) return { prefixed: true, mcpWrapped: true, bare: s.replace(OWN_PREFIX, "") };
+  return { prefixed: false, mcpWrapped: false, bare: s };
+}
+
+/**
+ * Decide whether an ACP `session/request_permission` tool call targets one of our own hub-provided MCP tools.
+ * In offline (lens) sessions, ONLY tools explicitly declared in `ownTools` (e.g. `kb_read`, `submit_reading`) match,
+ * and native mutating kinds (`execute` / `edit` / `delete` / `move`) are never treated as bare MCP names.
+ */
+export function isOwnAcpTool(tc: any, title: string, ownTools: ReadonlySet<string>, offline = false): boolean {
+  const kind = String(tc?.kind ?? "").toLowerCase();
+  const isNativeMutating = NATIVE_MUTATING_KINDS.has(kind);
+  const candidates = [
+    title,
+    typeof tc?._meta?.toolName === "string" ? tc._meta.toolName : "",
+    typeof tc?.name === "string" ? tc.name : "",
+  ];
+  for (const c of candidates) {
+    const parsed = parseToolTitle(c);
+    if (!parsed) continue;
+    if (!parsed.mcpWrapped && isNativeMutating) continue;
+    if (offline) {
+      if (isNativeMutating) continue;
+      if (ownTools.size > 0 && ownTools.has(parsed.bare)) return true;
+      continue;
+    }
+    if (parsed.prefixed) return true;
+    if (ownTools.size > 0 && ownTools.has(parsed.bare)) return true;
+  }
+  return false;
+}
 
 export function acpAdapter(o: AcpOpts): AgentAdapter {
   const t = new Table<S>();
-  const kind = `acp:${o.name}`;
+  const kind = o.kind ?? `acp:${o.name}`;
   const a: AgentAdapter = {
     kind,
     caps: () => ({ steer: false, resume: true, rewind: false, permissions: true, ask: false }),
@@ -35,6 +90,7 @@ export function acpAdapter(o: AcpOpts): AgentAdapter {
         const ref = String(r?.sessionId ?? "");
         if (!ref) throw new Error("ACP agent 没给 sessionId");
         await toDefault(s, ref, r?.modes);
+        await applyModel(s, ref);
         bind(ref, s);
         await prompt(ref, x.prompt);
         return ref;
@@ -48,6 +104,7 @@ export function acpAdapter(o: AcpOpts): AgentAdapter {
         if (!how) throw new Error("这个 ACP agent 不能续接 session");
         const r = await s.rpc.call(how, { sessionId: ref, cwd: x.cwd, mcpServers: servers(x) });
         await toDefault(s, ref, r?.modes);
+        await applyModel(s, ref);
       } catch (e) { s.released = true; killTree(s.sp.proc); throw e; }
       bind(ref, s);
     },
@@ -69,11 +126,15 @@ export function acpAdapter(o: AcpOpts): AgentAdapter {
   };
 
   async function start(x: OpenOpts): Promise<S> {
-    const [bin, ...args] = o.cmd;
+    const [bin, ...baseArgs] = o.cmd;
     if (!bin) throw new Error(`ACP agent ${o.name} 没配命令`);
+    const args = x.offline && o.offlineArgs?.length ? [...baseArgs, ...o.offlineArgs] : baseArgs;
     const sp = spawnAgent(bin, args, { cwd: x.cwd, env: x.env });
     const rpc = new JsonRpc(sp.proc, true);
-    const s: S = { ch: new Channel(), pol: new TaskPolicy(x.permission, x.cwd), rpc, sp, caps: {}, running: false, released: false, text: "", item: 0, bound: false };
+    const s: S = {
+      ch: new Channel(), pol: new TaskPolicy(x.permission, x.cwd), rpc, sp, caps: {}, running: false, released: false,
+      text: "", item: 0, bound: false, offline: x.offline === true, ownTools: new Set(x.mcp.tools),
+    };
     rpc.onRequest = (m, p) => request(s, m, p);
     rpc.onNotify = (m, p) => { if (m === "session/update" && s.bound) update(s, p?.update ?? {}); };
     try {
@@ -89,6 +150,11 @@ export function acpAdapter(o: AcpOpts): AgentAdapter {
     if (!avail.some((m) => m?.id === "default")) return;   // no modes, or none named default: nothing to switch
     if (modes?.currentModeId === "default") return;
     await s.rpc.call("session/set_mode", { sessionId: ref, modeId: "default" });
+  }
+
+  async function applyModel(s: S, ref: string) {
+    if (!o.model) return;
+    await s.rpc.call("session/set_config_option", { sessionId: ref, configId: "model", value: o.model }).catch(() => {});
   }
 
   function bind(ref: string, s: S) {
@@ -142,8 +208,13 @@ export function acpAdapter(o: AcpOpts): AgentAdapter {
     const all: any[] = Array.isArray(p?.options) ? p.options : [];
     const pick = (k: RegExp) => all.find((x) => k.test(String(x?.kind ?? "")))?.optionId as string | undefined;
     const title = String(tc.title ?? "tool");
-    if (OWN.test(title) || OWN.test(String(tc._meta?.toolName ?? ""))) {
+    if (isOwnAcpTool(tc, title, s.ownTools, s.offline)) {
       const id = pick(/^allow_once$/) ?? pick(/^allow/);
+      return id ? { outcome: { outcome: "selected", optionId: id } } : { outcome: { outcome: "cancelled" } };
+    }
+    if (s.offline) {
+      // Offline (lens) session: hard-deny every non-hub tool immediately without opening an approval card.
+      const id = pick(/^reject_once$/) ?? pick(/^reject/);
       return id ? { outcome: { outcome: "selected", optionId: id } } : { outcome: { outcome: "cancelled" } };
     }
     // "always" options would make the agent remember a wider rule; they are never picked ※ (本任务允许同类 is ours)

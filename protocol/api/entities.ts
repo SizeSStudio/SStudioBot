@@ -5,6 +5,7 @@
 // Forward compatibility: statuses and kinds are plain strings (the known values are in the comments), so a newer hub
 // adding a value doesn't make an older client's parse fail. Unknown entities are ignored by clients (02).
 import { z } from "zod";
+import { AgentProbe } from "../node/hello.ts";
 import { Ease, Read } from "./push.ts";
 
 const ms = z.number().int();
@@ -302,8 +303,10 @@ export const Node = z.object({
   /** online | offline | draining | outdated */
   status: z.string(),
   status_at: ms.nullable(),
-  /** [{kind, version}] */
+  /** [{kind, version, offline?}] */
   agents: z.unknown(),
+  /** Full executor probe results reported by the node (ready & unavailable reasons). */
+  agent_probes: z.array(AgentProbe).optional(),
   /** {<agent>: {steer, resume, rewind, permissions, ask}} */
   caps: z.unknown(),
   /** what the agents report left of their subscription: {<agent>: {left, resets_at}} */

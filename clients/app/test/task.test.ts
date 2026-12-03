@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import type { Req, Res } from "../../../protocol/frames.ts";
 import type { Task } from "../../../protocol/api/entities.ts";
 import { decodeText, safePath, splitDiff } from "../src/task/diff.ts";
-import { agentsOf, can, nodeStatusText, quotaLines, steerHint, steerOutcome, taskLine, taskRank } from "../src/task/status.ts";
+import { agentProbesOf, agentsOf, can, nodeStatusText, quotaLines, steerHint, steerOutcome, taskLine, taskRank } from "../src/task/status.ts";
 import { answersOf, detailOf, pick, questionsOf, type Picks } from "../src/chat/permission.ts";
 import { Store } from "../src/store/store.ts";
 import { routeOf, Writes, type WriteConn } from "../src/conn/writes.ts";
@@ -156,6 +156,34 @@ test("nodes: agents and quotas from whatever the node said, capped; unknown stat
   const at = new Date(2026, 10, 28, 9, 30).getTime();
   assert.deepEqual(quotaLines({ quotas: { claude: { left: "12%", resets_at: at }, codex: {} } }), ["claude：剩 12%，09:30 恢复", "codex：没报"]);
   assert.deepEqual(quotaLines({ quotas: [1, 2] }), []);
+});
+
+test("#116 agentProbesOf: normalizes probes with reasons/offline flag, deduplicates, and falls back to agents for older nodes", () => {
+  const probes = agentProbesOf({
+    agents: [{ kind: "agy", version: "1.5.0" }],
+    agent_probes: [
+      { kind: "agy", available: true, version: "1.5.0", bin: "/opt/homebrew/bin/agy", offline: true },
+      { kind: "agy", available: false, reason: "dup ignored" },
+      { kind: "claude", available: false, bin: "/Users/demo/.local/bin/claude", offline: true, reason: "缺少 @anthropic-ai/claude-agent-sdk" },
+      { kind: "codex", available: true, version: "0.9.0", offline: false },
+    ],
+  });
+  assert.deepEqual(probes, [
+    { kind: "agy", available: true, version: "1.5.0", bin: "/opt/homebrew/bin/agy", offline: true, reason: null },
+    { kind: "claude", available: false, version: null, bin: "/Users/demo/.local/bin/claude", offline: true, reason: "缺少 @anthropic-ai/claude-agent-sdk" },
+    { kind: "codex", available: true, version: "0.9.0", bin: null, offline: false, reason: null },
+  ]);
+
+  // Backwards compatibility: older node without agent_probes falls back to agents
+  const legacy = agentProbesOf({
+    agents: [{ kind: "claude", version: "2.0.0" }, { kind: "codex" }],
+  });
+  assert.deepEqual(legacy, [
+    { kind: "claude", available: true, version: "2.0.0", bin: null, offline: true, reason: null },
+    { kind: "codex", available: true, version: null, bin: null, offline: false, reason: null },
+  ]);
+
+  assert.deepEqual(agentProbesOf(undefined), []);
 });
 
 // ── the node card ────────────────────────────────────────────────────────────────────────────────────────────

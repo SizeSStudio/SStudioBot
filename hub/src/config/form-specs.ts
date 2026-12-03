@@ -382,6 +382,24 @@ export const FORM_SPECS: Record<string, FormSpec> = {
         bool("include_default_customizations", "加载本机 agy 定制", "默认开启：加载 ~/.gemini、~/.agents 里已装的 skills、插件和 MCP。仅在用户亲手发的一轮可用，密钥与对外发送红线照旧生效。", { default: DEFAULTS.models.harness.include_default_customizations, advanced: true, widen: { when: "on", note: "开启后会加载本机全局 agy 插件、规则与 MCP。" } }),
         text("binary", "agy 可执行路径", "默认 agy，可填绝对路径。", { default: DEFAULTS.models.harness.binary, advanced: true, placeholder: "agy" }),
       ])] },
+      { title: "执行器路由", help: "选择派活任务（Worker）和镜头解读（六爻 / 紫微）默认使用哪个本机节点执行器；选「自动」时按当前已就绪执行器自动选择与回退。", fields: [group("executors", "任务与镜头执行器", "", [
+        { key: "worker", type: "select", label: "默认任务 Worker", help: "发起节点任务且未单次指定执行器时使用。自动：主对话为 Antigravity 时优先 agy，否则按 claude → agy → codex → pi 顺序挑选可用执行器。", default: DEFAULTS.models.executors.worker,
+          options: [
+            { value: "auto", label: "自动（按可用执行器优先回退）" },
+            { value: "agy", label: "Antigravity (agy)" },
+            { value: "claude", label: "Claude Code (claude)" },
+            { value: "codex", label: "Codex (codex)" },
+            { value: "pi", label: "Pi (pi)" },
+          ] },
+        { key: "lens", type: "select", label: "镜头（六爻 / 紫微）执行器", help: "跑断网镜头解读时使用，仅支持具备断网受限模式的执行器（agy / claude）。自动：主对话为 Antigravity 时优先 agy，否则优先 claude 并自动回退。", default: DEFAULTS.models.executors.lens,
+          options: [
+            { value: "auto", label: "自动（优先可用受限断网执行器）" },
+            { value: "agy", label: "Antigravity (agy)" },
+            { value: "claude", label: "Claude Code (claude)" },
+            { value: "codex", label: "Codex (codex · 不支持断网镜头)" },
+            { value: "pi", label: "Pi (pi · 不支持断网镜头)" },
+          ] },
+      ])] },
       { title: "提醒线", help: "到了只提醒，调用照常（R7）。", fields: [group("budgets", "提醒线", "", [
         num("daily_cost", "每天花费提醒线", "今天花到这个数就提醒你。不填就不提醒。", { unit: "美元/天", usage: "cost_today", widen: { when: "up", clearing: true, note: "要花得更多才会提醒你。" } }),
         num("run_output_tokens", "每轮输出提醒线", `一轮对话输出超过这么多 token 就提醒你。默认 ${DEFAULTS.models.run_output_tokens}。`, { default: DEFAULTS.models.run_output_tokens, unit: "token", widen: { when: "up", note: "单轮对话要输出得更多才会提醒你。" } }),

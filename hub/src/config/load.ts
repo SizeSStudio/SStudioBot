@@ -149,8 +149,13 @@ export interface HarnessConf {
   /** #94 / PD-01: explicit patterns that trigger a glance review card in bold / controlled modes (default empty) */
   review_patterns: string[];
 }
+export type ExecutorChoice = "auto" | "agy" | "claude" | "codex" | "pi";
+export interface ExecutorsConf {
+  worker: ExecutorChoice;
+  lens: ExecutorChoice;
+}
 export interface TierConf { endpoint: string; model: string; price?: { in: number; out: number; cache_read?: number; cache_write?: number }; context?: number; max_tokens?: number; thinking_budget?: number; daily_alert?: number; fallback?: Obj }
-export interface ModelsConf { harness?: Partial<HarnessConf>; endpoints?: Record<string, EndpointSpec>; tiers?: Partial<Record<Tier, TierConf>>; budgets?: { run_output_tokens?: number; daily_cost?: number } }
+export interface ModelsConf { harness?: Partial<HarnessConf>; executors?: Partial<ExecutorsConf>; endpoints?: Record<string, EndpointSpec>; tiers?: Partial<Record<Tier, TierConf>>; budgets?: { run_output_tokens?: number; daily_cost?: number } }
 export function modelsConf(): ModelsConf {
   const m = cached("models.yaml");
   if (!isObj(m)) throw new Error("models.yaml is missing");
@@ -184,6 +189,17 @@ export function harnessConf(): HarnessConf {
     review_patterns: Array.isArray(h.review_patterns)
       ? h.review_patterns.filter((x): x is string => typeof x === "string").map((s) => s.trim()).filter(Boolean)
       : [...d.review_patterns],
+  };
+}
+const isExecutorChoice = (v: unknown): v is ExecutorChoice =>
+  v === "auto" || v === "agy" || v === "claude" || v === "codex" || v === "pi";
+export function executorsConf(): ExecutorsConf {
+  const m = isObj(cached("models.yaml")) ? (cached("models.yaml") as ModelsConf) : undefined;
+  const ex = isObj(m?.executors) ? m.executors : {};
+  const d = DEFAULTS.models.executors;
+  return {
+    worker: isExecutorChoice(ex.worker) ? ex.worker : d.worker,
+    lens: isExecutorChoice(ex.lens) ? ex.lens : d.lens,
   };
 }
 export function tierConf(t: Tier): TierConf {

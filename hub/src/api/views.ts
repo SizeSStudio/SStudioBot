@@ -250,7 +250,9 @@ export function nodeView(db: Db, r: Row): Node {
   return {
     id, name: str(d?.name) ?? (id === "local" ? "本机" : str(x.name) ?? id.slice(0, 8)), platform: str(d?.platform), os: str(r.os),
     version: str(r.version), sha: str(x.sha), target_sha: str(x.target_sha), status: String(r.status), status_at: int(r.status_at),
-    agents: json(r.agents_json), caps: json(r.caps_json), quotas: json(r.quota_json), max_parallel: int(r.max_parallel),
+    agents: json(r.agents_json),
+    ...(Array.isArray(x.agent_probes) ? { agent_probes: x.agent_probes as Node["agent_probes"] } : {}),
+    caps: json(r.caps_json), quotas: json(r.quota_json), max_parallel: int(r.max_parallel),
     upgrade_failed: x.upgrade_failed ?? null,
     running: n("SELECT COUNT(*) AS n FROM tasks WHERE node = ? AND status IN ('running','waiting','waiting_node')"),
     cleanable: n("SELECT COUNT(*) AS n FROM worktrees WHERE node = ? AND state = 'cleanable'"),

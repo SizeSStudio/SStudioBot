@@ -10,6 +10,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { LensExecutorStatus } from "../../../protocol/api/ledgers.ts";
 import { all, db, emit, one, run } from "../db/ambient.ts";
 import { selfLensConf } from "../config/load.ts";
 import { birthReady, chartInput, type Birth } from "../config/birth.ts";
@@ -82,10 +83,17 @@ let runner: LensRunner | undefined;
 let pluginVersion = "?";
 /** why the runner can't take a reading now (null = it can); readings wait meanwhile */
 let notReady: () => string | null = () => null;
-export function setLensRunner(r: LensRunner | undefined, version = "?", ready?: () => string | null) {
-  runner = r; pluginVersion = version; notReady = ready ?? (() => null);
+let statusFn: (() => LensExecutorStatus) | undefined;
+export function setLensRunner(r: LensRunner | undefined, version = "?", ready?: () => string | null, status?: () => LensExecutorStatus) {
+  runner = r; pluginVersion = version; notReady = ready ?? (() => null); statusFn = status;
 }
 export const lensRunnerReady = () => !!runner && notReady() == null;
+export function lensExecutorStatus(): LensExecutorStatus | undefined {
+  if (statusFn) return statusFn();
+  if (!runner) return undefined;
+  const reason = notReady();
+  return { configured: "auto", active: null, ready: reason == null, reason };
+}
 
 /** §参1 版本冻结: chart parameters (and the birth data they use) → a new version; the ledger is split by it */
 export function profileVersion(lens: string, method: string): string {

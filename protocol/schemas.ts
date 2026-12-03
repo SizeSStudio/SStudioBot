@@ -39,7 +39,7 @@ export const SCHEMAS: Record<string, z.ZodType> = {
   "api.devices.query": read.DevicesQuery, "api.devices.res": read.DevicesRes,
   "api.blobs.query": read.BlobQuery, "api.blobs.res": read.BlobRes,
   ...Object.fromEntries(Object.entries(ent.ENTITY_DATA).map(([k, s]) => [`entity.${k}`, s])),
-  "node.hello": node.Hello, "node.hello.res": node.HelloRes,
+  "node.hello": node.Hello, "node.hello.res": node.HelloRes, "node.agent_probe": node.AgentProbe,
   "node.exec": node.Exec, "node.exec.res": node.ExecRes,
   "node.fs.read": node.FsRead, "node.fs.read.res": node.FsReadRes, "node.fs.write": node.FsWrite,
   "api.devices.rename": devices.DeviceRename,

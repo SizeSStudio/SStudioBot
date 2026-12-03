@@ -5,7 +5,7 @@ import { join } from "node:path";
 import "./helpers.ts";
 import { tempHome } from "./helpers.ts";
 import { CONFIG_FILES, DEFAULTS, parseConfig } from "../src/config/schemas.ts";
-import { ConfigInvalid, alertLines, cached, channelsConf, consoleConf, dreamConf, gateConf, harnessConf, loadAll, measureConf, parseText, sourcesConf, useConfigDir } from "../src/config/load.ts";
+import { ConfigInvalid, alertLines, cached, channelsConf, consoleConf, dreamConf, executorsConf, gateConf, harnessConf, loadAll, measureConf, parseText, sourcesConf, useConfigDir } from "../src/config/load.ts";
 import { widening } from "../src/config/widening.ts";
 import { specProblems } from "../src/config/form.ts";
 import { SEED_CONFIG } from "../src/config/write.ts";
@@ -163,6 +163,21 @@ test("#118 sources.yaml feishu.reaction_ack parses, rejects invalid values, and 
   assert.deepEqual(sourcesConf().feishu.reaction_ack, { enabled: false, emojis: ["LGTM"], levels: ["reply", "decide"] });
   writeFileSync(join(h.config, "sources.yaml"), "feishu:\n  reaction_ack:\n    emojis: []\n    levels: []\n# padding\n");
   assert.deepEqual(sourcesConf().feishu.reaction_ack, { enabled: true, emojis: [], levels: [] });
+  useConfigDir(undefined);
+});
+
+test("#116 models.yaml executors parses, defaults to auto, rejects unknown values, and does not trigger widening", () => {
+  assert.equal(parseConfig("models.yaml", { harness: { kind: "agy-acp" }, executors: { worker: "agy", lens: "agy" } }).success, true);
+  assert.equal(parseConfig("models.yaml", { harness: { kind: "agy-acp" }, executors: { worker: "codex", lens: "auto" } }).success, true);
+  assert.equal(parseConfig("models.yaml", { harness: { kind: "agy-acp" }, executors: { worker: "unknown" } }).success, false);
+  assert.equal(parseConfig("models.yaml", { harness: { kind: "agy-acp" }, executors: { lens: "shell" } }).success, false);
+  assert.deepEqual(widening("models.yaml", { harness: { kind: "agy-acp" } }, { harness: { kind: "agy-acp" }, executors: { worker: "agy", lens: "agy" } }), []);
+  const h = tempHome("cfg116");
+  useConfigDir(h.config);
+  assert.deepEqual(executorsConf(), { worker: "auto", lens: "auto" });
+  writeFileSync(join(h.config, "models.yaml"), "harness:\n  kind: agy-acp\nexecutors:\n  worker: codex\n  lens: agy\n");
+  loadAll();
+  assert.deepEqual(executorsConf(), { worker: "codex", lens: "agy" });
   useConfigDir(undefined);
 });
 

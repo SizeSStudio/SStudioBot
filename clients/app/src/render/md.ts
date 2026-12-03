@@ -20,6 +20,8 @@ export type MdNode =
 type Container = Extract<MdNode, { c: MdNode[] }>
 
 const md = new MarkdownIt({ html: false, linkify: true, typographer: false }).use(cjkFriendly)
+const defaultValidateLink = md.validateLink.bind(md)
+md.validateLink = (url: string) => /^file:\/\/(?:localhost)?\//i.test(url.trim()) || defaultValidateLink(url)
 
 const OPEN: Record<string, string> = {
   paragraph_open: 'p', blockquote_open: 'quote', bullet_list_open: 'ul', list_item_open: 'li',

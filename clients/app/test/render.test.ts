@@ -39,6 +39,28 @@ test('images are placeholders: the tree keeps the address, the renderer never lo
   assert.equal(imgs.length, 1)
 })
 
+test('local file:/// and file://localhost/ images enter AST as image nodes while file:// links stay non-clickable', () => {
+  const tree = parseMarkdown('![qr](file:///Users/demo/qr.png) ![pic](file://localhost/tmp/%E6%B5%8B%E8%AF%95%20%E6%88%AA%E5%9B%BE.png)')
+  const imgs: Extract<MdNode, { t: 'image' }>[] = []
+  walk(tree, n => { if (n.t === 'image') imgs.push(n) })
+  assert.equal(imgs.length, 2)
+  assert.equal(imgs[0]?.src, 'file:///Users/demo/qr.png')
+  assert.equal(imgs[0]?.alt, 'qr')
+  assert.equal(imgs[1]?.src, 'file://localhost/tmp/%E6%B5%8B%E8%AF%95%20%E6%88%AA%E5%9B%BE.png')
+
+  // Remote file:// host stays rejected by validateLink
+  const remoteImgs: Extract<MdNode, { t: 'image' }>[] = []
+  walk(parseMarkdown('![smb](file://evil-smb/share/a.png)'), n => { if (n.t === 'image') remoteImgs.push(n) })
+  assert.equal(remoteImgs.length, 0)
+
+  // file:// links must remain non-clickable (classifyLink ok === false)
+  const linkTree = parseMarkdown('[b](file:///etc/passwd)')
+  const links = collectUrls(linkTree).filter(u => u.kind === 'link')
+  assert.equal(links.length, 1)
+  assert.equal(links[0]?.ok, false)
+  assert.equal(classifyLink('file:///etc/passwd').ok, false)
+})
+
 test('javascript:, data:, vbscript:, file: links are never links', () => {
   for (const id of ['js-link', 'js-link-case', 'data-link', 'vbs-file-link', 'entity-js']) {
     const urls = collectUrls(parseMarkdown(EVIL_SAMPLES.find(x => x.id === id)!.md))

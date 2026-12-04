@@ -5,6 +5,7 @@
 import { existsSync, openSync, readFileSync, readSync, closeSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Approval, BlobRef, ConfigChange, Device, DiffStat, EntityData, EntityName, Input, Item, Learned, Node, Proposal, Run, Task, TaskPr, TaskSession, Thread, TimelineEntry, Worktree } from "../../../protocol/api/entities.ts";
+import { normalizePlanSteps } from "../../../protocol/plan.ts";
 import { LEDGER_ENTITIES, LEDGER_SOURCE, W5_ENTITIES, ledgerFromRow, privacyOf, type LedgerEntityName } from "./ledger-views.ts";
 import { measureConf } from "../config/load.ts";
 import type { Ease, Read } from "../../../protocol/api/push.ts";
@@ -167,11 +168,16 @@ export function approvalView(db: Db, blobs: string, r: Row): Approval {
  * adds `sessions` and `worktrees`.
  */
 export function taskView(blobs: string, r: Row, db?: Db, o: { detail?: boolean; now?: number } = {}): Task {
+  const rawSteps = json(r.steps_json);
+  const steps = Array.isArray(rawSteps)
+    ? normalizePlanSteps(rawSteps).map((s) => ({ title: redact(s.title), status: s.status }))
+    : [];
   const base: Task = {
     id: String(r.id), origin_lane: str(r.origin_lane), goal: String(r.goal), status: String(r.status), repo: str(r.repo),
     node: str(r.node), agent: str(r.agent), attempt: Number(r.attempt), turn: Number(r.turn), quota_until: int(r.quota_until),
     result: redactDeep(json(r.result_json)), diff_blob: blobRef(blobs, r.diff_ref), error: red(r.error), matter_id: int(r.matter_id),
     started: int(r.started), ended: int(r.ended), ts: Number(r.ts),
+    ...(steps.length > 0 ? { steps } : {}),
   };
   if (!db) return base;
   const id = String(r.id), now = o.now ?? Date.now();

@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { AcpRpcClient, buildAgyChildEnv, isOwnAcpToolTitle } from "../../../executors/acp-wire.ts";
+import { normalizePlanSteps } from "../../../protocol/plan.ts";
 import { harnessConf, type HarnessConf, type ThoughtLevel, type Tier } from "../config/load.ts";
 import { log } from "../log.ts";
 import { StreamRedactor } from "../tools/redact.ts";
@@ -875,6 +876,11 @@ export class AgyAcpRunner implements Runner {
       const title = String(up.title ?? up.name ?? "tool");
       if (!isOwnHubToolTitle(title, turn, up._meta)) {
         turn.onItem({ k: "tool_end", name: title, call_id: String(up.toolCallId ?? "agy_tool"), error: up.status === "failed" });
+      }
+    } else if (up.sessionUpdate === "plan") {
+      const steps = normalizePlanSteps(up.entries ?? up.steps ?? up.plan);
+      if (steps.length > 0) {
+        turn.onItem({ k: "plan", steps });
       }
     }
   }

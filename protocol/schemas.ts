@@ -20,6 +20,7 @@ import * as ledgers from "./api/ledgers.ts";
 import * as itself from "./api/itself.ts";
 import * as traces from "./api/traces.ts";
 import * as localImage from "./api/local-image.ts";
+import * as plan from "./plan.ts";
 
 /** Every exported zod schema of a W5+ route file, as `<prefix>.<ExportName>`: renaming an export counts as removing it. */
 function exported(prefix: string, mod: Record<string, unknown>): Record<string, z.ZodType> {
@@ -80,6 +81,7 @@ export const SCHEMAS: Record<string, z.ZodType> = {
   "node.kb.capability": kb.KbCapability,
   "node.kb.query": kb.KbQueryReq,
   "node.kb.query.res": kb.KbQueryRes,
+  "plan.step": plan.PlanStep,
   // W5: 读参觉改、它自己. The entities are in ENTITY_DATA since W5a (same keys; registering twice is harmless).
   ...Object.fromEntries(Object.entries(ent.W5_ENTITY_DATA).map(([k, s]) => [`entity.${k}`, s])),
   "entity.revisit": ent.Revisit,

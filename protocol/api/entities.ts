@@ -6,7 +6,10 @@
 // adding a value doesn't make an older client's parse fail. Unknown entities are ignored by clients (02).
 import { z } from "zod";
 import { AgentProbe } from "../node/hello.ts";
+import { PlanStep, PlanStepStatus } from "../plan.ts";
 import { Ease, Read } from "./push.ts";
+
+export { PlanStep, PlanStepStatus };
 
 const ms = z.number().int();
 const text = z.string();
@@ -102,21 +105,21 @@ export const Run = z.object({
 });
 export type Run = z.infer<typeof Run>;
 
-/** run_items (04 §1): a finished assistant message, a tool call, a notice. Bodies were redacted before storage. */
+/** run_items (04 §1): a finished assistant message, a tool call, a notice, or a live plan checklist. Bodies were redacted before storage. */
 export const Item = z.object({
   id: z.string(),
   lane: z.string(),
   run_id: z.string(),
-  /** assistant | tool | notice */
+  /** assistant | tool | notice | plan */
   kind: z.string(),
   /** running | done | error */
   status: z.string(),
   ts: ms,
   ended: ms.nullable(),
-  /** tool: the tool's name; notice: its category */
+  /** tool: the tool's name; notice: its category; plan: "plan" */
   name: z.string().nullable(),
   call_id: z.string().nullable(),
-  /** assistant {text}; tool {args, result}; notice {text, ref}; a big body is {preview} plus `blob` */
+  /** assistant {text}; tool {args, result}; notice {text, ref}; plan {steps}; a big body is {preview} plus `blob` */
   body: z.unknown(),
   /** the whole body when it was over 16 KB */
   blob: BlobRef.nullable(),
@@ -287,6 +290,8 @@ export const Task = z.object({
   sessions: z.array(TaskSession).optional(),
   worktrees: z.array(Worktree).optional(),
   prs: z.array(TaskPr).optional(),
+  /** #195: live structured plan steps snapshot reported by the task's executor (whole-list overwrite) */
+  steps: z.array(PlanStep).optional(),
 });
 export type Task = z.infer<typeof Task>;
 

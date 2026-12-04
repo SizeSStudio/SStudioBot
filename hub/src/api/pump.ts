@@ -117,6 +117,8 @@ export class Pump {
       const n = this.#msgs.get(run) ?? 0;
       this.#live.delete(assistantKey(run, n));
       this.#msgs.set(run, n + 1);
+    } else if (e.k === "plan") {
+      this.kick();
     }
   }
 

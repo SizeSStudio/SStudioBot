@@ -4,6 +4,9 @@
 // clients render it as text (§触6.8). Statuses and kinds are plain strings so a newer peer's value doesn't fail an
 // older one's parse; unknown event kinds are skipped (02: only grows).
 import { z } from "zod";
+import { PlanStep, PlanStepStatus } from "../plan.ts";
+
+export { PlanStep, PlanStepStatus };
 
 const ms = z.number().int();
 const seq = z.number().int().nonnegative();
@@ -53,6 +56,8 @@ export const AgentEvent = z.discriminatedUnion("k", [
   z.object({ k: z.literal("diff"), item: z.string().optional(), blob: z.string().regex(/^blob:[0-9a-f]{64}$/).optional(), text: z.string().optional(), stat: z.unknown().optional() }),
   /** a PR the agent opened (gh pr create's URL), so the hub can watch its CI (§办3.4) */
   z.object({ k: z.literal("pr"), url: z.string().max(500), repo: z.string().optional(), number: z.number().int().optional(), branch: z.string().optional() }),
+  /** #195: live structured plan steps snapshot (ACP plan / Codex turn/plan/updated / Claude TodoWrite) */
+  z.object({ k: z.literal("plan"), steps: z.array(PlanStep) }),
 ]);
 export type AgentEvent = z.infer<typeof AgentEvent>;
 

@@ -7,6 +7,7 @@ import type { LegendListRef } from '@legendapp/list/react-native'
 import { Link } from 'expo-router'
 import { ThreadItemsRes } from '../../../../protocol/api/read.ts'
 import type { Item, Task } from '../../../../protocol/api/entities.ts'
+import { normalizePlanSteps } from '../../../../protocol/plan.ts'
 import { actions, conn, store, useConn, writes } from '../conn/client.ts'
 import { refOf } from '../conn/actions.ts'
 import { htmlRefOf, openHtml } from '../html/open.ts'
@@ -139,6 +140,24 @@ function ToolRow({ d, live }: { d: Item; live?: Live }) {
 
 function ItemRow({ d }: { d: Item }) {
   if (d.kind === 'tool') return <ToolRow d={d} />
+  if (d.kind === 'plan') {
+    const raw = d.body && typeof d.body === 'object' ? (d.body as Record<string, unknown>).steps : d.body
+    const steps = normalizePlanSteps(raw)
+    if (steps.length === 0) return null
+    const active = steps.findIndex((s) => s.status === 'in_progress')
+    const done = steps.filter((s) => s.status === 'done').length
+    const text =
+      active >= 0
+        ? `步骤 ${active + 1}/${steps.length} · ${steps[active]!.title}`
+        : `步骤 ${done}/${steps.length}${done === steps.length ? ' · 已完成' : ''}`
+    return (
+      <Column>
+        <View className="my-1 px-3 py-1.5 rounded-lg bg-secondary/50 self-start">
+          <Text className="text-muted-foreground text-xs">{text}</Text>
+        </View>
+      </Column>
+    )
+  }
   if (d.kind === 'notice' && d.name === 'diff') return <DiffNotice body={d.body} />
   if (d.kind === 'notice') {
     return (

@@ -7,6 +7,7 @@ import { decodeText, DIFF_MAX, shaOf, splitDiff } from '../../../../shared/src/t
 import { can, isEnded, steerHint, steerOutcome, taskLine } from '../../../../shared/src/task/status.ts'
 import { useEntity, useList, useTimeline } from '../../store/hooks.ts'
 import { Icon } from '../../lib/icons.tsx'
+import { TaskStepsCard } from '../../components/TaskStepsCard.tsx'
 import { fmtTime, RefusalBanner, useTarget } from '../../lib/runtime.tsx'
 import { displayExecutorHost, isLocalOnlyNodes } from '../../lib/task-capsule.ts'
 import type { InspectorSelection } from '../../lib/workbench.ts'
@@ -81,6 +82,16 @@ export function TaskInspector({ id, onSelect }: { id: string; onSelect: (sel: In
           </div>
         ) : null}
       </div>
+
+      {/* Live Plan Steps Checklist (#195; zero placeholder when no steps) */}
+      {task.steps?.length ? (
+        <TaskStepsCard
+          steps={task.steps}
+          variant="inspector"
+          defaultExpanded
+          testId="task-inspector-steps"
+        />
+      ) : null}
 
       {/* Waiting Approval Jump */}
       {task.waiting_approval ? (

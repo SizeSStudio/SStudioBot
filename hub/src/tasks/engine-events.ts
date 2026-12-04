@@ -5,6 +5,7 @@ import {
   AgentEvent, PermissionAnswerRes, PermissionPost, TaskEvents, ToolCall,
   type PermissionAnswer, type ToolCallRes,
 } from "../../../protocol/node/v1.ts";
+import { normalizePlanSteps } from "../../../protocol/plan.ts";
 import { itemEnd, itemStart } from "../items.ts";
 import { getBlob, putBlob } from "../blobs.ts";
 import { ingest } from "../inbox.ts";
@@ -116,7 +117,7 @@ function applyAgentEvent(
       if (it) itemEnd(db, h.blobs, it.id, e.ok ? "done" : "error", {});
       return;
     }
-    if (e.k === "diff" || e.k === "progress" || e.k === "pr") return;
+    if (e.k === "diff" || e.k === "progress" || e.k === "pr" || e.k === "plan") return;
   }
   switch (e.k) {
     case "text": {
@@ -226,6 +227,16 @@ function applyAgentEvent(
         refs: [`task:${id}`, `pr:${e.url}`],
         detail: { repo: e.repo ?? null, number: e.number ?? null, branch: e.branch ?? null },
       });
+      return;
+    }
+    case "plan": {
+      const steps = normalizePlanSteps(e.steps).map((s) => ({ title: redact(s.title), status: s.status }));
+      const nextJson = steps.length > 0 ? JSON.stringify(steps) : null;
+      const prevJson = typeof cur.steps_json === "string" ? cur.steps_json : null;
+      if (nextJson !== prevJson) {
+        db.run("UPDATE tasks SET steps_json = ? WHERE id = ?", nextJson, id);
+        db.emit("task", id);
+      }
       return;
     }
   }

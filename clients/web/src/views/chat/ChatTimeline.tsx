@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { Approval, Input, Item, Run, Task, Thread } from '../../../../../protocol/api/entities.ts'
+import type { PlanStep } from '../../../../../protocol/plan.ts'
 import type { Live, Rec, TimelineRow } from '../../../../shared/src/store/store.ts'
 import { conn } from '../../conn/client.ts'
 import { ApprovalCard } from '../../components/ApprovalCard.tsx'
 import { TaskStatusCapsule } from '../../components/TaskStatusCapsule.tsx'
+import { TaskStepsCard } from '../../components/TaskStepsCard.tsx'
 import { ToolActionsGroup } from '../../components/chat/ToolActionsGroup.tsx'
 import { formatThinkingElapsed } from '../../lib/chat-ergonomics.ts'
 import { BrandMark, Icon } from '../../lib/icons.tsx'
 import { capsuleStage, displayExecutorHost, isLocalOnlyNodes } from '../../lib/task-capsule.ts'
+import { buildTimelineSegments } from '../../lib/task-steps.ts'
 import type { InspectorSelection, SettingsPane } from '../../lib/workbench.ts'
 import { AssistantMessage, CopyButton, HtmlArtifactBar, LiveStreamBubble, UserMessage } from './ChatMessageItems.tsx'
 
@@ -17,14 +20,10 @@ const STARTERS = [
   '看看最近我身上反复出现的习气或耗神点',
 ]
 
-type Segment =
-  | { kind: 'row'; row: TimelineRow }
-  | { kind: 'tools'; key: string; items: Item[] }
-  | { kind: 'tasks'; key: string; rows: TimelineRow[] }
-
 export function ChatTimeline({
   scrollRef,
   thread,
+  taskSteps,
   rows,
   live,
   nodes,
@@ -46,6 +45,7 @@ export function ChatTimeline({
 }: {
   scrollRef: RefObject<HTMLDivElement | null>
   thread: Thread | undefined
+  taskSteps?: readonly PlanStep[]
   rows: TimelineRow[]
   live: Live[]
   nodes: Rec<'node'>[]
@@ -85,40 +85,10 @@ export function ChatTimeline({
     [isThinking, activeRun, thinkingNowMs],
   )
 
-  // Group consecutive tool items into ToolActionsGroup and consecutive background tasks into a compact batch
-  const segments = useMemo<Segment[]>(() => {
-    const out: Segment[] = []
-    let toolBuf: Item[] = []
-    let taskBuf: TimelineRow[] = []
-    const flushTools = () => {
-      if (toolBuf.length > 0) {
-        out.push({ kind: 'tools', key: `tools-${toolBuf[0]!.id}`, items: toolBuf })
-        toolBuf = []
-      }
-    }
-    const flushTasks = () => {
-      if (taskBuf.length > 0) {
-        out.push({ kind: 'tasks', key: `tasks-${taskBuf[0]!.id}`, rows: taskBuf })
-        taskBuf = []
-      }
-    }
-    for (const row of rows) {
-      if (row.entity === 'item' && (row.rec.data as Item).kind === 'tool') {
-        flushTasks()
-        toolBuf.push(row.rec.data as Item)
-      } else if (row.entity === 'task') {
-        flushTools()
-        taskBuf.push(row)
-      } else {
-        flushTools()
-        flushTasks()
-        out.push({ kind: 'row', row })
-      }
-    }
-    flushTools()
-    flushTasks()
-    return out
-  }, [rows])
+  // Group consecutive tool items into ToolActionsGroup, consecutive tasks into a compact batch,
+  // and hoist each run's live plan checklist cleanly above its WorkLog without splitting tool groups.
+  const segments = useMemo(() => buildTimelineSegments(rows), [rows])
+  const hasTimelinePlan = useMemo(() => segments.some((s) => s.kind === 'plan'), [segments])
 
   const bottomPadCls = queuedCount >= 2 ? 'pb-72' : queuedCount === 1 ? 'pb-56' : 'pb-40'
   const scrollPillBottomCls = queuedCount >= 2 ? 'bottom-[260px]' : queuedCount === 1 ? 'bottom-[198px]' : 'bottom-[126px]'
@@ -182,6 +152,16 @@ export function ChatTimeline({
             </div>
           ) : (
             segments.map((seg) => {
+              if (seg.kind === 'plan') {
+                return (
+                  <TaskStepsCard
+                    key={seg.key}
+                    steps={seg.steps}
+                    variant="inline"
+                    testId={`chat-plan-steps-${seg.item.run_id}`}
+                  />
+                )
+              }
               if (seg.kind === 'tools') {
                 return (
                   <div key={seg.key}>
@@ -297,6 +277,14 @@ export function ChatTimeline({
               return null
             })
           )}
+
+          {!hasTimelinePlan && taskSteps && taskSteps.length > 0 ? (
+            <TaskStepsCard
+              steps={taskSteps}
+              variant="inline"
+              testId="thread-task-steps"
+            />
+          ) : null}
 
           {live.map((l) => (
             <LiveStreamBubble key={`${l.run}:${l.item}`} text={l.text} />

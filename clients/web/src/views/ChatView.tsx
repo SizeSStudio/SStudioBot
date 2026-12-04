@@ -672,6 +672,7 @@ export function ChatView({
       <ChatTimeline
         scrollRef={scrollRef}
         thread={thread}
+        taskSteps={threadTask?.steps}
         rows={rows}
         live={live}
         nodes={nodes}

@@ -1,5 +1,6 @@
 // The Runner interface (03 runner). The hub has one implementation (pi, pi.ts); node adapters implement the same
 // capabilities in the node program (05).
+import type { PlanStep } from "../../../protocol/plan.ts";
 import type { Tier } from "../config/load.ts";
 import type { ToolCtx, ToolDef } from "../tools/registry.ts";
 
@@ -11,7 +12,8 @@ export type ItemEvent =
   | { k: "delta"; text: string }                          // redacted, batched (StreamRedactor)
   | { k: "message"; text: string }                        // one assistant message finished
   | { k: "tool_start"; name: string; call_id: string }
-  | { k: "tool_end"; name: string; call_id: string; error: boolean };
+  | { k: "tool_end"; name: string; call_id: string; error: boolean }
+  | { k: "plan"; steps: PlanStep[] };                     // whole-list plan snapshot for this run (#195)
 
 export interface RunAttachment {
   name: string;

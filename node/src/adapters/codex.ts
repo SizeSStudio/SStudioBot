@@ -4,6 +4,7 @@
 // workspace-auto (#94: the sandbox runs the work in the workspace, Codex asks only to step outside it — those always
 // come to me as a card; only 本任务允许同类 skips one).
 // The sbot MCP goes in thread/start's and thread/resume's `config`; ~/.codex/config.toml is left alone.
+import { normalizePlanSteps } from "../../../protocol/plan.ts";
 import { Channel, Table, errText, toMs, type AgentAdapter, type Answer, type OpenOpts } from "./types.ts";
 import { TaskPolicy, type WorkerAsk } from "./policy.ts";
 import { JsonRpc, killTree, spawnAgent, type Spawned } from "./rpc.ts";
@@ -176,6 +177,11 @@ export function codexAdapter(o: CodexOpts): AgentAdapter {
       return;
     }
     if (m === "turn/diff/updated") return s.ch.emit({ k: "diff", item: `turn:${String(p?.turnId ?? "")}`, text: String(p?.diff ?? "") });
+    if (m === "turn/plan/updated") {
+      const steps = normalizePlanSteps(p?.plan ?? p?.steps ?? p?.entries);
+      if (steps.length > 0) s.ch.emit({ k: "plan", steps });
+      return;
+    }
     if (m === "thread/tokenUsage/updated") {
       const u = p?.tokenUsage?.last;
       if (u) s.ch.emit({ k: "usage", ...(Number.isInteger(u.inputTokens) ? { input_tokens: u.inputTokens } : {}), ...(Number.isInteger(u.outputTokens) ? { output_tokens: u.outputTokens } : {}) });

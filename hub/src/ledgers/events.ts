@@ -199,9 +199,13 @@ function answerKind(w: Word, said: Said[], chat: string): "direct" | "plain" | n
   return others.length <= MAX_BETWEEN ? "plain" : null;
 }
 
+const PLAIN_BURST_MS = 30 * 60_000;
+
 /**
  * He said something at `ts` in this place: close what it answers. A direct reply closes its own event; a plain word
- * closes only the newest open ask it fits (one "好的" is not an answer to everything). `only` limits it to some events.
+ * closes the newest open ask it fits, plus any immediately preceding open asks in the same unanswered burst
+ * (within 30 min with no owner reply in between, or same matter_id in a DM/single-thread conversation) so split
+ * follow-up messages don't leave ghost open asks behind.
  * Only closes reply/decide events so open `watch` follow-ups stay tracked when the user says "好的".
  */
 export function markReplied(placeId: string, ts: number, replyTo?: unknown, more: Omit<Word, "ts" | "replyTo"> = {}, only?: number[]): number {
@@ -219,13 +223,59 @@ export function markReplied(placeId: string, ts: number, replyTo?: unknown, more
     return n;
   }
   const w: Word = { ...more, ts, replyTo: reply };
-  // re-weighing an earlier word for new events: if it already closed something here, it is spent
-  let n = 0, plainUsed = !!only && !!one("SELECT 1 FROM events WHERE place_id=? AND done_by='replied' AND done_at=?", placeId, ts);
+  // re-weighing an earlier word for new events: if it already closed something here, find that anchor ask
+  let n = 0;
+  let plainAnchor: { ts: number; matterId: number | null; actor: string | null; oneConv: boolean } | undefined;
+  if (only) {
+    const prev = one(
+      "SELECT ts, matter_id, actor, msg_ids_json, place_id FROM events WHERE place_id=? AND done_by='replied' AND done_at=? ORDER BY ts DESC, id DESC LIMIT 1",
+      placeId,
+      ts,
+    );
+    if (prev) {
+      plainAnchor = {
+        ts: Number(prev.ts),
+        matterId: prev.matter_id != null ? Number(prev.matter_id) : null,
+        actor: prev.actor ? String(prev.actor) : null,
+        oneConv: eventSaid(prev).some(oneConversation),
+      };
+    }
+  }
+  const hasOwnerBetween = (olderTs: number, newerTs: number) => {
+    if (newerTs <= olderTs) return false;
+    return !!one(
+      "SELECT 1 FROM messages WHERE chat_id=? AND sender_kind='owner' AND thread_id IS NULL AND ts>? AND ts<? LIMIT 1",
+      placeId,
+      olderTs,
+      newerTs,
+    );
+  };
   for (const e of all("SELECT * FROM events WHERE place_id=? AND state='open' AND level IN ('reply','decide') ORDER BY ts DESC, id DESC", placeId)) {
     if (only && !only.includes(e.id)) continue;
-    const kind = answerKind(w, eventSaid(e), placeId);
-    if (!kind || (kind === "plain" && plainUsed)) continue;
-    plainUsed ||= kind === "plain";
+    const said = eventSaid(e);
+    const kind = answerKind(w, said, placeId);
+    if (!kind) continue;
+    if (kind === "plain") {
+      const eTs = Number(e.ts);
+      const eMatter = e.matter_id != null ? Number(e.matter_id) : null;
+      const eActor = e.actor ? String(e.actor) : null;
+      const isOneConv = said.some(oneConversation);
+      if (!plainAnchor) {
+        plainAnchor = { ts: eTs, matterId: eMatter, actor: eActor, oneConv: isOneConv };
+      } else {
+        const sameBurst =
+          plainAnchor.ts >= eTs &&
+          plainAnchor.ts - eTs <= PLAIN_BURST_MS &&
+          (isOneConv || plainAnchor.oneConv || (!!plainAnchor.actor && plainAnchor.actor === eActor)) &&
+          !hasOwnerBetween(eTs, plainAnchor.ts);
+        const sameMatterInConv =
+          (isOneConv || plainAnchor.oneConv) &&
+          plainAnchor.matterId != null &&
+          eMatter === plainAnchor.matterId &&
+          !hasOwnerBetween(eTs, plainAnchor.ts);
+        if (!sameBurst && !sameMatterInConv) continue;
+      }
+    }
     n += close(Number(e.id));
   }
   if (closedIds.length) touchEventMatters(closedIds);
@@ -593,9 +643,16 @@ export function eventLine(e: Record<string, any>, o: { date?: boolean; tag?: boo
   return `${o.date === false ? "" : `${localStamp(e.ts).slice(5, 16)} `}[${LEVEL_ZH[e.level] ?? e.level}·${KIND_ZH[e.kind] ?? e.kind}] ${where}${e.summary}${hang}${st}${o.tag === false ? "" : ` ‹event:${e.id}›`}`;
 }
 
-/** asks still waiting on him (newest first), from the last `days` days */
+/** asks still waiting on him (newest first), from the last `days` days (excludes asks on closed/dropped matters) */
 export const openAsks = (days = 14, limit = 40) =>
-  all("SELECT * FROM events WHERE state='open' AND level IN ('reply','decide') AND ts>=? ORDER BY CASE level WHEN 'decide' THEN 0 ELSE 1 END, ts DESC LIMIT ?", Date.now() - days * DAY, limit);
+  all(
+    `SELECT * FROM events
+      WHERE state='open' AND level IN ('reply','decide') AND ts>=?
+        AND (matter_id IS NULL OR NOT EXISTS (SELECT 1 FROM matters m WHERE m.id = events.matter_id AND m.status IN ('done','dropped')))
+      ORDER BY CASE level WHEN 'decide' THEN 0 ELSE 1 END, ts DESC LIMIT ?`,
+    Date.now() - days * DAY,
+    limit,
+  );
 
 /** the one open matter a topic names (a key or its title). Under one 主线 the 子事 that carries it wins; across 主线 it is ambiguous: null. */
 export function matterByKey(topicIn: unknown): number | null {
@@ -710,9 +767,12 @@ export function eventsMorningText(since: number): string {
     const r = rootId(e.matter_id);
     if (r) groups.set(r, [...(groups.get(r) ?? []), e]);
   }
-  const rank = (e: Record<string, any>) => (["reply", "decide", "watch"].includes(e.level) ? 0 : 1);
+  const rank = (e: Record<string, any>) =>
+    e.state === "open" && needsHim(e.level) ? 0
+      : e.state === "open" && e.level === "watch" ? 1
+      : 2;
   const byMatter = [...groups].sort((a, b) => b[1].length - a[1].length).slice(0, 10).map(([id, es]) => ({
-    id, title: one("SELECT title FROM matters WHERE id=?", id)?.title, n: es.length, asks: es.filter((e) => needsHim(e.level)).length,
+    id, title: one("SELECT title FROM matters WHERE id=?", id)?.title, n: es.length, asks: es.filter((e) => e.state === "open" && needsHim(e.level)).length,
     where_: [...new Set(es.map((e) => e.place).filter(Boolean))].join(","), latest: [...es].sort((a, b) => rank(a) - rank(b))[0],
   }));
   const topics = all(`SELECT topic, COUNT(*) n, GROUP_CONCAT(DISTINCT place) where_ FROM events WHERE matter_id IS NULL AND topic IS NOT NULL AND ts>=?

@@ -1,7 +1,7 @@
 // The node daemon (05 main.ts): connect to the hub (local hub.sock, or the relay with this device's key), say hello
 // with the agents, capabilities and the sessions it still holds, serve the hub's requests, reconnect with 1, 2, 5,
 // 10, 30 s backoff (03). A removed or unknown device (4410 / 4401) stops: it has to be paired again.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homedir, platform } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -73,6 +73,39 @@ export function targetOf(env = process.env): Target {
 export type Stop = { now: boolean; exit?: (code: number) => Promise<void> };
 export interface NodeOpts { target: Target; stop?: Stop; agents?: Found[]; agentProbes?: AgentProbe[]; env?: NodeJS.ProcessEnv }
 
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException)?.code === "EPERM";
+  }
+}
+
+/** Single-instance guard per stateDir so a second daemon (e.g. stray worktree) cannot steal ctl.sock or fight on hub.sock. */
+export function acquireNodeLock(state: string, selfPid = process.pid): () => void {
+  const lockFile = join(state, "node.pid");
+  if (existsSync(lockFile)) {
+    const raw = readFileSync(lockFile, "utf8").trim();
+    const existing = Number.parseInt(raw, 10);
+    if (Number.isInteger(existing) && existing > 0 && existing !== selfPid && isPidAlive(existing)) {
+      throw new Error(`节点状态目录已被运行中的进程占用（PID ${existing}，lock=${lockFile}）`);
+    }
+  }
+  writeFileSync(lockFile, `${selfPid}\n`, { mode: 0o600 });
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    try {
+      if (existsSync(lockFile) && readFileSync(lockFile, "utf8").trim() === String(selfPid)) {
+        unlinkSync(lockFile);
+      }
+    } catch { /* ignore */ }
+  };
+}
+
 /** The daemon. Resolves when stopped (or the device was removed: { removed: true }). */
 export async function runNode(o: NodeOpts): Promise<{ removed?: boolean }> {
   const env = o.env ?? process.env;
@@ -80,6 +113,7 @@ export async function runNode(o: NodeOpts): Promise<{ removed?: boolean }> {
   const local = o.target.kind === "local";
   const conf = loadConf(configDir(env));
   const state = ensureDir(stateDir(env));
+  const releaseLock = acquireNodeLock(state);
   const detected = o.agents ? undefined : detectAll(conf, state, { env });
   const agents = o.agents ?? detected!.agents;
   const agentProbes = o.agentProbes ?? detected?.probes;
@@ -213,6 +247,7 @@ export async function runNode(o: NodeOpts): Promise<{ removed?: boolean }> {
     kb.close();
     ctl.close();
     peer?.close();
+    releaseLock();
     process.exit(code);
   }
 
@@ -229,49 +264,53 @@ export async function runNode(o: NodeOpts): Promise<{ removed?: boolean }> {
   if (o.target.kind === "remote" && !signer) throw new Error("没有设备密钥：重新配对（sbot-node pair）");
 
   let removed = false;
-  for (let i = 0; !stop.now; i++) {
-    const t0 = Date.now();
-    let conn: Conn | undefined;
-    try {
-      conn = o.target.kind === "local"
-        ? await connectLocal(o.target.path, serve)
-        : await connectRelay({ relay: o.target.hub.relay, hubPk: o.target.hub.hub_pk, signer: signer! }, serve);
-    } catch (e) {
-      const code = (e as { code?: number }).code;
-      if (code === CLOSE_AUTH || code === CLOSE_REMOVED) { removed = true; log("device refused by the hub: pair again", { code }); break; }
-      log("connect failed", { err: String((e as Error)?.message ?? e).slice(0, 200) });
-    }
-    if (conn) {
-      peer = conn.peer;
+  try {
+    for (let i = 0; !stop.now; i++) {
+      const t0 = Date.now();
+      let conn: Conn | undefined;
       try {
-        const r = await conn.peer.request("POST", "/node/v1/hello", hello());
-        const res = r.status === 200 ? HelloRes.safeParse(r.body) : undefined;
-        if (res?.success) {
-          helloOk = true;
-          tools = res.data.tools ?? [];
-          if (boot.report && root) { up.reported(root); delete boot.report; }
-          sessions.reconnected(async (task, body) => {
-            const x = await conn!.peer.request("POST", `/node/v1/tasks/${task}/events`, body);
-            const b = x.status === 200 ? TaskEventsRes.safeParse(x.body) : undefined;
-            return b?.success ? b.data : undefined;
-          });
-          log("hello ok", { agents: agents.map((a) => a.kind).join(","), sessions: sessions.helloSessions().length });
-          if (res.data.accepts_work === false || res.data.target_sha !== me) void maybeUpgrade(res.data.target_sha);
-        } else log("hello refused", { status: r.status });
-      } catch (e) { log("hello failed", { err: String((e as Error)?.message ?? e).slice(0, 200) }); }
-      const end = await conn.done;
-      helloOk = false;
-      peer = undefined;
-      sessions.disconnected();
-      if (end.code === CLOSE_AUTH || end.code === CLOSE_REMOVED) { removed = true; log("device refused by the hub: pair again", { code: end.code }); break; }
+        conn = o.target.kind === "local"
+          ? await connectLocal(o.target.path, serve)
+          : await connectRelay({ relay: o.target.hub.relay, hubPk: o.target.hub.hub_pk, signer: signer! }, serve);
+      } catch (e) {
+        const code = (e as { code?: number }).code;
+        if (code === CLOSE_AUTH || code === CLOSE_REMOVED) { removed = true; log("device refused by the hub: pair again", { code }); break; }
+        log("connect failed", { err: String((e as Error)?.message ?? e).slice(0, 200) });
+      }
+      if (conn) {
+        peer = conn.peer;
+        try {
+          const r = await conn.peer.request("POST", "/node/v1/hello", hello());
+          const res = r.status === 200 ? HelloRes.safeParse(r.body) : undefined;
+          if (res?.success) {
+            helloOk = true;
+            tools = res.data.tools ?? [];
+            if (boot.report && root) { up.reported(root); delete boot.report; }
+            sessions.reconnected(async (task, body) => {
+              const x = await conn!.peer.request("POST", `/node/v1/tasks/${task}/events`, body);
+              const b = x.status === 200 ? TaskEventsRes.safeParse(x.body) : undefined;
+              return b?.success ? b.data : undefined;
+            });
+            log("hello ok", { agents: agents.map((a) => a.kind).join(","), sessions: sessions.helloSessions().length });
+            if (res.data.accepts_work === false || res.data.target_sha !== me) void maybeUpgrade(res.data.target_sha);
+          } else log("hello refused", { status: r.status });
+        } catch (e) { log("hello failed", { err: String((e as Error)?.message ?? e).slice(0, 200) }); }
+        const end = await conn.done;
+        helloOk = false;
+        peer = undefined;
+        sessions.disconnected();
+        if (end.code === CLOSE_AUTH || end.code === CLOSE_REMOVED) { removed = true; log("device refused by the hub: pair again", { code: end.code }); break; }
+      }
+      if (stop.now) break;
+      if (Date.now() - t0 > 60_000) i = 0;   // it was up a while: start the backoff over
+      await new Promise((r) => setTimeout(r, BACKOFF[Math.min(i, BACKOFF.length - 1)]! * 1000));
     }
-    if (stop.now) break;
-    if (Date.now() - t0 > 60_000) i = 0;   // it was up a while: start the backoff over
-    await new Promise((r) => setTimeout(r, BACKOFF[Math.min(i, BACKOFF.length - 1)]! * 1000));
+  } finally {
+    await sessions.closeAll();
+    kb.close();
+    ctl.close();
+    releaseLock();
   }
-  await sessions.closeAll();
-  kb.close();
-  ctl.close();
   return removed ? { removed } : {};
 }
 

@@ -88,6 +88,8 @@ export class Sessions {
   readonly #unsent = new Map<string, { s: Sess; r: PermissionRequest }>();
   /** session refs currently inside turn() to prevent concurrent #revive/startTurn races (BUG-07) */
   readonly #turnInFlight = new Set<string>();
+  /** sessions currently inside createSession/resumeSession so sbot-node mcp tools/list during handshake finds s.key */
+  readonly #opening = new Map<string, Sess>();
   quotas: Record<string, unknown> = {};
   draining = false;
 
@@ -157,7 +159,12 @@ export class Sessions {
   busy() { return [...this.#byRef.values()].some((s) => s.live && (s.state === "running" || s.state === "waiting")); }
 
   get(ref: string) { return this.#byRef.get(ref); }
-  byKey(key: string) { for (const s of this.#byRef.values()) if (s.key === key && s.live) return s; return undefined; }
+  byKey(key: string) {
+    const opening = this.#opening.get(key);
+    if (opening) return opening;
+    for (const s of this.#byRef.values()) if (s.key === key && s.live) return s;
+    return undefined;
+  }
 
   // ── the hub's requests ──
 
@@ -243,6 +250,7 @@ export class Sessions {
     if (old) { old.unsub?.(); if (old.live) await adapter.release(old.ref).catch(() => {}); }
     let fresh = false;
     if (o.resume_ref) {
+      this.#opening.set(s.key, s);
       try {
         await adapter.resumeSession(o.resume_ref, this.#opts(s));
         this.#bind(s, adapter);
@@ -253,12 +261,19 @@ export class Sessions {
         this.#d.log("resume failed, fresh session", { task: o.task_id, err: String((e as Error)?.message ?? e).slice(0, 200) });
         this.#byRef.delete(o.resume_ref);
         fresh = true;
+      } finally {
+        this.#opening.delete(s.key);
       }
     }
     if (!o.resume_ref || fresh) {
       const prompt = o.handoff ? `${o.handoff}\n\n---\n\n${o.prompt}` : o.prompt;
-      s.ref = await adapter.createSession({ ...this.#opts(s), prompt });
-      this.#bind(s, adapter);
+      this.#opening.set(s.key, s);
+      try {
+        s.ref = await adapter.createSession({ ...this.#opts(s), prompt });
+        this.#bind(s, adapter);
+      } finally {
+        this.#opening.delete(s.key);
+      }
     }
     this.#save();
     this.#d.log("session open", { task: o.task_id, attempt: o.attempt, agent: o.agent, fresh });
@@ -281,8 +296,13 @@ export class Sessions {
     if (s.offline) throw new Error("断网的 session 不续接");
     s.key = newMcpKey();
     if (!s.tools.length) s.tools = this.#d.helloTools();
-    await a.resumeSession(s.ref, this.#opts(s));
-    this.#bind(s, a);
+    this.#opening.set(s.key, s);
+    try {
+      await a.resumeSession(s.ref, this.#opts(s));
+      this.#bind(s, a);
+    } finally {
+      this.#opening.delete(s.key);
+    }
     return a;
   }
 

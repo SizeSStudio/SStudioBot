@@ -10,6 +10,7 @@ export const MIGRATIONS: { version: number; file: string }[] = [
   { version: 2, file: "v2.sql" },
   { version: 3, file: "v3.sql" },
   { version: 4, file: "v4.sql" },
+  { version: 5, file: "v5.sql" },
 ];
 export const LATEST = MIGRATIONS[MIGRATIONS.length - 1]!.version;
 

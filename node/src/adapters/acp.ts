@@ -11,6 +11,7 @@
 //   - #94: the session's policy (policy.ts) lets workspace work run and shows me 允许本次 / 本任务允许同类 / 拒绝 for
 //     the rest; the agent's own allow_always is never chosen
 import { AcpRpcClient, isOwnAcpToolTitle } from "../../../executors/acp-wire.ts";
+import { normalizePlanSteps } from "../../../protocol/plan.ts";
 import { Channel, Table, errText, toMs, type AgentAdapter, type OpenOpts } from "./types.ts";
 import { TaskPolicy, type WorkerAsk } from "./policy.ts";
 import { killTree, spawnAgent, type Spawned } from "./rpc.ts";
@@ -235,6 +236,11 @@ export function acpAdapter(o: AcpOpts): AgentAdapter {
         if (u.status === "completed" || u.status === "failed") {
           s.ch.emit({ k: "tool_end", item: String(u.toolCallId), ok: u.status === "completed", result: u.rawOutput ?? null, ...(diffs.length ? { diff: diffs.map(diffText).join("\n") } : {}) });
         }
+        return;
+      }
+      case "plan": {
+        const steps = normalizePlanSteps(u.entries ?? u.steps ?? u.plan);
+        if (steps.length > 0) s.ch.emit({ k: "plan", steps });
         return;
       }
     }

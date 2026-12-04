@@ -15,6 +15,7 @@ import {
   shortRepoName,
   type CapsuleStage,
 } from '../lib/task-capsule.ts'
+import { formatTaskStepSubtitle } from '../lib/task-steps.ts'
 import { useLinkGate } from '../shell/LinkGate.tsx'
 
 export type TaskStatusCapsuleProps = {
@@ -62,6 +63,7 @@ export function TaskStatusCapsule({
 }: TaskStatusCapsuleProps) {
   const askLink = useLinkGate()
   const stageInfo = useMemo(() => capsuleStage(task, nodeName), [task, nodeName])
+  const stepSubtitle = useMemo(() => formatTaskStepSubtitle(task, stageInfo), [task, stageInfo])
   const links = useMemo(() => extractTaskLinks(task), [task])
   const repoLabel = useMemo(() => shortRepoName(task.repo), [task.repo])
 
@@ -157,6 +159,31 @@ export function TaskStatusCapsule({
           </button>
         </div>
       </div>
+
+      {/* Optional single-line live step progress subtitle (#195; zero placeholder when no steps) */}
+      {stepSubtitle ? (
+        <div
+          data-testid={`task-capsule-steps-${task.id}`}
+          title={stepSubtitle.text}
+          className="flex items-center gap-1.5 text-xs text-[var(--ink-secondary)] min-w-0"
+        >
+          <span
+            aria-hidden="true"
+            className={`font-mono text-[11px] shrink-0 ${
+              stepSubtitle.tone === 'running'
+                ? 'text-[var(--accent)] animate-pulse'
+                : stepSubtitle.tone === 'failed'
+                  ? 'text-[var(--status-danger)]'
+                  : stepSubtitle.tone === 'done'
+                    ? 'text-[var(--status-ok)]'
+                    : 'text-[var(--ink-tertiary)]'
+            }`}
+          >
+            {stepSubtitle.glyph}
+          </span>
+          <span className="truncate min-w-0">{stepSubtitle.text}</span>
+        </div>
+      ) : null}
 
       {/* Row 2: Light metadata (executor, node, repo, duration, compact file/line counts) */}
       <div className="flex items-center gap-2 flex-wrap text-xs text-[var(--ink-tertiary)]">

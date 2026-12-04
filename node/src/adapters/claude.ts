@@ -16,6 +16,7 @@
 // On a Linux node with worker-exec configured, the CLI starts through it (sbot-h --host, or sbot-w sandbox).
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
+import { normalizePlanSteps } from "../../../protocol/plan.ts";
 import { Channel, Table, errText, toMs, type AgentAdapter, type Answer, type OpenOpts } from "./types.ts";
 import { TaskPolicy, type WorkerAsk } from "./policy.ts";
 import { looksLikeQuota, resetFromText } from "./quota.ts";
@@ -50,6 +51,7 @@ type S = {
   ch: Channel; pol: TaskPolicy; input: Input; q: QueryLike; abort: AbortController;
   running: boolean; owed: number; interrupting: boolean; released: boolean; pid?: number; item: string;
   cleanupMcp?: () => void;
+  suppressedTools: Set<string>;
 };
 
 export interface ClaudeOpts {
@@ -112,6 +114,7 @@ export function claudeAdapter(o: ClaudeOpts = {}): AgentAdapter {
       t.delete(ref);
       s.input.end();
       s.abort.abort();
+      s.suppressedTools.clear();
       s.cleanupMcp?.();
     },
     pid: (ref) => t.find(ref)?.pid,
@@ -134,6 +137,7 @@ export function claudeAdapter(o: ClaudeOpts = {}): AgentAdapter {
       }),
       input, abort, running: false, owed: 0, interrupting: false, released: false, item: "",
       cleanupMcp: mcpTmp?.cleanup,
+      suppressedTools: new Set(),
     } as S;
     const options: Record<string, unknown> = {
       cwd: x.cwd,
@@ -211,12 +215,29 @@ export function claudeAdapter(o: ClaudeOpts = {}): AgentAdapter {
       if (m.error === "rate_limit") s.ch.emit({ k: "quota", text: "rate_limit" });
       for (const b of m.message?.content ?? []) {
         if (b.type === "text") s.ch.emit({ k: "message", item: String(m.message.id), text: String(b.text ?? "") });
-        else if (b.type === "tool_use") s.ch.emit({ k: "tool_start", item: String(b.id), name: String(b.name), args: b.input });
+        else if (b.type === "tool_use") {
+          const toolName = String(b.name ?? "");
+          if (toolName === "TodoWrite") {
+            const toolId = String(b.id ?? "");
+            if (toolId) s.suppressedTools.add(toolId);
+            const inp = b.input && typeof b.input === "object" ? (b.input as Record<string, unknown>) : undefined;
+            const steps = normalizePlanSteps(inp?.todos ?? inp?.steps ?? inp?.plan);
+            if (steps.length > 0) s.ch.emit({ k: "plan", steps });
+            continue;
+          }
+          s.ch.emit({ k: "tool_start", item: String(b.id), name: toolName, args: b.input });
+        }
       }
       return;
     }
     if (m.type === "user" && Array.isArray(m.message?.content)) {
-      for (const b of m.message.content) if (b.type === "tool_result") s.ch.emit({ k: "tool_end", item: String(b.tool_use_id), ok: !b.is_error, result: b.content });
+      for (const b of m.message.content) {
+        if (b.type === "tool_result") {
+          const toolUseId = String(b.tool_use_id ?? "");
+          if (toolUseId && s.suppressedTools.delete(toolUseId)) continue;
+          s.ch.emit({ k: "tool_end", item: toolUseId, ok: !b.is_error, result: b.content });
+        }
+      }
       return;
     }
     if (m.type === "system" && m.subtype === "init" && typeof m.pid === "number") { s.pid ??= m.pid; return; }
@@ -241,6 +262,7 @@ export function claudeAdapter(o: ClaudeOpts = {}): AgentAdapter {
       s.interrupting = false;
       s.owed = 0;
       s.running = false;
+      s.suppressedTools.clear();
       s.ch.emit({ k: "turn_end", stop, ...(stop === "error" ? { error } : {}) });
     }
   }

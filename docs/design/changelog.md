@@ -2,6 +2,13 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 贯通任务实时分步骤清单：三大执行器统一翻译与轻量折叠步骤条（#195，2026-12-04）
+更新 `tech/02-protocol.md`、`tech/04-schema.md`：
+- **协议纯加法与统一规范化（`protocol/plan.ts`、`protocol/node/v1.ts`、`protocol/api/entities.ts`、`protocol/schemas.ts`）**：定义极简 `PlanStep = { title, status: "pending" | "in_progress" | "done" | "failed" | "skipped" }` 与纯函数 `normalizePlanSteps()`（兼容 `completed`/`complete`/`done`、`in_progress`/`inProgress`/`running`、`pending`/`todo`、`failed`/`error`、`skipped`/`cancelled`，清理空白、裁剪标题与步数上限、防脏数据崩溃）。`/node/v1` `AgentEvent` 纯加法新增 `{ k: "plan", steps }`，`/api/v1` `Task` 实体纯加法新增可选 `steps?: PlanStep[]`。
+- **三大执行器统一翻译（`node/src/adapters/{acp,codex,claude}.ts` + `hub/src/runner/agy-acp.ts`）**：ACP（含 `agy acp`）监听 `sessionUpdate === "plan"` 翻译 `entries`；Codex 监听 `turn/plan/updated` 翻译 `plan` 数组；Claude Code 识别 `TodoWrite` 工具输入中的 `todos` 上报 `k: "plan"` 并抑制对应的 `tool_start`/`tool_end` 原始 JSON 噪音。
+- **Hub 持久化与原地覆写推送（`hub/src/db/v5.sql`、`hub/src/tasks/engine-events.ts`、`hub/src/api/views.ts`、`hub/src/items.ts`、`hub/src/dispatch.ts`、`hub/src/api/pump.ts`）**：SQLite v5 迁移为 `tasks` 新增可选列 `steps_json`；后台任务收到 `k: "plan"` 时打码后整表覆写 `tasks.steps_json` 并 `emit("task", id)`（`lens` 私有任务跳过不落外显）；主对话 `agy-acp` 收到 `plan` 时经 `itemUpsertPlan()` 原地覆写同一 run 的单一 `kind = "plan"` 行并即时唤醒事件泵，刷新或重连不丢进度也不刷屏历史。
+- **客户端轻量折叠步骤清单（`clients/web/src/lib/task-steps.ts`、`clients/web/src/components/TaskStepsCard.tsx`、`ChatTimeline.tsx`、`TaskStatusCapsule.tsx`、`TaskInspector.tsx`）**：新增无空占位组件 `TaskStepsCard`（单行折叠头 `步骤 2/5 · 正在核对协议变更 ▾`，展开呈现 `✓ / ● / ○ / ✕ / –` 轻清单）；在主对话时间线贴合 #194 无边框 WorkLog 风格置于对应轮次上方（不打断连续工具组），在 `TaskStatusCapsule` 副标题展示当前步骤摘要（如 `运行中 · 步骤 3/5：跑单测`），并在 `TaskInspector` 顶部展示完整实时步骤清单；移动端 `Timeline.tsx` 同步兼容 `kind = "plan"`。纯展示与进度同步，不触碰任何 D 级权限或审批闸门。
+
 ### 轻量配置驱动「专项幕僚」：大秘书点将与侧栏直连两用合一（#189 / PD-05，2026-12-04）
 更新 §办1.5、§触6.5（同步更新 `tech/02-protocol.md`、`tech/04-schema.md`）：
 - **声明式配置与安全放宽守卫（`config/specialists.yaml`）**：新增 `hub/src/config/specialists.ts` 与 `hub/seed/config/specialists.yaml`，接入 `SCHEMAS`、`FORM_SPECS`（支持 `optionsFrom: "mcp_servers"` 与 3 步向导，设置页开箱呈现图形表单）、`load.ts`、`seed.ts`（预建 `agent-home/specialists/`）与 `widening.ts`。角色支持 `id`、`name`、`description`、`instructions`（内联文本或 `agent-home/specialists/<id>.md` 单级相对路径，硬拦截 `..`、绝对路径、反斜杠、非 `.md` 与 symlink 逃逸，上限 64 KiB）、`domain`（默认 `work`）、`readonly`（默认 `true`）、可选 `agent` / `tier` / `mcp_servers`（默认 `[]`）/`enabled`（默认 `true`）。新增/修改/重启用角色时，凡将 `readonly` 设为 `false` 或将 `domain` 放宽为 `personal`，均触发 409 `need_ack` 二次确认与管理群通知。

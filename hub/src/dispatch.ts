@@ -26,7 +26,8 @@ import { classifyUpstream, nextAttempt, retryDeadline, type UpstreamFailure } fr
 import { toolsFor, toolsForDraft, toolsForSpecialist, toolNamed, type KbNodeTransport, type NodeClient, type SpecialistRunMeta, type TaskNodeView, type TaskToolEngine, type ToolCtx } from "./tools/registry.ts";
 import { queueReply, replyGated } from "./reply.ts";
 import type { CommitChecker } from "./commit-check.ts";
-import { itemStart } from "./items.ts";
+import { normalizePlanSteps, type PlanStep } from "../../protocol/plan.ts";
+import { itemStart, itemUpsertPlan } from "./items.ts";
 import { touchThread } from "./api/threads.ts";
 import { mainlineOf } from "./api/views.ts";
 import { promptFiles, systemPrompt, liveSourcesSection, liveTasksSection, type SpecialistPromptInfo } from "./runner/prompt.ts";
@@ -41,6 +42,12 @@ import type { ItemEvent, Role, RunResult, Runner } from "./runner/types.ts";
 import { TZ } from "./home.ts";
 import * as notify from "./notify.ts";
 import { log } from "./log.ts";
+
+function planItemStatus(steps: readonly PlanStep[]): "running" | "done" | "error" {
+  if (steps.some((s) => s.status === "in_progress" || s.status === "pending")) return "running";
+  if (steps.some((s) => s.status === "failed")) return "error";
+  return "done";
+}
 
 export const BATCH_MAX = 50;
 const SCHEDULED = new Set(["timer"]);
@@ -219,6 +226,7 @@ export class Dispatcher {
         }
       }
       db.run("UPDATE runs SET status = 'interrupted', stop_reason = 'restart', ended = ? WHERE status = 'running'", Date.now());
+      db.run("UPDATE run_items SET status = 'error', ended = COALESCE(ended, ?) WHERE kind = 'plan' AND status = 'running'", Date.now());
       db.run("UPDATE run_tokens SET status = 'revoked' WHERE status = 'active'");
       // the notice is not a new side effect of any run: it goes out with no run_id
       for (const n of notices) {
@@ -525,6 +533,11 @@ export class Dispatcher {
             if (e.k === "message") {
               emittedAssistant = true;
               itemStart(db, h.blobs, { lane, run_id: p.run_id, kind: "assistant", body: { text: e.text }, status: "done" });
+            } else if (e.k === "plan") {
+              const steps = normalizePlanSteps(e.steps);
+              if (steps.length > 0) {
+                itemUpsertPlan(db, h.blobs, { lane, run_id: p.run_id, steps, status: planItemStatus(steps) });
+              }
             }
             // deltas are redacted by the runner; a finished message replaces its deltas
             if (card && e.k === "delta") { shownCur += e.text; show(); }
@@ -625,8 +638,11 @@ export class Dispatcher {
       }
       if (scheduled.length) this.#requeue(scheduled, failure!);
       const status = res.stop === "done" ? "done" : res.stop === "aborted" ? "aborted" : "failed";
+      const endedAt = Date.now();
       db.run("UPDATE runs SET status = ?, stop_reason = ?, error = ?, err_fp = ?, ended = ? WHERE id = ?",
-        status, rerunnable && scheduled.length ? "upstream_retry" : res.stop, res.error ?? null, fp, Date.now(), p.run_id);
+        status, rerunnable && scheduled.length ? "upstream_retry" : res.stop, res.error ?? null, fp, endedAt, p.run_id);
+      db.run("UPDATE run_items SET status = ?, ended = COALESCE(ended, ?) WHERE run_id = ? AND kind = 'plan' AND status = 'running'",
+        res.stop === "done" ? "done" : "error", endedAt, p.run_id);
       db.run("UPDATE inbox SET status = ? WHERE run_id = ? AND status = 'processing'", res.stop === "error" ? "failed" : "done", p.run_id);
       touchThread(db, lane, Date.now());   // threads.last_item_at moves at run end too (04 §6)
 

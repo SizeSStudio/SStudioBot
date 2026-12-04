@@ -151,12 +151,12 @@ CREATE TABLE run_items(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   lane TEXT NOT NULL,
   run_id TEXT NOT NULL,
-  kind TEXT NOT NULL,                -- assistant|tool|notice
+  kind TEXT NOT NULL,                -- assistant|tool|notice|plan
   status TEXT NOT NULL,              -- running|done|error
   ts INTEGER NOT NULL, ended INTEGER,
-  name TEXT,                         -- tool：工具名；notice：类别（同 push_queue.cat）
+  name TEXT,                         -- tool：工具名；notice：类别（同 push_queue.cat）；plan：plan
   call_id TEXT,                      -- tool：agent 给的调用 id；节点回传按 (run_id, call_id) 对上
-  body_json TEXT,                    -- assistant {text}；tool {args, result}；notice {text, ref}。入库前打码（§触6.4）
+  body_json TEXT,                    -- assistant {text}；tool {args, result}；notice {text, ref}；plan {steps}。入库前打码（§触6.4）
   body_ref TEXT,                     -- body_json 超 16 KB 时全文 blob:，body_json 留前 2 KB
   truncated INTEGER NOT NULL DEFAULT 0 -- 1 = 有字段截断了，主上也没有全文
 ) STRICT;
@@ -410,6 +410,7 @@ CREATE TABLE tasks(
   approval_id INTEGER,               -- plan 审批批了派出来的
   matter_id INTEGER,
   mirrors_json TEXT,                 -- 渠道上的镜像 [{channel, chat, root_msg, thread}]（旧 wb_root_msg、wb_thread）
+  steps_json TEXT,                   -- v5 (#195)：任务最新规范化分步骤清单 JSON（PlanStep[]），整表覆盖并显式 emit("task", id)
   started INTEGER, ended INTEGER,
   ts INTEGER NOT NULL
 ) STRICT;

@@ -2,10 +2,11 @@
 // Capabilities are the P5–P8 results (only what passed 3/3 is true, 08); hello reports them and full per-executor
 // probes honestly, never hiding why an executor is unavailable.
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { AgentProbe } from "../../../protocol/node/hello.ts";
 import { argv, type NodeConf } from "../config.ts";
 import type { AgentAdapter, Caps } from "./types.ts";
@@ -24,6 +25,8 @@ export interface DetectOpts {
   extraDirs?: readonly string[];
   /** Override SDK bundled check (tests). */
   sdkBundled?: () => string | undefined;
+  /** Override SDK platform native binary check (tests). Defaults to `sdkHasBundledBinary`, or `true` when `sdkBundled` is mocked without `sdkHasBinary`. */
+  sdkHasBinary?: () => boolean;
   /** Override version probe (tests). */
   probeVersion?: (bin: string, args?: string[]) => string | undefined;
 }
@@ -110,14 +113,38 @@ function version(bin: string, args: string[] = [], env: NodeJS.ProcessEnv = proc
   return r.status === 0 && m ? m[0] : undefined;
 }
 
-/** The SDK's own bundled Claude Code, when its platform package is installed. */
+/** Pure-JS @anthropic-ai/claude-agent-sdk version, resolved via its exported entry point to avoid Node `exports` errors on `./package.json`. */
 export function sdkBundled(): string | undefined {
   try {
-    const req = createRequire(import.meta.url);
-    const pkg = req.resolve("@anthropic-ai/claude-agent-sdk/package.json");
-    const v = (req(pkg) as { version?: string }).version;
-    return v ? `sdk ${v}` : undefined;
-  } catch { return undefined; }
+    const entry = fileURLToPath(import.meta.resolve("@anthropic-ai/claude-agent-sdk"));
+    const pkg = JSON.parse(readFileSync(join(dirname(entry), "package.json"), "utf8")) as { version?: string };
+    return pkg.version ? `sdk ${pkg.version}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether the SDK's optional platform native binary package is installed alongside the pure-JS SDK shell. */
+export function sdkHasBundledBinary(): boolean {
+  const platform = process.platform;
+  const arch = process.arch;
+  const binName = platform === "win32" ? "claude.exe" : "claude";
+  const pkgs = platform === "linux"
+    ? [`@anthropic-ai/claude-agent-sdk-linux-${arch}`, `@anthropic-ai/claude-agent-sdk-linux-${arch}-musl`]
+    : [`@anthropic-ai/claude-agent-sdk-${platform}-${arch}`];
+  try {
+    const entry = fileURLToPath(import.meta.resolve("@anthropic-ai/claude-agent-sdk"));
+    const req = createRequire(entry);
+    for (const pkg of pkgs) {
+      try {
+        const p = req.resolve(`${pkg}/${binName}`);
+        if (existsSync(p)) return true;
+      } catch { /* try next candidate */ }
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 /** Probe all built-in (`agy`, `claude`, `codex`, `pi`) and configured ACP executors, returning ready adapters + full probes. */
@@ -128,6 +155,7 @@ export function detectAll(conf: NodeConf, stateDir: string, opts: DetectOpts = {
   const find = (b: string) => onPath(b, { env, extraDirs: opts.extraDirs });
   const ver = (bin: string, args: string[] = []) => (opts.probeVersion ? opts.probeVersion(bin, args) : version(bin, args, env, opts.extraDirs));
   const checkSdk = opts.sdkBundled ?? sdkBundled;
+  const checkSdkBinary = opts.sdkHasBinary ?? (opts.sdkBundled ? () => true : sdkHasBundledBinary);
   const agents: Found[] = [];
   const probes: AgentProbe[] = [];
   const workerExec = conf.linux?.worker_exec;
@@ -172,7 +200,7 @@ export function detectAll(conf: NodeConf, stateDir: string, opts: DetectOpts = {
   if (want("claude")) {
     const bin = find(ag.claude?.bin ?? "claude");
     const sdk = checkSdk();
-    if (sdk) {
+    if (sdk && (bin || checkSdkBinary())) {
       const v = (bin ? ver(bin) : undefined) ?? sdk;
       agents.push({
         kind: "claude",
@@ -182,6 +210,15 @@ export function detectAll(conf: NodeConf, stateDir: string, opts: DetectOpts = {
         make: () => claudeAdapter({ ...(bin ? { bin } : {}), ...(ag.claude?.model ? { model: ag.claude.model } : {}), ...(workerExec ? { workerExec } : {}) }),
       });
       probes.push({ kind: "claude", available: true, ...(v ? { version: v } : {}), ...(bin ? { bin } : {}), offline: true });
+    } else if (sdk) {
+      probes.push({
+        kind: "claude",
+        available: false,
+        offline: true,
+        reason: ag.claude?.bin
+          ? `未找到配置的 claude 路径：${ag.claude.bin}`
+          : "未在 PATH 或常见本机目录找到 claude CLI（安装 Claude Code CLI 后即可使用）",
+      });
     } else if (bin) {
       const v = ver(bin);
       probes.push({

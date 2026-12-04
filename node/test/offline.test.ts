@@ -13,7 +13,7 @@ import { codexAdapter } from "../src/adapters/codex.ts";
 import { piAdapter } from "../src/adapters/pi.ts";
 import { FakeHub, until } from "./fakes/fake-hub.ts";
 import { runNode, type Stop } from "../src/main.ts";
-import { detectAll, onPath, type Found } from "../src/adapters/index.ts";
+import { detectAll, onPath, sdkBundled, sdkHasBundledBinary, type Found } from "../src/adapters/index.ts";
 
 process.env.SBOT_LOG = "off";
 const FAKE = join(import.meta.dirname, "fakes", "fake-agent.ts");
@@ -229,4 +229,62 @@ test("#116 detectAll: scans extra local bin dirs, detects agy/codex/pi, and repo
   assert.deepEqual(resWithSdk.agents.map((a) => a.kind), ["agy", "claude", "codex"]);
   assert.equal(resWithSdk.probes.find((p) => p.kind === "claude")?.available, true);
   assert.equal(resWithSdk.probes.find((p) => p.kind === "claude")?.version, "2.1.3");
+});
+
+test("#193 sdkBundled resolves real @anthropic-ai/claude-agent-sdk version under Node 24/25 strict exports", () => {
+  const realSdk = sdkBundled();
+  assert.ok(realSdk, "real sdkBundled() must detect installed @anthropic-ai/claude-agent-sdk");
+  assert.match(realSdk, /^sdk \d+\.\d+\.\d+/);
+  assert.equal(typeof sdkHasBundledBinary(), "boolean");
+});
+
+test("#193 detectAll: pure-JS claude SDK without bundled binary requires local claude CLI", () => {
+  const root = mkdtempSync(join(tmpdir(), "sbn-detect-193-"));
+  const emptyBin = join(root, "empty-bin");
+  const localBin = join(root, "local-bin");
+  mkdirSync(emptyBin, { recursive: true });
+  mkdirSync(localBin, { recursive: true });
+  const claudeBin = join(localBin, "claude");
+  writeFileSync(claudeBin, "#!/bin/sh\necho '2.1.332'\n");
+  chmodSync(claudeBin, 0o755);
+
+  const isolatedEnv = { PATH: emptyBin, HOME: root };
+
+  // Pure-JS SDK shell only (desktop bundle) + no local claude CLI -> unavailable with actionable CLI prompt
+  const resNoCli = detectAll({}, join(root, "state"), {
+    env: isolatedEnv,
+    extraDirs: [emptyBin],
+    sdkBundled: () => "sdk 0.3.332",
+    sdkHasBinary: () => false,
+  });
+  assert.equal(resNoCli.agents.some((a) => a.kind === "claude"), false);
+  const noCliProbe = resNoCli.probes.find((p) => p.kind === "claude");
+  assert.equal(noCliProbe?.available, false);
+  assert.equal(noCliProbe?.offline, true);
+  assert.equal(noCliProbe?.reason, "未在 PATH 或常见本机目录找到 claude CLI（安装 Claude Code CLI 后即可使用）");
+
+  // Pure-JS SDK shell only + local claude CLI found -> available using local CLI
+  const resWithCli = detectAll({}, join(root, "state"), {
+    env: isolatedEnv,
+    extraDirs: [localBin],
+    sdkBundled: () => "sdk 0.3.332",
+    sdkHasBinary: () => false,
+    probeVersion: () => "2.1.332",
+  });
+  assert.equal(resWithCli.agents.some((a) => a.kind === "claude"), true);
+  const withCliProbe = resWithCli.probes.find((p) => p.kind === "claude");
+  assert.equal(withCliProbe?.available, true);
+  assert.equal(withCliProbe?.bin, claudeBin);
+  assert.equal(withCliProbe?.version, "2.1.332");
+
+  // Backwards compatibility: custom sdkBundled without sdkHasBinary defaults to bundled binary present
+  const resCompat = detectAll({}, join(root, "state"), {
+    env: isolatedEnv,
+    extraDirs: [emptyBin],
+    sdkBundled: () => "sdk 0.3.332",
+  });
+  assert.equal(resCompat.agents.some((a) => a.kind === "claude"), true);
+  const compatProbe = resCompat.probes.find((p) => p.kind === "claude");
+  assert.equal(compatProbe?.available, true);
+  assert.equal(compatProbe?.version, "sdk 0.3.332");
 });

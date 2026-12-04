@@ -2,7 +2,8 @@
 // Preserves the exact relative directory depth so Electron's main.ts AND embedded Node 24 child processes
 // (`hub/src/main.ts`, `relay/src/main.ts`) resolve all relative imports (`../../protocol/…`) and transitive
 // production dependencies cleanly inside the packaged .app bundle, while automatically excluding heavy dev/worker
-// packages like @anthropic-ai/claude-agent-sdk*, typescript, and electron.
+// packages like @anthropic-ai/claude-agent-sdk-* platform native binaries, typescript, and electron
+// (keeping the ~5 MB pure-JS @anthropic-ai/claude-agent-sdk protocol shell so embedded node can drive local claude CLI).
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -64,6 +65,16 @@ function readClientReleaseTags(cwd: string): string[] {
   }
 }
 
+/** Exclude dev/build packages and heavy ~366 MB platform native binaries while keeping the ~5 MB pure-JS Claude Agent SDK shell. */
+export function isExcludedStagePackage(name: string): boolean {
+  return (
+    name === 'electron' ||
+    name === 'typescript' ||
+    name.startsWith('@typescript/') ||
+    name.startsWith('@anthropic-ai/claude-agent-sdk-')
+  )
+}
+
 export function stageDesktop(): void {
   const here = path.dirname(fileURLToPath(import.meta.url))
   const clientsDir = path.resolve(here, '..')
@@ -71,11 +82,7 @@ export function stageDesktop(): void {
   const desktopDir = path.join(clientsDir, 'desktop')
   const stageDir = path.join(desktopDir, 'stage')
 
-  const EXCLUDED_PKG = (name: string) =>
-    name === 'electron' ||
-    name === 'typescript' ||
-    name.startsWith('@typescript/') ||
-    name.startsWith('@anthropic-ai/claude-agent-sdk')
+  const EXCLUDED_PKG = isExcludedStagePackage
 
   const pkg = JSON.parse(readFileSync(path.join(desktopDir, 'package.json'), 'utf8')) as {
     name: string
@@ -139,7 +146,7 @@ export function stageDesktop(): void {
   cpSync(webDir, path.join(stageDir, 'clients/desktop/web'), { recursive: true })
 
   // 4) Resolve transitive production dependencies for hub + relay + node + protocol from root node_modules
-  //    (automatically excludes devDependencies and @anthropic-ai/claude-agent-sdk*)
+  //    (automatically excludes devDependencies and @anthropic-ai/claude-agent-sdk-* platform binaries, keeping pure-JS @anthropic-ai/claude-agent-sdk)
   const rootNm = path.join(repoDir, 'node_modules')
   const clientsNm = path.join(clientsDir, 'node_modules')
   const seedPkgs = new Set<string>(['zod', '@noble/hashes'])

@@ -80,7 +80,7 @@ type Pair   = { t: "pair"; secret: string; public_key: string; name: string; pla
 | `POST /api/v1/bootstrap` | 快照 + 当时的 seq（一次同步读） | — |
 | `POST /api/v1/stream`、`/stream/expand`、`/stream/collapse` | 事件流 | — |
 | `GET /api/v1/threads`、`GET /api/v1/threads/:id/items?before=` | thread 列表、翻历史 | — |
-| `POST /api/v1/threads`、`PATCH /api/v1/threads/:id` | 开 thread（一般；带 `matter_id` 是主线）、改名置顶收起；PATCH 带 `matter_id`（null 解绑）把 `console:t:*` 对话挂到某件事 / 主线下，工作对话挂私事回 409（#160） | 乐观 |
+| `POST /api/v1/threads`、`PATCH /api/v1/threads/:id` | 开 thread（一般；带 `matter_id` 是主线；带 `specialist_id` 是专项幕僚直连，#189）、改名置顶收起；PATCH 带 `matter_id`（null 解绑）把 `console:t:*` 对话挂到某件事 / 主线下，工作对话挂私事回 409（#160） | 乐观 |
 | `POST /api/v1/threads/:id/messages` | 发消息（进 `inbox`；lane 忙就排队，回 `queued`、`ahead`） | 乐观 |
 | `DELETE /api/v1/inputs/:id` | 撤回还在排队的输入（W3 加） | 确认后才算 |
 | `POST /api/v1/runs/:id/stop` | 停这一轮 | 确认后才算 |

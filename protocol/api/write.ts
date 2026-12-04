@@ -58,6 +58,8 @@ export const ThreadCreateReq = z.object({
   title: z.string().trim().min(1).max(200).optional(),
   matter_id: z.number().int().positive().optional(),
   domain: z.enum(["work", "personal"]).optional(),
+  /** #189: optional specialist profile id for direct specialist chat threads */
+  specialist_id: z.string().regex(/^[a-z][a-z0-9_-]{1,31}$/).optional(),
 });
 export type ThreadCreateReq = z.infer<typeof ThreadCreateReq>;
 export const ThreadRes = z.object({ thread: Thread });

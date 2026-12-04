@@ -31,7 +31,8 @@ import {
 import { Icon } from '../lib/icons.tsx'
 import { useTarget, useViewing } from '../lib/runtime.tsx'
 import { formatTaskSlashPrompt, parseTaskSlashInput } from '../lib/task-capsule.ts'
-import { useHubGet, type InspectorSelection, type SettingsPane } from '../lib/workbench.ts'
+import type { SpecialistProfile } from '../lib/sidebar-topology.ts'
+import { useHubGet, type InspectorSelection, type OpenSettingsHandler } from '../lib/workbench.ts'
 import { ChatComposer } from './chat/ChatComposer.tsx'
 import { ChatTimeline } from './chat/ChatTimeline.tsx'
 import { PendingApprovalDock } from './chat/PendingApprovalDock.tsx'
@@ -43,19 +44,26 @@ type ModelsData = z.infer<typeof ModelsRes>
 export function ChatView({
   threadId,
   incomingPairLink,
+  specialists = [],
   onSelect,
   onOpenSettings,
 }: {
   threadId: string | null
   incomingPairLink: string | null
+  specialists?: SpecialistProfile[]
   onSelect: (sel: InspectorSelection) => void
-  onOpenSettings: (pane: SettingsPane) => void
+  onOpenSettings: OpenSettingsHandler
 }) {
   const pairing = usePairing()
   const connState = useConn()
   const hubMeta = useHubMeta()
   const thread = useEntity(store, 'thread', threadId ?? undefined)?.data
   const threadTask = useEntity(store, 'task', thread?.task_id ?? undefined)?.data
+  const specialistId = thread?.specialist_id?.trim() || null
+  const activeSpecialist = useMemo(
+    () => (specialistId ? specialists.find((s) => s.id.toLowerCase() === specialistId.toLowerCase()) ?? null : null),
+    [specialistId, specialists],
+  )
   const ease = useEntity(store, 'ease', 'ease')?.data
   const easeOn = ease?.on === true
   const { rows, live } = useTimeline(store, thread?.lane)
@@ -520,57 +528,118 @@ export function ChatView({
 
   return (
     <div className="h-full flex flex-col relative overflow-hidden">
-      {/* Subtle Thread Context Header (inline rename for custom threads) */}
+      {/* Subtle Thread Context Header (inline rename + specialist badge/domain hints) */}
       {thread && thread.lane !== 'console:main' ? (
-        <div className="shrink-0 px-5 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/90 flex items-center justify-between gap-3 text-xs">
-          {editingTitle ? (
-            <div className="flex items-center gap-1.5 flex-1 max-w-md">
-              <input
-                type="text"
-                autoFocus
-                value={titleDraft}
-                onChange={(e) => setTitleDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !isComposingKey(e.nativeEvent)) {
-                    const t = titleDraft.trim()
-                    if (t) void actions.patchThread(thread.id, { title: t })
-                    setEditingTitle(false)
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault() // consumed: keep the global Escape from clearing the inspector
-                    setEditingTitle(false)
-                  }
-                }}
-                className="flex-1 px-2 py-0.5 rounded-[var(--r-micro)] border border-[var(--accent)] bg-[var(--bg-surface)] text-xs focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  const t = titleDraft.trim()
-                  if (t) void actions.patchThread(thread.id, { title: t })
-                  setEditingTitle(false)
-                }}
-                className="ut-btn-primary px-2.5 py-0.5 text-xs"
-              >
-                保存
-              </button>
+        <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/90">
+          <div className="px-5 py-2 flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              {specialistId ? (
+                <span
+                  data-testid="specialist-header-badge"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--r-micro)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium shrink-0"
+                  title={activeSpecialist?.description || `专项幕僚 ${specialistId}`}
+                >
+                  <Icon name={activeSpecialist?.readonly === false ? 'sliders' : 'shield'} size={11} />
+                  <span>专项幕僚</span>
+                </span>
+              ) : null}
+              {editingTitle ? (
+                <div className="flex items-center gap-1.5 flex-1 max-w-md">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={titleDraft}
+                    onChange={(e) => setTitleDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !isComposingKey(e.nativeEvent)) {
+                        const t = titleDraft.trim()
+                        if (t) void actions.patchThread(thread.id, { title: t })
+                        setEditingTitle(false)
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault() // consumed: keep the global Escape from clearing the inspector
+                        setEditingTitle(false)
+                      }
+                    }}
+                    className="flex-1 px-2 py-0.5 rounded-[var(--r-micro)] border border-[var(--accent)] bg-[var(--bg-surface)] text-xs focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const t = titleDraft.trim()
+                      if (t) void actions.patchThread(thread.id, { title: t })
+                      setEditingTitle(false)
+                    }}
+                    className="ut-btn-primary px-2.5 py-0.5 text-xs"
+                  >
+                    保存
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => { setTitleDraft(thread.title || activeSpecialist?.name || ''); setEditingTitle(true) }}
+                  className="inline-flex items-center gap-1.5 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors truncate"
+                  title="点击重命名对话"
+                >
+                  <span className="font-medium truncate">
+                    {thread.title || activeSpecialist?.name || `对话 ${thread.id.slice(0, 6)}`}
+                  </span>
+                  <Icon name="edit" size={12} className="text-[var(--ink-tertiary)] shrink-0" />
+                </button>
+              )}
+              {specialistId && !activeSpecialist ? (
+                <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--status-pending-bg)] text-[var(--status-warn)] text-[11px] shrink-0">
+                  已停用
+                </span>
+              ) : null}
             </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => { setTitleDraft(thread.title || ''); setEditingTitle(true) }}
-              className="inline-flex items-center gap-1.5 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] transition-colors truncate"
-              title="点击重命名对话"
-            >
-              <span className="font-medium truncate">{thread.title || `对话 ${thread.id.slice(0, 6)}`}</span>
-              <Icon name="edit" size={12} className="text-[var(--ink-tertiary)]" />
-            </button>
-          )}
-          <span className="inline-flex items-center gap-2 shrink-0 min-w-0">
-            <ThreadMatterPicker thread={thread} matters={matterList} />
-            <span className="text-xs text-[var(--ink-tertiary)] shrink-0">
-              {thread.domain === 'personal' ? '私人域' : '工作域'}
+            <span className="inline-flex items-center gap-2 shrink-0 min-w-0">
+              {specialistId ? (
+                <>
+                  <span
+                    data-testid="specialist-mode-pill"
+                    className={`px-1.5 py-0.5 rounded-[var(--r-micro)] text-[11px] shrink-0 ${
+                      activeSpecialist?.readonly === false
+                        ? 'bg-[var(--status-pending-bg)] text-[var(--status-warn)]'
+                        : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
+                    }`}
+                  >
+                    {activeSpecialist?.readonly === false ? '可写' : '只读'}
+                  </span>
+                  <span
+                    data-testid="specialist-domain-pill"
+                    className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-[11px] text-[var(--ink-tertiary)] shrink-0"
+                  >
+                    {thread.domain === 'personal' ? '私人域' : '工作域 · 隔离 self/'}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="specialist-header-config"
+                    onClick={() => onOpenSettings('config', { configFile: 'specialists.yaml' })}
+                    className="text-[11px] text-[var(--ink-tertiary)] hover:text-[var(--accent)] transition-colors shrink-0"
+                    title="编辑专项幕僚配置（specialists.yaml）"
+                  >
+                    配置
+                  </button>
+                </>
+              ) : (
+                <>
+                  <ThreadMatterPicker thread={thread} matters={matterList} />
+                  <span className="text-xs text-[var(--ink-tertiary)] shrink-0">
+                    {thread.domain === 'personal' ? '私人域' : '工作域'}
+                  </span>
+                </>
+              )}
             </span>
-          </span>
+          </div>
+          {specialistId && activeSpecialist?.description ? (
+            <div
+              data-testid="specialist-description-strip"
+              className="px-5 pb-1.5 text-[11.5px] text-[var(--ink-tertiary)] truncate"
+            >
+              {activeSpecialist.description}
+            </div>
+          ) : null}
         </div>
       ) : null}
 

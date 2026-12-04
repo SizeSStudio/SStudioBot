@@ -45,8 +45,13 @@ export function kbScopeFor(col: Col, lane: string, db: Db): KbScope | null {
   if (access === "none") return null;
   if (access === "summary") return "work_only";
   // access === "whole": owner-typed in client (`console:*`), owner Feishu DM (`feishu:dm:owner`) or a private workbench topic
-  const row = db.one<{ domain: string | null }>("SELECT domain FROM threads WHERE lane = ?", lane);
+  const row = db.one<{ domain: string | null; specialist_id: string | null }>(
+    "SELECT domain, specialist_id FROM threads WHERE lane = ?",
+    lane,
+  );
   const domain = row?.domain ?? threadSpec(lane)?.domain ?? "work";
+  // #189 (PD-05): work-domain specialist threads are strictly clamped to `work_only` (never personal/non_sensitive leakage).
+  if (row?.specialist_id && domain !== "personal") return "work_only";
   return domain === "personal" ? "owner" : "non_sensitive";
 }
 
@@ -66,8 +71,9 @@ function stripEmptyArgs(raw: Record<string, unknown>): Record<string, unknown> {
 }
 
 async function execKb(tool: KbToolName, rawArgs: Record<string, unknown>, ctx: ToolCtx): Promise<string> {
-  const scope = kbScopeFor(ctx.col, ctx.lane, ctx.db);
-  if (!scope) return "error: 这里不是我的对话，知识库不可访问";
+  const baseScope = kbScopeFor(ctx.col, ctx.lane, ctx.db);
+  if (!baseScope) return "error: 这里不是我的对话，知识库不可访问";
+  const scope: KbScope = ctx.specialist?.domain === "work" ? "work_only" : baseScope;
 
   const transport = ctx.kbNodes ?? boundNodes;
   const target = transport?.kbNode();

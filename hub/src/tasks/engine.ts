@@ -13,6 +13,7 @@ import type { Hello } from "../../../protocol/node/hello.ts";
 import { SteerRes } from "../../../protocol/node/v1.ts";
 import type { TaskStart } from "../../../protocol/api/tasks.ts";
 import type { TurnContext } from "../turn.ts";
+import type { SpecialistRunMeta } from "../tools/registry.ts";
 import { ingest } from "../inbox.ts";
 import { touchThread } from "../api/threads.ts";
 import { voidTaskCards } from "../approvals.ts";
@@ -101,7 +102,7 @@ export class TaskEngine {
   // ── client side (03 task_start; protocol/api/tasks.ts) ──────────────────────────────────────────────────────
 
   /** 派活. The task row is written first (status queued); opening the session follows without waiting. */
-  start(o: TaskStart & { device_id?: string; profile?: string; origin_turn?: TurnContext }): Row {
+  start(o: TaskStart & { device_id?: string; profile?: string; origin_turn?: TurnContext; specialist?: SpecialistRunMeta }): Row {
     const { db, nodes } = this.#ctx.d;
     if (o.profile && !this.#ctx.profiles.has(o.profile)) throw new TaskError(400, `没有这种任务：${o.profile}`);
     const node = o.node ?? nodes.defaultNode();
@@ -160,6 +161,11 @@ export class TaskEngine {
       if (o.profile) db.kvSet(`task.profile:${id}`, o.profile);
       // #94: no column for it (like the profile); every attempt opens with the same policy
       if (o.permission) db.kvSet(`task.permission:${id}`, o.permission);
+      // #189 (PD-05): persist specialist runtime policy (readonly + MCP allowlist) across resumes & turns
+      if (o.specialist) {
+        db.kvSet(`task.specialist:${id}`, JSON.stringify(o.specialist));
+        if (o.specialist.readonly) db.kvSet(`task.permission:${id}`, "strict");
+      }
       touchThread(db, lane(id), now);
       // 限1 (§办3.3): work on a machine other than the hub's own → tell user once, don't wait
       if (node !== "local") pushNotice(db, `task:${id}:dispatched`, lane(id), `任务 ${id} 派到了「${nodes.name(node)}」：${redact(o.goal).slice(0, 80)}`);

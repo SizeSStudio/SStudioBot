@@ -4,6 +4,7 @@ import { bridge, type LocalHubState, type Pairing as BridgePairing, type TunnelS
 import { store, useConn, useHubMeta, usePairing } from '../conn/client.ts'
 import { useList } from '../store/hooks.ts'
 import { buildMatterLookups, defaultSidebarThreadTitle, shouldShowWorkbenchInspector } from '../lib/matter-detail.ts'
+import type { SpecialistProfile } from '../lib/sidebar-topology.ts'
 import { usePresence } from '../lib/motion.ts'
 import { UpdateBanner } from '../lib/runtime.tsx'
 import {
@@ -25,6 +26,8 @@ export function WorkbenchShell({
   activeThreadId,
   onSelectThread,
   onNewThread,
+  specialists = [],
+  onOpenSpecialist,
   activeMatterId = null,
   onOpenMatter,
   selection,
@@ -37,6 +40,8 @@ export function WorkbenchShell({
   activeThreadId: string | null
   onSelectThread: (id: string) => void
   onNewThread: (opts?: 'work' | 'personal' | { domain?: 'work' | 'personal'; matterId?: number }) => void
+  specialists?: SpecialistProfile[]
+  onOpenSpecialist?: (sp: SpecialistProfile, opts?: { forceNew?: boolean }) => void
   activeMatterId?: string | null
   onOpenMatter?: (id: string | null) => void
   selection: InspectorSelection
@@ -293,6 +298,9 @@ export function WorkbenchShell({
       activeThreadId={activeThreadId}
       onSelectThread={onSelectThread}
       onNewThread={onNewThread}
+      specialists={specialists}
+      onOpenSpecialist={onOpenSpecialist}
+      onOpenSettings={onOpenSettings}
       activeMatterId={activeMatterId}
       onOpenMatter={onOpenMatter}
       selection={selection}

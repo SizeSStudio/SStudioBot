@@ -9,6 +9,7 @@ import { log } from "../log.ts";
 import { NodeOffline } from "./nodes.ts";
 import { recordTrace } from "../audit/traces.ts";
 import { compileMcpForNode, recordMcpInjectTrace, type CompiledMcpBundle } from "../runner/mcp-inject.ts";
+import type { SpecialistRunMeta } from "../tools/registry.ts";
 import { permissionOf } from "./engine-events.ts";
 import { notifyOriginLaneOnTaskEnd } from "./engine-finish.ts";
 import {
@@ -86,20 +87,44 @@ export interface NodeExternalMcpsWire {
   review_patterns?: SessionOpen["review_patterns"];
 }
 
+/** #189: read specialist runtime policy persisted on a task (kv `task.specialist:<id>`). */
+export function taskSpecialistOf(db: Db, id: string): SpecialistRunMeta | undefined {
+  const raw = db.kvGet(`task.specialist:${id}`);
+  if (!raw) return undefined;
+  try {
+    const o = JSON.parse(raw) as Partial<SpecialistRunMeta>;
+    if (!o || typeof o !== "object" || typeof o.id !== "string" || !o.id) return undefined;
+    return {
+      id: o.id,
+      name: typeof o.name === "string" && o.name ? o.name : o.id,
+      domain: o.domain === "personal" ? "personal" : "work",
+      readonly: o.readonly !== false,
+      mcp_servers: Array.isArray(o.mcp_servers) ? o.mcp_servers.filter((x): x is string => typeof x === "string") : [],
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * #145: compile external MCP specs + harness review_patterns for node-wire dispatch.
  * NEVER sends Hub secrets.env across `/node/v1`; offline (lens) sessions receive zero external MCPs.
+ * #189: when `specialist` is set, strictly filters external MCPs to `specialist.mcp_servers` (and excludes `write_capable` when `readonly`).
  */
 export function buildNodeExternalMcps(opts: {
   agent: string;
   offline: boolean;
   ownToolCount: number;
+  specialist?: SpecialistRunMeta;
 }): { bundle?: CompiledMcpBundle; wire: NodeExternalMcpsWire } {
   if (opts.offline) return { wire: {} };
   const bundle = compileMcpForNode({
     agent: opts.agent,
     offline: false,
     ownToolCount: opts.ownToolCount,
+    ...(opts.specialist
+      ? { allowServerIds: opts.specialist.mcp_servers, readonlyOnly: opts.specialist.readonly }
+      : {}),
   });
   const reviewPatterns = harnessConf().review_patterns;
   return {
@@ -219,10 +244,12 @@ export async function openTaskSession(ctx: EngineContext, id: string, o: OpenSes
     insertRunRow(db, id, attempt, 1, agent);
   });
   const isOffline = prof?.offline === true;
+  const specialist = taskSpecialistOf(db, id);
   const externalMcps = buildNodeExternalMcps({
     agent,
     offline: isOffline,
     ownToolCount: prof ? prof.tools().length : 12,
+    specialist,
   });
   if (
     externalMcps.bundle
@@ -237,7 +264,7 @@ export async function openTaskSession(ctx: EngineContext, id: string, o: OpenSes
       refs: [`task:${id}`],
     });
   }
-  const perm = permissionOf(db, id);
+  const perm = specialist?.readonly ? "strict" : permissionOf(db, id);
   const req: SessionOpen = {
     task_id: id, attempt, agent, cwd, prompt: redact(prompt), ...(t.mode ? { mode: String(t.mode) } : {}),
     ...(perm ? { permission: perm } : {}),
@@ -357,10 +384,12 @@ export async function sendTaskTurn(
   ctx.inFlightOps.add(id);
   try {
     const prof = profileOf(ctx, id);
+    const specialist = taskSpecialistOf(db, id);
     const externalMcps = buildNodeExternalMcps({
       agent: String(t.agent ?? ""),
       offline: prof?.offline === true,
       ownToolCount: prof ? prof.tools().length : 12,
+      specialist,
     });
     const r = await nodes.request(String(t.node), "POST", `/node/v1/sessions/${encodeURIComponent(String(t.session_ref))}/turns`, {
       text: redact(text),

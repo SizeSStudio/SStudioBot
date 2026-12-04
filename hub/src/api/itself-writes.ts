@@ -21,7 +21,7 @@ import { feishuAuthFlows } from "../channels/feishu/auth-flow.ts";
 import { confirmGroupsReview } from "../channels/feishu/observer.ts";
 import { ConfigError } from "../config/write.ts";
 import { configChanges, formPayload, listConfig, previewForm, putRaw, readRaw, rollbackTo, saveForm, setGroupMode, setTierModel, type EditCtx, type Saved } from "../config/edit.ts";
-import { gateConf, groupsConf, peopleConf, reposConf, sourcesConf } from "../config/load.ts";
+import { gateConf, groupsConf, mcpConf, peopleConf, reposConf, sourcesConf } from "../config/load.ts";
 import { isOwnSecret, ownSecrets } from "../config/own-secrets.ts";
 import type { Db, Row } from "../db/db.ts";
 import { dismissalView } from "../improve/dismiss.ts";
@@ -238,6 +238,17 @@ export function itselfWriteRoutes(d: ItselfWriteDeps): { method: Req["method"]; 
       return out;
     })();
 
+    // mcp_servers: configured external MCP server IDs from mcp.yaml (for specialists.yaml allowlist)
+    const mcpServersOpts: Opt[] = safe(
+      () => mcpConf().servers.map((s) => ({
+        value: s.id,
+        label: s.enabled ? s.id : `${s.id}（已停用）`,
+        help: [s.transport, s.write_capable ? "可写" : "只读"].join(" · "),
+        ...(!s.enabled ? { warn: true } : {}),
+      })),
+      [],
+    );
+
     return {
       options: {
         secrets: secretsOpts,
@@ -248,6 +259,7 @@ export function itselfWriteRoutes(d: ItselfWriteDeps): { method: Req["method"]; 
         persons: personsOpts,
         nodes: nodesOpts,
         places: placesOpts,
+        mcp_servers: mcpServersOpts,
       },
       usage: {},
     };

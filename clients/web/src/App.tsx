@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { FormPayload } from '../../../protocol/api/config-form.ts'
 import type { Thread } from '../../../protocol/api/entities.ts'
-import { actions, store } from './conn/client.ts'
+import { actions, store, usePairing } from './conn/client.ts'
 import { useList } from './store/hooks.ts'
 import { useAppRuntime, useDesktopNotifications } from './lib/runtime.tsx'
-import type { InspectorSelection, NavTab, OpenSettingsOpts, SettingsPane } from './lib/workbench.ts'
+import { parseSpecialistsFromForm, type SpecialistProfile } from './lib/sidebar-topology.ts'
+import { useHubGet, type InspectorSelection, type NavTab, type OpenSettingsOpts, type SettingsPane } from './lib/workbench.ts'
 import { LinkGateProvider } from './shell/LinkGate.tsx'
 import { WorkbenchShell } from './shell/WorkbenchShell.tsx'
 import { ChatView } from './views/ChatView.tsx'
@@ -69,7 +71,28 @@ function WorkbenchApp() {
   useAppRuntime(onPairLink)
   useDesktopNotifications(handleNavigateRef)
 
+  const pairing = usePairing()
   const threads = useList(store, 'thread', (r) => r.data.status !== 'archived')
+  const specialistConfigChanges = useList(store, 'config', (r) => r.data.file === 'specialists.yaml')
+  const { data: specialistsForm, reload: reloadSpecialists } = useHubGet<FormPayload>(
+    pairing ? '/api/v1/config/specialists.yaml/form' : null,
+  )
+  const latestSpecChangeId = specialistConfigChanges.reduce<string | null>(
+    (acc, cur) => (acc == null || Number(cur.data.id) > Number(acc) ? cur.data.id : acc),
+    null,
+  )
+  const prevSpecChangeRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (latestSpecChangeId && prevSpecChangeRef.current !== null && prevSpecChangeRef.current !== latestSpecChangeId) {
+      reloadSpecialists()
+    }
+    prevSpecChangeRef.current = latestSpecChangeId
+  }, [latestSpecChangeId, reloadSpecialists])
+
+  const specialists = useMemo<SpecialistProfile[]>(
+    () => parseSpecialistsFromForm(specialistsForm),
+    [specialistsForm],
+  )
 
   // Keep an active thread selected automatically once bootstrap arrives
   useEffect(() => {
@@ -113,6 +136,36 @@ function WorkbenchApp() {
     [handleNewThread],
   )
 
+  const handleOpenSpecialist = useCallback(
+    (sp: SpecialistProfile, opts?: { forceNew?: boolean }) => {
+      setActiveTab('chat')
+      if (!opts?.forceNew) {
+        const existing = store
+          .list('thread')
+          .map((r) => r.data)
+          .filter((t) => t.status !== 'archived' && t.specialist_id?.toLowerCase() === sp.id.toLowerCase())
+          .sort((a, b) => (b.last_item_at ?? b.created_at) - (a.last_item_at ?? a.created_at))[0]
+        if (existing) {
+          setActiveThreadId(existing.id)
+          return
+        }
+      }
+      void actions
+        .createThread({
+          specialist_id: sp.id,
+          domain: sp.domain,
+          title: sp.name,
+        })
+        .then((r) => {
+          if (r.ok) {
+            const created = (r.body as { thread?: Thread } | null)?.thread
+            if (created?.id) setActiveThreadId(created.id)
+          }
+        })
+    },
+    [],
+  )
+
   const handleOpenSettings = useCallback((pane: SettingsPane, opts?: OpenSettingsOpts) => {
     setSettingsConfigFile(opts?.configFile ?? null)
     setSettingsPane(pane)
@@ -126,6 +179,8 @@ function WorkbenchApp() {
       activeThreadId={activeThreadId}
       onSelectThread={setActiveThreadId}
       onNewThread={handleNewThread}
+      specialists={specialists}
+      onOpenSpecialist={handleOpenSpecialist}
       activeMatterId={activeMatterId}
       onOpenMatter={handleOpenMatter}
       selection={selection}
@@ -136,6 +191,7 @@ function WorkbenchApp() {
         <ChatView
           threadId={activeThreadId}
           incomingPairLink={incomingPairLink}
+          specialists={specialists}
           onSelect={setSelection}
           onOpenSettings={handleOpenSettings}
         />

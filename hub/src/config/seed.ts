@@ -49,7 +49,7 @@ export const blobHash = (b: Buffer) => createHash("sha1").update(`blob ${b.lengt
 const seedState = (db: Db): SeedState => JSON.parse(db.kvGet("seed.state") ?? "{}");
 const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
 const seedFiles = (dir: string) => (existsSync(dir) ? walk(dir).map((f) => relative(dir, f).split(sep).join("/")) : []);
-const DIRS = ["journal", "people", "groups", "projects", "topics", "shared", "matters", "self"];
+const DIRS = ["journal", "people", "groups", "projects", "topics", "shared", "matters", "self", "specialists"];
 
 /** Copy the seed versions over `rels` and commit just those paths, inside the queue; puts the old files back if that fails. */
 async function installSeed(agentHome: string, seedDir: string, rels: string[], why: string): Promise<string> {

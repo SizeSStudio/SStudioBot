@@ -4,6 +4,7 @@
 // the schema and the form drift apart in either direction.
 import { z } from "zod";
 import { birthIssues } from "./birth.ts";
+import { SPECIALIST_DOMAINS, SPECIALIST_ID_RE, SPECIALIST_TIERS, validateSpecialistInstructions } from "./specialists.ts";
 
 const price = z.object({ in: z.number().min(0), out: z.number().min(0), cache_read: z.number().min(0).optional(), cache_write: z.number().min(0).optional() });
 const tier = z.object({
@@ -107,6 +108,9 @@ export const DEFAULTS = {
     conflict_policy: "untread" as (typeof MCP_CONFLICT_POLICIES)[number],
     soft_tool_limit: 40,
     servers: [] as unknown[],
+  },
+  specialists: {
+    specialists: [] as unknown[],
   },
 };
 
@@ -362,6 +366,28 @@ export const SCHEMAS: Record<string, z.ZodType> = {
     const ids = (c?.servers ?? []).map((s) => s.id.toLowerCase());
     const dup = ids.find((id, i) => ids.indexOf(id) !== i);
     if (dup) ctx.addIssue({ code: "custom", path: ["servers"], message: `id 重复：${dup}` });
+  }),
+  // #189 (PD-05): declarative lightweight Specialist Profiles (usable via task_start(specialist) and direct sidebar chat)
+  "specialists.yaml": z.object({
+    specialists: z.array(z.object({
+      id: z.string().regex(SPECIALIST_ID_RE, "小写字母开头，字母数字 _ -，2～32 个字符"),
+      name: z.string().trim().min(1).max(60),
+      description: z.string().trim().min(1).max(300),
+      instructions: z.string().trim().min(1).max(20_000),
+      domain: z.enum(SPECIALIST_DOMAINS).optional(),
+      readonly: z.boolean().optional(),
+      agent: z.enum(EXECUTOR_CHOICES).optional(),
+      tier: z.enum(SPECIALIST_TIERS).optional(),
+      mcp_servers: z.array(z.string().regex(MCP_ID_RE, "合法的 MCP 服务名")).max(32).optional(),
+      enabled: z.boolean().optional(),
+    }).passthrough().superRefine((sp, ctx) => {
+      const err = validateSpecialistInstructions(sp.instructions);
+      if (err) ctx.addIssue({ code: "custom", path: ["instructions"], message: err });
+    })).nullable().optional(),
+  }).passthrough().nullable().superRefine((c, ctx) => {
+    const ids = (c?.specialists ?? []).map((s) => s.id.toLowerCase());
+    const dup = ids.find((id, i) => ids.indexOf(id) !== i);
+    if (dup) ctx.addIssue({ code: "custom", path: ["specialists"], message: `id 重复：${dup}` });
   }),
 };
 

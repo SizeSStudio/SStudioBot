@@ -31,6 +31,15 @@ export interface KbNodeTransport {
   request(device: string, method: "POST", path: string, body: unknown, timeoutMs?: number): Promise<{ status: number; body?: unknown }>;
 }
 
+/** #189 (PD-05): runtime metadata for a Specialist Profile attached to a task or direct-chat run. */
+export interface SpecialistRunMeta {
+  id: string;
+  name: string;
+  domain: "work" | "personal";
+  readonly: boolean;
+  mcp_servers: string[];
+}
+
 /** The task engine subset main-agent task_* tools need (tasks/engine.ts implements it). */
 export interface TaskToolEngine {
   start(o: {
@@ -45,6 +54,7 @@ export interface TaskToolEngine {
     origin_turn?: TurnContext;
     permission?: "strict" | "workspace-auto";
     matter_id?: number;
+    specialist?: SpecialistRunMeta;
   }): Row;
   steer(
     id: string,
@@ -71,6 +81,8 @@ export interface ToolCtx {
   replies: number;
   /** §底3.4: the others column's commitment check; missing = every reply there goes to approval (fail closed) */
   commitCheck?: CommitChecker;
+  /** #189 (PD-05): active specialist profile constraints for direct-chat specialist threads */
+  specialist?: SpecialistRunMeta;
 }
 
 export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
@@ -115,6 +127,31 @@ export function toolsForDraft(col: Col): ToolDef[] {
   return allTools().filter((t) => t.readOnly && (!!t.cols[col] || t.allowInDraft === true));
 }
 
+/** Tools strictly bound to personal self/, body, lenses, reviews, or life notes (§读5.1); hidden from work-domain specialists. */
+export const WORK_SPECIALIST_FORBIDDEN_TOOLS = new Set([
+  "self_list", "self_mark", "self_candidate", "self_profile", "self_page",
+  "body_note", "note_add", "ease_set",
+  "lens_reading", "readings_query", "reading_revisit",
+  "crosscheck_submit", "crosscheck_revisit",
+  "outlook_submit", "outlook_revisit", "review_submit",
+]);
+
+/**
+ * Tools for a direct-chat Specialist thread (#189, PD-05):
+ * - `readonly: true`: strictly read-only tools only (never write/send/delete/bash/task_start);
+ * - `domain: "work"`: excludes all personal self/body/lens/review tools to guarantee §读5.1 isolation.
+ */
+export function toolsForSpecialist(
+  col: Col,
+  spec: Pick<SpecialistRunMeta, "readonly" | "domain">,
+): ToolDef[] {
+  return toolsFor(col).filter((t) => {
+    if (spec.readonly && !t.readOnly) return false;
+    if (spec.domain === "work" && WORK_SPECIALIST_FORBIDDEN_TOOLS.has(t.name)) return false;
+    return true;
+  });
+}
+
 const bump = (db: Db, run_id: string) => db.run("UPDATE runs SET side_effects = side_effects + 1 WHERE id = ?", run_id);
 
 export async function callTool(def: ToolDef, rawArgs: unknown, ctx: ToolCtx): Promise<string> {
@@ -135,6 +172,25 @@ export async function callTool(def: ToolDef, rawArgs: unknown, ctx: ToolCtx): Pr
     });
     return refuse(why);
   }
+  // 1b #189 (PD-05): defense-in-depth enforcement for specialist runs
+  if (ctx.specialist) {
+    if (ctx.specialist.readonly && !def.readOnly) {
+      const why = `专项幕僚「${ctx.specialist.name}」处于只读模式，不可调用写入或外发工具 ${def.name}`;
+      recordGuardTrace(db, {
+        traceId, actor: "tool-column", tool: def.name, runId: ctx.run_id, col: ctx.col,
+        blocked: true, layer: "specialist", rule: "readonly", writeAttempt: true, reason: why,
+      });
+      return refuse(why);
+    }
+    if (ctx.specialist.domain === "work" && WORK_SPECIALIST_FORBIDDEN_TOOLS.has(def.name)) {
+      const why = `专项幕僚「${ctx.specialist.name}」处于工作域（§读5.1），不可调用私人/self 工具 ${def.name}`;
+      recordGuardTrace(db, {
+        traceId, actor: "tool-column", tool: def.name, runId: ctx.run_id, col: ctx.col,
+        blocked: true, layer: "self", rule: "specialist_work_domain", reason: why,
+      });
+      return refuse(why);
+    }
+  }
   // 2 schema
   const parsed = def.schema.safeParse(rawArgs);
   if (!parsed.success) return refuse(`参数不对：${parsed.error.issues.slice(0, 4).map((i) => `${i.path.join(".") || "(根)"} ${i.message}`).join("；")}`);
@@ -142,8 +198,10 @@ export async function callTool(def: ToolDef, rawArgs: unknown, ctx: ToolCtx): Pr
   // 3 guards: where it goes, never what it writes
   let t: ReturnType<NonNullable<ToolDef["touches"]>>;
   try { t = def.touches?.(args, ctx) ?? {}; } catch (e) { return refuse(String((e as Error)?.message ?? e).slice(0, 300)); }
-  // a turn I typed in a shared place (workbench, admin chat) reads self/ like a system turn does (§读5.1, turn.ts)
-  const pc = privacyCol(ctx.col, ctx.lane), shared = pc !== ctx.col;
+  // a turn I typed in a shared place (workbench, admin chat) or a work-domain specialist thread reads self/ like a system turn (§读5.1)
+  const basePc = privacyCol(ctx.col, ctx.lane);
+  const pc = ctx.specialist?.domain === "work" && basePc === "typed" ? "system" : basePc;
+  const shared = pc !== ctx.col;
   // #94: only a turn I typed in a private place may read the hub's own state (config/, db/, logs) to troubleshoot;
   // the hard red line (secrets, keys, credentials) holds for it too
   const ownerRead = pc === "typed";

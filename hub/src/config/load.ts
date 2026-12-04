@@ -7,6 +7,7 @@ import { parse } from "yaml";
 import { home } from "../home.ts";
 import { log } from "../log.ts";
 import { CONFIG_FILES, DEFAULTS, MCP_CONFLICT_POLICIES, MCP_ENGINES, MCP_GROUPS, MCP_TRANSPORTS, parseConfig } from "./schemas.ts";
+import { SPECIALIST_ID_RE, SPECIALIST_TIERS, type SpecialistDomain, type SpecialistTier } from "./specialists.ts";
 
 type Obj = Record<string, any>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
@@ -414,4 +415,67 @@ export function mcpConf(): McpConf {
     soft_tool_limit: Math.max(5, Math.round(num(m.soft_tool_limit, d.soft_tool_limit))),
     servers,
   };
+}
+
+export type { SpecialistDomain, SpecialistTier };
+export interface SpecialistSpec {
+  id: string;
+  name: string;
+  description: string;
+  instructions: string;
+  domain: SpecialistDomain;
+  readonly: boolean;
+  agent?: ExecutorChoice;
+  tier?: SpecialistTier;
+  mcp_servers: string[];
+  enabled: boolean;
+}
+export interface SpecialistsConf {
+  specialists: SpecialistSpec[];
+}
+
+const isSpecialistTier = (v: unknown): v is SpecialistTier =>
+  typeof v === "string" && (SPECIALIST_TIERS as readonly string[]).includes(v);
+
+/** #189 (PD-05): declarative specialist profiles (`specialists.yaml`). Missing file safely returns empty list. */
+export function specialistsConf(): SpecialistsConf {
+  const raw = obj("specialists.yaml");
+  const list = Array.isArray(raw.specialists) ? raw.specialists : [];
+  const specialists: SpecialistSpec[] = [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    if (!isObj(item)) continue;
+    const id = typeof item.id === "string" ? item.id.trim() : "";
+    const name = typeof item.name === "string" ? item.name.trim() : "";
+    const description = typeof item.description === "string" ? item.description.trim() : "";
+    const instructions = typeof item.instructions === "string" ? item.instructions.trim() : "";
+    if (!id || !SPECIALIST_ID_RE.test(id) || seen.has(id.toLowerCase()) || !name || !description || !instructions) continue;
+    seen.add(id.toLowerCase());
+    const mcpServers = Array.isArray(item.mcp_servers)
+      ? [...new Set(item.mcp_servers.filter((x): x is string => typeof x === "string").map((s) => s.trim()).filter(Boolean))]
+      : [];
+    specialists.push({
+      id,
+      name,
+      description,
+      instructions,
+      domain: item.domain === "personal" ? "personal" : "work",
+      readonly: item.readonly !== false,
+      ...(isExecutorChoice(item.agent) ? { agent: item.agent } : {}),
+      ...(isSpecialistTier(item.tier) ? { tier: item.tier } : {}),
+      mcp_servers: mcpServers,
+      enabled: item.enabled !== false,
+    });
+  }
+  return { specialists };
+}
+
+export function enabledSpecialists(): SpecialistSpec[] {
+  return specialistsConf().specialists.filter((s) => s.enabled);
+}
+
+export function specialistById(id: string): SpecialistSpec | undefined {
+  const want = id.trim().toLowerCase();
+  if (!want) return undefined;
+  return specialistsConf().specialists.find((s) => s.id.toLowerCase() === want);
 }

@@ -17,6 +17,7 @@ interface ThreadRow {
   domain: string;
   title: string | null;
   matter_id: number | null;
+  specialist_id?: string | null;
 }
 
 interface MatterCandidate {
@@ -126,6 +127,7 @@ export function createThreadAutoTitler(db: Db, complete: TierCall): ThreadAutoTi
   let backfilling: Promise<number> | null = null;
 
   async function titleThread(th: ThreadRow): Promise<AutoTitleResult | null> {
+    if (th.specialist_id) return null;
     if (attempted.has(th.id)) return null;
     const needTitle = !th.title || !th.title.trim();
     const needMatter = th.matter_id == null;
@@ -232,7 +234,7 @@ export function createThreadAutoTitler(db: Db, complete: TierCall): ThreadAutoTi
   const onRunDone = async (o: { lane: string; runId: string; status: string }): Promise<AutoTitleResult | null> => {
     if (stopped || o.status !== "done" || !autoTitleLane(o.lane)) return null;
     const th = db.one<ThreadRow>(
-      "SELECT id, lane, kind, domain, title, matter_id FROM threads WHERE lane = ?",
+      "SELECT id, lane, kind, domain, title, matter_id, specialist_id FROM threads WHERE lane = ?",
       o.lane,
     );
     return th ? titleThread(th) : null;
@@ -240,8 +242,9 @@ export function createThreadAutoTitler(db: Db, complete: TierCall): ThreadAutoTi
 
   async function backfill(limit: number): Promise<number> {
     const rows = db.all<ThreadRow>(
-      `SELECT id, lane, kind, domain, title, matter_id FROM threads
+      `SELECT id, lane, kind, domain, title, matter_id, specialist_id FROM threads
        WHERE status = 'open' AND (title IS NULL OR trim(title) = '')
+         AND specialist_id IS NULL
          AND (lane LIKE 'console:t:%' OR lane LIKE 'feishu:wb:%')
        ORDER BY last_item_at DESC, created_at DESC LIMIT ?`,
       Math.max(0, Math.floor(limit)),

@@ -15,19 +15,21 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { Db, Row } from "./db/db.ts";
 import type { Home } from "./home.ts";
-import { measureConf, TIERS, type Tier } from "./config/load.ts";
+import { measureConf, specialistById, TIERS, type Tier } from "./config/load.ts";
+import { resolveSpecialistInstructions } from "./config/specialists.ts";
 import { activeModelLabel } from "./runner/harness.ts";
+import { clearSpecialistLanePolicy, setSpecialistLanePolicy } from "./runner/agy-permission.ts";
 import { colOf, ownerTyped, payloadOf, seesPersonal, sourceLabel, turnOf, type TurnContext } from "./turn.ts";
 import { setKick } from "./inbox.ts";
 import { issueToken, revokeRun } from "./proxy.ts";
 import { classifyUpstream, nextAttempt, retryDeadline, type UpstreamFailure } from "./retry.ts";
-import { toolsFor, toolsForDraft, toolNamed, type KbNodeTransport, type NodeClient, type TaskNodeView, type TaskToolEngine, type ToolCtx } from "./tools/registry.ts";
+import { toolsFor, toolsForDraft, toolsForSpecialist, toolNamed, type KbNodeTransport, type NodeClient, type SpecialistRunMeta, type TaskNodeView, type TaskToolEngine, type ToolCtx } from "./tools/registry.ts";
 import { queueReply, replyGated } from "./reply.ts";
 import type { CommitChecker } from "./commit-check.ts";
 import { itemStart } from "./items.ts";
 import { touchThread } from "./api/threads.ts";
 import { mainlineOf } from "./api/views.ts";
-import { promptFiles, systemPrompt, liveSourcesSection, liveTasksSection } from "./runner/prompt.ts";
+import { promptFiles, systemPrompt, liveSourcesSection, liveTasksSection, type SpecialistPromptInfo } from "./runner/prompt.ts";
 import { learnedSection } from "./improve/learned.ts";
 import { submitApproval, invalidateForOwnerMessage } from "./approvals.ts";
 import { getBlob, putBlob } from "./blobs.ts";
@@ -54,7 +56,7 @@ const MATTER_SUMMARY_MAX = 2_000;
  * §触6.5: a `matter` thread brings its mainline's summary, children and recent events on every turn. Walks merged_into
  * and parent_id on read so regrouping takes effect immediately without migrating the thread.
  */
-export function matterContext(db: Db, agentHome: string, lane: string): string | undefined {
+export function matterContext(db: Db, agentHome: string, lane: string, opts?: { workOnly?: boolean }): string | undefined {
   const th = db.one<{ kind: string; matter_id: number | null }>("SELECT kind, matter_id FROM threads WHERE lane = ?", lane);
   if (!th || th.kind !== "matter" || th.matter_id == null) return undefined;
   let live = Number(th.matter_id);
@@ -70,7 +72,7 @@ export function matterContext(db: Db, agentHome: string, lane: string): string |
   const m = db.one<{ id: number; title: string | null; domain: string | null; status: string; close_condition: string | null; file_path: string | null }>(
     "SELECT id, title, domain, status, close_condition, file_path FROM matters WHERE id = ?", root);
   if (!m) return undefined;
-  if (m.domain === "personal" && !seesPersonal(lane)) return undefined;
+  if (m.domain === "personal" && (opts?.workOnly || !seesPersonal(lane))) return undefined;
 
   const lines: string[] = [`# 这条对话的主线：#${m.id} ${m.title ?? "（无标题）"}（${m.status}）`];
   if (m.close_condition) lines.push(`- 收的条件：${m.close_condition}`);
@@ -409,7 +411,10 @@ export class Dispatcher {
       if (!rows.length) return undefined;
       const run_id = newRunId(), src = sourceLabel(rows), first = rows[0]!;
       const p = payloadOf(rows[rows.length - 1]!);
-      const tier: Tier = TIERS.includes(p.tier) ? p.tier : "chat";
+      const thRow = db.one<{ specialist_id: string | null }>("SELECT specialist_id FROM threads WHERE lane = ?", lane);
+      const spSpec = thRow?.specialist_id ? specialistById(thRow.specialist_id) : undefined;
+      const specialistTier = spSpec?.enabled && spSpec.tier && TIERS.includes(spSpec.tier) ? spSpec.tier : undefined;
+      const tier: Tier = TIERS.includes(p.tier) ? p.tier : (specialistTier ?? "chat");
       const thinking = typeof p.thinking === "boolean" ? p.thinking : undefined;
       const role: Role = "main";
       const sess = db.one<{ session_ref: string | null }>("SELECT session_ref FROM sessions WHERE key = ?", lane);
@@ -435,15 +440,54 @@ export class Dispatcher {
     let card: StreamHandle | undefined;
     let shownDone = "", shownCur = "", emittedAssistant = false;
     let res: RunResult;
+    let specialistLaneRegistered = false;
     try {
       try {
         const rawTurn = { ...replyTurn(p.rows), src: p.src };
         // Scheduled/proactive turns falling back to desktop main (`channel: "console"`) deliver through the built-in
         // `client` channel so Outbox never marks them `unrouted` while preserving `surface: "console:chat"`.
         turn = rawTurn.channel === "console" ? { ...rawTurn, channel: "client" } : rawTurn;
-        ctx = { db, h, run_id: p.run_id, lane, src: p.src, col, turn, node: this.d.node, kbNodes: this.d.kbNodes, tasks: this.d.tasks, taskNodes: this.d.nodes, replies: 0, commitCheck: this.d.commitCheck };
+
+        // #189 (PD-05): resolve optional Specialist Profile bound to this direct-chat thread (fail closed if missing/disabled)
+        let specialistMeta: SpecialistRunMeta | undefined;
+        let specialistPrompt: SpecialistPromptInfo | undefined;
+        const thRow = db.one<{ specialist_id: string | null }>("SELECT specialist_id FROM threads WHERE lane = ?", lane);
+        if (thRow?.specialist_id) {
+          const sp = specialistById(thRow.specialist_id);
+          if (!sp || !sp.enabled) {
+            throw new Error(`专项幕僚「${thRow.specialist_id}」已停用或不存在，无法继续对话；请前往「设置 › 高级配置 › specialists.yaml」检查启用状态。`);
+          }
+          const resolved = resolveSpecialistInstructions(sp, h.agentHome);
+          specialistMeta = {
+            id: sp.id,
+            name: sp.name,
+            domain: sp.domain,
+            readonly: sp.readonly,
+            mcp_servers: [...sp.mcp_servers],
+          };
+          specialistPrompt = {
+            id: sp.id,
+            name: sp.name,
+            description: sp.description,
+            instructions: resolved.text,
+            domain: sp.domain,
+            readonly: sp.readonly,
+          };
+          setSpecialistLanePolicy(lane, {
+            id: sp.id,
+            domain: sp.domain,
+            readonly: sp.readonly,
+            allowedMcpIds: new Set(sp.mcp_servers),
+          });
+          specialistLaneRegistered = true;
+        }
+
+        ctx = {
+          db, h, run_id: p.run_id, lane, src: p.src, col, turn, node: this.d.node, kbNodes: this.d.kbNodes, tasks: this.d.tasks, taskNodes: this.d.nodes, replies: 0, commitCheck: this.d.commitCheck,
+          ...(specialistMeta ? { specialist: specialistMeta } : {}),
+        };
         const token = issueToken(db, { run_id: p.run_id, tier: p.tier, requester: p.role, thinking: p.thinking });
-        log("dispatch", "run start", { run: p.run_id, lane, src: p.src, n: p.rows.length });
+        log("dispatch", "run start", { run: p.run_id, lane, src: p.src, n: p.rows.length, ...(specialistMeta ? { specialist: specialistMeta.id } : {}) });
         // only a run I typed streams: what goes back to someone else passes the commitment check first, and a job's card
         // would rule out a clean rerun (§底4.3) ※
         card = col === "typed" ? this.d.stream?.({ runId: p.run_id, lane, turn }) : undefined;
@@ -460,13 +504,23 @@ export class Dispatcher {
             if (data) attachments.push({ name, mime, data, blobRef: blob_ref });
           }
         }
+        const workOnlySpecialist = specialistMeta?.domain === "work";
+        const allowPersonalContext = !workOnlySpecialist && col === "typed" && seesPersonal(lane);
         res = await runner.run({
           lane, role: p.role, tier: p.tier, thinking: p.thinking, session_ref: p.session_ref,
-          system: systemPrompt({ files: promptFiles(h.agentHome, col, lane), turn, src: p.src, col, lane, matter: matterContext(db, h.agentHome, lane),
-            learned: learnedSection(db, { mine: col !== "others", personal: col === "typed" && seesPersonal(lane) }),
-            sources: liveSourcesSection(db, col, lane),
-            tasks: liveTasksSection(db, this.d.nodes, col) }),
-          input: turnText(p.rows), ...(attachments.length > 0 ? { attachments } : {}), tools: toolsFor(col), ctx, token, signal: a.ac.signal,
+          system: systemPrompt({
+            files: promptFiles(h.agentHome, col, lane, { workOnly: workOnlySpecialist }),
+            turn, src: p.src, col, lane,
+            matter: matterContext(db, h.agentHome, lane, { workOnly: workOnlySpecialist }),
+            learned: learnedSection(db, { mine: col !== "others", personal: allowPersonalContext }),
+            sources: liveSourcesSection(db, col, lane, { workOnly: workOnlySpecialist }),
+            tasks: specialistMeta ? undefined : liveTasksSection(db, this.d.nodes, col, undefined, lane),
+            ...(specialistPrompt ? { specialist: specialistPrompt } : {}),
+          }),
+          input: turnText(p.rows),
+          ...(attachments.length > 0 ? { attachments } : {}),
+          tools: specialistMeta ? toolsForSpecialist(col, specialistMeta) : toolsFor(col),
+          ctx, token, signal: a.ac.signal,
           onItem: (e) => {
             if (e.k === "message") {
               emittedAssistant = true;
@@ -481,6 +535,7 @@ export class Dispatcher {
       } catch (e) {
         res = { output: "", fullText: "", session_ref: p.session_ref ?? "", stop: "error", error: String((e as Error)?.message ?? e), usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, tools: [], undelivered: [] };
       } finally {
+        if (specialistLaneRegistered) clearSpecialistLanePolicy(lane);
         revokeRun(db, p.run_id);
       }
       if (a.stopped && res.stop !== "done") res.stop = "aborted";

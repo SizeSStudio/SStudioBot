@@ -294,5 +294,33 @@ export function widening(file: string, before: unknown, after: unknown): string[
       if (added.length) out.push(`外部 MCP「${id}」能拿到密钥：${added.join("、")}`);
     }
   }
+
+  if (file === "specialists.yaml") {
+    const old = new Map(arr(b.specialists).filter(isObj).map((s) => [String(s.id ?? "").toLowerCase(), s]));
+    for (const s of arr(a.specialists).filter(isObj)) {
+      if (s.enabled === false) continue;
+      const id = String(s.id ?? "").trim();
+      if (!id) continue;
+      const label = typeof s.name === "string" && s.name.trim() ? `${s.name.trim()}（${id}）` : id;
+      const o = old.get(id.toLowerCase());
+      const wasActive = !!o && o.enabled !== false;
+
+      const wasReadonly = wasActive ? o.readonly !== false : true;
+      const nowReadonly = s.readonly !== false;
+      if (wasReadonly && !nowReadonly) {
+        out.push(wasActive
+          ? `专项幕僚「${label}」关闭了只读保护（readonly: false），允许修改文件或执行写操作`
+          : `新启用的专项幕僚「${label}」关闭了只读保护（readonly: false），允许修改文件或执行写操作`);
+      }
+
+      const wasPersonal = wasActive ? o.domain === "personal" : false;
+      const nowPersonal = s.domain === "personal";
+      if (!wasPersonal && nowPersonal) {
+        out.push(wasActive
+          ? `专项幕僚「${label}」从工作域放宽为私人域（domain: personal），可访问 self/ 与私人记忆`
+          : `新启用的专项幕僚「${label}」设为私人域（domain: personal），可访问 self/ 与私人记忆`);
+      }
+    }
+  }
   return out;
 }

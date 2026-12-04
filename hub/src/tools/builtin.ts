@@ -62,11 +62,11 @@ export function registerBuiltinTools() {
       pages: z.number().int().min(1).max(50).optional(),
     }),
     async exec({ query, offset, pages }, ctx) {
-      const access = colAccess(ctx.col, ctx.lane);
+      const access = ctx.specialist?.domain === "work" ? "summary" : colAccess(ctx.col, ctx.lane);
       const who = access === "whole" ? "owner" : access === "summary" ? "work" : "other";
       const raw = searchWiki(query, who, { offset, pages, db: ctx.db, agentHome: ctx.h.agentHome });
       if (access === "whole") return raw;
-      // Defense in depth (R1 §读5.1): non-whole turns never see private self/body/timeline hits
+      // Defense in depth (R1 §读5.1): non-whole turns and work-domain specialists never see private self/body/timeline hits
       return raw.split("\n")
         .filter((l, i) => i === 0 || !isPrivatePath(l.split(":")[0] ?? "", ctx.h.agentHome))
         .join("\n");

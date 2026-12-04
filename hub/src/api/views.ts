@@ -58,10 +58,12 @@ export function mainlineOf(db: Db, matterId: number | null): number | null {
 
 export const threadView = (db: Db, r: Row): Thread => {
   const matterId = int(r.matter_id);
+  const specialistId = str(r.specialist_id);
   return {
     id: String(r.id), lane: String(r.lane), kind: String(r.kind), domain: String(r.domain), title: str(r.title),
     matter_id: matterId, task_id: str(r.task_id), status: String(r.status), pinned: Number(r.pinned) === 1,
     created_at: Number(r.created_at), last_item_at: int(r.last_item_at), mainline_id: mainlineOf(db, matterId),
+    specialist_id: specialistId,
   };
 };
 

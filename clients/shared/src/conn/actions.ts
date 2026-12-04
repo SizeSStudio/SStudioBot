@@ -30,6 +30,7 @@ export function makeActions(w: Writes, store: Store, me: () => string | null, no
             id: `op:${op}`, lane: `console:t:op:${op}`, kind: req.matter_id ? "matter" : "general", domain: req.domain ?? "work",
             title: req.title ?? null, matter_id: req.matter_id ?? null, task_id: null, status: "open", pinned: false,
             created_at: now(), last_item_at: null,
+            ...(req.specialist_id ? { specialist_id: req.specialist_id } : { specialist_id: null }),
           }),
         }],
       });

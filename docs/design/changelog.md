@@ -2,6 +2,15 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 轻量配置驱动「专项幕僚」：大秘书点将与侧栏直连两用合一（#189 / PD-05，2026-12-04）
+更新 §办1.5、§触6.5（同步更新 `tech/02-protocol.md`、`tech/04-schema.md`）：
+- **声明式配置与安全放宽守卫（`config/specialists.yaml`）**：新增 `hub/src/config/specialists.ts` 与 `hub/seed/config/specialists.yaml`，接入 `SCHEMAS`、`FORM_SPECS`（支持 `optionsFrom: "mcp_servers"` 与 3 步向导，设置页开箱呈现图形表单）、`load.ts`、`seed.ts`（预建 `agent-home/specialists/`）与 `widening.ts`。角色支持 `id`、`name`、`description`、`instructions`（内联文本或 `agent-home/specialists/<id>.md` 单级相对路径，硬拦截 `..`、绝对路径、反斜杠、非 `.md` 与 symlink 逃逸，上限 64 KiB）、`domain`（默认 `work`）、`readonly`（默认 `true`）、可选 `agent` / `tier` / `mcp_servers`（默认 `[]`）/`enabled`（默认 `true`）。新增/修改/重启用角色时，凡将 `readonly` 设为 `false` 或将 `domain` 放宽为 `personal`，均触发 409 `need_ack` 二次确认与管理群通知。
+- **两用合一运行时（零新 Agent Loop，AR-03/AR-04）**：
+  - **大秘书点将**：`hub/src/runner/prompt.ts` `liveTasksSection` 注入已启用的专项幕僚清单（`others` 严格返回空串，`system` 或共享场所隐藏 `personal` 角色）；`hub/src/tools/tasks.ts` `task_start` 新增可选 `specialist` 参数，校验存在与启用、阻止共享场所点将 `personal` 角色或把 `work` 角色挂到私人事项、将 `instructions` 注入任务 `context`、对 `readonly: true` 强制锁死 `permission: "strict"` 并在节点工具层（`hub/src/tasks/tools.ts`）拦非只读工具、按 `mcp_servers` 白名单过滤外部 MCP（`hub/src/runner/mcp-inject.ts`，只读模式同步剔除 `write_capable` 服务），完工后复用 #186 闭环自动回告主对话。
+  - **侧栏直连对话**：协议纯加法扩展 `Thread.specialist_id`、`ThreadCreateReq.specialist_id`、`OptionsFrom.mcp_servers` 及 SQLite v4 迁移（`ALTER TABLE threads ADD COLUMN specialist_id TEXT`）；`hub/src/api/writes.ts` 校验 `specialist_id` 并锁定 `domain`；`hub/src/api/auto-title.ts` 跳过专项线程防误改标题与域；`hub/src/dispatch.ts`、`hub/src/runner/prompt.ts`、`hub/src/tools/{registry,builtin,kb}.ts`、`hub/src/ledgers/tools.ts` 与 `hub/src/runner/agy-permission.ts` 协同实施角色指令注入、可选 `tier` 路由、缺失/禁用 fail-closed、`work` 域严格隔离 `self/practice.md` / `VOICE.md` / `USER.md` / `MEMORY.md` / 个人 `learned` / 个人知识库与时间线，以及 `readonly: true` 双层只读工具与 MCP 白名单约束。
+- **客户端极轻呈现**：`clients/web/src/lib/sidebar-topology.ts`、`WorkbenchSidebar.tsx`、`App.tsx` 与 `ChatView.tsx` 复用 `GET /api/v1/config/specialists.yaml/form` 与 `onOpenSettings('config', { configFile: 'specialists.yaml' })`，在对话侧栏新增可折叠「专项幕僚」分区与安静的「+ 新建专项角色」入口（专项直连线程归入本分区、不混入「话题与主线」），会话顶栏显示角色徽标、只读/可写与工作域/私人域提示条，严守零原始 HTML 与 PD-02 称谓规范。
+- **零默认放宽核对**：默认只读且工作域隔离，未放宽任何既有权限、L2 外发审批或密钥只写不读底线。
+
 ### 私聊自动起草回复与飞书 2.0 分拣提醒交互卡片（#164，2026-12-04）
 更新 §读2.1、§读2.2、§读2.4：
 - **放开飞书私聊（`feishu:p2p`）自动起草回复**：

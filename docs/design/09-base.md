@@ -217,7 +217,8 @@ always-on agent 并不是一直在跑。它大部分时间在睡觉，被事件�
 | `request_approval`（L2） | ✓ | ✓ | 仅 known |
 | `send`（L2，走审批） | ✓ | ✓ | ✗ |
 | `feishu_chats`、`feishu_read`（L0） | ✓ | ✓ | ✗ |
-| `task_start`、`task_list`、`task_cancel`、`task_reply` | ✓ | ✓ | ✗ |
+| `task_list`（L0，只读，#186） | ✓ | ✓（排除 `lens` 与私人事项） | ✗ |
+| `task_start`、`task_steer`、`task_stop`、`task_cancel`（L1，#186 / PD-04） | ✓（`task_steer` 不可代答/拒掉权限与提问卡） | ✗（防止定时/回告唤醒递归派活死循环） | ✗ |
 | `followup_set`、`followup_list`、`followup_cancel` | ✓ | ✓ | ✗ |
 | `matter_open`、`matter_link`、`matter_events`、`matter_note`、`matter_list`、`matter_regroup`、`matter_review`、`matter_close`、`event_update` | ✓ | ✓ | ✗ |
 | `person_lookup`、`person_path`、`person_relate` | ✓ | 按 §读5.1 | ✗ |

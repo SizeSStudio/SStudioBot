@@ -3,10 +3,10 @@
 //   column → zod → guards → gate (L2 writes an approval and returns at once) → side effect count → exec → redact → run_items.
 // Every failure becomes an `error: …` string for the model; nothing is thrown at the runner.
 import type { z } from "zod";
-import type { Db } from "../db/db.ts";
+import type { Db, Row } from "../db/db.ts";
 import type { Home } from "../home.ts";
 import { privacyCol, type Col, type TurnContext } from "../turn.ts";
-import type { ExecRes } from "../../../protocol/node/hello.ts";
+import type { ExecRes, Hello } from "../../../protocol/node/hello.ts";
 import type { KbCapability } from "../../../protocol/node/kb.ts";
 import type { CommitChecker } from "../commit-check.ts";
 import { submitApproval, type ApprovalSpec } from "../approvals.ts";
@@ -31,9 +31,42 @@ export interface KbNodeTransport {
   request(device: string, method: "POST", path: string, body: unknown, timeoutMs?: number): Promise<{ status: number; body?: unknown }>;
 }
 
+/** The task engine subset main-agent task_* tools need (tasks/engine.ts implements it). */
+export interface TaskToolEngine {
+  start(o: {
+    goal: string;
+    context?: string;
+    node?: string;
+    agent?: string;
+    repo?: string;
+    cwd?: string;
+    mode?: string;
+    origin_lane?: string;
+    origin_turn?: TurnContext;
+    permission?: "strict" | "workspace-auto";
+    matter_id?: number;
+  }): Row;
+  steer(
+    id: string,
+    text: string,
+    o?: { device_id?: string; source?: string; msg_id?: string; refuseWaiting?: boolean },
+  ): Promise<{ applied: boolean; queued: boolean }>;
+  stopTurn(id: string): Promise<Row>;
+  cancel(id: string): Promise<Row>;
+}
+
+/** Read-only node presence subset task_* tools and liveTasksSection need (tasks/nodes.ts implements it). */
+export interface TaskNodeView {
+  online(device: string): boolean;
+  acceptsWork(device: string): boolean;
+  helloOf(device: string): Hello | undefined;
+  name(device: string): string;
+  defaultNode(): string;
+}
+
 export interface ToolCtx {
   db: Db; h: Home; run_id: string; lane: string; src: string; col: Col; turn: TurnContext;
-  node?: NodeClient; kbNodes?: KbNodeTransport; signal?: AbortSignal; call_id?: string;
+  node?: NodeClient; kbNodes?: KbNodeTransport; tasks?: TaskToolEngine; taskNodes?: TaskNodeView; signal?: AbortSignal; call_id?: string;
   /** replies queued by this run (the dispatcher sends the final text only when there were none) */
   replies: number;
   /** §底3.4: the others column's commitment check; missing = every reply there goes to approval (fail closed) */

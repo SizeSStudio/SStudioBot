@@ -10,7 +10,7 @@ import { disagreementCount, disputeOf, sideLabel, type Side } from '../../../sha
 import { selfKind } from '../../../shared/src/w5/labels.ts'
 import { Icon } from '../lib/icons.tsx'
 import { fmtTime } from '../lib/runtime.tsx'
-import type { InspectorSelection } from '../lib/workbench.ts'
+import type { InspectorEntitySelection, InspectorSelection } from '../lib/workbench.ts'
 
 export type DisagreementsData = z.infer<typeof DisagreementsResSchema>
 
@@ -18,7 +18,7 @@ export type DisagreementsData = z.infer<typeof DisagreementsResSchema>
 export function refToInspectorSelection(ref: string): InspectorSelection {
   const m = ref.trim().match(/^(matter|task|event|approval|crosscheck|reading|outlook|review|self_item|proposal):(\S+)$/)
   if (!m) return null
-  const kind = m[1] as NonNullable<InspectorSelection>['kind']
+  const kind = m[1] as InspectorEntitySelection['kind']
   const id = m[2]!
   return { kind, id }
 }

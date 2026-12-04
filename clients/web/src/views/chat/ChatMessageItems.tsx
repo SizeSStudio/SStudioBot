@@ -7,7 +7,9 @@ import { actions, conn } from '../../conn/client.ts'
 import { fmtBytes } from '../../components/chat/attachments.ts'
 import { Icon } from '../../lib/icons.tsx'
 import { fmtTime } from '../../lib/runtime.tsx'
+import type { InspectorSelection } from '../../lib/workbench.ts'
 import { Markdown } from '../../render/Markdown.tsx'
+import { isHtmlArtifact } from '../../shell/inspector/artifact-helpers.ts'
 
 export function CopyButton({ text, label = '复制' }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false)
@@ -101,7 +103,13 @@ export function LiveStreamBubble({ text }: { text: string }) {
   )
 }
 
-export function UserMessage({ input }: { input: Input }) {
+export function UserMessage({
+  input,
+  onSelect,
+}: {
+  input: Input
+  onSelect?: (sel: InspectorSelection) => void
+}) {
   const text = input.text ?? ''
   const attachments = input.attachments ?? []
   const isOptimistic = input.id.startsWith('op:')
@@ -111,16 +119,46 @@ export function UserMessage({ input }: { input: Input }) {
     <div data-testid={`msg-user-${input.id}`} className="group flex flex-col items-end my-2.5">
       {attachments.length > 0 ? (
         <div className="mb-1.5 flex flex-wrap justify-end gap-1.5 max-w-[78%]">
-          {attachments.map((att, idx) => (
-            <span
-              key={`${att.name}-${idx}`}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--ink-secondary)] shadow-[var(--shadow-sm)]"
-            >
-              <Icon name={att.mime.startsWith('image/') ? 'image' : 'file'} size={12} className="text-[var(--accent)]" />
-              <span className="truncate max-w-[180px] text-[var(--ink-primary)]">{att.name}</span>
-              <span className="text-xs text-[var(--ink-tertiary)] ut-num">{fmtBytes(att.size)}</span>
-            </span>
-          ))}
+          {attachments.map((att, idx) => {
+            const canPreview = Boolean(att.blob_ref && onSelect && !isHtmlArtifact(att.name, att.mime))
+            const iconName = att.mime.startsWith('image/') ? 'image' : 'file'
+            if (canPreview) {
+              return (
+                <button
+                  key={`${att.name}-${idx}`}
+                  type="button"
+                  data-testid={`user-attachment-${input.id}-${idx}`}
+                  title={`在右栏预览 ${att.name}`}
+                  onClick={() =>
+                    onSelect!({
+                      kind: 'artifact',
+                      id: `att:${input.id}:${idx}`,
+                      name: att.name,
+                      mime: att.mime,
+                      size: att.size,
+                      blobRef: att.blob_ref,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--ink-secondary)] shadow-[var(--shadow-sm)] hover:border-[var(--accent)]/45 hover:bg-[var(--bg-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] transition-colors cursor-pointer"
+                >
+                  <Icon name={iconName} size={12} className="text-[var(--accent)] shrink-0" />
+                  <span className="truncate max-w-[180px] text-[var(--ink-primary)] font-medium">{att.name}</span>
+                  <span className="text-xs text-[var(--ink-tertiary)] ut-num shrink-0">{fmtBytes(att.size)}</span>
+                </button>
+              )
+            }
+            return (
+              <span
+                key={`${att.name}-${idx}`}
+                data-testid={`user-attachment-static-${input.id}-${idx}`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--ink-secondary)] shadow-[var(--shadow-sm)]"
+              >
+                <Icon name={iconName} size={12} className="text-[var(--accent)] shrink-0" />
+                <span className="truncate max-w-[180px] text-[var(--ink-primary)]">{att.name}</span>
+                <span className="text-xs text-[var(--ink-tertiary)] ut-num shrink-0">{fmtBytes(att.size)}</span>
+              </span>
+            )
+          })}
         </div>
       ) : null}
       <div

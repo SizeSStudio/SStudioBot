@@ -6,13 +6,20 @@ import { classifyLink } from '../../../../shared/src/render/links.ts'
 import { decodeText, DIFF_MAX, shaOf, splitDiff } from '../../../../shared/src/task/diff.ts'
 import { can, isEnded, steerHint, steerOutcome, taskLine } from '../../../../shared/src/task/status.ts'
 import { useEntity, useList, useTimeline } from '../../store/hooks.ts'
+import { fmtBytes } from '../../components/chat/attachments.ts'
 import { Icon } from '../../lib/icons.tsx'
 import { TaskStepsCard } from '../../components/TaskStepsCard.tsx'
 import { fmtTime, RefusalBanner, useTarget } from '../../lib/runtime.tsx'
 import { displayExecutorHost, isLocalOnlyNodes } from '../../lib/task-capsule.ts'
 import type { InspectorSelection } from '../../lib/workbench.ts'
 import { DiffView } from '../../render/DiffView.tsx'
+import { HtmlArtifactBar } from '../../views/chat/ChatMessageItems.tsx'
 import { useLinkGate } from '../LinkGate.tsx'
+import {
+  artifactModeLabel,
+  classifyArtifact,
+  extractTaskArtifacts,
+} from './artifact-helpers.ts'
 import { SectionLabel } from './SectionLabel.tsx'
 
 export function TaskInspector({ id, onSelect }: { id: string; onSelect: (sel: InspectorSelection) => void }) {
@@ -49,6 +56,10 @@ export function TaskInspector({ id, onSelect }: { id: string; onSelect: (sel: In
   }, [diffSha])
 
   const parsedDiff = useMemo(() => (diffText ? splitDiff(diffText) : null), [diffText])
+  const taskArtifacts = useMemo(
+    () => (task ? extractTaskArtifacts(task, rows) : []),
+    [task, rows],
+  )
 
   if (!task) return <div className="p-4 text-xs text-[var(--ink-tertiary)]">未找到任务 #{id}</div>
 
@@ -269,7 +280,32 @@ export function TaskInspector({ id, onSelect }: { id: string; onSelect: (sel: In
       {/* Diff */}
       {task.diff_blob || parsedDiff ? (
         <div>
-          <SectionLabel>代码改动</SectionLabel>
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <div className="text-xs font-medium text-[var(--ink-tertiary)] tracking-wide uppercase">代码改动</div>
+            <button
+              type="button"
+              data-testid="task-diff-preview-btn"
+              onClick={() =>
+                onSelect({
+                  kind: 'artifact',
+                  id: `task-diff:${task.id}`,
+                  name: `代码改动 · ${task.id.slice(0, 8)}.diff`,
+                  mime: 'text/x-diff',
+                  size:
+                    task.diff_blob?.size ??
+                    (diffText ? new TextEncoder().encode(diffText).byteLength : undefined),
+                  blobRef: task.diff_blob?.ref,
+                  contentKind: 'diff',
+                  inlineText: diffText ?? undefined,
+                  backTo: { kind: 'task', id: task.id },
+                })
+              }
+              className="ut-btn-ghost px-2 py-0.5 text-xs inline-flex items-center gap-1 text-[var(--accent)] shrink-0"
+            >
+              <Icon name="inspector" size={12} />
+              <span>在预览中展开</span>
+            </button>
+          </div>
           {loadingDiff ? (
             <div className="text-xs text-[var(--ink-tertiary)] py-2">正在拉取差异…</div>
           ) : diffErr ? (
@@ -277,6 +313,56 @@ export function TaskInspector({ id, onSelect }: { id: string; onSelect: (sel: In
           ) : parsedDiff ? (
             <DiffView diff={parsedDiff} />
           ) : null}
+        </div>
+      ) : null}
+
+      {/* Task Artifacts (Markdown / text / code / safe images in right-pane ArtifactInspector; HTML strictly external) */}
+      {taskArtifacts.length > 0 ? (
+        <div data-testid="task-artifacts">
+          <SectionLabel>任务产出 ({taskArtifacts.length})</SectionLabel>
+          <div className="flex flex-col gap-1.5">
+            {taskArtifacts.map((entry, idx) => {
+              if (entry.kind === 'html') {
+                return <HtmlArtifactBar key={entry.id} item={entry.item} />
+              }
+              const cls = classifyArtifact({
+                name: entry.artifact.name,
+                mime: entry.artifact.mime,
+                contentKind: entry.artifact.contentKind,
+              })
+              const iconName =
+                cls.mode === 'image'
+                  ? 'image'
+                  : cls.mode === 'diff'
+                    ? 'git'
+                    : cls.mode === 'code'
+                      ? 'terminal'
+                      : cls.mode === 'blocked_svg'
+                        ? 'shield'
+                        : 'file'
+              return (
+                <button
+                  key={entry.artifact.id}
+                  type="button"
+                  data-testid={`task-artifact-${idx}`}
+                  onClick={() => onSelect(entry.artifact)}
+                  className="w-full px-2.5 py-2 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)]/45 hover:bg-[var(--bg-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] transition-colors text-left flex items-center gap-2 text-xs"
+                >
+                  <Icon name={iconName} size={13} className="text-[var(--accent)] shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-[var(--ink-primary)]">{entry.artifact.name}</div>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--ink-tertiary)]">
+                      <span>{artifactModeLabel(cls)}</span>
+                      {typeof entry.artifact.size === 'number' && entry.artifact.size > 0 ? (
+                        <span className="ut-num">· {fmtBytes(entry.artifact.size)}</span>
+                      ) : null}
+                    </div>
+                  </div>
+                  <Icon name="chevron" size={12} className="text-[var(--ink-tertiary)] shrink-0" />
+                </button>
+              )
+            })}
+          </div>
         </div>
       ) : null}
 

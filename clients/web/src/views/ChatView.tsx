@@ -731,6 +731,7 @@ export function ChatView({
         onExecuteSlash={executeSlash}
         onSend={() => void send()}
         onOpenSettings={onOpenSettings}
+        specialists={specialists}
       />
     </div>
   )

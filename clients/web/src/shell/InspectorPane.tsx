@@ -4,6 +4,7 @@ import { TraceInspector } from '../components/ActionTracePanel.tsx'
 import { ApprovalCard } from '../components/ApprovalCard.tsx'
 import { Icon } from '../lib/icons.tsx'
 import type { InspectorSelection, NavTab, OpenSettingsHandler } from '../lib/workbench.ts'
+import { ArtifactInspector } from './inspector/ArtifactInspector.tsx'
 import { DefaultFocusSummary } from './inspector/DefaultFocusSummary.tsx'
 import { EventInspector } from './inspector/EventInspector.tsx'
 import { MatterInspector } from './inspector/MatterInspector.tsx'
@@ -26,6 +27,7 @@ const SELECTION_TITLES: Record<NonNullable<InspectorSelection>['kind'], string> 
   self_item: '觉察项详情',
   proposal: '提案详情',
   trace: '行为轨迹详情',
+  artifact: '交付物预览',
 }
 
 export function InspectorPane({
@@ -114,6 +116,8 @@ export function InspectorPane({
           <ProposalInspector id={selection.id} />
         ) : selection.kind === 'trace' ? (
           <TraceInspector id={selection.id} onSelect={onSelect} onOpenSettings={onOpenSettings} />
+        ) : selection.kind === 'artifact' ? (
+          <ArtifactInspector artifact={selection} onSelect={onSelect} />
         ) : selection.kind === 'crosscheck' || selection.kind === 'reading' || selection.kind === 'outlook' || selection.kind === 'review' ? (
           <ReflectInspector kind={selection.kind} id={selection.id} onSelect={onSelect} />
         ) : (

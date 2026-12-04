@@ -6,7 +6,7 @@
 // - Untrusted text stays plain text only; callers render via React text nodes, never raw HTML.
 import type { Body, Crosscheck, Outlook, Reading } from '../../../../protocol/api/entities.ts'
 import type { LifeLine } from '../../../../protocol/api/ledgers.ts'
-import type { InspectorSelection } from './workbench.ts'
+import type { InspectorEntitySelection, InspectorSelection } from './workbench.ts'
 
 export const REFLECT_COMPARE_DATE_KEY = 'ut.reflectCompareDate'
 export const REFLECT_NAVIGATE_EVENT = 'ut:navigate'
@@ -200,7 +200,7 @@ export function parseTimelineRef(ref: string | null | undefined): InspectorSelec
     .match(/^(matter|task|approval|outlook|review|event|reading|crosscheck):(\S+)$/)
   if (!m) return null
   return {
-    kind: m[1] as NonNullable<InspectorSelection>['kind'],
+    kind: m[1] as InspectorEntitySelection['kind'],
     id: m[2]!,
   }
 }

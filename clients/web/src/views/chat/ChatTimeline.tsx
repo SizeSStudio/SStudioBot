@@ -221,7 +221,7 @@ export function ChatTimeline({
               }
               const row = seg.row
               if (row.entity === 'input') {
-                return <UserMessage key={`in-${row.id}`} input={row.rec.data as Input} />
+                return <UserMessage key={`in-${row.id}`} input={row.rec.data as Input} onSelect={onSelect} />
               }
               if (row.entity === 'item') {
                 const it = row.rec.data as Item

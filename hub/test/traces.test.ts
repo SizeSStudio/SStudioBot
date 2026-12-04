@@ -64,7 +64,7 @@ const mkReq = (method: Req["method"], path: string, query?: Record<string, strin
 test("v3 migration creates action_traces STRICT table + indexes and cleanupDaily prunes rows >30 days", async () => {
   const { db } = await ambientHome("traces-schema");
   const ver = db.one<{ user_version: number }>("PRAGMA user_version")!.user_version;
-  assert.equal(ver, 3);
+  assert.ok(ver >= 3, `expected user_version >= 3, got ${ver}`);
   const idx = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='action_traces'").map((r) => r.name);
   assert.ok(idx.includes("action_traces_ts"));
   assert.ok(idx.includes("action_traces_trace"));

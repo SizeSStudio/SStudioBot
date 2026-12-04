@@ -39,6 +39,28 @@ export interface PermissionEnv {
   trace?: { db: Db; traceId: string; runId?: string };
 }
 
+/** #189 (PD-05): per-lane specialist runtime guard policy enforced for native agy tools without touching agy-acp.ts. */
+export interface SpecialistLanePolicy {
+  id: string;
+  domain: "work" | "personal";
+  readonly: boolean;
+  allowedMcpIds: ReadonlySet<string>;
+}
+
+const specialistLanePolicies = new Map<string, SpecialistLanePolicy>();
+
+export function setSpecialistLanePolicy(lane: string, policy: SpecialistLanePolicy): void {
+  specialistLanePolicies.set(lane, policy);
+}
+
+export function clearSpecialistLanePolicy(lane: string): void {
+  specialistLanePolicies.delete(lane);
+}
+
+export function getSpecialistLanePolicy(lane: string): SpecialistLanePolicy | undefined {
+  return specialistLanePolicies.get(lane);
+}
+
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const rawCommandOf = (r: NativeRequest): string => {
   const ri = (r.rawInput ?? {}) as Record<string, unknown>;
@@ -104,7 +126,13 @@ const MCP_WRITE = /(^|[_\-.:\s])(send|post|reply|comment|create|update|delete|re
 const MCP_TITLE = /^(?:run\s+)?mcp\s+tool\s+([\w:./-]+)|^mcp__?([\w:./-]+)/i;
 const SELF_CMD_RE = /(?:^|[\s"'`/])(?:self\/|self\.ya?ml\b|private\/body(?:\/|$)|agent-home\/self(?:\/|$))/;
 
-function parseExternalMcp(r: NativeRequest, env: PermissionEnv): { mcpName: string; metaServer: string } | null {
+const COLON_NON_MCP_PREFIX = new Set(["http", "https", "file", "data", "mailto"]);
+
+function parseExternalMcp(
+  r: NativeRequest,
+  env: PermissionEnv,
+  specialist?: SpecialistLanePolicy,
+): { mcpName: string; metaServer: string } | null {
   const metaServer = typeof r.meta?.serverName === "string"
     ? r.meta.serverName.trim()
     : typeof r.meta?.server === "string"
@@ -118,8 +146,11 @@ function parseExternalMcp(r: NativeRequest, env: PermissionEnv): { mcpName: stri
   if (colon) {
     const prefix = colon[1]!.toLowerCase();
     const known = (env.allowedSystemMcpIds && [...env.allowedSystemMcpIds].some((id) => id.toLowerCase() === prefix))
-      || (env.writeCapableMcpIds && [...env.writeCapableMcpIds].some((id) => id.toLowerCase() === prefix));
-    if (known || r.kind === "other" || !r.kind) return { mcpName: trimmed, metaServer: "" };
+      || (env.writeCapableMcpIds && [...env.writeCapableMcpIds].some((id) => id.toLowerCase() === prefix))
+      || (specialist?.allowedMcpIds && [...specialist.allowedMcpIds].some((id) => id.toLowerCase() === prefix));
+    if (known || r.kind === "other" || !r.kind || (specialist && !COLON_NON_MCP_PREFIX.has(prefix))) {
+      return { mcpName: trimmed, metaServer: "" };
+    }
   }
   return null;
 }
@@ -168,9 +199,15 @@ function writesOutside(cmd: string, ws: string): boolean {
  * content fields (`content`, `new_string`, `old_string`, `replacement`, `text`). The lane workspace lives under the
  * home (pi/agy-lanes/…), so it is masked before the state layer looks; the hard red line sees real paths first.
  */
-function guardNative(r: NativeRequest, env: PermissionEnv, paths: string[]): GuardVerdict | undefined {
+function guardNative(
+  r: NativeRequest,
+  env: PermissionEnv,
+  paths: string[],
+  specialist?: SpecialistLanePolicy,
+): GuardVerdict | undefined {
   const mask = (s: string) => s.split(env.workspaceDir).join("<workspace>");
-  const pc = privacyCol(env.col, env.lane);
+  const basePc = privacyCol(env.col, env.lane);
+  const pc = specialist?.domain === "work" && basePc === "typed" ? "system" : basePc;
   const shared = pc !== env.col;
   const ownerRead = pc === "typed";
   const agentHome = join(env.sbotHome, "agent-home");
@@ -308,13 +345,61 @@ function classifyNativeCore(r: NativeRequest, env: PermissionEnv): Verdict {
   if (env.col === "others") return { act: "deny", why: "他人会话与外部群起草不可使用原生工具" };
 
   const ws = env.workspaceDir;
+  const specialist = getSpecialistLanePolicy(env.lane);
   const paths = pathsOf(r, ws);
-  const guard = guardNative(r, env, paths);
+  const guard = guardNative(r, env, paths, specialist);
   const kind = r.kind;
-  const parsedMcp = parseExternalMcp(r, env);
+  const parsedMcp = parseExternalMcp(r, env, specialist);
   const mcpName = parsedMcp?.mcpName ?? "";
   const metaServer = parsedMcp?.metaServer ?? "";
   const reading = kind === "read" || kind === "search" || kind === "fetch" || kind === "think";
+
+  // #189 (PD-05): Active specialist direct-chat lane enforcement (readonly + work-domain self/ isolation + MCP allowlist)
+  if (specialist && env.col === "typed") {
+    if (guard) return { act: "deny", why: guard.reason };
+    const fullSpec = `${r.title}\n${JSON.stringify(r.rawInput ?? "")}`;
+    if (specialist.readonly) {
+      if (/bypass[\s_-]*sandbox/i.test(fullSpec)) {
+        return { act: "deny", why: "当前专项幕僚处于只读模式，不可绕过沙箱或执行写操作" };
+      }
+      if (parsedMcp) {
+        const markedWrite = Boolean(matchMcpServerId(mcpName, metaServer, env.writeCapableMcpIds));
+        const allowedId = matchMcpServerId(mcpName, metaServer, specialist.allowedMcpIds);
+        const action = mcpActionPart(mcpName, allowedId);
+        if (allowedId && !markedWrite && !MCP_WRITE.test(action)) {
+          return { act: "allow", why: `专项幕僚只读白名单 MCP（${allowedId}）` };
+        }
+        return {
+          act: "deny",
+          why: `当前专项幕僚处于只读模式，外部 MCP「${mcpName || metaServer}」不在白名单或涉及写入操作`,
+        };
+      }
+      if (reading) return { act: "allow", why: "专项幕僚只读原生工具" };
+      if (kind === "execute") {
+        const cmd = commandOf(r).trim();
+        if (!cmd) return { act: "deny", why: "当前专项幕僚处于只读模式，不可执行空命令" };
+        const hit = DANGER.find(([re]) => re.test(cmd));
+        if (hit) return { act: "deny", why: `当前专项幕僚处于只读模式，禁止危险命令（${hit[1]}）` };
+        if (writesOutside(cmd, ws)) return { act: "deny", why: "当前专项幕僚处于只读模式，禁止写文件或重定向" };
+        if (isReadOnlyCommand(cmd)) return { act: "allow", why: "专项幕僚只读命令" };
+        return { act: "deny", why: "当前专项幕僚处于只读模式，仅允许只读命令与审校分析" };
+      }
+      return {
+        act: "deny",
+        why: `当前专项幕僚处于只读模式，不允许 ${kind || "写"} 操作（如需放宽请在设置中修改 specialists.yaml 并确认）`,
+      };
+    }
+    // Non-readonly specialist: still enforce explicit MCP allowlist (never widen beyond specialist.mcp_servers)
+    if (parsedMcp) {
+      const allowedId = matchMcpServerId(mcpName, metaServer, specialist.allowedMcpIds);
+      if (!allowedId) {
+        return {
+          act: "deny",
+          why: `外部 MCP「${mcpName || metaServer}」未列入当前专项幕僚的 mcp_servers 白名单`,
+        };
+      }
+    }
+  }
 
   // Tier 2 (system / job@): fail-fast read-only layer — NEVER downgrade to a hanging approval card
   if (env.col === "system") {

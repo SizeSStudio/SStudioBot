@@ -6,7 +6,7 @@ import { z } from "zod";
 export const FieldType = z.enum(["text", "number", "bool", "select", "segment", "time", "duration", "tags", "multiselect", "picker", "kv", "group", "list", "map"]);
 export type FieldType = z.infer<typeof FieldType>;
 /** where a picker's choices come from: FormContext.options, except `endpoints`, which is read from the form being edited */
-export const OptionsFrom = z.enum(["chats", "repos", "plugins", "plugin_secrets", "secrets", "persons", "places", "endpoints", "nodes", "push_cats"]);
+export const OptionsFrom = z.enum(["chats", "repos", "plugins", "plugin_secrets", "secrets", "persons", "places", "endpoints", "nodes", "push_cats", "mcp_servers"]);
 export type OptionsFrom = z.infer<typeof OptionsFrom>;
 export const Scalar = z.union([z.string(), z.number(), z.boolean()]);
 export type Scalar = z.infer<typeof Scalar>;

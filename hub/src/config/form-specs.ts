@@ -618,4 +618,107 @@ export const FORM_SPECS: Record<string, FormSpec> = {
       },
     ],
   },
+
+  "specialists.yaml": {
+    file: "specialists.yaml",
+    title: "专项幕僚",
+    summary: "声明式定义常驻专项角色（如合规审计官、文章审校官）。既支持主对话里大秘书点将派后台任务，也可在左侧栏直连对话；默认工作域且只读，严守 self/ 隔离与 L2 审批红线。",
+    sections: [
+      {
+        title: "专项角色列表",
+        help: "新增默认（只读 + 工作域）角色可直接保存；关闭只读限制（允许修改文件）或放宽至私人域会要求二次确认并通知管理出口。",
+        fields: [{
+          key: "specialists",
+          type: "list",
+          label: "专项幕僚",
+          identity: "id",
+          removable: true,
+          titleFrom: "name",
+          inline: ["enabled", "readonly"],
+          add: {
+            label: "新建专项角色",
+            suggestKey: ["id"],
+            defaults: { enabled: true, domain: "work", readonly: true },
+            steps: [
+              { title: "角色身份", help: "给这位专项幕僚起一个简短标识与显示名称，并用一句话写清何时找它。", fields: ["id", "name", "description"] },
+              { title: "审校清单与规范", help: "直接填写角色人设、审校清单和输出格式，或填 agent-home/specialists/<id>.md 引用文件。", fields: ["instructions"] },
+              { title: "权限与执行偏好", help: "默认只读 + 工作域（隔离 self/ 与私生活）；按需指定执行器、档位与外部 MCP 白名单。", fields: ["domain", "readonly", "agent", "tier", "mcp_servers"] },
+            ],
+          },
+          fields: [
+            bool("enabled", "启用", "关闭后大秘书不会点将它，左侧栏也不再显示，已有配置仍保留。默认开。", { default: true }),
+            text("id", "角色标识", "用来识别该角色与大秘书点将（task_start 传 specialist），建好后不能改。", {
+              required: true,
+              createOnly: true,
+              placeholder: "compliance-auditor",
+              patternHint: "小写字母开头，可用字母、数字、_ 和 -，2～32 个字符",
+            }),
+            text("name", "显示名称", "侧栏与对话顶栏展示的名称，如「合规审计官」「文章审校官」。", {
+              required: true,
+              placeholder: "合规审计官",
+            }),
+            text("description", "一句话职责", "供主 Agent 判断何时点将，也用于直连会话简介。", {
+              required: true,
+              placeholder: "审校对外材料与合同条款，按风险等级给出修订建议",
+            }),
+            text("instructions", "角色规范与审校清单", "支持直接填写完整提示词/清单，或填写指向 agent-home/specialists/<id>.md 的安全相对路径（严禁 .. 跨目录）。", {
+              required: true,
+              placeholder: "agent-home/specialists/compliance-auditor.md",
+            }),
+            {
+              key: "domain",
+              type: "segment",
+              label: "作用域",
+              help: "默认工作域：严格隔离 self/、命盘、私人 VOICE.md 与个人记忆；切到私人域会触发二次确认。",
+              default: "work",
+              options: [
+                { value: "work", label: "工作域（默认）" },
+                { value: "personal", label: "私人域" },
+              ],
+              widen: { when: "up", rank: ["work", "personal"], note: "放宽到私人域后，该角色直连会话将可访问 self/ 与私人记忆。" },
+            },
+            bool("readonly", "只读保护", "默认开启：审校/审计类任务仅限只读检查，不可修改文件或提交代码；关闭后允许写操作，需要二次确认。", {
+              default: true,
+              widen: { when: "off", note: "关闭只读保护后，该专项角色将允许修改文件或执行写操作。" },
+            }),
+            {
+              key: "agent",
+              type: "select",
+              label: "默认执行器",
+              help: "大秘书点将派后台任务时的默认节点执行器；留空或选「自动」按全局路由。",
+              options: [
+                { value: "auto", label: "自动（按全局配置）" },
+                { value: "agy", label: "Antigravity (agy)" },
+                { value: "claude", label: "Claude Code (claude)" },
+                { value: "codex", label: "Codex (codex)" },
+                { value: "pi", label: "Pi (pi)" },
+              ],
+            },
+            {
+              key: "tier",
+              type: "select",
+              label: "直连模型档位",
+              help: "侧栏直连对话时默认使用的模型档位；留空走默认总控档。",
+              advanced: true,
+              options: [
+                { value: "chat", label: "总控 (chat)" },
+                { value: "work", label: "执行 (work)" },
+                { value: "light", label: "读取 (light)" },
+                { value: "expert", label: "专家 (expert)" },
+              ],
+            },
+            {
+              key: "mcp_servers",
+              type: "tags",
+              label: "允许的外部 MCP 白名单",
+              help: "留空表示不挂载外部 MCP（最小权限）；填写 mcp.yaml 中的服务名后仅下发所选服务（只读模式下仍自动过滤可写 MCP）。",
+              optionsFrom: "mcp_servers",
+              placeholder: "选择或输入 mcp.yaml 服务名后按回车",
+              advanced: true,
+            },
+          ],
+        }],
+      },
+    ],
+  },
 };

@@ -70,6 +70,13 @@ export interface CompileMcpOpts {
   ownSecretNames?: ReadonlySet<string>;
   /** Optional native MCP server names detected on host (key names only, never values). */
   nativeNames?: ReadonlySet<string>;
+  /**
+   * #189 (PD-05): optional specialist MCP server ID allowlist (case-insensitive).
+   * When provided (even as `[]`), ONLY enabled servers in this list are compiled — never widens.
+   */
+  allowServerIds?: readonly string[];
+  /** #189 (PD-05): when true (readonly specialist), always exclude `write_capable` external MCP servers. */
+  readonlyOnly?: boolean;
 }
 
 /** Map a node/hub agent identifier (`agy`, `claude`, `codex`, `pi`, `acp:<name>`) to an MCP engine key. */
@@ -135,6 +142,9 @@ export function compileMcpBundle(opts: CompileMcpOpts): CompiledMcpBundle {
   }
 
   const isSystemCol = opts.col === "system";
+  const allowSet = opts.allowServerIds !== undefined
+    ? new Set(opts.allowServerIds.map((id) => id.trim().toLowerCase()).filter(Boolean))
+    : undefined;
   const injectUntread = isSystemCol ? true : cfg.inject_untread;
   const servers: ExternalMcpServer[] = [];
   const writeCapableIds: string[] = [];
@@ -149,7 +159,10 @@ export function compileMcpBundle(opts: CompileMcpOpts): CompiledMcpBundle {
     if (!s.enabled) continue;
     // #162 (AR-07): system / job@ turns ONLY receive explicitly job-allowed, non-write-capable external MCPs.
     if (isSystemCol && (!s.allow_in_jobs || s.write_capable)) continue;
+    // #189 (PD-05): readonly specialist tasks never receive write-capable external MCPs.
+    if (opts.readonlyOnly && s.write_capable) continue;
     const lowId = s.id.toLowerCase();
+    if (allowSet !== undefined && !allowSet.has(lowId)) continue;
     if (!MCP_ID_RE.test(s.id) || RESERVED_MCP_IDS.has(lowId) || seen.has(lowId)) continue;
     if (s.engines?.length && !s.engines.includes(opts.engine)) continue;
     // Pi RPC extension only supports stdio MCP servers.
@@ -313,6 +326,8 @@ export function compileMcpForNode(opts: {
   ownToolCount?: number;
   conf?: McpConf;
   ownSecretNames?: ReadonlySet<string>;
+  allowServerIds?: readonly string[];
+  readonlyOnly?: boolean;
 }): CompiledMcpBundle {
   return compileMcpBundle({
     engine: normalizeMcpEngine(opts.agent),
@@ -322,6 +337,8 @@ export function compileMcpForNode(opts: {
     ownToolCount: opts.ownToolCount,
     conf: opts.conf,
     ownSecretNames: opts.ownSecretNames,
+    allowServerIds: opts.allowServerIds,
+    readonlyOnly: opts.readonlyOnly,
   });
 }
 

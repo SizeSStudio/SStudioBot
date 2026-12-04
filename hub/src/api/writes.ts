@@ -15,6 +15,7 @@ import { DeviceRename, InviteReq, type InviteRes } from "../../../protocol/api/d
 import type { Req } from "../../../protocol/frames.ts";
 import type { Db, Row } from "../db/db.ts";
 import { putBlob } from "../blobs.ts";
+import { specialistById } from "../config/load.ts";
 import { choose, decide, editDraft, requestRedraft, retryApproval, snoozeApproval, type Decider, type Refused } from "../approvals.ts";
 import { triggerOutbox } from "../outbox.ts";
 import { ingest, withdraw } from "../inbox.ts";
@@ -85,17 +86,32 @@ export function writeRoutes(d: WriteDeps): { method: Req["method"]; path: string
     // ── threads (§触6.5) ──
     { method: "POST", path: "/api/v1/threads", fn: op("thread.create", (req, c) => {
       const b = parse(ThreadCreateReq, req.body);
-      if (!b) return bad("body: { title?, matter_id?, domain?: work|personal }");
+      if (!b) return bad("body: { title?, matter_id?, domain?: work|personal, specialist_id? }");
       let kind = "general", domain = b.domain ?? "work", title = b.title ?? null;   // ※ a general thread is work unless I say
+      let specialistId: string | null = null;
+      if (b.specialist_id) {
+        const sp = specialistById(b.specialist_id);
+        if (!sp) return bad(`没有找到专项幕僚：${b.specialist_id}`, 404);
+        if (!sp.enabled) return bad(`专项幕僚「${sp.name}」当前已停用`, 409);
+        if (sp.domain === "work" && b.domain === "personal") {
+          return bad(`专项幕僚「${sp.name}」属于工作域，不能创建为私人域对话`, 409);
+        }
+        specialistId = sp.id;
+        domain = sp.domain;
+        title = title ?? sp.name;
+      }
       if (b.matter_id != null) {
         const mt = db.one<{ title: string | null; domain: string | null }>("SELECT title, domain FROM matters WHERE id = ?", b.matter_id);
         if (!mt) return bad("no such matter", 404);
+        if (specialistId && domain === "work" && mt.domain === "personal") {
+          return bad("工作域专项幕僚对话不可关联私人事项", 409);
+        }
         // a personal matter's thread is always personal (§读5.1); work matters may narrow to personal
-        kind = "matter"; domain = mt.domain === "personal" ? "personal" : (b.domain ?? "work"); title = title ?? mt.title;
+        kind = "matter"; domain = mt.domain === "personal" ? "personal" : (specialistId ? domain : (b.domain ?? "work")); title = title ?? mt.title;
       }
       const now = Date.now(), id = newThreadId(now);
-      db.run("INSERT INTO threads(id, lane, kind, domain, title, matter_id, created_by_device, created_at, last_item_at) VALUES (?,?,?,?,?,?,?,?,?)",
-        id, `console:t:${id}`, kind, domain, title, b.matter_id ?? null, c.device_id, now, now);
+      db.run("INSERT INTO threads(id, lane, kind, domain, title, matter_id, specialist_id, created_by_device, created_at, last_item_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        id, `console:t:${id}`, kind, domain, title, b.matter_id ?? null, specialistId, c.device_id, now, now);
       return { status: 200, body: { thread: threadView(db, thread(id)!) } satisfies ThreadRes };
     }) },
 

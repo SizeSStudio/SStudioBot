@@ -10,6 +10,7 @@ import type { HelloRes } from "../../../protocol/node/hello.ts";
 import type { ToolCall, ToolCallRes } from "../../../protocol/node/v1.ts";
 import type { TurnContext } from "../turn.ts";
 import { callTool, toolsFor } from "../tools/registry.ts";
+import { taskSpecialistOf } from "./engine-session.ts";
 import { submitApproval } from "../approvals.ts";
 import { redact, redactDeep } from "../tools/redact.ts";
 import { itemStart } from "../items.ts";
@@ -77,9 +78,11 @@ async function run(db: Db, h: Home, c: NodeCall): Promise<ToolCallRes> {
   }
   const def = toolsFor("system").find((t) => t.name === call.name);
   if (!def) return err(`没有这个工具：${call.name.slice(0, 100)}`);
+  const specialist = task ? taskSpecialistOf(db, String(task.id)) : undefined;
   const turn: TurnContext = originTurn(task) ?? { channel: "outlet:main", surface: "task", lane };
   const out = await callTool(def, call.args, {
     db, h, run_id: runId, lane, src: task ? `system@task:${String(task.id)}` : `system@mcp:${c.device}`, col: "system", turn, replies: 0, call_id: call.tool_call_id,
+    ...(specialist ? { specialist } : {}),
   });
   return out.startsWith("error: ") ? { text: out, is_error: true } : { text: out };
 }

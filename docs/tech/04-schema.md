@@ -556,6 +556,7 @@ CREATE TABLE threads(
   domain TEXT NOT NULL,              -- work|personal；console:main 恒为 personal
   title TEXT,
   matter_id INTEGER, task_id TEXT,
+  specialist_id TEXT,                -- v4 (#189)：可选绑定专项幕僚 ID（specialists.yaml）
   status TEXT NOT NULL DEFAULT 'open', -- open|archived（我收起的，不删）
   pinned INTEGER NOT NULL DEFAULT 0,
   created_by_device TEXT,

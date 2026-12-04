@@ -33,7 +33,7 @@ import { familyIds } from "./matters.ts";
 import { attachMatters, closeMatter, detachMatter, eventAction, mergeMatters, moveEvent, renameMatter, undoOp, type Actor } from "./matter-ops.ts";
 import { VERDICTS, recordCorrection, withdrawCorrection, type Verdict } from "../improve/corrections.ts";
 
-const access = (ctx: ToolCtx) => colAccess(ctx.col, ctx.lane);
+const access = (ctx: ToolCtx) => (ctx.specialist?.domain === "work" && ctx.col === "typed" ? "summary" : colAccess(ctx.col, ctx.lane));
 /** the refusal for owner-level work outside a whole turn, as the tool's answer */
 const wholeOnly = (ctx: ToolCtx, what: string) => { const r = refuseWhole(access(ctx), what); return r ? `error: ${r}` : undefined; };
 const DAY = 86400_000;
@@ -89,8 +89,9 @@ export function registerLedgerTools() {
     }),
     async exec(a, ctx) {
       const now = Date.now(), whole = access(ctx) === "whole";
-      // R1: outside a whole turn, item level only — fewer and shorter lines
-      return timelineText({ from: when(a.from, now - 7 * DAY), to: when(a.to, now, true), kinds: a.kinds, matter: a.matter_id, domain: a.domain, q: a.q,
+      const domain = ctx.specialist?.domain === "work" ? "work" : a.domain;
+      // R1: outside a whole turn, item level only — fewer and shorter lines; work-domain specialist stays strictly in work domain
+      return timelineText({ from: when(a.from, now - 7 * DAY), to: when(a.to, now, true), kinds: a.kinds, matter: a.matter_id, domain, q: a.q,
         limit: whole ? a.limit : Math.min(a.limit, 40) }, whole ? 200 : 80);
     },
   });

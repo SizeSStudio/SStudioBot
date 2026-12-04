@@ -39,6 +39,8 @@ export const Thread = z.object({
   last_item_at: ms.nullable(),
   /** W3: the root of the mainline its matter sits under (along parent_id / merged_into, computed on read, §触6.5) */
   mainline_id: z.number().int().nullable().optional(),
+  /** #189: optional specialist profile id bound to this direct-chat thread (specialists.yaml) */
+  specialist_id: z.string().nullable().optional(),
 });
 export type Thread = z.infer<typeof Thread>;
 

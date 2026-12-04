@@ -2,12 +2,38 @@
 // deterministic 3-section partitioning (Core Entry / Topics & Mainlines / Background Tasks),
 // zero-duplicate task/thread deduplication, 4-state micro status lights, compact relative time,
 // and Inbox-Zero settle persistence. Plain TS so `node --test` verifies everything directly.
+import type { FormPayload } from '../../../../protocol/api/config-form.ts'
 import type { Approval, Run, Task, Thread } from '../../../../protocol/api/entities.ts'
 import { capsuleStage, type CapsuleStage } from './task-capsule.ts'
 
 export const SIDEBAR_TASKS_COLLAPSED_KEY = 'ut.sidebarTasksCollapsed'
+export const SIDEBAR_SPECIALISTS_COLLAPSED_KEY = 'ut.sidebarSpecialistsCollapsed'
 export const SIDEBAR_SETTLED_TASKS_KEY = 'ut.sidebarSettledTasks.v1'
 const MAX_SETTLED_TASK_IDS = 200
+
+export type SpecialistProfile = {
+  id: string
+  name: string
+  description: string
+  domain: 'work' | 'personal'
+  readonly: boolean
+  agent?: string
+  tier?: string
+  mcp_servers: string[]
+  enabled: boolean
+}
+
+export type SidebarSpecialistItem = {
+  specialist: SpecialistProfile
+  /** Latest open direct-chat thread bound to this specialist, if any. */
+  thread: SidebarThreadItem | null
+  /** All open direct-chat threads bound to this specialist (newest first). */
+  threads: SidebarThreadItem[]
+  statusLight: SidebarStatusLight
+  statusTitle: string | null
+  unread: boolean
+  activityTs: number
+}
 
 /** 4 active micro status lights (running pulse / waiting amber / error red / unread blue) + quiet idle. */
 export type SidebarStatusLight = 'running' | 'waiting' | 'error' | 'unread' | 'idle'
@@ -47,6 +73,7 @@ export type SidebarPartitionInput = {
   tasks?: readonly Task[]
   runs?: readonly Run[]
   pendingApprovals?: readonly Approval[]
+  specialists?: readonly SpecialistProfile[]
   readMap?: ReadonlyMap<string, number>
   settledTaskIds?: ReadonlySet<string>
   activeThreadId?: string | null
@@ -59,7 +86,11 @@ export type SidebarPartitionResult = {
   mainThread: SidebarThreadItem | null
   /** Section 1b: Core channels (`feishu:dm:owner`, `feishu:wb:*`, `kind === 'feishu'`, pinned external channels). */
   coreChannels: SidebarThreadItem[]
-  /** Section 2a: Open human <-> main-agent discussion/matter threads (`kind === 'general' | 'matter'`). */
+  /** Section 1.5 (#189): Enabled Specialist Profiles paired with their direct-chat threads. */
+  specialistItems: SidebarSpecialistItem[]
+  /** Open direct-chat threads whose specialist_id is disabled or no longer in specialists.yaml. */
+  orphanSpecialistThreads: SidebarThreadItem[]
+  /** Section 2a: Open human <-> main-agent discussion/matter threads (`kind === 'general' | 'matter'`, excluding specialist direct threads). */
   topicThreads: SidebarThreadItem[]
   /** Section 2b: Settled/archived non-task threads (reversible). */
   archivedThreads: SidebarThreadItem[]
@@ -77,6 +108,49 @@ export type SidebarPartitionResult = {
 
 export function isMainThread(t: Pick<Thread, 'lane'>): boolean {
   return t.lane === 'console:main'
+}
+
+export function isSpecialistThread(t: Pick<Thread, 'specialist_id'>): boolean {
+  return typeof t.specialist_id === 'string' && t.specialist_id.trim().length > 0
+}
+
+/** Parse enabled specialist profiles safely from `GET /api/v1/config/specialists.yaml/form`. */
+export function parseSpecialistsFromForm(
+  payload: Pick<FormPayload, 'values'> | null | undefined,
+  opts: { includeDisabled?: boolean } = {},
+): SpecialistProfile[] {
+  const vals = payload?.values
+  if (!vals || typeof vals !== 'object' || Array.isArray(vals)) return []
+  const rawList = (vals as { specialists?: unknown }).specialists
+  if (!Array.isArray(rawList)) return []
+  const out: SpecialistProfile[] = []
+  const seen = new Set<string>()
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const rec = item as Record<string, unknown>
+    const id = typeof rec.id === 'string' ? rec.id.trim() : ''
+    const name = typeof rec.name === 'string' ? rec.name.trim() : ''
+    const description = typeof rec.description === 'string' ? rec.description.trim() : ''
+    if (!id || !name || seen.has(id.toLowerCase())) continue
+    const enabled = rec.enabled !== false
+    if (!opts.includeDisabled && !enabled) continue
+    seen.add(id.toLowerCase())
+    const mcpServers = Array.isArray(rec.mcp_servers)
+      ? rec.mcp_servers.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((s) => s.trim())
+      : []
+    out.push({
+      id,
+      name,
+      description,
+      domain: rec.domain === 'personal' ? 'personal' : 'work',
+      readonly: rec.readonly !== false,
+      ...(typeof rec.agent === 'string' && rec.agent.trim() ? { agent: rec.agent.trim() } : {}),
+      ...(typeof rec.tier === 'string' && rec.tier.trim() ? { tier: rec.tier.trim() } : {}),
+      mcp_servers: mcpServers,
+      enabled,
+    })
+  }
+  return out
 }
 
 export function isTaskThread(t: Pick<Thread, 'kind' | 'lane' | 'task_id'>): boolean {
@@ -254,6 +328,7 @@ export function partitionSidebarItems(input: SidebarPartitionInput): SidebarPart
     tasks = [],
     runs = [],
     pendingApprovals = [],
+    specialists = [],
     readMap,
     settledTaskIds,
     activeThreadId = null,
@@ -295,6 +370,7 @@ export function partitionSidebarItems(input: SidebarPartitionInput): SidebarPart
   const coreChannels: SidebarThreadItem[] = []
   const topicThreads: SidebarThreadItem[] = []
   const archivedThreads: SidebarThreadItem[] = []
+  const specialistThreadsBySpec = new Map<string, SidebarThreadItem[]>()
   const taskThreadsById = new Map<string, Thread>()
 
   const buildThreadItem = (t: Thread): SidebarThreadItem => {
@@ -358,6 +434,14 @@ export function partitionSidebarItems(input: SidebarPartitionInput): SidebarPart
       continue
     }
 
+    if (isSpecialistThread(t)) {
+      const sid = t.specialist_id!.trim().toLowerCase()
+      const bucket = specialistThreadsBySpec.get(sid)
+      if (bucket) bucket.push(item)
+      else specialistThreadsBySpec.set(sid, [item])
+      continue
+    }
+
     if (isCoreChannelThread(t)) {
       coreChannels.push(item)
       continue
@@ -367,6 +451,65 @@ export function partitionSidebarItems(input: SidebarPartitionInput): SidebarPart
       topicThreads.push(item)
     }
   }
+
+  const LIGHT_PRIORITY: Record<SidebarStatusLight, number> = {
+    waiting: 4,
+    running: 3,
+    error: 2,
+    unread: 1,
+    idle: 0,
+  }
+  const enabledSpecIds = new Set<string>()
+  const specialistItems: SidebarSpecialistItem[] = []
+  for (const sp of specialists) {
+    if (!sp.enabled) continue
+    const sid = sp.id.trim().toLowerCase()
+    if (!sid || enabledSpecIds.has(sid)) continue
+    enabledSpecIds.add(sid)
+    const bound = [...(specialistThreadsBySpec.get(sid) ?? [])].sort((a, b) => {
+      if (b.activityTs !== a.activityTs) return b.activityTs - a.activityTs
+      return a.thread.id.localeCompare(b.thread.id)
+    })
+    if (q) {
+      const spHit =
+        sp.name.toLowerCase().includes(q) ||
+        sp.id.toLowerCase().includes(q) ||
+        sp.description.toLowerCase().includes(q) ||
+        bound.some(threadMatchesQuery)
+      if (!spHit) continue
+    }
+    let topLight: SidebarStatusLight = 'idle'
+    let topTitle: string | null = null
+    let unread = false
+    for (const b of bound) {
+      if (b.unread) unread = true
+      if (LIGHT_PRIORITY[b.statusLight] > LIGHT_PRIORITY[topLight]) {
+        topLight = b.statusLight
+        topTitle = b.statusTitle
+      }
+    }
+    const latest = bound[0] ?? null
+    specialistItems.push({
+      specialist: sp,
+      thread: latest,
+      threads: bound,
+      statusLight: topLight,
+      statusTitle: topTitle,
+      unread,
+      activityTs: latest?.activityTs ?? 0,
+    })
+  }
+  const orphanSpecialistThreads: SidebarThreadItem[] = []
+  for (const [sid, list] of specialistThreadsBySpec.entries()) {
+    if (enabledSpecIds.has(sid)) continue
+    for (const item of list) {
+      if (threadMatchesQuery(item)) orphanSpecialistThreads.push(item)
+    }
+  }
+  orphanSpecialistThreads.sort((a, b) => {
+    if (b.activityTs !== a.activityTs) return b.activityTs - a.activityTs
+    return a.thread.id.localeCompare(b.thread.id)
+  })
 
   coreChannels.sort((a, b) => {
     const ra = coreChannelRank(a.thread)
@@ -522,6 +665,8 @@ export function partitionSidebarItems(input: SidebarPartitionInput): SidebarPart
   return {
     mainThread,
     coreChannels,
+    specialistItems,
+    orphanSpecialistThreads,
     topicThreads,
     archivedThreads,
     activeTasks,

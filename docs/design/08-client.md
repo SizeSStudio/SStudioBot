@@ -210,18 +210,21 @@ threads/:id/items { before }      → 翻历史
 **映射**
 
 ```sql
-threads(id, lane UNIQUE, kind, domain, title, matter_id, task_id, status, pinned,
+threads(id, lane UNIQUE, kind, domain, title, matter_id, task_id, specialist_id, status, pinned,
         created_by_device, created_at, last_item_at)
-        -- kind: general | matter | task | feishu；domain: work | personal
+        -- kind: general | matter | task | feishu；domain: work | personal；specialist_id: 专项幕僚 slug（可空，#189）
 ```
 
 | thread | lane | 输入去哪 |
 |---|---|---|
 | 主对话（首页那条） | `console:main`，自己一个 session，`personal` 域 | 主 agent |
 | 一般对话 | `console:t:<id>`，自己一个 session | 主 agent |
+| 专项幕僚直连 | `console:t:<id>`，带 `specialist_id`，默认 `work` 域（隔离 `self/`） | 主 Runner（应用角色指令、只读约束与 MCP 白名单，§办1.5） |
 | 按主线 | 同上，绑定 `matter_id`，每轮带上主线的摘要、子事、最近事件 | 主 agent |
 | 按任务 | `task:<id>`，就是节点上那个 session | 发进同一个 session（§办3.4），不给主 agent |
 | 飞书镜像 | `feishu:dm:owner`、`feishu:wb:*` | 先只读；「在这接着说」放后面（D9） |
+
+- **专项幕僚分区（#189）**：对话侧栏在核心入口与「话题与主线」之间提供可折叠的「专项幕僚」分区（读 `GET /api/v1/config/specialists.yaml/form` 并随 `config` 流帧同步），有已启用角色时默认展开，并始终提供安静的「+ 新建专项角色」按钮直达 `设置 › 配置 › specialists.yaml`；带 `specialist_id` 的直连线程归入专项幕僚分区、不重复混进「话题与主线」。点选角色直接续聊其最近会话或新建专属会话；`ChatView` 顶栏显示角色徽标、「只读 / 可写」与「工作域 · 隔离 self/ / 私人域」胶囊及角色说明，不给专项线程自动取名覆盖标题或自动改挂私人事项。
 
 - **主线**：左栏按主线分组，一条主线可以有几个 thread。分组在读取时沿 `parent_id`、`merged_into` 算，thread 上不存。所以挂、拆、合并（§读3.1）以及它们的撤销，列表都自动跟着变，不用迁移。两段对话不合并，只是归到一组。
 - **自动取名**（#170）：`console:t:*` 和 `feishu:wb:*` 没标题时，run 正常结束后用 light 档按开头两条输入和前两条回复起一个 6–16 字的中文标题（飞书话题把首帖 `root_context` 一起算，命令行不算；GitHub Issue 同步帖起成「#编号 简短标题」），顺带从进行中的事项里认一件明显相同的挂上 `matter_id`。主对话、飞书私聊、`task:*` 不取名。飞书镜像只填 `title` / `matter_id`，`kind` 仍是 `feishu`、`domain` 仍是 work，也不给它看私事。写之前在事务里重读，我先改了的名字和挂靠不覆盖；每个 thread 每次进程只试一次。主启动 8 秒后补一次存量：`open`、标题为空的这两类按 `last_item_at` 倒序最多 20 条，一条一条来，失败只记日志。

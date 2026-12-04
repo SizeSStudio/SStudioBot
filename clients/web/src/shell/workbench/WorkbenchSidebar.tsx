@@ -16,13 +16,16 @@ import {
   partitionSidebarItems,
   serializeSettledTaskIds,
   SIDEBAR_SETTLED_TASKS_KEY,
+  SIDEBAR_SPECIALISTS_COLLAPSED_KEY,
   SIDEBAR_TASKS_COLLAPSED_KEY,
+  type SidebarSpecialistItem,
   type SidebarStatusLight,
   type SidebarTaskItem,
   type SidebarThreadItem,
+  type SpecialistProfile,
 } from '../../lib/sidebar-topology.ts'
 import { displayExecutorHost, isLocalOnlyNodes } from '../../lib/task-capsule.ts'
-import { usePersistedBool, type InspectorSelection, type NavTab } from '../../lib/workbench.ts'
+import { usePersistedBool, type InspectorSelection, type NavTab, type OpenSettingsHandler } from '../../lib/workbench.ts'
 import type { ConnStatusMeta } from './WorkbenchTitlebar.tsx'
 import type { Rec } from '../../../../shared/src/store/store.ts'
 
@@ -85,6 +88,9 @@ export function WorkbenchSidebar({
   activeThreadId,
   onSelectThread,
   onNewThread,
+  specialists = [],
+  onOpenSpecialist,
+  onOpenSettings,
   activeMatterId,
   onOpenMatter,
   selection = null,
@@ -106,6 +112,9 @@ export function WorkbenchSidebar({
   activeThreadId: string | null
   onSelectThread: (id: string) => void
   onNewThread: (opts?: 'work' | 'personal' | { domain?: 'work' | 'personal'; matterId?: number }) => void
+  specialists?: SpecialistProfile[]
+  onOpenSpecialist?: (sp: SpecialistProfile, opts?: { forceNew?: boolean }) => void
+  onOpenSettings?: OpenSettingsHandler
   activeMatterId: string | null
   onOpenMatter?: (id: string | null) => void
   selection?: InspectorSelection
@@ -124,6 +133,7 @@ export function WorkbenchSidebar({
 }) {
   const [threadQuery, setThreadQuery] = useState('')
   const [groupByMatter, setGroupByMatter] = usePersistedBool(SIDEBAR_GROUP_BY_MATTER_KEY, true)
+  const [specialistsCollapsed, setSpecialistsCollapsed] = usePersistedBool(SIDEBAR_SPECIALISTS_COLLAPSED_KEY, false)
   const [tasksCollapsed, setTasksCollapsed] = usePersistedBool(SIDEBAR_TASKS_COLLAPSED_KEY, false)
   const [showCompletedTasks, setShowCompletedTasks] = useState(false)
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
@@ -167,6 +177,7 @@ export function WorkbenchSidebar({
         tasks: tasks.map((r) => r.data),
         runs: runs.map((r) => r.data),
         pendingApprovals: pendingApprovals.map((r) => r.data),
+        specialists,
         readMap,
         settledTaskIds,
         activeThreadId: activeTab === 'chat' ? activeThreadId : null,
@@ -178,6 +189,7 @@ export function WorkbenchSidebar({
       tasks,
       runs,
       pendingApprovals,
+      specialists,
       readMap,
       settledTaskIds,
       activeTab,
@@ -673,6 +685,98 @@ export function WorkbenchSidebar({
     )
   }
 
+  const openSpecialistsConfig = useCallback(() => {
+    onOpenSettings?.('config', { configFile: 'specialists.yaml' })
+    onDismissPeek()
+  }, [onDismissPeek, onOpenSettings])
+
+  const renderSpecialistRow = (item: SidebarSpecialistItem) => {
+    const sp = item.specialist
+    const isSelected =
+      activeTab === 'chat' &&
+      activeThreadId != null &&
+      item.threads.some((t) => t.thread.id === activeThreadId)
+    const relTime = formatCompactRelativeTime(item.activityTs, nowMs)
+    const domainTag = sp.domain === 'personal' ? '私人域' : '工作域'
+    const modeTag = sp.readonly ? '只读' : '可写'
+    const tooltip = `${sp.name}（${modeTag} · ${domainTag}）${sp.description ? `\n${sp.description}` : ''}`
+
+    return (
+      <div
+        key={sp.id}
+        data-testid={`specialist-row-${sp.id}`}
+        data-sidebar-role="specialist"
+        title={tooltip}
+        onClick={() => {
+          onOpenSpecialist?.(sp)
+          onDismissPeek()
+        }}
+        className={`group flex items-center gap-2 px-2 py-1 rounded-[var(--r-inset)] text-[13px] transition-colors cursor-pointer ${
+          isSelected
+            ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] font-medium shadow-[var(--shadow-sm)] border border-[var(--border-subtle)]'
+            : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] border border-transparent'
+        }`}
+      >
+        <span
+          className={`w-5 h-5 rounded-[var(--r-micro)] inline-flex items-center justify-center shrink-0 ${
+            isSelected
+              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+              : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
+          }`}
+        >
+          <Icon name={sp.readonly ? 'shield' : 'sliders'} size={11} />
+        </span>
+
+        <span className="flex-1 min-w-0 truncate">{sp.name}</span>
+
+        {item.statusLight === 'idle' ? (
+          <span
+            className={`px-1.5 py-0.5 rounded-[var(--r-micro)] text-[10px] shrink-0 group-hover:hidden group-focus-within:hidden ${
+              sp.readonly
+                ? 'bg-[var(--bg-subtle)] text-[var(--ink-tertiary)]'
+                : 'bg-[var(--status-pending-bg)] text-[var(--status-warn)]'
+            }`}
+          >
+            {modeTag}
+          </span>
+        ) : (
+          <StatusLightDot
+            light={item.statusLight}
+            title={item.statusTitle}
+            testId={`specialist-status-${sp.id}`}
+            unreadTestId={item.unread ? `specialist-unread-${sp.id}` : undefined}
+          />
+        )}
+
+        {relTime ? (
+          <span
+            data-testid={`specialist-time-${sp.id}`}
+            className="text-[11px] font-mono ut-num text-[var(--ink-tertiary)] shrink-0 group-hover:hidden group-focus-within:hidden"
+          >
+            {relTime}
+          </span>
+        ) : null}
+
+        <div className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            data-testid={`specialist-new-thread-${sp.id}`}
+            title={`和「${sp.name}」新开一段对话`}
+            aria-label={`和 ${sp.name} 新开一段对话`}
+            onClick={(e) => {
+              e.stopPropagation()
+              onOpenSpecialist?.(sp, { forceNew: true })
+              onDismissPeek()
+            }}
+            className="p-0.5 rounded-[var(--r-micro)] text-[var(--ink-tertiary)] hover:text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+          >
+            <Icon name="plus" size={11} />
+          </button>
+        </div>
+      </div>
+    )
+  }
+
   const hasAnyTopics = partition.topicThreads.length > 0 || partition.archivedThreads.length > 0
   const hasAnyTasks = partition.activeTasks.length > 0 || partition.completedTasks.length > 0
 
@@ -750,6 +854,59 @@ export function WorkbenchSidebar({
                 核心渠道
               </div>
               {partition.coreChannels.map((ch) => renderCoreRow(ch))}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {/* ── SECTION 1.5: 专项幕僚（PD-05 #189，轻声明式频道直连 + 快捷跳配置） ── */}
+      {pairing ? (
+        <section
+          data-testid="sidebar-specialists-section"
+          aria-label="专项幕僚"
+          className="shrink-0 max-h-[24%] mt-1.5 pt-1.5 border-t border-[var(--border-subtle)] flex flex-col"
+        >
+          <div className="shrink-0 px-3 pb-1 flex items-center justify-between gap-1">
+            <button
+              type="button"
+              data-testid="sidebar-specialists-toggle"
+              aria-expanded={!specialistsCollapsed}
+              onClick={() => setSpecialistsCollapsed((v) => !v)}
+              className="flex-1 min-w-0 flex items-center gap-1.5 text-xs text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] transition-colors"
+            >
+              <Icon name={specialistsCollapsed ? 'chevron' : 'chevronDown'} size={10} className="shrink-0" />
+              <span className="font-medium truncate">专项幕僚</span>
+              {partition.specialistItems.length > 0 ? (
+                <span className="text-[11px] font-mono ut-num text-[var(--ink-tertiary)]">
+                  {partition.specialistItems.length}
+                </span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              data-testid="sidebar-specialists-config-btn"
+              onClick={openSpecialistsConfig}
+              title="管理专项幕僚（specialists.yaml）"
+              aria-label="管理专项幕僚"
+              className="p-0.5 rounded-[var(--r-micro)] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] shrink-0"
+            >
+              <Icon name="plus" size={13} />
+            </button>
+          </div>
+
+          {!specialistsCollapsed ? (
+            <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-1 flex flex-col gap-0.5">
+              {partition.specialistItems.map((item) => renderSpecialistRow(item))}
+              {partition.orphanSpecialistThreads.map((item) => renderTopicRow(item, false))}
+              <button
+                type="button"
+                data-testid="sidebar-new-specialist"
+                onClick={openSpecialistsConfig}
+                className="w-full px-2 py-1 rounded-[var(--r-inset)] text-left flex items-center gap-1.5 text-[12px] text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
+              >
+                <Icon name="plus" size={11} className="shrink-0" />
+                <span className="truncate">新建专项角色</span>
+              </button>
             </div>
           ) : null}
         </section>

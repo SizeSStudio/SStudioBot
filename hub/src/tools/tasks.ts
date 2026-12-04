@@ -9,11 +9,13 @@
 // 3. `lens` profile tasks stay isolated from task_list and task_steer/stop/cancel; personal matters
 //    are never bound from shared places or exposed to non-private turns (§读5.1).
 import { z } from "zod";
+import { enabledSpecialists, specialistById } from "../config/load.ts";
+import { resolveSpecialistInstructions } from "../config/specialists.ts";
 import type { Db, Row } from "../db/db.ts";
 import { extractTaskSummary, formatTaskDuration } from "../tasks/engine-finish.ts";
 import { privacyCol, seesPersonal, type TurnContext } from "../turn.ts";
 import { redact } from "./redact.ts";
-import { registerTool, toolNamed, type TaskNodeView, type TaskToolEngine, type ToolCtx } from "./registry.ts";
+import { registerTool, toolNamed, type SpecialistRunMeta, type TaskNodeView, type TaskToolEngine, type ToolCtx } from "./registry.ts";
 
 export interface TaskToolRuntime {
   tasks: TaskToolEngine;
@@ -93,18 +95,74 @@ export function registerTaskTools(): void {
       agent: z.string().max(100).optional().describe("指定执行器（如 agy / claude / codex / pi；默认按配置自动选择）"),
       matter_id: z.number().int().positive().optional().describe("关联事项 ID（省略时自动继承当前对话绑定的 matter_id）"),
       permission: z.enum(["strict", "workspace-auto"]).optional().describe("可选任务权限策略；不填沿用节点默认策略，绝不主动放宽"),
+      specialist: z.string().trim().min(1).max(64).optional().describe("可选：点将已启用的专项幕僚 ID（如 compliance-auditor），自动注入角色规范、只读约束、默认执行器与 MCP 白名单"),
     }),
     async exec(args, ctx) {
       const engine = engineOf(ctx);
       const nodes = ctx.taskNodes ?? boundRuntime?.nodes;
       const canPersonal = seesPersonal(ctx.lane);
 
+      let specMeta: SpecialistRunMeta | undefined;
+      let finalContext = args.context;
+      let chosenAgent = args.agent;
+      let chosenPermission = args.permission;
+
+      if (args.specialist) {
+        const sp = specialistById(args.specialist);
+        if (!sp || !sp.enabled) {
+          const avail = enabledSpecialists().map((s) => `${s.id}（${s.name}）`).join("、");
+          throw new Error(
+            sp && !sp.enabled
+              ? `专项幕僚「${sp.name} (${sp.id})」当前已停用；如需启用请在设置中编辑 specialists.yaml`
+              : `没有找到专项幕僚「${args.specialist}」${avail ? `；当前已启用：${avail}` : "（当前尚未配置专项幕僚）"}`,
+          );
+        }
+        if (sp.domain === "personal" && !canPersonal) {
+          throw new Error(`当前是共享场所，不可点将私人域专项幕僚「${sp.name}」（§读5.1）`);
+        }
+        const resolved = resolveSpecialistInstructions(sp, ctx.h.agentHome);
+        const bannerLines = [
+          `# 专项幕僚身份：${sp.name}（${sp.id}）`,
+          `- 职责：${sp.description}`,
+          `- 作用域：${sp.domain === "personal" ? "私人域" : "工作域（严禁读取、修改或引用 self/、命盘与私生活信息）"}`,
+          sp.readonly
+            ? "- 权限硬约束（只读模式）：本次任务为严格只读审校/分析模式。严禁修改、新建或删除任何文件，严禁改仓库、提交或推送，严禁执行有副作用的写命令；仅做阅读、核查并输出结论。"
+            : "- 权限约束：用户已显式允许该专项幕僚执行非只读操作；仍须严守密钥只写不读与对外发送走 L2 审批卡红线。",
+          "",
+          "## 专项规范与审校清单",
+          resolved.text,
+        ];
+        const banner = bannerLines.join("\n");
+        finalContext = args.context?.trim()
+          ? `${banner}\n\n## 本次任务背景与要求\n${args.context.trim()}`
+          : banner;
+        if (!chosenAgent && sp.agent && sp.agent !== "auto") {
+          chosenAgent = sp.agent;
+        }
+        // Security invariant: readonly specialist ALWAYS forces strict permission and never widens.
+        if (sp.readonly) {
+          chosenPermission = "strict";
+        }
+        specMeta = {
+          id: sp.id,
+          name: sp.name,
+          domain: sp.domain,
+          readonly: sp.readonly,
+          mcp_servers: [...sp.mcp_servers],
+        };
+      }
+
+      const allowPersonalMatter = canPersonal && specMeta?.domain !== "work";
       let matterId: number | undefined = args.matter_id;
       if (matterId !== undefined) {
         const m = ctx.db.one<{ id: number; domain: string | null }>("SELECT id, domain FROM matters WHERE id = ?", matterId);
         if (!m) throw new Error(`没有找到事项 #${matterId}`);
-        if (m.domain === "personal" && !canPersonal) {
-          throw new Error(`当前是共享场所，不可将后台任务关联到私人事项 #${matterId}（§读5.1）`);
+        if (m.domain === "personal" && !allowPersonalMatter) {
+          throw new Error(
+            specMeta?.domain === "work"
+              ? `专项幕僚「${specMeta.name}」属于工作域，不可关联私人事项 #${matterId}（§读5.1）`
+              : `当前是共享场所，不可将后台任务关联到私人事项 #${matterId}（§读5.1）`,
+          );
         }
       } else {
         const th = ctx.db.one<{ matter_id: number | null }>("SELECT matter_id FROM threads WHERE lane = ?", ctx.lane);
@@ -112,19 +170,20 @@ export function registerTaskTools(): void {
           const mid = Number(th.matter_id);
           if (Number.isFinite(mid) && mid > 0) {
             const m = ctx.db.one<{ domain: string | null }>("SELECT domain FROM matters WHERE id = ?", mid);
-            if (m && (m.domain !== "personal" || canPersonal)) matterId = mid;
+            if (m && (m.domain !== "personal" || allowPersonalMatter)) matterId = mid;
           }
         }
       }
 
       const row = engine.start({
         goal: args.goal,
-        ...(args.context !== undefined ? { context: args.context } : {}),
+        ...(finalContext !== undefined ? { context: finalContext } : {}),
         ...(args.repo !== undefined ? { repo: args.repo } : {}),
         ...(args.node !== undefined ? { node: args.node } : {}),
-        ...(args.agent !== undefined ? { agent: args.agent } : {}),
+        ...(chosenAgent !== undefined ? { agent: chosenAgent } : {}),
         ...(matterId !== undefined ? { matter_id: matterId } : {}),
-        ...(args.permission !== undefined ? { permission: args.permission } : {}),
+        ...(chosenPermission !== undefined ? { permission: chosenPermission } : {}),
+        ...(specMeta ? { specialist: specMeta } : {}),
         origin_lane: ctx.lane,
         origin_turn: sanitizeOriginTurn(ctx.turn),
       });
@@ -138,6 +197,9 @@ export function registerTaskTools(): void {
 
       const lines = [
         `已派发后台任务 ${id}`,
+        ...(specMeta
+          ? [`- 专项幕僚：${specMeta.name} (${specMeta.id} · ${specMeta.readonly ? "只读" : "可写"} · ${specMeta.domain === "personal" ? "私人域" : "工作域"})`]
+          : []),
         `- 状态：${STATUS_ZH[status] ?? status} (${status})${nodeOnline === false ? "（目标节点当前离线，上线后自动启动）" : ""}`,
         `- 节点 / 执行器：${nodeLabel} / ${agentLabel}`,
         ...(row.repo ? [`- 仓库目录：${String(row.repo)}`] : []),
@@ -167,7 +229,7 @@ export function registerTaskTools(): void {
       const nodes = ctx.taskNodes ?? boundRuntime?.nodes;
       const limit = args.limit ?? 15;
       const status = args.status ?? "all";
-      const privateAllowed = privacyCol(ctx.col, ctx.lane) === "typed";
+      const privateAllowed = privacyCol(ctx.col, ctx.lane) === "typed" && ctx.specialist?.domain !== "work";
       const now = Date.now();
 
       const where: string[] = [

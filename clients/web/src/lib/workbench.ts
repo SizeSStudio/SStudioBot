@@ -18,7 +18,9 @@ export type SettingsPane =
 export type OpenSettingsOpts = { configFile?: string }
 export type OpenSettingsHandler = (pane: SettingsPane, opts?: OpenSettingsOpts) => void
 
-export type InspectorSelection =
+export type ArtifactContentKind = 'markdown' | 'code' | 'text' | 'diff' | 'image' | 'html'
+
+export type InspectorEntitySelection =
   | { kind: 'approval'; id: string }
   | { kind: 'matter'; id: string }
   | { kind: 'task'; id: string }
@@ -30,7 +32,20 @@ export type InspectorSelection =
   | { kind: 'self_item'; id: string }
   | { kind: 'proposal'; id: string }
   | { kind: 'trace'; id: string }
-  | null
+
+export type ArtifactSelection = {
+  kind: 'artifact'
+  id: string
+  name: string
+  mime: string
+  size?: number
+  blobRef?: string
+  contentKind?: ArtifactContentKind
+  inlineText?: string
+  backTo?: InspectorEntitySelection
+}
+
+export type InspectorSelection = InspectorEntitySelection | ArtifactSelection | null
 
 /** Read a persisted number from localStorage, clamped to [min, max]. */
 export function usePersistedWidth(key: string, initial: number, min: number, max: number) {

@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { Input, Run } from '../../../../../protocol/api/entities.ts'
 import type { Op } from '../../../../shared/src/conn/writes.ts'
 import { isComposingKey } from '../../../../shared/src/render/ime.ts'
-import { actions, conn, type useConn } from '../../conn/client.ts'
+import { actions, conn, store, type useConn } from '../../conn/client.ts'
+import { useList } from '../../store/hooks.ts'
 import { fmtBytes, type DraftAttachment } from '../../components/chat/attachments.ts'
 import {
   DEFAULT_SLASH_COMMANDS,
@@ -12,11 +13,201 @@ import {
   type SlashCommand,
 } from '../../components/chat/SlashPopover.tsx'
 import { TierSwitcher, type ChatTier, type TierOption } from '../../components/chat/TierSwitcher.tsx'
+import { FloatingPopover } from '../../components/ui.tsx'
 import { summarizeQueuedInput } from '../../lib/chat-ergonomics.ts'
 import { Icon } from '../../lib/icons.tsx'
+import {
+  applyMentionSelection,
+  buildMentionCandidates,
+  detectMentionTrigger,
+  handleMentionKeyDown,
+  type MentionCandidate,
+  type MentionTag,
+} from '../../lib/mention.ts'
 import { usePrefs } from '../../lib/prefs.ts'
 import { RefusalBanner } from '../../lib/runtime.tsx'
+import type { SpecialistProfile } from '../../lib/sidebar-topology.ts'
 import type { SettingsPane } from '../../lib/workbench.ts'
+
+function mentionTagClass(tag: MentionTag, active: boolean): string {
+  const mono = /^[a-z0-9_-]+$/i.test(tag.text) ? 'font-mono' : ''
+  const base = `${mono} px-1.5 py-[2.5px] rounded-[var(--r-micro)] text-[10.5px] leading-none whitespace-nowrap`
+  if (active) {
+    return `${base} bg-[var(--accent)]/14 text-[var(--accent)] border border-[var(--accent)]/25`
+  }
+  if (tag.tone === 'accent') {
+    return `${base} bg-[var(--accent-soft)] text-[var(--accent)]`
+  }
+  if (tag.tone === 'warn') {
+    return `${base} bg-[var(--status-pending-bg)] text-[var(--status-warn)]`
+  }
+  return `${base} bg-[var(--bg-subtle)] text-[var(--ink-tertiary)]`
+}
+
+function MentionPopover({
+  open,
+  query,
+  candidates,
+  focusedIndex,
+  onFocusedIndexChange,
+  onSelect,
+  onClose,
+  anchor,
+  isComposingRef,
+}: {
+  open: boolean
+  query: string
+  candidates: readonly MentionCandidate[]
+  focusedIndex: number
+  onFocusedIndexChange: (index: number) => void
+  onSelect: (candidate: MentionCandidate) => void
+  onClose: () => void
+  anchor: RefObject<HTMLElement | null>
+  isComposingRef: RefObject<boolean>
+}) {
+  const focusedRef = useRef<HTMLButtonElement>(null)
+
+  // Keep showing the last active snapshot while Base UI animates out so exit never flashes stale rows.
+  const shown = useRef<{ query: string; focusedIndex: number; candidates: readonly MentionCandidate[] }>({
+    query,
+    focusedIndex,
+    candidates,
+  })
+  if (open) shown.current = { query, focusedIndex, candidates }
+  const viewQuery = open ? query : shown.current.query
+  const viewIndex = open ? focusedIndex : shown.current.focusedIndex
+  const viewCandidates = open ? candidates : shown.current.candidates
+
+  useEffect(() => {
+    if (!open || candidates.length === 0) return
+    if (focusedIndex < 0 || focusedIndex >= candidates.length) onFocusedIndexChange(0)
+  }, [open, candidates.length, focusedIndex, onFocusedIndexChange])
+
+  useEffect(() => {
+    if (!open) return
+    focusedRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [open, focusedIndex])
+
+  return (
+    <FloatingPopover
+      open={open}
+      anchor={anchor}
+      side="top"
+      align="start"
+      sideOffset={8}
+      collisionPadding={8}
+      initialFocus={false}
+      finalFocus={false}
+      role="listbox"
+      ariaLabel="提及专项幕僚或主线"
+      testId="mention-popover"
+      className="w-[min(420px,calc(100vw-40px))]"
+      onOpenChange={(next, details) => {
+        if (next) return
+        if (
+          details.reason === 'escape-key' &&
+          (isComposingRef.current || (details.event instanceof KeyboardEvent && isComposingKey(details.event)))
+        ) {
+          details.cancel()
+          return
+        }
+        const anchorEl = anchor.current
+        if (
+          details.reason === 'outside-press' &&
+          anchorEl &&
+          details.event?.target instanceof Node &&
+          anchorEl.contains(details.event.target)
+        ) {
+          details.cancel()
+          return
+        }
+        onClose()
+      }}
+    >
+      <div className="px-3 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 flex items-center justify-between gap-2 text-[11.5px] text-[var(--ink-tertiary)]">
+        <span className="truncate font-medium">提及幕僚或主线</span>
+        <span className="whitespace-nowrap shrink-0 tabular-nums opacity-85">↑↓ 选择 · ↵ 插入 · ESC 关闭</span>
+      </div>
+      <div className="max-h-[296px] overflow-y-auto py-1">
+        {viewCandidates.length === 0 ? (
+          <div data-testid="mention-empty" className="px-3.5 py-5 text-center text-xs text-[var(--ink-tertiary)]">
+            {viewQuery
+              ? `没有匹配的幕僚或主线「@${viewQuery}」`
+              : '暂无可提及的专项幕僚或在办主线'}
+          </div>
+        ) : (
+          viewCandidates.map((item, idx) => {
+            const active = idx === viewIndex
+            const prevGroup = idx > 0 ? viewCandidates[idx - 1]!.group : null
+            const showGroup = item.group !== prevGroup
+            const iconName =
+              item.group === 'specialist'
+                ? item.readonly === false
+                  ? 'sliders'
+                  : 'shield'
+                : 'work'
+            return (
+              <div key={item.id}>
+                {showGroup ? (
+                  <div
+                    className={`px-3 pb-1 text-[11px] font-medium text-[var(--ink-tertiary)] ${
+                      idx === 0 ? 'pt-1.5' : 'pt-2 mt-1 border-t border-[var(--border-subtle)]/70'
+                    }`}
+                  >
+                    {item.groupLabel}
+                  </div>
+                ) : null}
+                <button
+                  ref={active ? focusedRef : undefined}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  data-testid={`mention-item-${item.group}-${item.refId}`}
+                  onMouseEnter={() => onFocusedIndexChange(idx)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => onSelect(item)}
+                  className={`w-full px-3 py-2 text-left flex items-start gap-2.5 transition-colors ${
+                    active
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]'
+                  }`}
+                >
+                  <Icon
+                    name={iconName}
+                    size={13}
+                    className={`mt-[3px] shrink-0 ${active ? 'text-[var(--accent)]' : 'text-[var(--ink-tertiary)]'}`}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <span className="text-[13px] font-medium leading-snug truncate min-w-0">
+                        <span className="opacity-55 mr-0.5 font-mono">@</span>
+                        {item.label}
+                      </span>
+                      {item.tags.length > 0 ? (
+                        <span className="flex items-center gap-1 shrink-0">
+                          {item.tags.map((tag) => (
+                            <span key={tag.text} className={mentionTagClass(tag, active)}>
+                              {tag.text}
+                            </span>
+                          ))}
+                        </span>
+                      ) : null}
+                    </div>
+                    {item.description ? (
+                      <div className="mt-0.5 text-[11.5px] leading-snug text-[var(--ink-secondary)] truncate">
+                        {item.description}
+                      </div>
+                    ) : null}
+                  </div>
+                </button>
+              </div>
+            )
+          })
+        )}
+      </div>
+    </FloatingPopover>
+  )
+}
 
 export function ChatComposer({
   taRef,
@@ -55,6 +246,7 @@ export function ChatComposer({
   onExecuteSlash,
   onSend,
   onOpenSettings,
+  specialists = [],
 }: {
   taRef: RefObject<HTMLTextAreaElement | null>
   connState: ReturnType<typeof useConn>
@@ -92,9 +284,17 @@ export function ChatComposer({
   onExecuteSlash: (cmd: SlashCommand) => void
   onSend: () => void
   onOpenSettings: (pane: SettingsPane) => void
+  specialists?: readonly SpecialistProfile[]
 }) {
   const prefs = usePrefs()
+  const matterRecords = useList(store, 'matter')
+  const matters = useMemo(() => matterRecords.map((r) => r.data), [matterRecords])
   const [dragActive, setDragActive] = useState(false)
+  const [caret, setCaret] = useState<{ start: number; end: number }>({ start: draft.length, end: draft.length })
+  const [composing, setComposing] = useState(false)
+  const composingRef = useRef(false)
+  const [mentionIdx, setMentionIdx] = useState(0)
+  const [mentionDismissedAt, setMentionDismissedAt] = useState<number | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const composerBoxRef = useRef<HTMLDivElement>(null)
 
@@ -108,6 +308,67 @@ export function ChatComposer({
     () => (slashMatch !== null ? filterSlashCommands(DEFAULT_SLASH_COMMANDS, slashMatch) : []),
     [slashMatch],
   )
+
+  const rawMentionTrigger = useMemo(() => {
+    if (slashMatch !== null || composing) return null
+    return detectMentionTrigger(draft, caret.start, caret.end)
+  }, [draft, caret.start, caret.end, slashMatch, composing])
+
+  const mentionTrigger =
+    rawMentionTrigger && rawMentionTrigger.start !== mentionDismissedAt ? rawMentionTrigger : null
+
+  const mentionCandidates = useMemo(
+    () =>
+      mentionTrigger
+        ? buildMentionCandidates({ specialists, matters, query: mentionTrigger.query })
+        : [],
+    [mentionTrigger, specialists, matters],
+  )
+
+  const mentionOpen = mentionTrigger !== null
+
+  useEffect(() => {
+    if (!rawMentionTrigger) {
+      setMentionDismissedAt(null)
+    }
+  }, [rawMentionTrigger])
+
+  useEffect(() => {
+    setMentionIdx(0)
+  }, [mentionTrigger?.start, mentionTrigger?.query])
+
+  // Keep caret synced when draft is cleared or replaced externally (e.g. after send or thread switch).
+  useEffect(() => {
+    const ta = taRef.current
+    if (!ta) {
+      setCaret({ start: draft.length, end: draft.length })
+      return
+    }
+    const start = Math.min(draft.length, ta.selectionStart ?? draft.length)
+    const end = Math.min(draft.length, ta.selectionEnd ?? start)
+    setCaret((prev) => (prev.start === start && prev.end === end ? prev : { start, end }))
+  }, [draft, taRef])
+
+  const syncCaretFromEl = (ta: HTMLTextAreaElement) => {
+    const start = ta.selectionStart ?? ta.value.length
+    const end = ta.selectionEnd ?? start
+    setCaret((prev) => (prev.start === start && prev.end === end ? prev : { start, end }))
+  }
+
+  const handleSelectMention = (candidate: MentionCandidate) => {
+    if (!mentionTrigger) return
+    const { text, cursor } = applyMentionSelection(draft, mentionTrigger, candidate)
+    onDraftChange(text)
+    setMentionDismissedAt(null)
+    setMentionIdx(0)
+    setCaret({ start: cursor, end: cursor })
+    requestAnimationFrame(() => {
+      const ta = taRef.current
+      if (!ta) return
+      ta.focus({ preventScroll: true })
+      ta.setSelectionRange(cursor, cursor)
+    })
+  }
 
   // Auto-grow textarea
   useEffect(() => {
@@ -264,6 +525,21 @@ export function ChatComposer({
           anchor={composerBoxRef}
         />
 
+        {/* Lightweight @ Mention Popover (specialists & active matters; mutually exclusive with SlashPopover) */}
+        <MentionPopover
+          open={mentionOpen}
+          query={mentionTrigger?.query ?? ''}
+          candidates={mentionCandidates}
+          focusedIndex={mentionIdx}
+          onFocusedIndexChange={setMentionIdx}
+          onSelect={handleSelectMention}
+          onClose={() => {
+            if (rawMentionTrigger) setMentionDismissedAt(rawMentionTrigger.start)
+          }}
+          anchor={composerBoxRef}
+          isComposingRef={composingRef}
+        />
+
         <div
           ref={composerBoxRef}
           onDragOver={(e) => {
@@ -333,7 +609,24 @@ export function ChatComposer({
             ref={taRef}
             data-testid="chat-composer"
             value={draft}
-            onChange={(e) => onDraftChange(e.target.value)}
+            onChange={(e) => {
+              onDraftChange(e.target.value)
+              syncCaretFromEl(e.currentTarget)
+            }}
+            onSelect={(e) => syncCaretFromEl(e.currentTarget)}
+            onClick={(e) => syncCaretFromEl(e.currentTarget)}
+            onKeyUp={(e) => {
+              if (!composingRef.current) syncCaretFromEl(e.currentTarget)
+            }}
+            onCompositionStart={() => {
+              composingRef.current = true
+              setComposing(true)
+            }}
+            onCompositionEnd={(e) => {
+              composingRef.current = false
+              setComposing(false)
+              syncCaretFromEl(e.currentTarget)
+            }}
             onPaste={(e) => {
               const items = Array.from(e.clipboardData?.items ?? [])
               const files = items
@@ -361,7 +654,25 @@ export function ChatComposer({
               ) {
                 return
               }
-              if (isComposingKey(e.nativeEvent)) return
+              if (
+                handleMentionKeyDown(e, {
+                  open: mentionOpen,
+                  isComposing: composingRef.current,
+                  filteredCount: mentionCandidates.length,
+                  focusedIndex: mentionIdx,
+                  onFocusedIndexChange: setMentionIdx,
+                  onConfirm: (idx) => {
+                    const picked = mentionCandidates[idx]
+                    if (picked) handleSelectMention(picked)
+                  },
+                  onClose: () => {
+                    if (rawMentionTrigger) setMentionDismissedAt(rawMentionTrigger.start)
+                  },
+                })
+              ) {
+                return
+              }
+              if (composingRef.current || isComposingKey(e.nativeEvent)) return
               const shouldSend =
                 prefs.sendKey === 'enter'
                   ? e.key === 'Enter' && !e.shiftKey
@@ -372,7 +683,7 @@ export function ChatComposer({
               }
             }}
             rows={1}
-            placeholder="说一句当下要办的事，粘贴截图或输入 / …"
+            placeholder="说一句当下要办的事，粘贴截图、输入 @ 提及或 / …"
             className="w-full bg-transparent text-[length:var(--text-body-size)] leading-[1.55] text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none resize-none min-h-[40px] max-h-[180px]"
           />
           <div data-testid="composer-toolbar" className="flex items-center justify-between gap-2 flex-nowrap">

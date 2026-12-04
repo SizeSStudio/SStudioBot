@@ -11,8 +11,9 @@ import { secret } from "../../secrets.ts";
 import { kvSet, one, run } from "../../db/ambient.ts";
 import { log } from "../../log.ts";
 import type { Card, ChannelHost, ChannelPlugin, OutboxRow, SendResult, StreamHandle, TurnContext } from "../types.ts";
+import type { SendCardMeta } from "../../approvals.ts";
 import type { Backend, Incoming, IncomingMention, Toast } from "./backend.ts";
-import { contentText, postContent, renderCard, type FeishuCard } from "./cards.ts";
+import { contentText, postContent, renderCard, renderSendApprovalCard, type FeishuCard } from "./cards.ts";
 import { describeError, sayToLog, type Say } from "./logger.ts";
 import { SdkBackend, parseMentions } from "./sdk.ts";
 import { CardStream, closeOrphanCards } from "./stream.ts";
@@ -75,10 +76,21 @@ const STATUS_LINE: Record<string, [string, NonNullable<Card["tone"]>]> = {
  * `v` is the draft_version on the card, so a click on text that has since changed is refused (card-rows.ts).
  */
 function cardFor(payload: string): FeishuCard {
-  const c = JSON.parse(payload) as (Card & { approval_id?: number; status?: string; draft_version?: number }) | FeishuCard;
+  const c = JSON.parse(payload) as (Card & { approval_id?: number; kind?: string; status?: string; draft_version?: number; send_meta?: SendCardMeta }) | FeishuCard;
   if (c && typeof c === "object" && "schema" in c) return c;
-  const x = c as Card & { approval_id?: number; status?: string; draft_version?: number };
+  const x = c as Card & { approval_id?: number; kind?: string; status?: string; draft_version?: number; send_meta?: SendCardMeta };
   const done = x.status && x.status !== "pending" ? STATUS_LINE[x.status] ?? [x.status, "grey" as const] : undefined;
+  if (x.kind === "send") {
+    return renderSendApprovalCard({
+      approval_id: x.approval_id,
+      title: x.title,
+      draft_version: x.draft_version,
+      status: x.status,
+      lines: x.lines ?? [],
+      send_meta: x.send_meta,
+      done,
+    });
+  }
   return renderCard({
     ...x, lines: x.lines ?? [], options: done ? [] : x.options ?? [], question: done ? undefined : x.question,
     ...(done ? { lines: [...(x.lines ?? []), `**${done[0]}**`], tone: done[1] } : {}),
@@ -407,6 +419,9 @@ export class FeishuChannel implements ChannelPlugin {
       payload: { v: 1, value: v, msg: e.messageId, chat: e.chatId, ts: e.createTime ?? Date.now(), owner: true, operator: e.operatorId },
     });
     if (r.fresh) this.#host!.kick();
+    if (v && typeof v === "object" && (v as Record<string, unknown>).k === "appr" && (v as Record<string, unknown>).o === "revise") {
+      return { toast: { type: "info", content: "请直接在这张卡片下「回复话题」说明要怎么改" } };
+    }
     return { toast: { type: "info", content: "收到" } };
   }
 

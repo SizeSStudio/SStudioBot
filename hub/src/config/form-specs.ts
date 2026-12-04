@@ -193,7 +193,11 @@ export const FORM_SPECS: Record<string, FormSpec> = {
     file: "sources.yaml", title: "信息源", summary: "群消息之外，它还从哪里看事。读到的内容只进分拣、记成事件，不能发任何东西。",
     sections: [
       { title: "飞书观察", fields: [group("feishu", "飞书", "", [
-        bool("dm", "读别人发给我的私聊", "打开后，别人发给你的单聊会送去模型分拣，只记事件，不起草。你和它自己的私聊不算。默认关。", { default: false, widen: { when: "on", note: "别人发给你的私聊内容会开始送去模型。" } }),
+        bool("dm", "读别人发给我的私聊", "打开后，别人发给你的单聊会送去模型分拣；需要回复时可自动起草发送审批卡（须你点发送才发出）。你和它自己的私聊不算。默认关。", { default: false, widen: { when: "on", note: "别人发给你的私聊内容会开始送去模型。" } }),
+        group("draft", "自动起草回复", "消息在等待窗内仍未回复时，自动起草回复并发出发送审批卡；所有草稿均须你本人点「发送」才会发出，绝不自动直发。", [
+          bool("group", "群聊自动起草", "观察群里有人等你回时，自动起草回复审批卡。默认开。", { default: DEFAULTS.sources.feishu.draft.group }),
+          bool("dm", "私聊自动起草", "已开启读私聊时，别人私聊等你回也会自动起草回复审批卡。默认开。", { default: DEFAULTS.sources.feishu.draft.dm }),
+        ]),
         group("reaction_ack", "表情回应自动关闭", "你对飞书待回消息点确认类表情后，自动把对应事件标为已处理并作废待发草稿；只认你本人点的表情，他人点不关闭。", [
           bool("enabled", "启用表情自动关闭", "关掉后不再按表情回应自动关闭待回事件，只认文字回复和手动操作。默认开。", { default: DEFAULTS.sources.feishu.reaction_ack.enabled }),
           { key: "emojis", type: "tags", label: "确认类表情", help: `飞书表情类型名（不区分大小写），点中列表里的任意一个就视为已确认回应。默认：${DEFAULTS.sources.feishu.reaction_ack.emojis.join("、")}。`, default: DEFAULTS.sources.feishu.reaction_ack.emojis, placeholder: "输入表情名后按回车，如 OK、Get、LGTM" },

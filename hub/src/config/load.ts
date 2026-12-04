@@ -291,9 +291,12 @@ export function backupConf() {
 export interface SourceSpec { id: string; kind: string; every?: string; domain?: "work" | "personal"; enabled?: boolean; env?: string[]; [k: string]: unknown }
 export type ReactionAckLevel = "reply" | "decide";
 export interface ReactionAckConf { enabled: boolean; emojis: string[]; levels: ReactionAckLevel[] }
+export interface FeishuDraftConf { group: boolean; dm: boolean }
 export function sourcesConf() {
   const s = obj("sources.yaml"), x: Obj = isObj(s.exclude) ? s.exclude : {};
   const f: Obj = isObj(s.feishu) ? s.feishu : {};
+  const dr: Obj = isObj(f.draft) ? f.draft : {};
+  const dd = DEFAULTS.sources.feishu.draft;
   const ra: Obj = isObj(f.reaction_ack) ? f.reaction_ack : {};
   const d = DEFAULTS.sources.feishu.reaction_ack;
   const list = (v: unknown) => (Array.isArray(v) ? (v as string[]) : []);
@@ -306,6 +309,10 @@ export function sourcesConf() {
   return {
     feishu: {
       dm: f.dm === true,
+      draft: {
+        group: typeof dr.group === "boolean" ? dr.group : dd.group,
+        dm: typeof dr.dm === "boolean" ? dr.dm : dd.dm,
+      } as FeishuDraftConf,
       reaction_ack: {
         enabled: typeof ra.enabled === "boolean" ? ra.enabled : d.enabled,
         emojis,

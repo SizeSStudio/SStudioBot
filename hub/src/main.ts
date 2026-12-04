@@ -14,7 +14,7 @@ import { openDb, type Db } from "./db/db.ts";
 import { home as homeOf, larkHomeEnv, type Home } from "./home.ts";
 import { log } from "./log.ts";
 import * as notify from "./notify.ts";
-import { backupConf, loadAll, useConfigDir } from "./config/load.ts";
+import { backupConf, channelsConf, loadAll, useConfigDir } from "./config/load.ts";
 import { ensureAgentHome, ensureConfigRepo, seedNotice } from "./config/seed.ts";
 import { onConfigSaved } from "./config/write.ts";
 import { addDefaultJobs } from "./config/default-jobs.ts";
@@ -23,7 +23,7 @@ import { loadSecrets } from "./secrets.ts";
 import { onSecretWritten } from "./secrets-edit.ts";
 import { redact, refreshKnown } from "./tools/redact.ts";
 import { setRedactor } from "./log.ts";
-import { Outbox, toOutlet } from "./outbox.ts";
+import { Outbox, enqueue, parseOutlet, toOutlet } from "./outbox.ts";
 import { startProxy } from "./proxy.ts";
 import { NodeLink } from "./node-link.ts";
 import { Dispatcher } from "./dispatch.ts";
@@ -48,6 +48,8 @@ import { cardRows } from "./channels/card-rows.ts";
 import { cardReplies, channelCommands } from "./channels/commands.ts";
 import { ensureMainThread } from "./api/writes.ts";
 import { FeishuChannel, feishuConfigured } from "./channels/feishu/plugin.ts";
+import { saveNoticeCardState } from "./channels/feishu/actions.ts";
+import { triageNoticeCard } from "./channels/feishu/cards.ts";
 import { feishuAuthFlows } from "./channels/feishu/auth-flow.ts";
 import { observerHooks } from "./channels/feishu/observer.ts";
 import { larkCli, userIdentityReady } from "./channels/feishu/user.ts";
@@ -56,6 +58,8 @@ import { Sentinel } from "./timers/sentinel.ts";
 import { Sources, configureSources } from "./sources/index.ts";
 import { localPluginRunner } from "./sources/command.ts";
 import { Triage, readByMe, type SendApproval } from "./triage/triage.ts";
+import { sha8, type NoticeBatch } from "./triage/prompts.ts";
+import { holdNotice, isQuiet } from "./import/quiet.ts";
 import { proxyComplete } from "./triage/complete.ts";
 import { runBackup } from "./backup.ts";
 import { nodeCheck } from "./check.ts";
@@ -140,10 +144,62 @@ export const sentinelAlert = (db: Db) => (cat: "alert_ops" | "alert_security", t
 };
 
 /**
+ * Route a triage notice batch across admin outlets (#164):
+ * - Feishu outlets (when plugin is running with cards capability): interactive Card JSON 2.0 + persisted batch state
+ * - Non-Feishu outlets (client, future text-only channels): plain-text fallback
+ */
+export function deliverTriageNotice(db: Db, outbox: Pick<Outbox, "kick">, text: string, batch?: NoticeBatch): number[] {
+  if (isQuiet()) {
+    log("triage", "triage notice held back during import", { chars: text.length });
+    holdNotice(text);
+    return [];
+  }
+  const entries = channelsConf().outlets.admin ?? [];
+  const ids: number[] = [];
+  let savedBatchId: string | undefined;
+  let cardPayload: string | undefined;
+
+  for (const e of entries) {
+    const { channel: chId, to } = parseOutlet(e);
+    const p = chId === "client" ? undefined : channel(chId);
+    if (chId !== "client" && !p) {
+      log("outbox", "outlet has no channel running, skipped", { group: "admin", outlet: e });
+      continue;
+    }
+    const target = { outlet: "admin", ...(to ? { to } : {}), surface: chId === "client" ? "client" : `${chId}:${to ?? ""}` };
+    if (chId === "feishu" && p?.caps.cards && batch && batch.items.length > 0) {
+      if (!savedBatchId) {
+        savedBatchId = saveNoticeCardState(batch);
+        cardPayload = JSON.stringify(triageNoticeCard({ ...batch, batchId: savedBatchId }));
+      }
+      ids.push(enqueue(db, {
+        channel: chId,
+        kind: "card",
+        target,
+        payload: cardPayload!,
+        lane: "outlet:admin",
+        idem_key: `tn:${savedBatchId}:${sha8(e)}`,
+      }));
+    } else {
+      ids.push(enqueue(db, {
+        channel: chId,
+        kind: "text",
+        target,
+        payload: text,
+        lane: "outlet:admin",
+        ...(savedBatchId ? { idem_key: `tn:${savedBatchId}:${sha8(e)}` } : {}),
+      }));
+    }
+  }
+  if (ids.length) outbox.kick();
+  return ids;
+}
+
+/**
  * The channel side (03 「channels」「timers 和 Sentinel」): Feishu when channels.yaml has it, then timers, Sentinel,
  * sources and triage. Every wake-up goes to the dispatcher (kickInbox). Returns the stop, in reverse order.
  */
-async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: Dispatcher, node: NodeLink, side: { triage?: Triage; scheduler?: Scheduler }, runner: Runner, triagePool: AgyTriagePool): Promise<() => Promise<void>> {
+async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: Dispatcher, outbox: Outbox, node: NodeLink, side: { triage?: Triage; scheduler?: Scheduler }, runner: Runner, triagePool: AgyTriagePool): Promise<() => Promise<void>> {
   // the morning report's facts from push (夜里来的, 省心中 · 第 N 天); what it took is marked once its input is written ※
   // (approvals, tasks, matters, lens, tidy, outlook: the ledgers' half, ledgers/morning.ts)
   let tookNight: (() => void) | undefined;
@@ -232,10 +288,11 @@ async function startChannelSide(db: Db, h: Home, proxyBase: string, dispatcher: 
     alert: sentinelAlert(db),
   });
   const sources = new Sources();
-  // a group draft: W1d's runner in the others' read-only scope, W1d's commitment check, out only as a send approval
+  // group & DM drafts: W1d's runner in the others' read-only scope, W1d's commitment check, out only as a send approval
   const triage = new Triage({
     complete: harnessComplete(db, proxyBase, triagePool), runDraft: (j) => dispatcher.runDraft(j), commitCheck: harnessCommitChecker(db, proxyBase, triagePool),
     submitSend: sendApproval(db),
+    notice: (text, batch) => { deliverTriageNotice(db, outbox, text, batch); },
     readIds: (ids) => { const cur = feishu(); return cur ? readByMe(cur.lark)(ids) : Promise.resolve(new Set<string>()); },
     kick: kickInbox,
   });
@@ -378,7 +435,10 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     const dispatcher = late.d = new Dispatcher({ db, h, runner, node, kbNodes: kbTransport, nodes, tasks, commitCheck: harnessCommitChecker(db, proxyBase, triagePool),
       onItem: (run, lane, e) => api.pump.onItem(run, lane, e),
       onRunDone: (o) => { void autoTitler(o).catch((e) => log("auto-title", "failed", { lane: o.lane, err: String((e as Error)?.message ?? e).slice(0, 200) })); },
-      onCard: cardRows(db, () => channel("feishu") as FeishuChannel | undefined),
+      onCard: cardRows(db, () => channel("feishu") as FeishuChannel | undefined, {
+        blobs: h.blobs,
+        draftMessage: (msg, why) => side.triage ? side.triage.draft(msg, why, undefined, { onDemand: true }) : Promise.resolve(undefined),
+      }),
       stream: (c) => channel(c.turn.channel)?.stream?.(c),
       // §触6.9 并行 F: the lists and /help, then W2a's /pair and /devices
       command: channelCommands(db, link.command), cardReply: cardReplies(db, redraftTriage) });
@@ -404,7 +464,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     const onOnline = nodes.onOnline;
     nodes.onOnline = (dev, hello) => { onOnline(dev, hello); if (dev === LENS_NODE) void kickLens(); };
     void kickLens();
-    const stopSide = await startChannelSide(db, h, proxyBase, dispatcher, node, side, runner, triagePool);
+    const stopSide = await startChannelSide(db, h, proxyBase, dispatcher, outbox, node, side, runner, triagePool);
     opened.push({ close: stopSide });
     outbox.start();
     opened.push({ close: () => outbox.stop() });

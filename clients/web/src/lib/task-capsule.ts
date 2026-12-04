@@ -340,7 +340,49 @@ export function shortRepoName(repo: string | null | undefined): string | null {
 }
 
 /**
- * Detect and parse `/task [optional goal text]` in the chat composer so Enter never leaks it to the LLM.
+ * Natural-language prompt prefix filled into the chat composer when the user triggers `/task`.
+ * Keeps the user talking naturally to the main Agent (PD-04) instead of opening a separate dispatch form.
+ */
+export const TASK_SLASH_PROMPT_PREFIX = '帮我后台派一个任务：'
+
+/**
+ * Format `/task` (with optional goal) into a natural-language prompt for the main Agent.
+ */
+export function formatTaskSlashPrompt(goal: string): string {
+  const trimmed = goal.trim()
+  return trimmed ? `${TASK_SLASH_PROMPT_PREFIX}${trimmed}` : TASK_SLASH_PROMPT_PREFIX
+}
+
+/**
+ * Returns true when the only currently online execution host is the local machine (`id === 'local'`).
+ * Used to soften infrastructure jargon ("节点" -> "后台任务 / 本机执行器") in single-machine setups.
+ */
+export function isLocalOnlyNodes(nodes: readonly { id: string; status: string }[]): boolean {
+  const online = nodes.filter((n) => n.status === 'online')
+  return online.length === 1 && online[0]!.id === 'local'
+}
+
+/**
+ * Format an execution host name for UI display.
+ * Avoids exposing cold raw `local` / node jargon when running in single-local-machine mode.
+ */
+export function displayExecutorHost(
+  nodeId: string | null | undefined,
+  nodeName: string | null | undefined,
+  localOnly: boolean,
+): string | null {
+  if (!nodeId && !nodeName) return null
+  if (nodeId === 'local') {
+    if (localOnly || !nodeName || nodeName.trim().toLowerCase() === 'local') {
+      return '本机执行器'
+    }
+    return nodeName
+  }
+  return nodeName || nodeId || null
+}
+
+/**
+ * Detect and parse `/task [optional goal text]` in the chat composer so raw `/task` never leaks to the LLM.
  * Does not match `/tasks` or unrelated commands.
  */
 export function parseTaskSlashInput(raw: string): TaskSlashParse {

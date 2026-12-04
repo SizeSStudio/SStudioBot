@@ -6,6 +6,7 @@ import { ApprovalCard } from '../../components/ApprovalCard.tsx'
 import { TaskStatusCapsule } from '../../components/TaskStatusCapsule.tsx'
 import { ToolActionsGroup } from '../../components/chat/ToolActionsGroup.tsx'
 import { BrandMark, Icon } from '../../lib/icons.tsx'
+import { capsuleStage, displayExecutorHost, isLocalOnlyNodes } from '../../lib/task-capsule.ts'
 import type { InspectorSelection, SettingsPane } from '../../lib/workbench.ts'
 import { AssistantMessage, CopyButton, HtmlArtifactBar, LiveStreamBubble, UserMessage } from './ChatMessageItems.tsx'
 
@@ -18,6 +19,7 @@ const STARTERS = [
 type Segment =
   | { kind: 'row'; row: TimelineRow }
   | { kind: 'tools'; key: string; items: Item[] }
+  | { kind: 'tasks'; key: string; rows: TimelineRow[] }
 
 export function ChatTimeline({
   scrollRef,
@@ -60,25 +62,40 @@ export function ChatTimeline({
   onSelect: (sel: InspectorSelection) => void
   onOpenSettings: (pane: SettingsPane) => void
 }) {
-  // Group consecutive tool items in timeline into Cindy-style ToolActionsGroup blocks
+  const localOnly = useMemo(() => isLocalOnlyNodes(nodes.map((n) => n.data)), [nodes])
+
+  // Group consecutive tool items into ToolActionsGroup and consecutive background tasks into a compact batch
   const segments = useMemo<Segment[]>(() => {
     const out: Segment[] = []
     let toolBuf: Item[] = []
+    let taskBuf: TimelineRow[] = []
     const flushTools = () => {
       if (toolBuf.length > 0) {
         out.push({ kind: 'tools', key: `tools-${toolBuf[0]!.id}`, items: toolBuf })
         toolBuf = []
       }
     }
+    const flushTasks = () => {
+      if (taskBuf.length > 0) {
+        out.push({ kind: 'tasks', key: `tasks-${taskBuf[0]!.id}`, rows: taskBuf })
+        taskBuf = []
+      }
+    }
     for (const row of rows) {
       if (row.entity === 'item' && (row.rec.data as Item).kind === 'tool') {
+        flushTasks()
         toolBuf.push(row.rec.data as Item)
+      } else if (row.entity === 'task') {
+        flushTools()
+        taskBuf.push(row)
       } else {
         flushTools()
+        flushTasks()
         out.push({ kind: 'row', row })
       }
     }
     flushTools()
+    flushTasks()
     return out
   }, [rows])
 
@@ -113,7 +130,7 @@ export function ChatTimeline({
                 {thread?.title || '开始一段清净的对话'}
               </h2>
               <p className="mt-1.5 text-xs text-[var(--ink-secondary)] max-w-[420px] leading-relaxed">
-                直接聊当下要办的事、让它派活给节点、或者回看这一段日子的脉络。输入 <code className="font-mono">/</code> 可呼出斜杠命令。
+                直接聊当下要办的事、让它把重活派给后台执行、或者回看这一段日子的脉络。输入 <code className="font-mono">/</code> 可呼出斜杠命令。
               </p>
               <div className="mt-6 flex flex-wrap justify-center gap-2 max-w-[620px]">
                 {STARTERS.map((s) => (
@@ -154,6 +171,47 @@ export function ChatTimeline({
                     {seg.items.map((it) => (
                       <HtmlArtifactBar key={`html-${it.id}`} item={it} />
                     ))}
+                  </div>
+                )
+              }
+              if (seg.kind === 'tasks') {
+                const renderCapsule = (r: TimelineRow, compact: boolean) => {
+                  const t = r.rec.data as Task
+                  const rawNodeName = t.node ? nodes.find((n) => n.data.id === t.node)?.data.name ?? t.node : undefined
+                  const hostLabel = displayExecutorHost(t.node, rawNodeName, localOnly)
+                  return (
+                    <TaskStatusCapsule
+                      key={`tk-${r.id}`}
+                      task={t}
+                      variant="inline"
+                      compact={compact}
+                      nodeName={hostLabel ?? undefined}
+                      onInspect={() => onSelect({ kind: 'task', id: t.id })}
+                    />
+                  )
+                }
+                if (seg.rows.length === 1) {
+                  return renderCapsule(seg.rows[0]!, false)
+                }
+                let runningCount = 0
+                let waitingCount = 0
+                let doneCount = 0
+                for (const r of seg.rows) {
+                  const st = capsuleStage(r.rec.data as Task).stage
+                  if (st === 'running') runningCount++
+                  else if (st === 'waiting_you') waitingCount++
+                  else if (st === 'done') doneCount++
+                }
+                return (
+                  <div key={seg.key} data-testid="chat-task-batch" className="my-2 flex flex-col gap-1.5">
+                    <div className="flex items-center gap-2 px-1 text-xs text-[var(--ink-tertiary)]">
+                      <Icon name="tasks" size={12} className="text-[var(--accent)] shrink-0" />
+                      <span>后台并行 · {seg.rows.length} 项任务</span>
+                      {runningCount > 0 ? <span className="text-[var(--accent)] ut-num">{runningCount} 运行中</span> : null}
+                      {waitingCount > 0 ? <span className="text-[var(--status-warn)] ut-num">{waitingCount} 等你点头</span> : null}
+                      {doneCount > 0 ? <span className="text-[var(--status-ok)] ut-num">{doneCount} 已完成</span> : null}
+                    </div>
+                    {seg.rows.map((r) => renderCapsule(r, true))}
                   </div>
                 )
               }
@@ -210,19 +268,6 @@ export function ChatTimeline({
                       onInspect={() => onSelect({ kind: 'approval', id: a.id })}
                     />
                   </div>
-                )
-              }
-              if (row.entity === 'task') {
-                const t = row.rec.data as Task
-                const nodeName = t.node ? nodes.find((n) => n.data.id === t.node)?.data.name ?? t.node : undefined
-                return (
-                  <TaskStatusCapsule
-                    key={`tk-${row.id}`}
-                    task={t}
-                    variant="inline"
-                    nodeName={nodeName}
-                    onInspect={() => onSelect({ kind: 'task', id: t.id })}
-                  />
                 )
               }
               return null

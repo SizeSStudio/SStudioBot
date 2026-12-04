@@ -18,6 +18,11 @@ const KEY_ARG_BY_TOOL: Record<string, readonly string[]> = {
   send: ['to', 'channel'],
   reply: ['text'],
   dispatch_task: ['goal', 'repo'],
+  task_start: ['goal', 'repo'],
+  task_list: ['status'],
+  task_steer: ['text', 'id'],
+  task_stop: ['id'],
+  task_cancel: ['id'],
 }
 
 const TOOL_LABEL_ZH: Record<string, string> = {
@@ -37,7 +42,12 @@ const TOOL_LABEL_ZH: Record<string, string> = {
   read_file: '读文件',
   write_file: '写文件',
   bash: '执行命令',
-  dispatch_task: '派活给节点',
+  dispatch_task: '派发后台任务',
+  task_start: '派发后台任务',
+  task_list: '查看后台任务',
+  task_steer: '给后台任务插话',
+  task_stop: '暂停后台任务',
+  task_cancel: '取消后台任务',
   matter_list: '查事项列表',
   matter_update: '更新事项',
   send: '起草外发',

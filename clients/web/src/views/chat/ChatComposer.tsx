@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import type { Run, Thread } from '../../../../../protocol/api/entities.ts'
+import type { Run } from '../../../../../protocol/api/entities.ts'
 import type { Op } from '../../../../shared/src/conn/writes.ts'
 import { isComposingKey } from '../../../../shared/src/render/ime.ts'
 import { actions, conn, type useConn } from '../../conn/client.ts'
-import { CompactDispatchBar } from '../../components/CompactDispatchBar.tsx'
 import { fmtBytes, type DraftAttachment } from '../../components/chat/attachments.ts'
 import {
   DEFAULT_SLASH_COMMANDS,
@@ -20,8 +19,6 @@ import type { SettingsPane } from '../../lib/workbench.ts'
 
 export function ChatComposer({
   taRef,
-  thread,
-  threadMatterTitle,
   connState,
   activeRun,
   refusal,
@@ -46,19 +43,10 @@ export function ChatComposer({
   slashDismissed,
   onSlashDismiss,
   onExecuteSlash,
-  dispatchBarOpen,
-  dispatchNonce,
-  dispatchInitialGoal,
-  ensureOriginLane,
-  onToggleDispatchBar,
-  onDispatched,
-  onCloseDispatchBar,
   onSend,
   onOpenSettings,
 }: {
   taRef: RefObject<HTMLTextAreaElement | null>
-  thread: Thread | undefined
-  threadMatterTitle: string | null
   connState: ReturnType<typeof useConn>
   activeRun: Run | undefined
   refusal: Op | undefined
@@ -83,13 +71,6 @@ export function ChatComposer({
   slashDismissed: boolean
   onSlashDismiss: () => void
   onExecuteSlash: (cmd: SlashCommand) => void
-  dispatchBarOpen: boolean
-  dispatchNonce: number
-  dispatchInitialGoal: string
-  ensureOriginLane: () => Promise<string | null>
-  onToggleDispatchBar: () => void
-  onDispatched: () => void
-  onCloseDispatchBar: () => void
   onSend: () => void
   onOpenSettings: (pane: SettingsPane) => void
 }) {
@@ -158,23 +139,6 @@ export function ChatComposer({
           onSelect={onExecuteSlash}
           onClose={onSlashDismiss}
         />
-
-        {/* Quiet On-Demand Node Dispatch Bar (#126 / US-22) */}
-        {dispatchBarOpen ? (
-          <div className="mb-2">
-            <CompactDispatchBar
-              key={dispatchNonce}
-              open={dispatchBarOpen}
-              originLane={thread?.lane ?? null}
-              matterId={thread?.matter_id ?? null}
-              matterTitle={threadMatterTitle}
-              initialGoal={dispatchInitialGoal}
-              ensureOriginLane={ensureOriginLane}
-              onDispatched={onDispatched}
-              onClose={onCloseDispatchBar}
-            />
-          </div>
-        ) : null}
 
         <div
           onDragOver={(e) => {
@@ -303,20 +267,6 @@ export function ChatComposer({
               >
                 <Icon name="paperclip" size={16} />
                 {attachments.length > 0 ? <span className="text-xs ut-num">{attachments.length}</span> : null}
-              </button>
-              <button
-                type="button"
-                data-testid="composer-dispatch-toggle"
-                onClick={onToggleDispatchBar}
-                title="派活给在线节点与执行器（或输入 /task）"
-                className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-[13px] whitespace-nowrap shrink-0 transition-colors ${
-                  dispatchBarOpen
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
-                    : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                <Icon name="tasks" size={15} />
-                <span>派给节点</span>
               </button>
               <button
                 type="button"

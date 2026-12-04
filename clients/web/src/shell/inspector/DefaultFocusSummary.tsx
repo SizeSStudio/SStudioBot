@@ -61,7 +61,7 @@ export function DefaultFocusSummary({
         </div>
         {tasks.length === 0 ? (
           <div className="px-3 py-2.5 rounded-[var(--r-inset)] bg-[var(--bg-subtle)]/60 text-xs text-[var(--ink-tertiary)]">
-            没有运行中的节点任务
+            没有运行中的后台任务
           </div>
         ) : (
           <div className="flex flex-col gap-1.5">

@@ -17,6 +17,7 @@ import {
 } from '../lib/approvals.ts'
 import { MotionIndicator } from '../lib/motion.ts'
 import { useViewing } from '../lib/runtime.tsx'
+import { isLocalOnlyNodes } from '../lib/task-capsule.ts'
 import { useHubGet, type InspectorSelection, type OpenSettingsHandler } from '../lib/workbench.ts'
 import { ApprovalsTab } from './work/ApprovalsTab.tsx'
 import { MattersTab } from './work/MattersTab.tsx'
@@ -135,6 +136,8 @@ export function WorkView({
     [eventBaseList],
   )
   const onlineNodesCount = useMemo(() => nodes.filter((n) => n.data.status === 'online').length, [nodes])
+  const localOnly = useMemo(() => isLocalOnlyNodes(nodes.map((n) => n.data)), [nodes])
+  const softTasksLabel = localOnly || nodes.length === 0
   const localKbOnline = useMemo(() => nodes.some((n) => n.data.id === 'local' && n.data.status === 'online'), [nodes])
 
   const reloadAll = useCallback(() => {
@@ -179,7 +182,7 @@ export function WorkView({
   const tabs: { id: WorkTab; label: string; count: number }[] = [
     { id: 'approvals', label: '等你点头', count: pendingApprovals.length },
     { id: 'matters', label: '在办的事', count: shownMatters.length },
-    { id: 'tasks', label: '任务与节点', count: tasks.filter((t) => !isEnded(t.data)).length },
+    { id: 'tasks', label: softTasksLabel ? '后台任务' : '任务与节点', count: tasks.filter((t) => !isEnded(t.data)).length },
     { id: 'tidy', label: '整理与收件', count: tidyBadgeCount },
   ]
 
@@ -209,7 +212,9 @@ export function WorkView({
           <div>
             <h1 className="text-[18px] font-semibold tracking-tight text-[var(--ink-primary)]">办事工作台</h1>
             <p className="text-xs text-[var(--ink-tertiary)] mt-0.5">
-              审批授权、主线事项、节点派活与每日整理 · 点击任意条目在右侧检查器实时处理
+              {softTasksLabel
+                ? '审批授权、主线事项、后台任务与每日整理 · 点击任意条目在右侧检查器实时处理'
+                : '审批授权、主线事项、节点派活与每日整理 · 点击任意条目在右侧检查器实时处理'}
             </p>
           </div>
           <div data-motion-group role="tablist" aria-label="办事分区" className="flex items-center gap-1 p-1 rounded-[var(--r-card)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
@@ -254,6 +259,7 @@ export function WorkView({
           localStatus={localStatus}
           onlineNodesCount={onlineNodesCount}
           totalNodesCount={nodes.length}
+          localOnly={localOnly}
           localKbOnline={localKbOnline}
           feishuStatus={feishuStatus}
           feishuEventCount={feishuEventCount}

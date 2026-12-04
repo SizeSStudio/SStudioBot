@@ -2,6 +2,13 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 对话内纠错销单、纠错进学习，私聊连发漏关与闲聊误立事（#161，D 级：信号定义，2026-12-04）
+更新 §读2.5、§读2.7、§进2.2：
+- **主 agent 工具**（owner 会话）：`event_resolve`（`event_update` 的实现）、`matter_update`（close / merge / attach / detach / rename）、`op_undo`；都走 `matter_ops`，可撤销；不在我的私聊或客户端时不碰私事。
+- **纠错进学习**（原 §读2.7「等我定」，这次按 #161 定）：对话里的纠正写 `signals(owner_correction)`、`eval_cases(kind=triage, src=owner@chat)`、`learned_items(kind=triage_rule)`；规则立即进分拣提示词，可否掉，撤销操作即撤回。回放里 `expected=ignore` 被提起算多。
+- **`markReplied`**：私聊里引用回复一条，同一轮的兄弟一起关（同一人 ±3 分钟或同一件事、在回复之前、中间我没说话）；群里不变。
+- **分拣**：输入带回复指向和非文本类型；提示词加吐槽 / 反问归 ignore、连发碎片合成一个事件。
+
 ### 对话自动取名覆盖飞书工作群话题，补齐存量（#170，2026-12-03）
 更新 §触6.5：
 - **auto-title 进 main**：hub 部分（`hub/src/api/auto-title.ts`、`Dispatcher` 的 `onRunDone`）随这次合入；客户端那半（`WorkbenchShell`）不在这次。

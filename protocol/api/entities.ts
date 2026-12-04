@@ -537,7 +537,7 @@ export type Tidy = z.infer<typeof Tidy>;
 /** learned_items (04 §9), entity `learned`: 学到的, each one I can veto (§进3.2). */
 export const Learned = z.object({
   id: rowId,
-  /** insight | style | reminder_pref | example | memory_edit */
+  /** insight | style | reminder_pref | example | memory_edit | triage_rule (#161, his triage corrections) */
   kind: z.string(),
   /** insight: lens:<lens> | crosscheck | guidance; style, example: person:<id> | scene:<name> */
   scope: z.string().nullable(),

@@ -200,12 +200,17 @@ function answerKind(w: Word, said: Said[], chat: string): "direct" | "plain" | n
 }
 
 const PLAIN_BURST_MS = 30 * 60_000;
+/** #161: one person's split messages in a DM (「子账号」「抢机器」「让 X 去搞一下？」) are one turn; a quote of one closes them all */
+export const DIRECT_BURST_MS = 3 * 60_000;
 
 /**
  * He said something at `ts` in this place: close what it answers. A direct reply closes its own event; a plain word
  * closes the newest open ask it fits, plus any immediately preceding open asks in the same unanswered burst
  * (within 30 min with no owner reply in between, or same matter_id in a DM/single-thread conversation) so split
  * follow-up messages don't leave ghost open asks behind.
+ * In a one-to-one conversation a direct reply also closes its siblings (#161): asks from the same person within
+ * ±3 min of the quoted one, or on the same matter, said before the reply, with no word of his in between. Groups
+ * keep the strict rule: a quote closes only what it quotes.
  * Only closes reply/decide events so open `watch` follow-ups stay tracked when the user says "好的".
  */
 export function markReplied(placeId: string, ts: number, replyTo?: unknown, more: Omit<Word, "ts" | "replyTo"> = {}, only?: number[]): number {
@@ -215,10 +220,32 @@ export function markReplied(placeId: string, ts: number, replyTo?: unknown, more
     if (ch) closedIds.push(id);
     return ch;
   };
+  const hasOwnerBetween = (a: number, b: number) => {
+    const [olderTs, newerTs] = a <= b ? [a, b] : [b, a];
+    if (newerTs <= olderTs) return false;
+    return !!one(
+      "SELECT 1 FROM messages WHERE chat_id=? AND sender_kind='owner' AND thread_id IS NULL AND ts>? AND ts<? LIMIT 1",
+      placeId,
+      olderTs,
+      newerTs,
+    );
+  };
   const reply = typeof replyTo === "string" && replyTo ? replyTo : undefined;
   const target = reply ? one("SELECT event_id FROM messages WHERE id=? AND event_id IS NOT NULL", reply)?.event_id : undefined;
   if (target) {
-    const n = !only || only.includes(target) ? close(Number(target)) : 0;   // a source reply can sit under another `where`
+    let n = 0;
+    if (!only || only.includes(target)) n += close(Number(target));   // a source reply can sit under another `where`
+    const t = one("SELECT * FROM events WHERE id=?", target);
+    if (t && eventSaid(t).some(oneConversation)) {
+      const tTs = Number(t.ts), tMatter = t.matter_id != null ? Number(t.matter_id) : null, tActor = t.actor ? String(t.actor) : null;
+      for (const e of all("SELECT * FROM events WHERE place_id=? AND id<>? AND state='open' AND level IN ('reply','decide') AND ts<=?", placeId, t.id, ts)) {
+        if (only && !only.includes(Number(e.id))) continue;
+        const eTs = Number(e.ts);
+        const burst = !!tActor && e.actor === tActor && Math.abs(eTs - tTs) <= DIRECT_BURST_MS;
+        const sameMatter = tMatter != null && e.matter_id != null && Number(e.matter_id) === tMatter;
+        if ((burst || sameMatter) && !hasOwnerBetween(eTs, tTs)) n += close(Number(e.id));
+      }
+    }
     if (closedIds.length) touchEventMatters(closedIds);
     return n;
   }
@@ -241,15 +268,6 @@ export function markReplied(placeId: string, ts: number, replyTo?: unknown, more
       };
     }
   }
-  const hasOwnerBetween = (olderTs: number, newerTs: number) => {
-    if (newerTs <= olderTs) return false;
-    return !!one(
-      "SELECT 1 FROM messages WHERE chat_id=? AND sender_kind='owner' AND thread_id IS NULL AND ts>? AND ts<? LIMIT 1",
-      placeId,
-      olderTs,
-      newerTs,
-    );
-  };
   for (const e of all("SELECT * FROM events WHERE place_id=? AND state='open' AND level IN ('reply','decide') ORDER BY ts DESC, id DESC", placeId)) {
     if (only && !only.includes(e.id)) continue;
     const said = eventSaid(e);

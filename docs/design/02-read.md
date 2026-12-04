@@ -257,6 +257,7 @@ attention:
   - 回复了事件里的某条消息 → 关这一件。回复的是别的消息 → 不算。
   - 在事件所在的话题里说话 → 算。在别的话题里说、问题在话题里而我在主聊天说 → 不算。
   - 私聊，或信息源里有名字的一处（`where`，比如一张工单）→ 我在那里说的话算回应最新的一件。
+  - 私聊里引用回复其中一条（#161）→ 同一轮的兄弟也一起关：同一人 ±3 分钟内连发拆出来的，或同一件事、在这句回复之前的 `reply` / `decide`；中间我说过话就不算同一轮。群里照旧只关引用的那件。
   - 群里一句没指向的话 → 只关紧跟在问题后面的最新一件，中间别人说了超过 3 句就算话题已经过去；一句话不能同时回应几件事。@ 了提问的人算，@ 了别人不算。
   - 没有 `where` 的信息源是一条流，只认 `reply_to` / `thread`。
   - 飞书的「已读」不算回应：读了没回正是要提醒的。
@@ -265,7 +266,7 @@ attention:
   - 仅当操作者精确等于 `people.yaml` 中登记的本人飞书 ID 且表情命中配置列表时，代码将对应 `open` 事件标为 `done`（`done_by: reaction`），同步精准作废该消息关联的待审批草稿，并在 `matter_ops` 记录可回溯、可撤销的审计条目（注明「已由本人表情回应 `<emoji>` 自动关闭」）。他人点同款确认表情或本人点非确认类表情绝不误关。
 - 草稿以我的名义发出 → done；我拒了草稿 → dropped（我觉得不用回）。
 - 分拣之前我已经回过 → 按同样的规则，记下来就是 done；已经用来关掉别的事件的那句话不再算。
-- 我在控制台或用 `event_update` 手动改。我改 level 时，state 跟着变（改成 `fyi` 变为 `seen`，改为 `watch` / `reply` / `decide` 变为 `open`）。
+- 我在控制台改，或在对话里说了之后主 agent 调 `event_resolve`（hub 里 `event_update` 的实现，#161；可一次几条，改 state / level / 换挂事）。每次一条可撤销的 `matter_ops`，回复里给操作号，`op_undo` 撤销。我改 level 时，state 跟着变（改成 `fyi` 变为 `seen`，改为 `watch` / `reply` / `decide` 变为 `open`）。
 - **对方推进自动收口旧 `watch`（#136）**：同一事项或同一处同话头下，对方发来新的 `reply` / `decide` 或 `decision` 事件时，`settleProgressedWatches` 自动将更早的 `open watch` 标为 `done`（`done_by: progressed`），并写入可撤销 `matter_ops(by='auto_tidy')`；所有事件状态变化实时触发关联事项的 `matter` 流刷新。
 
 **怎么串**：
@@ -278,7 +279,7 @@ attention:
 - 提醒：窗口过后还没回应的（§读2.4），一批 notify 按主线 / 话头分组，要你回、要你拍板的排前面。
 - 早报：「等你回 / 拍板」「按事：昨天以来」（按主线汇总）「事的整理」三段，只给事实，主 agent 写成早报。
 - 客户端：待办里的「要你回 / 拍板」；`办 › 事`（旧控制台「生活 › 事」）里今天的整理、主线（子事折叠）、改动记录，每件事的事件和等你的。
-- 主 agent：`matter_events`（L0）查一件事或一个话头的事件，主线连子事一起；`matter_link`、`event_update`、`matter_open` 带 topic / keys、`matter_regroup`、`matter_review`（L1）。都只在 owner 会话。
+- 主 agent：`matter_events`（L0）查一件事或一个话头的事件，主线连子事一起；`matter_link`、`event_update`（hub：`event_resolve`）、`matter_open` 带 topic / keys、`matter_regroup` / `matter_close`（hub：`matter_update`，close / merge / attach / detach / rename）、`op_undo`、`matter_review`（L1）。都只在 owner 会话；不在我的私聊或客户端时，私事的事件和事不改。
 - 时间线（§读5.3）多一类「事件」。复盘时顺着 `matter_id` 就能理出这件事的时间线。
 
 ### 读2.6 导入
@@ -298,7 +299,12 @@ attention:
 ### 读2.7 和 §进2 的关系
 - 事件的写法（Triage 提示词里 kind / level 的说明）属于 Triage 规则，是 **B 级**：可以由 improve 提案、回放、我批。
 - 信息源和插件属于"读什么"：只有我改配置、我装插件；agent 不提。导入的提示词和格式是代码的一部分（C 级）。
-- 我在控制台改事件的级别、关掉、挂到别的事上，本身就是对 Triage 的纠正。**要不要把这些记成 §进2 的信号**（比如 `event_relevel`、`event_relink`），改的是信号定义，属于 **D 级**，等我定；在那之前只记在 `events` 里，不进 `signals`。
+- 我在控制台改事件的级别、关掉、挂到别的事上，本身就是对 Triage 的纠正。控制台里的改动仍只记在 `events` / `matter_ops`，不进 `signals`。
+- **对话里的纠正进学习（D 级，#161 我定，2026-12-04）**：我在对话里说「这个我回了」「这是闲聊，不是要跟进的事」，主 agent 用 `event_resolve` / `matter_update` 改账时（`learn` 默认开，事情本身办完了不算），`hub/src/improve/corrections.ts` 同时写三处：
+  - `signals`：`owner_correction`，`src=owner`，算进体检节奏和证据。
+  - `eval_cases`：`kind=triage`、`src=owner@chat`，`expected` 为 `ignore`（不该提，回放里提了算多）或 `already_replied`（提得对、关晚了，只当证据不计分）；输入照 `triageUserText` 重建。
+  - `learned_items`：`kind=triage_rule`（`already_replied` 只在 agent 从我的话提炼出规则时写），立即生效：`triageSystem` 读最近未被否掉的（最多 12 条、1500 字），我在「学到的」里能否掉；撤销带出它的操作，规则一起否掉、样本删掉。
+- **分拣输入与规则（#161）**：`triageUserText` 每行带 `[回复 HH:MM 谁]` 和非文本类型（表情包、图片、语音……）；提示词写明私聊里的吐槽、玩笑、随口反问归 ignore、不立事，同一人几分钟内的连发碎片合成一个事件。
 - 每日整理（§读3.2）里我点的决定也一样：只记在 `matter_reviews` 和 `matter_ops`，不进 `signals`。
 
 ## 读3 事与每日整理

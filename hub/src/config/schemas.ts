@@ -90,6 +90,10 @@ export const DEFAULTS = {
   sources: {
     feishu: {
       dm: false,
+      draft: {
+        group: true,
+        dm: true,
+      },
       reaction_ack: {
         enabled: true,
         emojis: DEFAULT_REACTION_ACK_EMOJIS,
@@ -252,6 +256,10 @@ export const SCHEMAS: Record<string, z.ZodType> = {
   "sources.yaml": z.object({
     feishu: z.object({
       dm: z.boolean().optional(),
+      draft: z.object({
+        group: z.boolean().optional(),
+        dm: z.boolean().optional(),
+      }).passthrough().nullable().optional(),
       reaction_ack: z.object({
         enabled: z.boolean().optional(),
         emojis: z.array(z.string().min(1)).optional(),

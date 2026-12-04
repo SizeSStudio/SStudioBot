@@ -615,12 +615,13 @@ export class Dispatcher {
   async #draft(j: DraftJob): Promise<string> {
     const { db, h, runner } = this.d;
     if (this.#closed) throw new Error("hub is stopping");
-    const tier: Tier = "work", src = `group:${j.chat}`, col = colOf(src);
+    const surface = j.surface === "feishu:p2p" ? "feishu:p2p" : "feishu:group";
+    const tier: Tier = "work", src = `${surface === "feishu:p2p" ? "p2p" : "group"}:${j.chat}`, col = colOf(src);
     const model = activeModelLabel(tier);
     db.run(`INSERT INTO runs(id, lane, session_key, role, tier, model, status, input_ref, versions_json, started) VALUES (?,?,NULL,'draft',?,?, 'running', ?, ?, ?)`,
       j.runId, j.lane, tier, model, putBlob(h.blobs, j.text), JSON.stringify({ ...j.versions, model }), Date.now());
     // channel "draft" has no plugin: even if something tried to reply, the outbox would mark it unrouted
-    const turn: TurnContext = { channel: "draft", surface: "feishu:group", lane: j.lane, chat: j.chat, msg_id: j.msgId, thread: j.thread, src };
+    const turn: TurnContext = { channel: "draft", surface, lane: j.lane, chat: j.chat, msg_id: j.msgId, thread: j.thread, src };
     const ctx: ToolCtx = { db, h, run_id: j.runId, lane: j.lane, src, col, turn, node: this.d.node, kbNodes: this.d.kbNodes, replies: 0 };
     const token = issueToken(db, { run_id: j.runId, tier, requester: "draft" });
     log("dispatch", "draft run start", { run: j.runId, lane: j.lane });

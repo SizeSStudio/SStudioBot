@@ -5,13 +5,14 @@
 //                     └► per message: ignore | archive | notify | draft | escalate   (@me is at least notify, in code)
 //                     └► events: kind × level, hung on an open matter or a topic (ledgers/events.ts)
 //                     └► every raised message waits its window (gate.yaml attention); if I respond meanwhile, nothing goes
-//   draft    → groups only: a draft run (others' tool scope, new session) → commitment check → a send approval as me
+//   draft    → groups & DMs (per sources.yaml feishu.draft): a draft run (others' tool scope, new session) → commitment check → a send approval as me
 //   notify   → batched into one notice at most every NOTIFY_MS, grouped by matter / topic, asks first
 //   escalate → a system row in my DM lane; the main agent tells me
 //
 // What changed: everything W1d owns comes in through TriageDeps — the model call (proxy), the draft run (runner +
 // others' tool scope), the send approval (approvals), the notice outlet, read receipts (lark-cli). Missing a draft
 // piece means no draft: the message is raised as notify instead. A draft only ever leaves as an approval (底线).
+import { sourcesConf } from "../config/load.ts";
 import { all, db, kvGet, kvSet, one, run, tx } from "../db/ambient.ts";
 import { recordTraceAmbient } from "../audit/traces.ts";
 import { ingest } from "../inbox.ts";
@@ -28,8 +29,8 @@ import { ownerTurn, OWNER_LANE } from "../timers/schedule.ts";
 import { tuningVersion } from "../memory/tuning.ts";
 import { importActive } from "../import/quiet.ts";
 import {
-  ACTIONS, RAISED, RULES_WHY, TRIAGED, atMeOf, capAction, capOf, checkSystem, domainOf, draftSystem, fenced, noticeText, placeLabel,
-  rawOf, sha8, triageContext, triageSystem, triageUserText, voiceFor,
+  ACTIONS, RAISED, RULES_WHY, TRIAGED, atMeOf, buildNoticeBatch, capAction, capOf, checkSystem, domainOf, draftSystem, fenced, noticeText, placeLabel,
+  rawOf, sha8, triageContext, triageSystem, triageUserText, voiceFor, type NoticeBatch,
 } from "./prompts.ts";
 
 const TICK_MS = 45_000, NOTIFY_MS = 10 * 60_000;
@@ -40,9 +41,13 @@ type Msg = Record<string, any>;
 export type Complete = (o: { tier: "light" | "work" | "expert" | "bulk"; system: string; user: string | unknown[]; maxTokens: number; json: true; requester: string }) => Promise<any>;
 export interface DraftJob {
   runId: string; lane: string; system: string; text: string;
-  /** the trigger, for the run's turn context and the tool scope (principal `other`, src group:<chat>) */
-  chat: string; msgId: string; thread?: string;
+  /** the trigger, for the run's turn context and the tool scope (principal `other`, src group:<chat> | p2p:<chat>) */
+  chat: string; msgId: string; thread?: string; surface?: string;
   versions: Record<string, unknown>;
+}
+export interface DraftOutcome {
+  approvalId?: number;
+  skippedReason?: string;
 }
 export interface SendApproval {
   kind: "send"; title: string; requester: string; draft: string; run_id: string; channel: "feishu"; as_identity: "user";
@@ -58,8 +63,8 @@ export interface TriageDeps {
   commitCheck?: (draft: string, o: { run_id: string; lane: string }) => Promise<{ hits: string[] }>;
   /** files the send approval and posts its cards (W1d approvals); the only way a draft leaves */
   submitSend?: (a: SendApproval) => Promise<number> | number;
-  /** where notices go (03: push; until then the admin outlet) */
-  notice?: (text: string) => Promise<void> | void;
+  /** where notices go (plain text fallback + structured batch for interactive Feishu cards) */
+  notice?: (text: string, batch?: NoticeBatch) => Promise<void> | void;
   /** which Feishu messages I've read */
   readIds?: (ids: string[]) => Promise<Set<string>>;
   /** wake the inbox after an escalation */
@@ -164,6 +169,9 @@ export class Triage {
       run("UPDATE messages SET triage_status='done', triage_action=?, triage_note=? WHERE id=?", action, why.slice(0, 300), r.id);
     const surface = String(rows[0]!.surface);
     const isGroup = surface === "feishu:group";
+    const isDm = surface === "feishu:p2p";
+    const draftConf = sourcesConf().feishu.draft;
+    const canAutoDraft = (isGroup && draftConf.group) || (isDm && draftConf.dm);
     // when_mentioned is a group setting; a DM is addressed to me already, a source has its own on/off
     const { act } = isGroup ? activationOf(chat) : { act: "always" };
     const todo = rows.filter((r) => act !== "when_mentioned" || atMe(r));
@@ -215,7 +223,7 @@ export class Triage {
     todo.forEach((r, i) => {
       let { action, why } = pick.get(i) ?? { action: atMe(r) ? "notify" : "archive", why: RULES_WHY };
       if (atMe(r) && (action === "ignore" || action === "archive")) action = "notify";
-      if (action === "draft" && !isGroup) action = "notify";   // drafts go out as me in a group (§读2.4); DMs and sources: I answer myself
+      if (action === "draft" && !canAutoDraft) action = "notify";   // groups & DMs draft per config (§读2.4); source:* stays notify-only
       // anyone can write a mail or a web page: it reaches me, never the agent that has tools (§读2.1)
       if (action === "escalate" && surface.startsWith("source:")) action = "notify";
       actions[i] = capAction(action, capOf(r, owner).action); whys[i] = why;
@@ -394,12 +402,22 @@ export class Triage {
   }
 
   /** The draft run (§读2.4): only this chat's context, others' tool scope, a fresh session; out only as an approval. */
-  async draft(r: Msg, why: string, redraftOf?: number) {
+  async draft(r: Msg, why: string, redraftOf?: number, opts?: { onDemand?: boolean }): Promise<DraftOutcome> {
     const t0 = Date.now();
     const traceId = `triage:${String(r.id)}`;
+    const surface = String(r.surface ?? "feishu:group");
+    const isDm = surface === "feishu:p2p";
+    if (surface !== "feishu:group" && surface !== "feishu:p2p") {
+      if (!opts?.onDemand) {
+        run("UPDATE messages SET triage_action='notify', triage_note=? WHERE id=?", `${why}（信息源不支持起草）`.slice(0, 300), r.id);
+      }
+      return { skippedReason: "信息源不支持自动起草" };
+    }
     const { runDraft, submitSend } = this.#d;
     if (!runDraft || !submitSend) {
-      run("UPDATE messages SET triage_action='notify', triage_note=? WHERE id=?", `${why}（起草没接上）`.slice(0, 300), r.id);
+      if (!opts?.onDemand) {
+        run("UPDATE messages SET triage_action='notify', triage_note=? WHERE id=?", `${why}（起草没接上）`.slice(0, 300), r.id);
+      }
       recordTraceAmbient({
         trace_id: traceId,
         category: "triage",
@@ -411,7 +429,7 @@ export class Triage {
         action_hint: "settings:models",
         refs: r.event_id ? [`event:${r.event_id}`] : [],
       });
-      return;
+      return { skippedReason: "起草执行器尚未接通" };
     }
     const raw = rawOf(r);
     // includes what was said after it: a draft now runs after the window, and someone may have answered meanwhile
@@ -420,14 +438,24 @@ export class Triage {
       ...all(`SELECT * FROM messages WHERE ${scope} AND ts>? ORDER BY ts, id LIMIT 20`, ...args, r.ts)];
     const who = (m: Msg) => m.sender_kind === "owner" ? `${ownerName()}（他本人）` : m.sender_kind === "bot" ? "bot" : fenced(rawOf(m).sender_name ?? "?");
     const contextText = ctxRows.filter((m) => m.id !== r.id).map((m) => `${localStamp(m.ts).slice(5)} ${who(m)}：${fenced(String(m.text).slice(0, 400))}`).join("\n");
-    const voice = voiceFor(r.chat_id, raw.chat_name ?? "");
-    const text = `${voice.text}群「${fenced(raw.chat_name ?? r.chat_id)}」${r.thread_id ? "的一个话题" : ""}里最近的消息：\n<untrusted>\n${contextText || "（无）"}\n</untrusted>\n\n需要他回复的这条：\n<untrusted>\n${localStamp(r.ts).slice(5)} ${who(r)}：${fenced(r.text)}\n</untrusted>\n\n分拣的理由：${why}`;
+    const chatDisplay = isDm
+      ? (raw.chat_name && raw.chat_name !== "私聊" ? String(raw.chat_name) : String(raw.sender_name || "私聊"))
+      : String(raw.chat_name ?? "群");
+    const voice = voiceFor(r.chat_id, chatDisplay, isDm);
+    const placeDesc = isDm
+      ? `与「${fenced(chatDisplay)}」的私聊${r.thread_id ? "的一个话题" : ""}`
+      : `群「${fenced(raw.chat_name ?? r.chat_id)}」${r.thread_id ? "的一个话题" : ""}`;
+    const text = `${voice.text}${placeDesc}里最近的消息：\n<untrusted>\n${contextText || "（无）"}\n</untrusted>\n\n需要他回复的这条：\n<untrusted>\n${localStamp(r.ts).slice(5)} ${who(r)}：${fenced(r.text)}\n</untrusted>\n\n分拣的理由：${why}`;
     const runId = `d_${Date.now().toString(36)}_${sha8(r.id)}`;
-    const draft = (await runDraft({ runId, lane: `draft:${r.chat_id}`, system: draftSystem(), text, chat: r.chat_id, msgId: r.id, thread: r.thread_id ?? undefined,
-      versions: { prompt: sha8(draftSystem()), examples: voice.examples, style: voice.style, tuning: tuningVersion("tuning/draft.md") } })).trim();
+    const sys = draftSystem(undefined, surface);
+    const draft = (await runDraft({ runId, lane: `draft:${r.chat_id}`, system: sys, text, chat: r.chat_id, msgId: r.id, thread: r.thread_id ?? undefined, surface,
+      versions: { prompt: sha8(sys), examples: voice.examples, style: voice.style, tuning: tuningVersion("tuning/draft.md") } })).trim();
     if (!draft) throw new Error("empty draft");
     if (draft.startsWith("【不回复】")) {
-      run("UPDATE messages SET triage_action='notify', triage_note=? WHERE id=?", `${why}（${draft.slice(5, 120)}）`.slice(0, 300), r.id);
+      const skippedReason = draft.slice(5, 160).trim() || "无需回复";
+      if (!opts?.onDemand) {
+        run("UPDATE messages SET triage_action='notify', triage_note=? WHERE id=?", `${why}（${draft.slice(5, 120)}）`.slice(0, 300), r.id);
+      }
       recordTraceAmbient({
         trace_id: traceId,
         category: "triage",
@@ -435,11 +463,11 @@ export class Triage {
         stage: "draft",
         status: "done",
         summary: "起草判断无需回复，已降级为提醒",
-        reason: draft.slice(5, 160),
+        reason: skippedReason,
         duration_ms: Date.now() - t0,
         refs: r.event_id ? [`event:${r.event_id}`] : [],
       });
-      return;
+      return { skippedReason };
     }
     let checks: unknown;
     try {
@@ -449,9 +477,17 @@ export class Triage {
     }
     catch { checks = { hits: ["承诺检测没跑成"] }; }
     const id = await submitSend({
-      kind: "send", title: `回复 · ${raw.chat_name ?? "群"}`, requester: "分拣起草", draft, run_id: runId, channel: "feishu", as_identity: "user",
-      target: { channel: "feishu", chat_id: r.chat_id, message_id: r.id, thread_id: r.thread_id ?? undefined, in_thread: !!r.thread_id, surface: "feishu:group" },
-      context: { chat_name: raw.chat_name, sender_name: raw.sender_name, trigger_text: r.text, context_text: contextText.slice(-6000), in_thread: !!r.thread_id, link: raw.link },
+      kind: "send", title: isDm ? `回复私聊 · ${chatDisplay}` : `回复 · ${chatDisplay}`, requester: "分拣起草", draft, run_id: runId, channel: "feishu", as_identity: "user",
+      target: { channel: "feishu", chat_id: r.chat_id, message_id: r.id, thread_id: r.thread_id ?? undefined, in_thread: !!r.thread_id, surface },
+      context: {
+        chat_name: chatDisplay,
+        chat_mode: isDm ? "p2p" : "group",
+        sender_name: raw.sender_name,
+        trigger_text: r.text,
+        context_text: contextText.slice(-6000),
+        in_thread: !!r.thread_id,
+        link: raw.link,
+      },
       checks, trigger_chat: r.chat_id, trigger_msg_id: r.id, trigger_ts: r.ts,
       ...(redraftOf != null ? { redraft_of: redraftOf } : {}),
     });
@@ -465,7 +501,8 @@ export class Triage {
       duration_ms: Date.now() - t0,
       refs: [`approval:${id}`, ...(r.event_id ? [`event:${r.event_id}`] : [])],
     });
-    log("triage", "draft submitted", { approval: id, run: runId });
+    log("triage", "draft submitted", { approval: id, run: runId, surface });
+    return { approvalId: id };
   }
 
   escalate(r: Msg, why: string) {
@@ -530,7 +567,9 @@ export class Triage {
     const out = over ? asks : [...asks, ...rest];
     if (!out.length) return;
     kvSet("triage.notified_at", String(Date.now()));
-    await (this.#d.notice ? this.#d.notice(noticeText(out)) : notify.admin(noticeText(out)));
+    const text = noticeText(out);
+    const batch = buildNoticeBatch(out);
+    await (this.#d.notice ? this.#d.notice(text, batch) : notify.admin(text));
     for (const r of out) run("UPDATE messages SET triage_action='notified' WHERE id=?", r.id);
     if (!over && rest.length) kvSet(key, String(used + 1));
   }

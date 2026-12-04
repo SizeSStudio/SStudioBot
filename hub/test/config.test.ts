@@ -66,6 +66,7 @@ test("defaults: every entry and permission is off; nothing wider than before", (
   assert.equal(c.mcp_open, false);
   assert.equal(c.fcm.enabled, false);
   assert.equal(sourcesConf().feishu.dm, false);
+  assert.deepEqual(sourcesConf().feishu.draft, { group: true, dm: true });
   assert.deepEqual(sourcesConf().feishu.reaction_ack, {
     enabled: true,
     emojis: [...DEFAULTS.sources.feishu.reaction_ack.emojis],
@@ -156,6 +157,8 @@ test("#118 sources.yaml feishu.reaction_ack parses, rejects invalid values, and 
   assert.equal(parseConfig("sources.yaml", { feishu: { reaction_ack: { enabled: "yes" } } }).success, false);
   assert.equal(parseConfig("sources.yaml", { feishu: { reaction_ack: { emojis: [""] } } }).success, false);
   assert.equal(parseConfig("sources.yaml", { feishu: { reaction_ack: { levels: ["fyi"] } } }).success, false);
+  assert.equal(parseConfig("sources.yaml", { feishu: { draft: { group: true, dm: false } } }).success, true);
+  assert.equal(parseConfig("sources.yaml", { feishu: { draft: { dm: "yes" } } }).success, false);
   const h = tempHome("cfg118");
   useConfigDir(h.config);
   writeFileSync(join(h.config, "sources.yaml"), "feishu:\n  reaction_ack:\n    enabled: false\n    emojis:\n      - LGTM\n    levels:\n      - reply\n      - decide\n");

@@ -1,9 +1,11 @@
 # 信息源 (DESIGN §读2.1). Hot-reloaded. Everything read here goes the same way as group messages: Triage sorts it,
 # records events (知道就行 / 要盯 / 要你回 / 要你拍板) and hangs them on matters. Nothing here can send anything.
 #
-# feishu.dm: true → other people's DMs to the owner are read too (events only, never drafts). The owner↔bot DM is
+# feishu.dm: true → other people's DMs to the user are read too (events and optional L2 approval drafts). The user↔bot DM is
 #   never read this way. Turning it on is a widening: the admin group is told.
-# feishu.reaction_ack: owner confirmation emoji reactions on Feishu messages close matching open events (§读2.5):
+# feishu.draft: auto-draft replies for observed chats (all drafts go through L2 send approval cards, never sent directly):
+#   group: true (default)  dm: true (default; takes effect when feishu.dm is true)
+# feishu.reaction_ack: user confirmation emoji reactions on Feishu messages close matching open events (§读2.5):
 #   enabled: true (default)  emojis: [OK, Get, THUMBSUP, DONE, APPLAUSE, CHECK, JIAYI, ROGER] (case-insensitive)
 #   levels: [reply] (default; add `decide` explicitly if you also want reactions to close decision asks)
 #

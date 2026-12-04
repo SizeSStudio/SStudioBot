@@ -2,6 +2,16 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 私聊自动起草回复与飞书 2.0 分拣提醒交互卡片（#164，2026-12-04）
+更新 §读2.1、§读2.2、§读2.4：
+- **放开飞书私聊（`feishu:p2p`）自动起草回复**：
+  - `sources.yaml` 新增 `feishu.draft.{group, dm}` 配置开关（`schemas.ts` / `load.ts` / `form-specs.ts` / `seed`，默认均为 `true`，向下兼容）；`triage.ts` 解除 `feishu:p2p` 强降级为 `notify` 的硬编码，允许群聊与私聊按开关进入 `triage.draft()`，`source:*` 信息源继续保持仅 `notify` 不自动起草。
+  - `prompts.ts` 的 `draftSystem`、`voiceFor` 与 `triage.ts` 起草上下文按 `surface` 区分私聊与群聊语境，并由 `dispatch.ts` 传递真实 `surface`（保持 `others` 列只读范围、`work_only` KB 边界与 L2 发送审批底线，必须用户点「发送」才经 `sendAsUser` 发出，绝不直发）。
+- **分拣提醒升级为飞书 Card JSON 2.0 交互卡片**：
+  - `prompts.ts` 新增 `buildNoticeBatch()`（遵守 §读5.1 过滤私人事项标题）保留 `noticeText()` 纯文本降级；`cards.ts` 新增 `triageNoticeCard()`（顶栏按最高优先级着色 `red`/`orange`/`blue`/`green`、`text_tag_list` 计数、按「事」分块、灰色元信息行、原话引用、`hr` 分割线与 `open_url` 原对话跳转）；`main.ts` `deliverTriageNotice()` 按出口分流（飞书走 JSON 2.0 卡片，客户端及其他非飞书通道走纯文本降级）。
+  - `actions.ts` 与 `card-rows.ts` 新增 `k: "notice"` 回调路由（强制二次校验操作者为 `people.yaml` 本人，非本人硬拒）：支持「起草回复」（按需调 `triage.draft()` 出 L2 审批卡，含防并发与已有审批去重）、「已回复」（调 `eventAction(..., { state: "done" })` 写 `matter_ops` 审计并原地 `patchCard` 刷新）、「不是事 / 忽略」（调 `eventAction(..., { state: "dropped" })` + 复用 #161 `recordCorrection` 同步写入 `signals` / `eval_cases` / `learned_items` 学习闭环并原地刷新）。
+- **起草审批卡同步美化**：`approvals.ts` `cardOf()` 纯加法附带 `send_meta`（保持既有 `lines`/`options` 完全兼容），`cards.ts` 新增 `renderSendApprovalCard()` 用分块/引用/`hr` 与折叠近期对话清晰区分对方原话与建议草稿，提供 `[发送]` `[改一改]` `[不用回]` `[打开原对话]` 按钮并保持 `{k:"appr", id, v, o}` 回调兼容。
+
 ### 主 Agent 升级为「大秘书 / Swarm 总控」：补齐 `task_*` 工具、实时态势与完工自动回告（#186 / PD-04，2026-12-04）
 更新 §办1.2、§办1.3、§底3.1：
 - **主 Agent 任务编排工具（`hub/src/tools/tasks.ts`，接入 `hub/src/main.ts`）**：

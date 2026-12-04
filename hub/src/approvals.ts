@@ -20,6 +20,23 @@ import { OWNER_DM_KEY, OWNER_DM_LANE } from "./channels/feishu/state.ts";
 
 export type ApprovalKind = "send" | "plan" | "glance" | "ask" | "proposal" | "rollback";
 
+export interface SendCardMeta {
+  place?: string;
+  sender_name?: string;
+  trigger_text?: string;
+  recent_lines?: string[];
+  link?: string;
+  to_label?: string;
+  as_identity?: "user" | "bot";
+  draft?: string;
+  checks_hits?: string[];
+  revise_notes?: string;
+  after_lines?: string[];
+  expires_at?: number | null;
+  can_redraft?: boolean;
+  revise_hint?: boolean;
+}
+
 /** Channel-neutral card (03): clients draw it, channel plugins render it their way. */
 export interface Card {
   approval_id: number; kind: ApprovalKind; title: string; lines: string[]; question: string;
@@ -28,6 +45,8 @@ export interface Card {
   options: { id: string; label: string; recommended?: boolean; cost?: string }[];
   detail?: { kind: "cmd" | "path" | "args" | "diff"; text: string; folded: boolean };
   status?: string;
+  /** Structured metadata for channel-native rich layouts (e.g. Feishu Card JSON 2.0 send approval card, #164). */
+  send_meta?: SendCardMeta;
 }
 
 export interface ApprovalSpec {
@@ -286,6 +305,7 @@ export function cardOf(a: Row): Card {
   const ctxText = contextSection(c);
   const lines: string[] = [];
   if (ctxText) lines.push(ctxText);
+  let toLabel: string | undefined;
   if (kind === "send" && target) {
     const rawTarget = String(target.name ?? target.to ?? target.chat ?? "").trim();
     const to = c.chat_name
@@ -293,20 +313,40 @@ export function cardOf(a: Row): Card {
       : OPAQUE_ID_RE.test(rawTarget)
         ? `${channelDisplayName(String(a.channel ?? ""))}会话（未收录群名）`
         : `${a.channel ? `${channelDisplayName(String(a.channel))} ` : ""}${rawTarget}`.trim();
+    toLabel = to;
     lines.push(`【准备回啥】发到：${to}${a.as_identity === "user" ? "（用我的身份）" : ""}`);
   } else if (c.not_drafted) lines.push(`【准备回啥】这次没有稿：${c.not_drafted}。不替你发，你自己回。`);
   if (a.draft) lines.push(String(a.draft));
   const checks = a.checks_json ? (JSON.parse(String(a.checks_json)) as { hits?: string[] }) : undefined;
   if (checks?.hits?.length) lines.push(`⚠️ 承诺检测：${checks.hits.join("；")}`);
   if (a.revise_notes && a.status === "pending") lines.push(`✏️ 在改稿：${String(a.revise_notes)}`);
-  if (kind === "send" || c.not_drafted) lines.push(afterSection(a, c));
+  const afterText = kind === "send" || c.not_drafted ? afterSection(a, c) : undefined;
+  if (afterText) lines.push(afterText);
   const detailText = req ? String(req.command ?? req.path ?? JSON.stringify(req, null, 1)) : undefined;
+  const recentLines = String(c.context_text ?? "").split("\n").map((l) => l.trim()).filter(Boolean).slice(-3).map((l) => clip(l, 160));
+  const place = c.chat_name ? placeLabelOf(c.chat_name, c.chat_mode, c.in_thread) : undefined;
+  const send_meta: SendCardMeta | undefined = kind === "send" ? {
+    ...(place ? { place } : {}),
+    ...(c.sender_name ? { sender_name: clip(c.sender_name, 30) } : {}),
+    ...(c.trigger_text ? { trigger_text: clip(c.trigger_text, 400) } : {}),
+    ...(recentLines.length ? { recent_lines: recentLines } : {}),
+    ...(typeof c.link === "string" && c.link ? { link: c.link } : {}),
+    ...(toLabel ? { to_label: toLabel } : {}),
+    as_identity: a.as_identity === "user" ? "user" : "bot",
+    ...(a.draft != null ? { draft: String(a.draft) } : {}),
+    ...(checks?.hits?.length ? { checks_hits: checks.hits } : {}),
+    ...(a.revise_notes && a.status === "pending" ? { revise_notes: String(a.revise_notes) } : {}),
+    ...(afterText ? { after_lines: afterText.split("\n").slice(1) } : {}),
+    expires_at: a.expires_at != null ? Number(a.expires_at) : null,
+    can_redraft: Boolean(a.origin_lane && !String(a.origin_lane).startsWith("draft:")),
+  } : undefined;
   return redactDeep({
     approval_id: Number(a.id), kind, title: String(a.title ?? ""), lines, draft_version: Number(a.draft_version ?? 1),
     question: kind === "send" ? "原样发出去吗？" : kind === "ask" ? "怎么答？" : "可以吗？",
     options: opts.map((o) => ({ id: o.id, label: o.label, ...("recommended" in o ? { recommended: (o as { recommended?: boolean }).recommended } : {}) })),
     ...(detailText ? { detail: { kind: req?.command ? "cmd" : req?.path ? "path" : "args", text: detailText, folded: detailText.length > 400 } as Card["detail"] } : {}),
     status: String(a.status),
+    ...(send_meta ? { send_meta } : {}),
   } satisfies Card);
 }
 

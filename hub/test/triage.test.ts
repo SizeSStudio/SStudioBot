@@ -15,11 +15,16 @@ const CONF = {
 };
 
 let n = 0;
-function say(o: { surface?: string; chat?: string; text: string; mentions?: string[]; to_me?: boolean }) {
+function say(o: { surface?: string; chat?: string; chatName?: string; senderName?: string; text: string; mentions?: string[]; to_me?: boolean }) {
   const id = `om_t${String(++n).padStart(4, "0")}`;
   run("INSERT INTO messages(id, surface, chat_id, sender_id, sender_kind, ts, text, raw_json, domain, triage_status) VALUES(?,?,?,?,?,?,?,?,?,?)",
     id, o.surface ?? "feishu:group", o.chat ?? GROUP, "ou_otherfake0002", "other", Date.now() - 60_000, o.text,
-    JSON.stringify({ sender_name: "甲", chat_name: "测试群", mentions: o.mentions ?? [], to_me: o.to_me }), "work", "pending");
+    JSON.stringify({
+      sender_name: o.senderName ?? "甲",
+      chat_name: o.chatName ?? (o.surface === "feishu:p2p" ? "虚构同事甲" : "测试群"),
+      mentions: o.mentions ?? [],
+      to_me: o.to_me,
+    }), "work", "pending");
   return id;
 }
 const msg = (id: string) => one("SELECT triage_action a, triage_note w, attn FROM messages WHERE id=?", id)!;
@@ -47,7 +52,7 @@ test("no model: start() stays off; a direct pass is rules only, @me is at least 
   assert.ok(one("SELECT 1 FROM events WHERE place_id=?", GROUP), "the raised message got an event");
 });
 
-test("draft without the W1d pieces is raised as a notice; DMs and sources never draft", async () => {
+test("draft without the W1d pieces is raised as a notice; feishu:p2p drafts by default while source:* never drafts (#164)", async () => {
   await ambientHome("triage-nodraft", CONF);
   const g = say({ text: "报价什么时候给？", mentions: [OWNER] });
   const notices: string[] = [];
@@ -56,13 +61,51 @@ test("draft without the W1d pieces is raised as a notice; DMs and sources never 
   assert.equal(msg(g).a, "notified");
   assert.match(msg(g).w, /起草没接上/);
 
-  const p = say({ surface: "feishu:p2p", chat: "oc_p2pfake0001", text: "在吗" });
+  const p = say({ surface: "feishu:p2p", chat: "oc_p2pfake0001", senderName: "虚构同事乙", chatName: "虚构同事乙", text: "对外头衔怎么写合适？" });
   const s = say({ surface: "source:mail", chat: "mail:t1", text: "主题：请回复", to_me: true });
   run("DELETE FROM kv WHERE k='triage.notified_at'");
   const drafts: DraftJob[] = [];
-  await new Triage({ complete: model(["draft"]).complete, runDraft: async (j) => { drafts.push(j); return "x"; }, submitSend: () => 1, notice: () => {} }).tick();
+  const filed: SendApproval[] = [];
+  const dmModel = model(["draft"]);
+  await new Triage({
+    complete: dmModel.complete,
+    runDraft: async (j) => { drafts.push(j); return "先写方案负责人就行"; },
+    submitSend: (a) => { filed.push(a); return 9; },
+    notice: () => {},
+  }).tick();
+  assert.equal(drafts.length, 1, "feishu:p2p auto-drafts by default while source:* stays notify-only");
+  assert.equal(drafts[0]!.chat, "oc_p2pfake0001");
+  assert.equal(drafts[0]!.surface, "feishu:p2p");
+  assert.match(drafts[0]!.system, /飞书私聊回复/);
+  assert.doesNotMatch(drafts[0]!.system, /飞书群回复|主人/);
+  assert.match(drafts[0]!.text, /与「虚构同事乙」的私聊里最近的消息/);
+  assert.equal(filed.length, 1);
+  assert.equal(filed[0]!.as_identity, "user");
+  assert.equal(filed[0]!.title, "回复私聊 · 虚构同事乙");
+  assert.equal(filed[0]!.target.surface, "feishu:p2p");
+  assert.equal(filed[0]!.context.chat_mode, "p2p");
+  assert.equal(filed[0]!.draft, "先写方案负责人就行");
+  assert.equal(msg(p).a, "draft");
+  assert.equal(msg(s).a, "notified");
+});
+
+test("sources.yaml feishu.draft.{group,dm} switches control auto-drafting independently (#164)", async () => {
+  await ambientHome("triage-draft-switches", {
+    ...CONF,
+    "sources.yaml": "feishu:\n  dm: true\n  draft:\n    group: false\n    dm: false\n",
+  });
+  const g = say({ text: "群里麻烦确认一下", mentions: [OWNER] });
+  const p = say({ surface: "feishu:p2p", chat: "oc_p2pfake0002", senderName: "虚构同事丙", text: "私聊麻烦回一下" });
+  const drafts: DraftJob[] = [];
+  await new Triage({
+    complete: model(["draft"]).complete,
+    runDraft: async (j) => { drafts.push(j); return "不应触发"; },
+    submitSend: () => 1,
+    notice: () => {},
+  }).tick();
   assert.equal(drafts.length, 0);
-  for (const id of [p, s]) assert.equal(msg(id).a, "notified");
+  assert.equal(msg(g).a, "notified");
+  assert.equal(msg(p).a, "notified");
 });
 
 test("draft: runs in others' scope with the chat fenced, checked, and only ever leaves as a send approval as me", async () => {

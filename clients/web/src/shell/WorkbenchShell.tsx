@@ -3,7 +3,7 @@ import type { MattersRes } from '../../../../protocol/api/ledgers.ts'
 import { bridge, type LocalHubState, type Pairing as BridgePairing, type TunnelStatus } from '../../../shared/src/bridge.ts'
 import { store, useConn, useHubMeta, usePairing } from '../conn/client.ts'
 import { useList } from '../store/hooks.ts'
-import { buildMatterLookups, shouldShowWorkbenchInspector } from '../lib/matter-detail.ts'
+import { buildMatterLookups, defaultSidebarThreadTitle, shouldShowWorkbenchInspector } from '../lib/matter-detail.ts'
 import { usePresence } from '../lib/motion.ts'
 import { UpdateBanner } from '../lib/runtime.tsx'
 import {
@@ -273,7 +273,9 @@ export function WorkbenchShell({
   const activeThread = allThreads.find((t) => t.data.id === activeThreadId)?.data
   const workspaceTitle =
     activeTab === 'chat'
-      ? activeThread?.title || (activeThread?.lane === 'console:main' ? '主对话' : '对话')
+      ? activeThread
+        ? defaultSidebarThreadTitle(activeThread)
+        : '对话'
       : activeTab === 'work'
         ? activeMatterId != null
           ? matterTitleMap.get(Number(activeMatterId)) ?? `事项 #${activeMatterId}`
@@ -293,6 +295,8 @@ export function WorkbenchShell({
       onNewThread={onNewThread}
       activeMatterId={activeMatterId}
       onOpenMatter={onOpenMatter}
+      selection={selection}
+      onSelect={onSelect}
       allThreads={allThreads}
       matterTitleMap={matterTitleMap}
       matterDomainMap={matterDomainMap}

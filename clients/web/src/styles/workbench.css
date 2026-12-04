@@ -344,6 +344,7 @@ dialog.ut-dialog::backdrop {
   .ut-btn-sec:active:not(:disabled) { transform: none; }
   .ut-switch-thumb, .ut-chevron { transition: none !important; }
   :root .ut-pulse span { animation-name: utPulseFade; }
+  .ut-status-pulse::after { animation: none; opacity: 0.25; transform: scale(1.45); }
 }
 @keyframes utPulseFade {
   0%, 100% { opacity: 0.25; }
@@ -364,6 +365,25 @@ dialog.ut-dialog::backdrop {
 @keyframes utPulse {
   0%, 100% { opacity: 0.25; transform: scale(0.85); }
   50% { opacity: 0.92; transform: scale(1.1); }
+}
+
+/* Micro 4-state status light pulse for running threads/tasks (#188) */
+.ut-status-pulse {
+  position: relative;
+}
+.ut-status-pulse::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.45;
+  animation: utStatusPing 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+@keyframes utStatusPing {
+  0% { transform: scale(0.9); opacity: 0.55; }
+  70% { transform: scale(2.1); opacity: 0; }
+  100% { transform: scale(2.1); opacity: 0; }
 }
 
 /* Subtle porcelain-slate scrollbars */

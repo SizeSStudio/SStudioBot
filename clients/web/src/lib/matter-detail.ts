@@ -414,3 +414,25 @@ export function buildMatterPickerGroups(matters: readonly Matter[], threadDomain
   }
   return [...groups.values()]
 }
+
+export {
+  classifySidebarChannel,
+  defaultSidebarThreadTitle,
+  extractTaskIdFromThread,
+  formatCompactRelativeTime,
+  isCoreChannelThread,
+  isMainThread,
+  isTaskThread,
+  parseSettledTaskIds,
+  partitionSidebarItems,
+  serializeSettledTaskIds,
+  SIDEBAR_SETTLED_TASKS_KEY,
+  SIDEBAR_TASKS_COLLAPSED_KEY,
+  statusLightLabel,
+  type SidebarChannelKind,
+  type SidebarPartitionInput,
+  type SidebarPartitionResult,
+  type SidebarStatusLight,
+  type SidebarTaskItem,
+  type SidebarThreadItem,
+} from './sidebar-topology.ts'

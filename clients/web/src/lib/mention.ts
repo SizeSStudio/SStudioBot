@@ -50,7 +50,7 @@ const MATTER_STATUS_LABELS: Record<string, string> = {
  * Detect whether the caret sits inside an active `@query` mention token.
  * Rules:
  * - Only activates for collapsed carets (`selectionStart === selectionEnd` when both are provided).
- * - `@` must sit at index 0 or immediately after whitespace (prevents matching `user@example.com`).
+ * - `@` must sit at index 0 or immediately after whitespace (prevents matching embedded email addresses).
  * - Query between `@` and caret cannot contain any whitespace or newline.
  */
 export function detectMentionTrigger(

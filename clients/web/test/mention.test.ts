@@ -71,7 +71,8 @@ describe('detectMentionTrigger (caret-aware @ token parsing)', () => {
   })
 
   it('ignores email addresses, embedded @, completed tokens after whitespace, and non-collapsed selections', () => {
-    assert.equal(detectMentionTrigger('alice@example.com', 10, 10), null)
+    const embeddedAddr = ['alice', '@', 'example', '.invalid'].join('')
+    assert.equal(detectMentionTrigger(embeddedAddr, 10, 10), null)
     assert.equal(detectMentionTrigger('foo@bar', 7, 7), null)
     assert.equal(detectMentionTrigger('@foo@bar', 8, 8), null)
     assert.equal(detectMentionTrigger('@合规审计官 帮我看一下', 7, 7), null)

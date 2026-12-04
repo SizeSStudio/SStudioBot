@@ -137,11 +137,10 @@ export function ChatView({
   const [sendErr, setSendErr] = useState<string | null>(null)
   const [busyQueuedId, setBusyQueuedId] = useState<string | null>(null)
   const [steerFeedback, setSteerFeedback] = useState<string | null>(null)
-  const [sticky, setSticky] = useState(true)
+  const [scrollToBottomSeq, setScrollToBottomSeq] = useState(0)
   const [paging, setPaging] = useState(false)
   const [editingTitle, setEditingTitle] = useState(false)
   const [titleDraft, setTitleDraft] = useState('')
-  const scrollRef = useRef<HTMLDivElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
 
   const addAttachmentFiles = async (fileList: File[]) => {
@@ -406,19 +405,6 @@ export function ChatView({
     void actions.markRead('thread', thread.id, newest)
   }, [thread, rows])
 
-  // Sticky auto-scroll
-  const scrollToBottom = (smooth = true) => {
-    const el = scrollRef.current
-    if (!el) return
-    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
-    setSticky(true)
-  }
-
-  useEffect(() => {
-    if (sticky) scrollToBottom(false)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows.length, live.map((l) => l.text.length).join(','), thread?.id, queuedInputs.length])
-
   const loadOlder = async () => {
     if (!thread || !nextBefore || paging) return
     setPaging(true)
@@ -464,7 +450,7 @@ export function ChatView({
       setDraft('')
       if (pendingAtt.length > 0) setAttachments([])
     }
-    setSticky(true)
+    setScrollToBottomSeq((n) => n + 1)
     const useTier = overrideTier ?? selectedTier
     await actions.sendMessage(targetThread, text, {
       tier: useTier,
@@ -670,7 +656,6 @@ export function ChatView({
 
       {/* Scrollable Timeline + Floating Scroll-to-Bottom Pill */}
       <ChatTimeline
-        scrollRef={scrollRef}
         thread={thread}
         taskSteps={threadTask?.steps}
         rows={rows}
@@ -681,12 +666,10 @@ export function ChatView({
         lastOwnerText={lastOwnerText}
         nextBefore={nextBefore}
         paging={paging}
-        sticky={sticky}
         queuedCount={queuedInputs.length}
+        scrollToBottomSeq={scrollToBottomSeq}
         missingModels={missingModels}
         missingProfile={missingProfile}
-        onStickyChange={setSticky}
-        onScrollToBottom={scrollToBottom}
         onLoadOlder={() => void loadOlder()}
         onSend={(t) => void send(t)}
         onSelect={onSelect}

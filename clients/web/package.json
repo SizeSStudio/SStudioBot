@@ -10,11 +10,13 @@
   "dependencies": {
     "@base-ui/react": "1.9.0",
     "@pierre/diffs": "1.7.2",
+    "@tanstack/react-virtual": "3.14.32",
     "lucide-react": "1.87.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-resizable-panels": "4.27.0",
-    "tailwindcss": "4.3.5"
+    "tailwindcss": "4.3.5",
+    "use-stick-to-bottom": "1.1.6"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",

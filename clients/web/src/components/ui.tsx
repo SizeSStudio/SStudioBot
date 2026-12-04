@@ -1,6 +1,11 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactElement, type ReactNode, type RefObject } from 'react'
+import { Popover as BasePopover, type PopoverPositionerProps, type PopoverRootChangeEventDetails } from '@base-ui/react/popover'
+import { Switch as BaseSwitch } from '@base-ui/react/switch'
+import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip'
 import { Icon, type IconName } from '../lib/icons.tsx'
 import { MotionIndicator, usePresence } from '../lib/motion.ts'
+
+export { AppToaster, toast, toastManager, type ToastCallOptions, type ToastTone } from './toast.tsx'
 
 /** Cindy-style Settings page header with title, subtitle, and right-aligned action slot. */
 export function SettingsPageHeader({
@@ -112,7 +117,7 @@ export function SettingsRow({
   )
 }
 
-/** Tactile macOS-grade pill toggle switch. */
+/** Tactile macOS-grade pill toggle switch built on @base-ui/react Switch. */
 export function Switch({
   checked,
   onChange,
@@ -127,26 +132,135 @@ export function Switch({
   testId?: string
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
+    <BaseSwitch.Root
+      nativeButton
+      render={<button type="button" />}
+      checked={checked}
+      onCheckedChange={(next) => onChange(next)}
+      disabled={disabled}
       aria-label={label}
       data-testid={testId}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full border transition-colors duration-150 ${
-        checked
-          ? 'bg-[var(--accent)] border-transparent'
-          : 'bg-[var(--bg-track)] border-[var(--border-strong)]'
-      } ${disabled ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'}`}
+      className="relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-track)] transition-colors duration-150 cursor-pointer data-[checked]:bg-[var(--accent)] data-[checked]:border-transparent data-[disabled]:opacity-45 data-[disabled]:cursor-not-allowed"
     >
-      <span
-        className={`ut-switch-thumb inline-block h-[16px] w-[16px] rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.28)] transition-transform duration-150 ease-[var(--ease-ui)] ${
-          checked ? 'translate-x-[19px]' : 'translate-x-[2px]'
-        }`}
+      <BaseSwitch.Thumb
+        className="ut-switch-thumb inline-block h-[16px] w-[16px] rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.28)] transition-transform duration-150 ease-[var(--ease-ui)] translate-x-[2px] data-[checked]:translate-x-[19px]"
       />
-    </button>
+    </BaseSwitch.Root>
+  )
+}
+
+export type FloatingPopoverProps = {
+  open: boolean
+  onOpenChange: (open: boolean, details: PopoverRootChangeEventDetails) => void
+  /** Anchor element or ref for triggerless controlled popovers (e.g. SlashPopover, @ mentions). */
+  anchor?: PopoverPositionerProps['anchor']
+  /** Optional trigger element rendered via Base UI Popover.Trigger. */
+  trigger?: ReactElement
+  side?: PopoverPositionerProps['side']
+  align?: PopoverPositionerProps['align']
+  sideOffset?: number
+  alignOffset?: number
+  collisionPadding?: number
+  /** Optional portal container (pass a <dialog> ref when opening a popover inside a top-layer ModalSheet). */
+  container?: HTMLElement | RefObject<HTMLElement | null> | null
+  initialFocus?: boolean | RefObject<HTMLElement | null>
+  finalFocus?: boolean | RefObject<HTMLElement | null>
+  modal?: boolean | 'trap-focus'
+  role?: string
+  ariaLabel?: string
+  testId?: string
+  className?: string
+  children: ReactNode
+}
+
+/**
+ * Reusable collision-aware floating surface built on @base-ui/react Popover.
+ * Supports both trigger-bound menus and anchor-bound input overlays (SlashPopover / #206 @ mentions).
+ */
+export function FloatingPopover({
+  open,
+  onOpenChange,
+  anchor,
+  trigger,
+  side = 'top',
+  align = 'start',
+  sideOffset = 8,
+  alignOffset = 0,
+  collisionPadding = 8,
+  container,
+  initialFocus,
+  finalFocus,
+  modal = false,
+  role,
+  ariaLabel,
+  testId,
+  className = '',
+  children,
+}: FloatingPopoverProps) {
+  const defaultFocus = trigger ? undefined : false
+  return (
+    <BasePopover.Root open={open} onOpenChange={onOpenChange} modal={modal}>
+      {trigger ? <BasePopover.Trigger render={trigger} /> : null}
+      <BasePopover.Portal container={container}>
+        <BasePopover.Positioner
+          anchor={anchor}
+          side={side}
+          align={align}
+          sideOffset={sideOffset}
+          alignOffset={alignOffset}
+          collisionPadding={collisionPadding}
+          className="z-50 outline-none"
+        >
+          <BasePopover.Popup
+            role={role}
+            aria-label={ariaLabel}
+            data-testid={testId}
+            initialFocus={initialFocus ?? defaultFocus}
+            finalFocus={finalFocus ?? defaultFocus}
+            className={`ut-pop origin-[var(--transform-origin)] ut-card shadow-[var(--shadow-lg)] overflow-hidden outline-none ${
+              side === 'top' ? 'ut-pop-up' : ''
+            } ${className}`}
+          >
+            {children}
+          </BasePopover.Popup>
+        </BasePopover.Positioner>
+      </BasePopover.Portal>
+    </BasePopover.Root>
+  )
+}
+
+export const TooltipProvider = BaseTooltip.Provider
+
+/** Lightweight hover/focus tooltip built on @base-ui/react Tooltip, styled with UnTread tokens. */
+export function Tooltip({
+  content,
+  side = 'top',
+  align = 'center',
+  sideOffset = 6,
+  delay = 450,
+  disabled = false,
+  children,
+}: {
+  content: ReactNode
+  side?: 'top' | 'bottom' | 'left' | 'right'
+  align?: 'start' | 'center' | 'end'
+  sideOffset?: number
+  delay?: number
+  disabled?: boolean
+  children: ReactElement
+}) {
+  if (disabled || !content) return children
+  return (
+    <BaseTooltip.Root disabled={disabled}>
+      <BaseTooltip.Trigger delay={delay} render={children} />
+      <BaseTooltip.Portal>
+        <BaseTooltip.Positioner side={side} align={align} sideOffset={sideOffset} collisionPadding={8} className="z-[55] pointer-events-none">
+          <BaseTooltip.Popup className="ut-pop origin-[var(--transform-origin)] px-2 py-1 rounded-[var(--r-micro)] border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--ink-primary)] text-xs leading-snug shadow-[var(--shadow-md)] max-w-[260px]">
+            {content}
+          </BaseTooltip.Popup>
+        </BaseTooltip.Positioner>
+      </BaseTooltip.Portal>
+    </BaseTooltip.Root>
   )
 }
 

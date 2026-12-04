@@ -8,9 +8,12 @@
     "build": "vite build"
   },
   "dependencies": {
+    "@base-ui/react": "1.9.0",
     "@pierre/diffs": "1.7.2",
+    "lucide-react": "1.87.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "react-resizable-panels": "4.27.0",
     "tailwindcss": "4.3.5"
   },
   "devDependencies": {

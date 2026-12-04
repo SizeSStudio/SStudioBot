@@ -7,6 +7,7 @@ import {
   SettingsRow,
   SettingsSection,
   StatusPill,
+  toast,
 } from '../../components/ui.tsx'
 import { conn, reviewFeishuGroups, w5, writes } from '../../conn/client.ts'
 import { Icon } from '../../lib/icons.tsx'
@@ -51,7 +52,6 @@ export function ConnectorsPane({
   const [syncAckKeys, setSyncAckKeys] = useState<string[] | null>(null)
   const [syncRes, setSyncRes] = useState<FeishuSyncLarkRes | null>(null)
   const [observerBusy, setObserverBusy] = useState(false)
-  const [observerMsg, setObserverMsg] = useState<string | null>(null)
   const [observerErr, setObserverErr] = useState<string | null>(null)
   const [feishuMsg, setFeishuMsg] = useState<string | null>(null)
   const [feishuErr, setFeishuErr] = useState<string | null>(null)
@@ -59,7 +59,6 @@ export function ConnectorsPane({
   // Structured sources.yaml FormFieldRenderer state
   const [sourcesDraft, setSourcesDraft] = useState<unknown>(null)
   const [sourcesErrors, setSourcesErrors] = useState<FormFieldError[]>([])
-  const [sourcesSaveMsg, setSourcesSaveMsg] = useState<string | null>(null)
   const [wizardSignal, setWizardSignal] = useState(0)
   const [srcBusy, setSrcBusy] = useState(false)
   const [srcErr, setSrcErr] = useState<string | null>(null)
@@ -125,11 +124,11 @@ export function ConnectorsPane({
         const body = res.body as FeishuSyncLarkRes
         setSyncAckKeys(null)
         setSyncRes(body)
-        setFeishuMsg(
-          body.needs_app_secret
-            ? '已同步本机飞书个人身份与 App ID；飞书邮箱与只读群已可直接使用。如需开启机器人长连接，切到「手动填入凭据」仅补充一次 App Secret 即可。'
-            : '已同步本机飞书个人身份与应用凭据，飞书通道已就绪。',
-        )
+        const okMsg = body.needs_app_secret
+          ? '已同步本机飞书个人身份与 App ID；飞书邮箱与只读群已可直接使用。如需开启机器人长连接，切到「手动填入凭据」仅补充一次 App Secret 即可。'
+          : '已同步本机飞书个人身份与应用凭据，飞书通道已就绪。'
+        if (feishuSetupOpen) setFeishuMsg(okMsg)
+        else toast.success(okMsg)
         reloadFeishu()
       } else if (res.status === 409) {
         const body = res.body as ConfigRefusedData | undefined
@@ -151,14 +150,14 @@ export function ConnectorsPane({
     if (observerBusy) return
     setObserverBusy(true)
     setObserverErr(null)
-    setObserverMsg(null)
     const r = await reviewFeishuGroups(defaultAct)
     setObserverBusy(false)
     if (!r.ok) {
       setObserverErr(r.error)
+      toast.error(r.error)
       return
     }
-    setObserverMsg(
+    toast.success(
       defaultAct === 'always'
         ? '已开启飞书群与私聊自动观察（默认全部入分拣，仅监听确认后的新消息）'
         : '已开启飞书群与私聊自动观察（先只看 @我，仅监听确认后的新消息）',
@@ -207,7 +206,6 @@ export function ConnectorsPane({
 
   const openAddSource = () => {
     setSrcErr(null)
-    setSourcesSaveMsg(null)
     setWizardSignal((n) => n + 1)
     sourcesFormSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
@@ -246,13 +244,12 @@ export function ConnectorsPane({
     if (!sourcesForm) return
     setSrcBusy(true)
     setSrcErr(null)
-    setSourcesSaveMsg(null)
     setSourcesErrors([])
     const res = await saveConfigWithAck('sources.yaml', sourcesDraft, sourcesForm.hash)
     setSrcBusy(false)
     if (res.ok) {
       setSourcesErrors([])
-      setSourcesSaveMsg('已保存信息源与观察规则配置（sources.yaml）')
+      toast.success('已保存信息源与观察规则配置（sources.yaml）')
     } else if (!('ack' in res && res.ack)) {
       const errs = 'errors' in res ? res.errors : undefined
       if (errs && errs.length > 0) setSourcesErrors(errs)
@@ -265,7 +262,6 @@ export function ConnectorsPane({
     setSourcesDraft(sourcesForm.values)
     setSourcesErrors([])
     setSrcErr(null)
-    setSourcesSaveMsg(null)
   }
 
   return (
@@ -350,7 +346,6 @@ export function ConnectorsPane({
           feishuListening={feishuListening}
           feishuGroupCount={feishuGroups.length}
           feishuSetupOpen={feishuSetupOpen}
-          feishuMsg={feishuMsg}
           feishuErr={feishuErr}
           syncBusy={syncBusy}
           syncAckKeys={syncAckKeys}
@@ -368,7 +363,6 @@ export function ConnectorsPane({
             setGroupSheetChannel('feishu')
           }}
           observerBusy={observerBusy}
-          observerMsg={observerMsg}
           observerErr={observerErr}
           onConfirmObserver={(act) => void confirmFeishuObserver(act)}
         />
@@ -411,7 +405,6 @@ export function ConnectorsPane({
         sourcesDraft={sourcesDraft}
         setSourcesDraft={setSourcesDraft}
         sourcesErrors={sourcesErrors}
-        sourcesSaveMsg={sourcesSaveMsg}
         srcBusy={srcBusy}
         srcErr={srcErr}
         wizardSignal={wizardSignal}
@@ -487,7 +480,7 @@ export function ConnectorsPane({
                   if (r.ok && targetFile === 'sources.yaml') {
                     setSourcesErrors([])
                     setSrcErr(null)
-                    setSourcesSaveMsg('已确认放宽并保存信息源配置（sources.yaml）')
+                    toast.success('已确认放宽并保存信息源配置（sources.yaml）')
                   } else if (errs && errs.length > 0) {
                     setSourcesErrors(errs)
                   }

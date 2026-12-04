@@ -213,24 +213,29 @@
   color: var(--ink-secondary);
 }
 
-/* Resize handle hairline */
+/* Resize handle hairline (react-resizable-panels Separator) */
 .ut-resizer {
-  width: 5px;
-  margin-inline: -2px;
+  width: 1px;
   cursor: col-resize;
   position: relative;
   z-index: 15;
   flex-shrink: 0;
+  background: transparent;
+  outline: none;
 }
 .ut-resizer::after {
   content: "";
   position: absolute;
-  inset: 0 2px;
+  inset: 0 -1px;
   background: transparent;
   transition: background-color 150ms ease;
 }
 .ut-resizer:hover::after,
-.ut-resizer[data-dragging="true"]::after {
+.ut-resizer[data-dragging="true"]::after,
+.ut-resizer[data-separator="hover"]::after,
+.ut-resizer[data-separator="active"]::after,
+.ut-resizer[data-separator="focus"]::after,
+.ut-resizer:focus-visible::after {
   background: var(--accent);
 }
 
@@ -284,18 +289,77 @@ dialog.ut-dialog::backdrop {
    Both are plain transitions, so re-opening mid-exit reverses from the current frame.
    Exit fades in the first ~third of the enter time so old/new content never ghost. */
 
-/* Anchored popover / menu: grows from its trigger (set origin with Tailwind origin-*). */
+/* Anchored popover / menu: grows from its trigger (works with @base-ui data-starting-style/data-ending-style & data-closing). */
 .ut-pop {
   --ut-pop-y: -4px;
   transition: opacity var(--dur-fast) var(--ease-ui), transform var(--dur-fast) var(--ease-ui);
   @starting-style { opacity: 0; transform: translateY(var(--ut-pop-y)) scale(0.97); }
 }
-.ut-pop-up { --ut-pop-y: 4px; }
-.ut-pop[data-closing] {
+.ut-pop-up,
+.ut-pop[data-side="top"] { --ut-pop-y: 4px; }
+.ut-pop[data-side="bottom"] { --ut-pop-y: -4px; }
+.ut-pop[data-starting-style] {
+  opacity: 0;
+  transform: translateY(var(--ut-pop-y)) scale(0.97);
+}
+.ut-pop[data-closing],
+.ut-pop[data-ending-style] {
   opacity: 0;
   transform: translateY(var(--ut-pop-y)) scale(0.97);
   transition-duration: var(--dur-exit);
   pointer-events: none;
+}
+
+/* Global @base-ui/react Toast stack (compositor-only transform/opacity transitions). */
+.ut-toast-viewport {
+  --ut-toast-gap: 10px;
+}
+.ut-toast {
+  --ut-toast-stack-y: calc(var(--toast-index, 0) * -10px);
+  --ut-toast-expand-y: calc(var(--toast-offset-y, 0px) * -1 - (var(--toast-index, 0) * var(--ut-toast-gap)));
+  --ut-toast-y: var(--ut-toast-stack-y);
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: calc(100 - var(--toast-index, 0));
+  transform-origin: bottom center;
+  transform: translateX(var(--toast-swipe-movement-x, 0px)) translateY(calc(var(--toast-swipe-movement-y, 0px) + var(--ut-toast-y))) scale(calc(1 - var(--toast-index, 0) * 0.04));
+  transition: opacity var(--dur-base) var(--ease-ui), transform var(--dur-slow) var(--ease-ui);
+}
+.ut-toast[data-expanded] {
+  --ut-toast-y: var(--ut-toast-expand-y);
+  transform: translateX(var(--toast-swipe-movement-x, 0px)) translateY(calc(var(--toast-swipe-movement-y, 0px) + var(--ut-toast-y))) scale(1);
+}
+.ut-toast[data-expanded]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: calc(var(--ut-toast-gap) + 2px);
+}
+.ut-toast[data-swiping] {
+  transition: none;
+}
+.ut-toast[data-limited] {
+  opacity: 0;
+  pointer-events: none;
+}
+.ut-toast[data-starting-style] {
+  opacity: 0;
+  transform: translateY(16px) scale(0.96);
+}
+.ut-toast[data-ending-style] {
+  opacity: 0;
+  transform: translateX(var(--toast-swipe-movement-x, 0px)) translateY(calc(var(--toast-swipe-movement-y, 0px) + var(--ut-toast-y) + 8px)) scale(0.96);
+  transition-duration: var(--dur-exit);
+  pointer-events: none;
+}
+.ut-toast[data-ending-style][data-swipe-direction="right"] {
+  transform: translateX(calc(var(--toast-swipe-movement-x, 0px) + 110%)) translateY(var(--ut-toast-y));
+}
+.ut-toast[data-ending-style][data-swipe-direction="down"] {
+  transform: translateY(calc(var(--toast-swipe-movement-y, 0px) + 110%));
 }
 
 /* Side panel content (inspector, hover-peek sidebar): short slide + fade. */
@@ -337,7 +401,8 @@ dialog.ut-dialog::backdrop {
   :root { --dur-fast: 150ms; --dur-base: 150ms; --dur-slow: 150ms; --dur-exit: 100ms; }
   html { scroll-behavior: auto !important; }
   *, *::before, *::after { transition-delay: 0s !important; }
-  .ut-pop, .ut-pop[data-closing],
+  .ut-pop, .ut-pop[data-closing], .ut-pop[data-starting-style], .ut-pop[data-ending-style],
+  .ut-toast[data-starting-style], .ut-toast[data-ending-style],
   .ut-panel, .ut-panel[data-closing],
   .ut-reveal { transform: none !important; }
   .ut-btn-primary:active:not(:disabled),

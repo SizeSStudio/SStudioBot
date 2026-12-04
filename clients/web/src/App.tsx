@@ -6,6 +6,7 @@ import { useList } from './store/hooks.ts'
 import { useAppRuntime, useDesktopNotifications } from './lib/runtime.tsx'
 import { parseSpecialistsFromForm, type SpecialistProfile } from './lib/sidebar-topology.ts'
 import { useHubGet, type InspectorSelection, type NavTab, type OpenSettingsOpts, type SettingsPane } from './lib/workbench.ts'
+import { AppToaster, TooltipProvider } from './components/ui.tsx'
 import { LinkGateProvider } from './shell/LinkGate.tsx'
 import { WorkbenchShell } from './shell/WorkbenchShell.tsx'
 import { ChatView } from './views/ChatView.tsx'
@@ -231,8 +232,11 @@ export function App() {
     )
   }
   return (
-    <LinkGateProvider>
-      <WorkbenchApp />
-    </LinkGateProvider>
+    <TooltipProvider delay={450}>
+      <LinkGateProvider>
+        <WorkbenchApp />
+        <AppToaster />
+      </LinkGateProvider>
+    </TooltipProvider>
   )
 }

@@ -23,6 +23,7 @@ import {
   SettingsRow,
   SettingsSection,
   StatusPill,
+  toast,
 } from '../../components/ui.tsx'
 import { Icon } from '../../lib/icons.tsx'
 import { fmtBytes, fmtTime, RefusalBanner, useTarget } from '../../lib/runtime.tsx'
@@ -268,7 +269,6 @@ export function MemoryPane() {
   const [kbInfo, setKbInfo] = useState<LocalKbInfo | null>(null)
   const [kbDomain, setKbDomain] = useState<'work' | 'personal'>('work')
   const [kbBusy, setKbBusy] = useState<'mount' | 'ingest' | 'inspector' | 'remove' | null>(null)
-  const [kbMsg, setKbMsg] = useState<string | null>(null)
   const [kbErr, setKbErr] = useState<string | null>(null)
 
   const { data: pagesRes, reload: reloadPages } = useHubGet<MemoryPagesData>('/api/v1/memory/pages')
@@ -294,12 +294,12 @@ export function MemoryPane() {
 
   const handleAddKbMount = async () => {
     if (!localKb || kbBusy) return
-    setKbBusy('mount'); setKbErr(null); setKbMsg(null)
+    setKbBusy('mount'); setKbErr(null)
     try {
       const r = await localKb.addMount(kbDomain)
       if (r.ok) {
         setKbInfo(r.info)
-        setKbMsg('已添加本地知识目录，请点击「立即扫描同步 (Ingest)」建立索引。')
+        toast.success('已添加本地知识目录，请点击「立即扫描同步 (Ingest)」建立索引。')
       } else if (!r.cancelled && r.error) {
         setKbErr(r.error)
       }
@@ -312,12 +312,12 @@ export function MemoryPane() {
 
   const handleRemoveKbMount = async (dirPath: string) => {
     if (!localKb || kbBusy) return
-    setKbBusy('remove'); setKbErr(null); setKbMsg(null)
+    setKbBusy('remove'); setKbErr(null)
     try {
       const r = await localKb.removeMount(dirPath)
       if (r.ok) {
         setKbInfo(r.info)
-        setKbMsg('已移除挂载目录；下次扫描同步时将更新索引。')
+        toast.message('已移除挂载目录；下次扫描同步时将更新索引。')
       } else {
         setKbErr(r.error || '移除挂载目录失败')
       }
@@ -330,11 +330,11 @@ export function MemoryPane() {
 
   const handleIngestKb = async () => {
     if (!localKb || kbBusy) return
-    setKbBusy('ingest'); setKbErr(null); setKbMsg(null)
+    setKbBusy('ingest'); setKbErr(null)
     try {
       const r = await localKb.ingestNow()
       if (r.ok) {
-        setKbMsg(r.summary || '本地知识库扫描同步已完成')
+        toast.success(r.summary || '本地知识库扫描同步已完成')
         reloadKb()
         void reloadLocalKb()
       } else {
@@ -353,7 +353,7 @@ export function MemoryPane() {
     try {
       const r = await localKb.openInspector()
       if (r.ok) {
-        setKbMsg(`已在浏览器打开知识总控台（${r.url}）`)
+        toast.message(`已在浏览器打开知识总控台（${r.url}）`)
       } else {
         setKbErr(r.error || '打开知识总控台失败')
       }
@@ -405,9 +405,12 @@ export function MemoryPane() {
   const rollbackCommit = async (sha: string) => {
     const r = await w5.rollbackMemory(sha)
     if (r.ok) {
+      toast.success(`已回滚记忆库到 ${sha.slice(0, 7)}`)
       setOpenCommit(null)
       reloadLog()
       reloadPages()
+    } else {
+      toast.error(r.error || '回滚记忆失败')
     }
   }
 
@@ -546,11 +549,6 @@ export function MemoryPane() {
                   </button>
                 </div>
 
-                {kbMsg ? (
-                  <div className="px-3 py-2 rounded-[var(--r-inset)] bg-[var(--status-online-bg)] text-xs text-[var(--status-ok)]">
-                    {kbMsg}
-                  </div>
-                ) : null}
                 {kbErr ? (
                   <div className="px-3 py-2 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] text-xs text-[var(--status-danger)]">
                     {kbErr}

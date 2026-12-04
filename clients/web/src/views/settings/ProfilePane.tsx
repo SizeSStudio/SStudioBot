@@ -12,6 +12,7 @@ import {
   SettingsRow,
   SettingsSection,
   StatusPill,
+  toast,
 } from '../../components/ui.tsx'
 import { Icon } from '../../lib/icons.tsx'
 import { RefusalBanner, useTarget } from '../../lib/runtime.tsx'
@@ -41,7 +42,6 @@ export function ProfilePane({
   const [peopleValues, setPeopleValues] = useState<unknown>(null)
   const [profileValues, setProfileValues] = useState<unknown>(null)
   const [saving, setSaving] = useState(false)
-  const [toast, setToast] = useState<string | null>(null)
   const [localErr, setLocalErr] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<FormFieldError[]>([])
   const [pendingAck, setPendingAck] = useState<{
@@ -78,7 +78,6 @@ export function ProfilePane({
     setSaving(true)
     setLocalErr(null)
     setFieldErrors([])
-    setToast(null)
     const r =
       kind === 'identity'
         ? await w5.saveConfigForm('people.yaml', values, peopleForm?.hash ?? '', ack)
@@ -93,13 +92,13 @@ export function ProfilePane({
       setFieldErrors([])
       if (kind === 'identity') {
         reloadPeople()
-        setToast('已保存身份与认人信息（people.yaml）')
+        toast.success('已保存身份与认人信息（people.yaml）')
       } else {
         reloadProfile()
         // §寸7 起头: after birth info, the voice is set together next — said out loud, not skipped silently
-        if (voice.confirmed) setToast('已保存出生信息与命盘视角（仅存在主节点 self.yaml）')
+        if (voice.confirmed) toast.success('已保存出生信息与命盘视角（仅存在主节点 self.yaml）')
         else {
-          setToast('已保存出生信息与命盘视角。下一步：在下方确定沟通口吻（你点确认才会写入）')
+          toast.success('已保存出生信息与命盘视角。下一步：在下方确定沟通口吻（你点确认才会写入）')
           setVoiceOpen(true)
         }
       }
@@ -242,7 +241,7 @@ export function ProfilePane({
         <VoiceSetup
           birthReady={birthReady}
           onClose={() => setVoiceOpen(false)}
-          onSaved={() => { setToast(null); voice.reload() }}
+          onSaved={() => { voice.reload(); toast.success('已保存沟通口吻') }}
         />
       ) : null}
 
@@ -250,7 +249,7 @@ export function ProfilePane({
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <SegmentedControl<ProfileTab>
           value={tab}
-          onChange={(next) => { setTab(next); setLocalErr(null); setFieldErrors([]); setToast(null) }}
+          onChange={(next) => { setTab(next); setLocalErr(null); setFieldErrors([]) }}
           options={[
             { value: 'identity', label: '我的身份与关系 (people.yaml)' },
             { value: 'birth', label: '出生信息与命盘视角 (self.yaml)' },
@@ -266,15 +265,6 @@ export function ProfilePane({
           {saving || activeBusy ? '保存中…' : tab === 'identity' ? '保存身份信息' : '保存私人档案'}
         </button>
       </div>
-
-      {toast ? (
-        <div className="px-3.5 py-2.5 rounded-[var(--r-inset)] bg-[var(--status-online-bg)] border border-[var(--status-ok)]/25 text-xs text-[var(--status-ok)] flex items-center justify-between">
-          <span>{toast}</span>
-          <button type="button" aria-label="关闭提示" onClick={() => setToast(null)} className="opacity-70 hover:opacity-100">
-            <Icon name="close" size={12} />
-          </button>
-        </div>
-      ) : null}
 
       {localErr ? (
         <div className="px-3.5 py-2.5 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] border border-[var(--status-danger)]/25 text-xs text-[var(--status-danger)]">

@@ -9,7 +9,6 @@ export function FeishuChannelCard({
   feishuListening,
   feishuGroupCount,
   feishuSetupOpen,
-  feishuMsg,
   feishuErr,
   syncBusy,
   syncAckKeys,
@@ -18,7 +17,6 @@ export function FeishuChannelCard({
   onOpenSetup,
   onOpenGroups,
   observerBusy,
-  observerMsg,
   observerErr,
   onConfirmObserver,
 }: {
@@ -29,7 +27,6 @@ export function FeishuChannelCard({
   feishuListening: number
   feishuGroupCount: number
   feishuSetupOpen: boolean
-  feishuMsg: string | null
   feishuErr: string | null
   syncBusy: boolean
   syncAckKeys: string[] | null
@@ -38,7 +35,6 @@ export function FeishuChannelCard({
   onOpenSetup: (tab: 'reuse' | 'qr' | 'manual') => void
   onOpenGroups: () => void
   observerBusy: boolean
-  observerMsg: string | null
   observerErr: string | null
   onConfirmObserver: (defaultAct: 'always' | 'when_mentioned') => void
 }) {
@@ -179,11 +175,6 @@ export function FeishuChannelCard({
             </div>
           ) : null}
 
-          {!feishuSetupOpen && feishuMsg ? (
-            <div className="px-3 py-2 rounded-[var(--r-inset)] bg-[var(--status-online-bg)] text-xs text-[var(--status-ok)]">
-              {feishuMsg}
-            </div>
-          ) : null}
           {!feishuSetupOpen && feishuErr ? (
             <div className="px-3 py-2 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] text-xs text-[var(--status-danger)]">
               {feishuErr}
@@ -248,11 +239,6 @@ export function FeishuChannelCard({
               </div>
             ) : null}
           </div>
-          {observerMsg ? (
-            <div className="px-3 py-1.5 rounded-[var(--r-micro)] bg-[var(--status-online-bg)] text-xs text-[var(--status-ok)]">
-              {observerMsg}
-            </div>
-          ) : null}
           {observerErr ? (
             <div className="px-3 py-1.5 rounded-[var(--r-micro)] bg-[var(--status-danger-bg)] text-xs text-[var(--status-danger)]">
               {observerErr}

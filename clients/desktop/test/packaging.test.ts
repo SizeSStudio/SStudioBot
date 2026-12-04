@@ -8,7 +8,7 @@ import {
   pickMacSignIdentity,
   resolveMacSignIdentity,
 } from '../../scripts/sign-mac.ts'
-import { resolveDesktopAppVersion } from '../../scripts/stage-desktop.ts'
+import { isExcludedStagePackage, resolveDesktopAppVersion } from '../../scripts/stage-desktop.ts'
 
 describe('sign-mac identity resolution', () => {
   it('parses valid security find-identity output and skips annotated invalid entries', () => {
@@ -143,5 +143,31 @@ describe('stage-desktop shared workspace layout', () => {
     assert.match(pkg.scripts?.['package:mac'] ?? '', /--icon=assets\/icon\.icns/, 'package:mac must pass --icon=assets/icon.icns')
     const stageSrc = readFileSync(path.join(clientsDir, 'scripts/stage-desktop.ts'), 'utf8')
     assert.equal(stageSrc.includes("copyDir('clients/desktop/assets')"), true, 'stage-desktop.ts must stage desktop assets')
+  })
+
+  it('excludes only @anthropic-ai/claude-agent-sdk-* platform binary packages while keeping pure-JS @anthropic-ai/claude-agent-sdk', () => {
+    assert.equal(isExcludedStagePackage('@anthropic-ai/claude-agent-sdk'), false)
+    assert.equal(isExcludedStagePackage('@anthropic-ai/claude-agent-sdk-darwin-arm64'), true)
+    assert.equal(isExcludedStagePackage('@anthropic-ai/claude-agent-sdk-darwin-x64'), true)
+    assert.equal(isExcludedStagePackage('@anthropic-ai/claude-agent-sdk-linux-x64'), true)
+    assert.equal(isExcludedStagePackage('@anthropic-ai/claude-agent-sdk-linux-arm64-musl'), true)
+    assert.equal(isExcludedStagePackage('@anthropic-ai/claude-agent-sdk-win32-x64'), true)
+    assert.equal(isExcludedStagePackage('electron'), true)
+    assert.equal(isExcludedStagePackage('typescript'), true)
+    assert.equal(isExcludedStagePackage('@typescript/native-preview'), true)
+    assert.equal(isExcludedStagePackage('zod'), false)
+    assert.equal(isExcludedStagePackage('yaml'), false)
+
+    const stageSrc = readFileSync(path.join(clientsDir, 'scripts/stage-desktop.ts'), 'utf8')
+    assert.equal(
+      stageSrc.includes("name.startsWith('@anthropic-ai/claude-agent-sdk-')"),
+      true,
+      'stage-desktop.ts must narrow exclusion to @anthropic-ai/claude-agent-sdk- platform binary packages',
+    )
+    assert.equal(
+      stageSrc.includes("name.startsWith('@anthropic-ai/claude-agent-sdk')"),
+      false,
+      'stage-desktop.ts must not exclude the pure-JS @anthropic-ai/claude-agent-sdk package',
+    )
   })
 })

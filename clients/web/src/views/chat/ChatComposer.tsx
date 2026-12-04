@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import type { Run } from '../../../../../protocol/api/entities.ts'
+import type { Input, Run } from '../../../../../protocol/api/entities.ts'
 import type { Op } from '../../../../shared/src/conn/writes.ts'
 import { isComposingKey } from '../../../../shared/src/render/ime.ts'
 import { actions, conn, type useConn } from '../../conn/client.ts'
@@ -12,6 +12,7 @@ import {
   type SlashCommand,
 } from '../../components/chat/SlashPopover.tsx'
 import { TierSwitcher, type ChatTier, type TierOption } from '../../components/chat/TierSwitcher.tsx'
+import { summarizeQueuedInput } from '../../lib/chat-ergonomics.ts'
 import { Icon } from '../../lib/icons.tsx'
 import { usePrefs } from '../../lib/prefs.ts'
 import { RefusalBanner } from '../../lib/runtime.tsx'
@@ -24,7 +25,16 @@ export function ChatComposer({
   refusal,
   easeOn,
   easeBusy,
-  queuedCount,
+  queuedInputs,
+  busyQueuedId,
+  canSteerQueued,
+  onEditQueued,
+  onDeleteQueued,
+  onSteerQueued,
+  steerFeedback,
+  onClearSteerFeedback,
+  draftStorageWarning,
+  onDismissDraftStorageWarning,
   sendErr,
   onClearSendErr,
   draft,
@@ -52,7 +62,16 @@ export function ChatComposer({
   refusal: Op | undefined
   easeOn: boolean
   easeBusy: Op | undefined
-  queuedCount: number
+  queuedInputs: readonly Input[]
+  busyQueuedId: string | null
+  canSteerQueued: boolean
+  onEditQueued: (input: Input) => void
+  onDeleteQueued: (input: Input) => void
+  onSteerQueued?: (input: Input) => void
+  steerFeedback: string | null
+  onClearSteerFeedback: () => void
+  draftStorageWarning: string | null
+  onDismissDraftStorageWarning: () => void
   sendErr: string | null
   onClearSendErr: () => void
   draft: string
@@ -106,17 +125,120 @@ export function ChatComposer({
         {sendErr ? (
           <div className="mb-2 px-3 py-2 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] border border-[var(--status-danger)]/25 text-xs text-[var(--status-danger)] flex items-center justify-between gap-2">
             <span>{sendErr}</span>
-            <button type="button" aria-label="关闭错误提示" onClick={onClearSendErr} className="opacity-70 hover:opacity-100">
+            <button type="button" aria-label="关闭错误提示" onClick={onClearSendErr} className="opacity-70 hover:opacity-100 shrink-0">
               <Icon name="close" size={12} />
             </button>
           </div>
         ) : null}
-        {queuedCount > 0 ? (
+        {steerFeedback ? (
           <div
-            data-testid="queued-msg-badge"
+            data-testid="queued-steer-feedback"
             className="mb-2 px-3 py-1.5 rounded-[var(--r-inset)] bg-[var(--accent-soft)] border border-[var(--accent)]/25 text-xs text-[var(--accent)] flex items-center justify-between gap-2"
           >
-            <span>已有 {queuedCount} 条消息排队中，当前回复结束后自动处理。</span>
+            <span>{steerFeedback}</span>
+            <button type="button" aria-label="关闭插话提示" onClick={onClearSteerFeedback} className="opacity-70 hover:opacity-100 shrink-0">
+              <Icon name="close" size={12} />
+            </button>
+          </div>
+        ) : null}
+        {draftStorageWarning ? (
+          <div
+            data-testid="draft-storage-warning"
+            className="mb-2 px-3 py-1.5 rounded-[var(--r-inset)] bg-[var(--status-pending-bg)] border border-[var(--status-warn)]/25 text-xs text-[var(--status-warn)] flex items-center justify-between gap-2"
+          >
+            <span className="min-w-0 truncate" title={draftStorageWarning}>
+              草稿未能保存到本地存储（{draftStorageWarning}），当前仍保留在内存中。
+            </span>
+            <button
+              type="button"
+              aria-label="关闭草稿保存提示"
+              onClick={onDismissDraftStorageWarning}
+              className="opacity-70 hover:opacity-100 shrink-0"
+            >
+              <Icon name="close" size={12} />
+            </button>
+          </div>
+        ) : null}
+        {queuedInputs.length > 0 ? (
+          <div
+            data-testid="queued-msg-badge"
+            className="mb-2 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[var(--shadow-sm)] overflow-hidden"
+          >
+            <div className="px-3 py-1.5 border-b border-[var(--border-subtle)]/70 bg-[var(--bg-subtle)]/45 flex items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ink-secondary)]">
+                <Icon name="clock" size={12} className="text-[var(--accent)] shrink-0" />
+                <span className="ut-num">排队中 · {queuedInputs.length} 条</span>
+              </span>
+              <span className="text-[11.5px] text-[var(--ink-tertiary)] truncate">
+                {canSteerQueued ? '等待下一轮处理，可改回草稿或立刻插话' : '当前回复结束后依次发出'}
+              </span>
+            </div>
+            <div className="max-h-[136px] overflow-y-auto divide-y divide-[var(--border-subtle)]/60">
+              {queuedInputs.map((inp, idx) => {
+                const { preview, attachmentCount } = summarizeQueuedInput(inp)
+                const busy = busyQueuedId === inp.id
+                return (
+                  <div
+                    key={inp.id}
+                    data-testid={`queued-msg-item-${inp.id}`}
+                    className="px-3 py-1.5 flex items-center gap-2 text-xs hover:bg-[var(--bg-subtle)]/50 transition-colors"
+                  >
+                    <span className="font-mono text-[11px] ut-num text-[var(--ink-tertiary)] shrink-0">
+                      {idx + 1}.
+                    </span>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      data-testid={`queued-msg-preview-${inp.id}`}
+                      onClick={() => onEditQueued(inp)}
+                      title="点击撤回并改回草稿"
+                      className="min-w-0 flex-1 text-left truncate text-[var(--ink-primary)] hover:text-[var(--accent)] transition-colors disabled:opacity-50"
+                    >
+                      {preview}
+                    </button>
+                    {attachmentCount > 0 ? (
+                      <span className="inline-flex items-center gap-0.5 text-[11px] text-[var(--ink-tertiary)] ut-num shrink-0">
+                        <Icon name="paperclip" size={11} />
+                        <span>{attachmentCount}</span>
+                      </span>
+                    ) : null}
+                    <div className="flex items-center gap-1 shrink-0">
+                      {canSteerQueued && onSteerQueued ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          data-testid={`queued-msg-steer-${inp.id}`}
+                          onClick={() => onSteerQueued(inp)}
+                          className="px-1.5 py-0.5 rounded-[var(--r-micro)] text-[11.5px] font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors disabled:opacity-45"
+                        >
+                          {busy ? '处理中…' : '立刻插话'}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        disabled={busy}
+                        data-testid={`queued-msg-edit-${inp.id}`}
+                        onClick={() => onEditQueued(inp)}
+                        className="px-1.5 py-0.5 rounded-[var(--r-micro)] text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors disabled:opacity-45"
+                      >
+                        改回草稿
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        data-testid={`queued-msg-delete-${inp.id}`}
+                        aria-label="撤回排队消息"
+                        title="撤回删除"
+                        onClick={() => onDeleteQueued(inp)}
+                        className="p-1 rounded-[var(--r-micro)] text-[var(--ink-tertiary)] hover:text-[var(--status-danger)] hover:bg-[var(--status-danger-bg)] transition-colors disabled:opacity-45"
+                      >
+                        <Icon name="trash" size={12} />
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
           </div>
         ) : null}
         {connState.s !== 'live' && connState.s !== 'sync' && connState.s !== 'connecting' && connState.s !== 'handshake' && connState.s !== 'auth' ? (

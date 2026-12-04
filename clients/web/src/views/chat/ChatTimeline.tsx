@@ -1,10 +1,11 @@
-import { useMemo, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { Approval, Input, Item, Run, Task, Thread } from '../../../../../protocol/api/entities.ts'
 import type { Live, Rec, TimelineRow } from '../../../../shared/src/store/store.ts'
 import { conn } from '../../conn/client.ts'
 import { ApprovalCard } from '../../components/ApprovalCard.tsx'
 import { TaskStatusCapsule } from '../../components/TaskStatusCapsule.tsx'
 import { ToolActionsGroup } from '../../components/chat/ToolActionsGroup.tsx'
+import { formatThinkingElapsed } from '../../lib/chat-ergonomics.ts'
 import { BrandMark, Icon } from '../../lib/icons.tsx'
 import { capsuleStage, displayExecutorHost, isLocalOnlyNodes } from '../../lib/task-capsule.ts'
 import type { InspectorSelection, SettingsPane } from '../../lib/workbench.ts'
@@ -33,6 +34,7 @@ export function ChatTimeline({
   nextBefore,
   paging,
   sticky,
+  queuedCount = 0,
   missingModels,
   missingProfile,
   onStickyChange,
@@ -53,6 +55,7 @@ export function ChatTimeline({
   nextBefore: string | null | undefined
   paging: boolean
   sticky: boolean
+  queuedCount?: number
   missingModels: boolean
   missingProfile: boolean
   onStickyChange: (sticky: boolean) => void
@@ -63,6 +66,24 @@ export function ChatTimeline({
   onOpenSettings: (pane: SettingsPane) => void
 }) {
   const localOnly = useMemo(() => isLocalOnlyNodes(nodes.map((n) => n.data)), [nodes])
+
+  // Track live ticking seconds while the model is thinking before the first stream token arrives.
+  const isThinking = Boolean(activeRun && live.length === 0)
+  const thinkingFallbackRef = useRef<{ runId: string | null; ts: number }>({ runId: null, ts: Date.now() })
+  if (activeRun && thinkingFallbackRef.current.runId !== activeRun.id) {
+    thinkingFallbackRef.current = { runId: activeRun.id, ts: Date.now() }
+  }
+  const [thinkingNowMs, setThinkingNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    if (!isThinking) return
+    setThinkingNowMs(Date.now())
+    const timer = window.setInterval(() => setThinkingNowMs(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [isThinking, activeRun?.id])
+  const thinkingTiming = useMemo(
+    () => (isThinking ? formatThinkingElapsed(activeRun, thinkingFallbackRef.current.ts, thinkingNowMs) : null),
+    [isThinking, activeRun, thinkingNowMs],
+  )
 
   // Group consecutive tool items into ToolActionsGroup and consecutive background tasks into a compact batch
   const segments = useMemo<Segment[]>(() => {
@@ -99,6 +120,9 @@ export function ChatTimeline({
     return out
   }, [rows])
 
+  const bottomPadCls = queuedCount >= 2 ? 'pb-72' : queuedCount === 1 ? 'pb-56' : 'pb-40'
+  const scrollPillBottomCls = queuedCount >= 2 ? 'bottom-[260px]' : queuedCount === 1 ? 'bottom-[198px]' : 'bottom-[126px]'
+
   return (
     <>
       <div
@@ -107,7 +131,7 @@ export function ChatTimeline({
           const el = e.currentTarget
           onStickyChange(el.scrollHeight - el.scrollTop - el.clientHeight < 90)
         }}
-        className="flex-1 overflow-y-auto px-5 pt-5 pb-40"
+        className={`flex-1 overflow-y-auto px-5 pt-5 ${bottomPadCls}`}
       >
         <div className="mx-auto w-full max-w-[780px] flex flex-col">
           {nextBefore ? (
@@ -279,9 +303,22 @@ export function ChatTimeline({
           ))}
 
           {activeRun && live.length === 0 ? (
-            <div data-testid="run-thinking" className="py-3 flex items-center gap-2 text-xs text-[var(--ink-tertiary)]">
-              <span className="w-2 h-2 rounded-full bg-[var(--accent)] animate-pulse" />
-              <span>主节点正在思考{activeRun.model ? `（${activeRun.model}）` : ''}…</span>
+            <div data-testid="run-thinking" className="py-2.5 flex items-center gap-1.5 text-xs text-[var(--ink-tertiary)]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse shrink-0" />
+              <span>正在思考</span>
+              {thinkingTiming ? (
+                <span
+                  data-testid="run-thinking-elapsed"
+                  className={`font-mono ut-num ${thinkingTiming.slow ? 'text-[var(--status-warn)]' : ''}`}
+                >
+                  · {thinkingTiming.elapsed}
+                </span>
+              ) : null}
+              {activeRun.model ? (
+                <span className="font-mono text-[11.5px] opacity-70 truncate max-w-[220px]">
+                  · {activeRun.model}
+                </span>
+              ) : null}
             </div>
           ) : null}
 
@@ -329,7 +366,7 @@ export function ChatTimeline({
 
       {/* Floating Scroll-to-Bottom Pill */}
       {!sticky ? (
-        <div className="absolute bottom-[126px] left-1/2 -translate-x-1/2 z-10">
+        <div className={`absolute ${scrollPillBottomCls} left-1/2 -translate-x-1/2 z-10`}>
           <button
             type="button"
             onClick={() => onScrollToBottom(true)}

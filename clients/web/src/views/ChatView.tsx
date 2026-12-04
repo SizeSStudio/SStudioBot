@@ -19,6 +19,15 @@ import {
   isRetainedApproval,
   useDismissedDeliveries,
 } from '../lib/approvals.ts'
+import {
+  canSteerTaskThread,
+  chatDraftStore,
+  describeActiveElement,
+  executeQueuedAction,
+  hasBlockingOverlay,
+  selectQueuedInputs,
+  shouldAutoFocusComposer,
+} from '../lib/chat-ergonomics.ts'
 import { Icon } from '../lib/icons.tsx'
 import { useTarget, useViewing } from '../lib/runtime.tsx'
 import { formatTaskSlashPrompt, parseTaskSlashInput } from '../lib/task-capsule.ts'
@@ -30,9 +39,6 @@ import { ThreadMatterPicker } from './chat/ThreadMatterPicker.tsx'
 import { UnpairedWelcome } from './chat/UnpairedWelcome.tsx'
 
 type ModelsData = z.infer<typeof ModelsRes>
-
-/** Module-level per-thread draft store so switching threads never leaks or loses unsent input. */
-const draftByThread = new Map<string, string>()
 
 export function ChatView({
   threadId,
@@ -49,6 +55,7 @@ export function ChatView({
   const connState = useConn()
   const hubMeta = useHubMeta()
   const thread = useEntity(store, 'thread', threadId ?? undefined)?.data
+  const threadTask = useEntity(store, 'task', thread?.task_id ?? undefined)?.data
   const ease = useEntity(store, 'ease', 'ease')?.data
   const easeOn = ease?.on === true
   const { rows, live } = useTimeline(store, thread?.lane)
@@ -109,7 +116,10 @@ export function ChatView({
   const [restoreModelsErr, setRestoreModelsErr] = useState<string | null>(null)
 
   const draftKey = threadId ?? '__default__'
-  const [draft, setDraftState] = useState(() => draftByThread.get(draftKey) ?? '')
+  const [draft, setDraftState] = useState(() => chatDraftStore.get(draftKey))
+  const [draftStorageWarning, setDraftStorageWarning] = useState<string | null>(() => chatDraftStore.lastWarning())
+  const draftRef = useRef(draft)
+  draftRef.current = draft
   const [selectedTier, setSelectedTier] = useState<ChatTier>('chat')
   const [thinking, setThinking] = useState(false)
   const [slashIdx, setSlashIdx] = useState(0)
@@ -117,6 +127,8 @@ export function ChatView({
   const [dismissedBanners, setDismissedBanners] = useState<Set<SetupIssueKind>>(() => new Set())
   const [attachments, setAttachments] = useState<DraftAttachment[]>([])
   const [sendErr, setSendErr] = useState<string | null>(null)
+  const [busyQueuedId, setBusyQueuedId] = useState<string | null>(null)
+  const [steerFeedback, setSteerFeedback] = useState<string | null>(null)
   const [sticky, setSticky] = useState(true)
   const [paging, setPaging] = useState(false)
   const [editingTitle, setEditingTitle] = useState(false)
@@ -133,21 +145,75 @@ export function ChatView({
   }
 
   const setDraft = (next: string) => {
-    draftByThread.set(draftKey, next)
+    const res = chatDraftStore.set(draftKey, next)
+    draftRef.current = next
     setDraftState(next)
+    setDraftStorageWarning(res.warning)
     setSlashDismissed(false)
+  }
+
+  const focusComposerEnd = () => {
+    requestAnimationFrame(() => {
+      const ta = taRef.current
+      if (!ta) return
+      ta.focus({ preventScroll: true })
+      const end = ta.value.length
+      ta.setSelectionRange(end, end)
+    })
   }
 
   // Restore saved per-thread draft whenever user switches threads. Pending attachments and an open
   // title editor belong to the thread they were started in: drop them so they can't be sent to /
   // saved on the newly selected thread.
   useEffect(() => {
-    setDraftState(draftByThread.get(draftKey) ?? '')
+    const restored = chatDraftStore.get(draftKey)
+    draftRef.current = restored
+    setDraftState(restored)
     setSlashDismissed(false)
     setSlashIdx(0)
     setAttachments([])
     setEditingTitle(false)
+    setBusyQueuedId(null)
+    setSteerFeedback(null)
   }, [draftKey])
+
+  // Auto-dismiss transient steer feedback so the composer stays uncluttered.
+  useEffect(() => {
+    if (!steerFeedback) return
+    const timer = window.setTimeout(() => setSteerFeedback(null), 4000)
+    return () => window.clearTimeout(timer)
+  }, [steerFeedback])
+
+  // Type-to-focus: pressing a printable key anywhere non-editable on ChatView focuses the bottom composer directly.
+  useEffect(() => {
+    if (!pairing) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      const ta = taRef.current
+      if (!ta || ta.disabled) return
+      if (
+        !shouldAutoFocusComposer({
+          key: e.key,
+          metaKey: e.metaKey,
+          ctrlKey: e.ctrlKey,
+          altKey: e.altKey,
+          shiftKey: e.shiftKey,
+          isComposing: e.isComposing,
+          keyCode: e.keyCode,
+          defaultPrevented: e.defaultPrevented,
+          activeElement: describeActiveElement(document.activeElement),
+          hasOpenOverlay: hasBlockingOverlay(document),
+          composerAvailable: true,
+        })
+      ) {
+        return
+      }
+      ta.focus({ preventScroll: true })
+      const end = ta.value.length
+      ta.setSelectionRange(end, end)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [pairing])
 
   const matterList = useMemo(() => matters.map((m) => m.data), [matters])
 
@@ -269,16 +335,49 @@ export function ChatView({
     return null
   }, [connState.s, hubMeta, feishuStatusErr])
 
-  // Queued inputs waiting behind an active run
-  const queuedCount = useMemo(() => {
-    if (!activeRun) return 0
-    return rows.filter(
-      (r) =>
-        r.entity === 'input' &&
-        (r.rec.data as Input).status === 'received' &&
-        !(r.rec.data as Input).id.startsWith('op:'),
-    ).length
-  }, [rows, activeRun])
+  // Queued inputs waiting behind an active run or pending next turn on a task thread
+  const isTaskThread = thread?.kind === 'task' && Boolean(thread.task_id)
+  const canSteerQueued = canSteerTaskThread(thread, threadTask)
+  const queuedInputs = useMemo(
+    () =>
+      selectQueuedInputs(rows, {
+        hasActiveRun: Boolean(activeRun),
+        isTaskThread,
+        taskStatus: threadTask?.status,
+      }),
+    [rows, activeRun, isTaskThread, threadTask?.status],
+  )
+
+  const handleQueuedAction = async (kind: 'edit' | 'delete' | 'steer', input: Input) => {
+    if (busyQueuedId) return
+    setBusyQueuedId(input.id)
+    setSendErr(null)
+    setSteerFeedback(null)
+    try {
+      const res = await executeQueuedAction(
+        kind,
+        input,
+        {
+          withdrawInput: (id) => actions.withdrawInput(id),
+          steerTask: (tid, text) => actions.steerTask(tid, text),
+          getCurrentDraft: () => draftRef.current,
+          setDraft: (next) => {
+            setDraft(next)
+            setSlashDismissed(true)
+          },
+          focusComposer: focusComposerEnd,
+        },
+        thread?.task_id,
+      )
+      if (!res.ok) {
+        setSendErr(res.error)
+      } else if (res.feedback) {
+        setSteerFeedback(res.feedback)
+      }
+    } finally {
+      setBusyQueuedId(null)
+    }
+  }
 
   // Last owner message text for Retry button on failed runs
   const lastOwnerText = useMemo(() => {
@@ -310,7 +409,7 @@ export function ChatView({
   useEffect(() => {
     if (sticky) scrollToBottom(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows.length, live.map((l) => l.text.length).join(','), thread?.id])
+  }, [rows.length, live.map((l) => l.text.length).join(','), thread?.id, queuedInputs.length])
 
   const loadOlder = async () => {
     if (!thread || !nextBefore || paging) return
@@ -513,6 +612,7 @@ export function ChatView({
         nextBefore={nextBefore}
         paging={paging}
         sticky={sticky}
+        queuedCount={queuedInputs.length}
         missingModels={missingModels}
         missingProfile={missingProfile}
         onStickyChange={setSticky}
@@ -531,7 +631,16 @@ export function ChatView({
         refusal={refusal}
         easeOn={easeOn}
         easeBusy={easeBusy}
-        queuedCount={queuedCount}
+        queuedInputs={queuedInputs}
+        busyQueuedId={busyQueuedId}
+        canSteerQueued={canSteerQueued}
+        onEditQueued={(inp) => void handleQueuedAction('edit', inp)}
+        onDeleteQueued={(inp) => void handleQueuedAction('delete', inp)}
+        onSteerQueued={canSteerQueued ? (inp) => void handleQueuedAction('steer', inp) : undefined}
+        steerFeedback={steerFeedback}
+        onClearSteerFeedback={() => setSteerFeedback(null)}
+        draftStorageWarning={draftStorageWarning}
+        onDismissDraftStorageWarning={() => setDraftStorageWarning(null)}
         sendErr={sendErr}
         onClearSendErr={() => setSendErr(null)}
         draft={draft}

@@ -21,13 +21,13 @@ import { colOf, ownerTyped, payloadOf, seesPersonal, sourceLabel, turnOf, type T
 import { setKick } from "./inbox.ts";
 import { issueToken, revokeRun } from "./proxy.ts";
 import { classifyUpstream, nextAttempt, retryDeadline, type UpstreamFailure } from "./retry.ts";
-import { toolsFor, toolsForDraft, toolNamed, type KbNodeTransport, type NodeClient, type ToolCtx } from "./tools/registry.ts";
+import { toolsFor, toolsForDraft, toolNamed, type KbNodeTransport, type NodeClient, type TaskNodeView, type TaskToolEngine, type ToolCtx } from "./tools/registry.ts";
 import { queueReply, replyGated } from "./reply.ts";
 import type { CommitChecker } from "./commit-check.ts";
 import { itemStart } from "./items.ts";
 import { touchThread } from "./api/threads.ts";
 import { mainlineOf } from "./api/views.ts";
-import { promptFiles, systemPrompt, liveSourcesSection } from "./runner/prompt.ts";
+import { promptFiles, systemPrompt, liveSourcesSection, liveTasksSection } from "./runner/prompt.ts";
 import { learnedSection } from "./improve/learned.ts";
 import { submitApproval, invalidateForOwnerMessage } from "./approvals.ts";
 import { getBlob, putBlob } from "./blobs.ts";
@@ -147,7 +147,7 @@ export function replyTurn(rows: Row[]): TurnContext {
 type Active = { run_id: string; ac: AbortController; stopped: boolean; done: Promise<void> };
 
 export interface DispatchDeps {
-  db: Db; h: Home; runner: Runner; node?: NodeClient; kbNodes?: KbNodeTransport; batchMax?: number; onItem?: (run_id: string, lane: string, e: ItemEvent) => void;
+  db: Db; h: Home; runner: Runner; node?: NodeClient; kbNodes?: KbNodeTransport; nodes?: TaskNodeView; tasks?: TaskToolEngine; batchMax?: number; onItem?: (run_id: string, lane: string, e: ItemEvent) => void;
   /** §底3.4 for the others column; missing → every agent-written reply there waits for approval */
   commitCheck?: CommitChecker;
   /** card clicks (kind `card`) answered by code (channels/card-rows.ts); set → card rows never become run input */
@@ -431,7 +431,7 @@ export class Dispatcher {
     const { db, h, runner } = this.d;
     const t0 = Date.now(), col = colOf(p.src);
     let turn: TurnContext = { channel: "outlet:main", surface: "outlet", src: p.src };
-    let ctx: ToolCtx = { db, h, run_id: p.run_id, lane, src: p.src, col, turn, node: this.d.node, kbNodes: this.d.kbNodes, replies: 0, commitCheck: this.d.commitCheck };
+    let ctx: ToolCtx = { db, h, run_id: p.run_id, lane, src: p.src, col, turn, node: this.d.node, kbNodes: this.d.kbNodes, tasks: this.d.tasks, taskNodes: this.d.nodes, replies: 0, commitCheck: this.d.commitCheck };
     let card: StreamHandle | undefined;
     let shownDone = "", shownCur = "", emittedAssistant = false;
     let res: RunResult;
@@ -441,7 +441,7 @@ export class Dispatcher {
         // Scheduled/proactive turns falling back to desktop main (`channel: "console"`) deliver through the built-in
         // `client` channel so Outbox never marks them `unrouted` while preserving `surface: "console:chat"`.
         turn = rawTurn.channel === "console" ? { ...rawTurn, channel: "client" } : rawTurn;
-        ctx = { db, h, run_id: p.run_id, lane, src: p.src, col, turn, node: this.d.node, kbNodes: this.d.kbNodes, replies: 0, commitCheck: this.d.commitCheck };
+        ctx = { db, h, run_id: p.run_id, lane, src: p.src, col, turn, node: this.d.node, kbNodes: this.d.kbNodes, tasks: this.d.tasks, taskNodes: this.d.nodes, replies: 0, commitCheck: this.d.commitCheck };
         const token = issueToken(db, { run_id: p.run_id, tier: p.tier, requester: p.role, thinking: p.thinking });
         log("dispatch", "run start", { run: p.run_id, lane, src: p.src, n: p.rows.length });
         // only a run I typed streams: what goes back to someone else passes the commitment check first, and a job's card
@@ -464,7 +464,8 @@ export class Dispatcher {
           lane, role: p.role, tier: p.tier, thinking: p.thinking, session_ref: p.session_ref,
           system: systemPrompt({ files: promptFiles(h.agentHome, col, lane), turn, src: p.src, col, lane, matter: matterContext(db, h.agentHome, lane),
             learned: learnedSection(db, { mine: col !== "others", personal: col === "typed" && seesPersonal(lane) }),
-            sources: liveSourcesSection(db, col, lane) }),
+            sources: liveSourcesSection(db, col, lane),
+            tasks: liveTasksSection(db, this.d.nodes, col) }),
           input: turnText(p.rows), ...(attachments.length > 0 ? { attachments } : {}), tools: toolsFor(col), ctx, token, signal: a.ac.signal,
           onItem: (e) => {
             if (e.k === "message") {

@@ -37,6 +37,7 @@ import type { Runner } from "./runner/types.ts";
 import { registerBuiltinTools } from "./tools/builtin.ts";
 import { createLocalKbTransport } from "./kb/local-transport.ts";
 import { registerKbTools, setKbNodes } from "./tools/kb.ts";
+import { registerTaskTools, setTaskRuntime } from "./tools/tasks.ts";
 import { allTools } from "./tools/registry.ts";
 import { handleApprovalDeliverySettled, invalidateForOwnerMessage, submitApproval, sweepApprovals } from "./approvals.ts";
 import { kickInbox } from "./inbox.ts";
@@ -316,6 +317,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     if (!allTools().length) registerBuiltinTools();
     registerLedgerTools();
     registerKbTools();
+    registerTaskTools();
 
     const outbox = new Outbox(db);
     outbox.onSettled((row, st, detail) => handleApprovalDeliverySettled(db, h.blobs, row, st, detail));
@@ -337,6 +339,8 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     opened.push({ close: () => { setKbNodes(undefined); kbTransport.close(); } });
     let pumpItem: ((run: string, lane: string, e: import("./runner/types.ts").ItemEvent) => void) | undefined;
     const tasks = new TaskEngine({ db, h, nodes, onItem: (run, lane, e) => pumpItem?.(run, lane, e) });
+    setTaskRuntime({ tasks, nodes });
+    opened.push({ close: () => setTaskRuntime(undefined) });
     // the one role check (link/roles.ts) at the dispatcher's entry, for every transport
     // triage is started with the channels below; a redraft for one of its cards goes to it (approvals.requestRedraft)
     const side: { triage?: Triage; scheduler?: Scheduler } = {};
@@ -371,7 +375,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
     // the ledgers' model calls (tidy, body extract, imports, thread auto-title) follow active harness (agy Hydrogen when configured, else proxy)
     const ledgerModel = harnessComplete(db, proxyBase, triagePool);
     const autoTitler = createThreadAutoTitler(db, ledgerModel);
-    const dispatcher = late.d = new Dispatcher({ db, h, runner, node, kbNodes: kbTransport, commitCheck: harnessCommitChecker(db, proxyBase, triagePool),
+    const dispatcher = late.d = new Dispatcher({ db, h, runner, node, kbNodes: kbTransport, nodes, tasks, commitCheck: harnessCommitChecker(db, proxyBase, triagePool),
       onItem: (run, lane, e) => api.pump.onItem(run, lane, e),
       onRunDone: (o) => { void autoTitler(o).catch((e) => log("auto-title", "failed", { lane: o.lane, err: String((e as Error)?.message ?? e).slice(0, 200) })); },
       onCard: cardRows(db, () => channel("feishu") as FeishuChannel | undefined),
@@ -446,6 +450,7 @@ export async function boot(h: Home = homeOf(), o: BootOpts = {}): Promise<Hub> {
         await outbox.idle();
         feishuAuthFlows.closeAll();
         await stopSide();
+        setTaskRuntime(undefined);
         setKbNodes(undefined);
         kbTransport.close();
         setDb(undefined);

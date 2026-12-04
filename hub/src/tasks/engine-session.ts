@@ -10,6 +10,7 @@ import { NodeOffline } from "./nodes.ts";
 import { recordTrace } from "../audit/traces.ts";
 import { compileMcpForNode, recordMcpInjectTrace, type CompiledMcpBundle } from "../runner/mcp-inject.ts";
 import { permissionOf } from "./engine-events.ts";
+import { notifyOriginLaneOnTaskEnd } from "./engine-finish.ts";
 import {
   errText, expectNodeResponse, getTask, HANDOFF_MAX, insertRunRow, isOrphanProfile, lane, mustTask, parseJson, profileOf,
   runId, TIMES, type EngineContext, type OpenSessionOpts,
@@ -204,6 +205,7 @@ export async function openTaskSession(ctx: EngineContext, id: string, o: OpenSes
       refs: [`task:${id}`],
     });
     if (prof) prof.ended(mustTask(db, id), "error", msg);
+    else notifyOriginLaneOnTaskEnd(ctx, id, attempt, 1, "failed", msg);
     return;
   }
   // a second task in the same repo on the same node gets a worktree (§办3.4)
@@ -278,6 +280,7 @@ export async function openTaskSession(ctx: EngineContext, id: string, o: OpenSes
       });
       log("tasks", "open failed", { task: id, err: errText(e) });
       if (prof && !off) prof.ended(mustTask(db, id), "error", errText(e));
+      else if (!prof && !off) notifyOriginLaneOnTaskEnd(ctx, id, attempt, 1, "failed", err);
       return;
     }
     const doneAt = Date.now();

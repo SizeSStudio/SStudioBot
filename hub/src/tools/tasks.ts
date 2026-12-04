@@ -1,0 +1,335 @@
+// Main-agent task orchestration tools (PD-04, #186, DESIGN §办1.2, §办1.3, §办3.3, §底3.1):
+//   - task_start / task_steer / task_stop / task_cancel: `typed` ONLY (system & others hard-denied)
+//   - task_list: read-only (`typed` + `system`, NEVER `others` or triage-draft)
+//
+// Security invariants:
+// 1. Never widens worker default permission (`permission` stays omitted unless explicitly requested).
+// 2. `task_steer` passes `refuseWaiting: false` so the main agent can NEVER refuse or answer a user's
+//    pending permission/ask card (§办3.3, §办3.4).
+// 3. `lens` profile tasks stay isolated from task_list and task_steer/stop/cancel; personal matters
+//    are never bound from shared places or exposed to non-private turns (§读5.1).
+import { z } from "zod";
+import type { Db, Row } from "../db/db.ts";
+import { extractTaskSummary, formatTaskDuration } from "../tasks/engine-finish.ts";
+import { privacyCol, seesPersonal, type TurnContext } from "../turn.ts";
+import { redact } from "./redact.ts";
+import { registerTool, toolNamed, type TaskNodeView, type TaskToolEngine, type ToolCtx } from "./registry.ts";
+
+export interface TaskToolRuntime {
+  tasks: TaskToolEngine;
+  nodes?: TaskNodeView;
+}
+
+let boundRuntime: TaskToolRuntime | undefined;
+
+/** Bind the hub's live TaskEngine + NodeRegistry for main-agent task_* tools. */
+export function setTaskRuntime(rt: TaskToolRuntime | undefined): void {
+  boundRuntime = rt;
+}
+
+const STATUS_ZH: Record<string, string> = {
+  queued: "排队中",
+  running: "运行中",
+  waiting: "等待用户处理",
+  waiting_node: "等待节点上线",
+  interrupted: "已中断（待续）",
+  done: "已完成",
+  failed: "失败",
+  cancelled: "已取消",
+};
+
+const OPEN_STATUSES = ["queued", "running", "waiting", "waiting_node", "interrupted"] as const;
+
+function engineOf(ctx: ToolCtx): TaskToolEngine {
+  const eng = ctx.tasks ?? boundRuntime?.tasks;
+  if (!eng) throw new Error("任务引擎尚未就绪，暂时无法操作后台任务");
+  return eng;
+}
+
+function nodeLabelOf(db: Db, nodes: TaskNodeView | undefined, nodeId: string): string {
+  if (nodes) {
+    const label = nodes.name(nodeId);
+    return nodeId === "local" ? `${label} (local)` : `${label} (${nodeId.slice(0, 8)})`;
+  }
+  if (nodeId === "local") return "本机 (local)";
+  const dev = db.one<{ name: string }>("SELECT name FROM devices WHERE id = ?", nodeId);
+  return dev?.name ? `${dev.name} (${nodeId.slice(0, 8)})` : nodeId.slice(0, 8);
+}
+
+function sanitizeOriginTurn(turn: TurnContext): TurnContext {
+  return {
+    channel: turn.channel,
+    surface: turn.surface,
+    ...(turn.lane ? { lane: turn.lane } : {}),
+    ...(turn.chat ? { chat: turn.chat } : {}),
+    ...(turn.thread ? { thread: turn.thread } : {}),
+    ...(turn.msg_id ? { msg_id: turn.msg_id } : {}),
+    ...(turn.device_id ? { device_id: turn.device_id } : {}),
+  };
+}
+
+function assertNotLensTask(db: Db, taskId: string): void {
+  if (db.kvGet(`task.profile:${taskId}`) === "lens") {
+    throw new Error(`任务 ${taskId} 是镜头解读内部任务，不支持通过后台任务工具操作`);
+  }
+}
+
+/** Register main-agent task_* orchestration tools (idempotent). */
+export function registerTaskTools(): void {
+  if (toolNamed("task_start")) return;
+
+  registerTool({
+    name: "task_start",
+    level: "L1",
+    readOnly: false,
+    cols: { typed: true, system: false, others: false },
+    description:
+      "派发一个后台 Worker 任务去执行耗时工作（写/改代码、跑测试、深度调研、批处理、跨仓库/跨机或多线并行）。支持同一轮并行调用多次；自动绑定当前对话为回告目标并继承关联事项，立刻返回 task_id 不阻塞主对话，完工或失败会自动回告本对话。",
+    schema: z.object({
+      goal: z.string().trim().min(1).max(20_000).describe("清晰的任务目标与验收标准"),
+      context: z.string().max(100_000).optional().describe("完整背景上下文（讨论结论、约束、参考路径/文档、不做项）"),
+      repo: z.string().max(1_000).optional().describe("目标节点上的代码仓库或工作目录绝对路径"),
+      node: z.string().max(100).optional().describe("指定执行节点 ID（默认本机 local）"),
+      agent: z.string().max(100).optional().describe("指定执行器（如 agy / claude / codex / pi；默认按配置自动选择）"),
+      matter_id: z.number().int().positive().optional().describe("关联事项 ID（省略时自动继承当前对话绑定的 matter_id）"),
+      permission: z.enum(["strict", "workspace-auto"]).optional().describe("可选任务权限策略；不填沿用节点默认策略，绝不主动放宽"),
+    }),
+    async exec(args, ctx) {
+      const engine = engineOf(ctx);
+      const nodes = ctx.taskNodes ?? boundRuntime?.nodes;
+      const canPersonal = seesPersonal(ctx.lane);
+
+      let matterId: number | undefined = args.matter_id;
+      if (matterId !== undefined) {
+        const m = ctx.db.one<{ id: number; domain: string | null }>("SELECT id, domain FROM matters WHERE id = ?", matterId);
+        if (!m) throw new Error(`没有找到事项 #${matterId}`);
+        if (m.domain === "personal" && !canPersonal) {
+          throw new Error(`当前是共享场所，不可将后台任务关联到私人事项 #${matterId}（§读5.1）`);
+        }
+      } else {
+        const th = ctx.db.one<{ matter_id: number | null }>("SELECT matter_id FROM threads WHERE lane = ?", ctx.lane);
+        if (th?.matter_id != null) {
+          const mid = Number(th.matter_id);
+          if (Number.isFinite(mid) && mid > 0) {
+            const m = ctx.db.one<{ domain: string | null }>("SELECT domain FROM matters WHERE id = ?", mid);
+            if (m && (m.domain !== "personal" || canPersonal)) matterId = mid;
+          }
+        }
+      }
+
+      const row = engine.start({
+        goal: args.goal,
+        ...(args.context !== undefined ? { context: args.context } : {}),
+        ...(args.repo !== undefined ? { repo: args.repo } : {}),
+        ...(args.node !== undefined ? { node: args.node } : {}),
+        ...(args.agent !== undefined ? { agent: args.agent } : {}),
+        ...(matterId !== undefined ? { matter_id: matterId } : {}),
+        ...(args.permission !== undefined ? { permission: args.permission } : {}),
+        origin_lane: ctx.lane,
+        origin_turn: sanitizeOriginTurn(ctx.turn),
+      });
+
+      const id = String(row.id);
+      const nodeId = String(row.node ?? nodes?.defaultNode() ?? "local");
+      const nodeLabel = nodeLabelOf(ctx.db, nodes, nodeId);
+      const agentLabel = row.agent ? String(row.agent) : "自动选择";
+      const status = String(row.status ?? "queued");
+      const nodeOnline = nodes ? nodes.online(nodeId) : undefined;
+
+      const lines = [
+        `已派发后台任务 ${id}`,
+        `- 状态：${STATUS_ZH[status] ?? status} (${status})${nodeOnline === false ? "（目标节点当前离线，上线后自动启动）" : ""}`,
+        `- 节点 / 执行器：${nodeLabel} / ${agentLabel}`,
+        ...(row.repo ? [`- 仓库目录：${String(row.repo)}`] : []),
+        ...(row.matter_id != null ? [`- 关联事项：#${Number(row.matter_id)}`] : []),
+        `- 回告会话：${ctx.lane}`,
+        `任务已在后台异步启动，无需轮询等待；完工或失败会自动回告本对话，可立即回复用户并继续讨论。`,
+      ];
+      return lines.join("\n");
+    },
+  });
+
+  registerTool({
+    name: "task_list",
+    level: "L0",
+    readOnly: true,
+    cols: { typed: true, system: true, others: false },
+    description:
+      "只读查询当前运行中、等待用户处理及近期完成的后台任务列表，返回任务 ID、状态、节点/执行器、耗时、待处理审批卡、关联 PR 链接与交付摘要。",
+    schema: z.object({
+      status: z
+        .enum(["open", "running", "waiting", "queued", "waiting_node", "interrupted", "done", "failed", "cancelled", "all"])
+        .optional()
+        .describe("按状态筛选：open（仅进行中/等待中）、具体状态，或 all（默认，活跃任务优先 + 近期完成）"),
+      limit: z.number().int().min(1).max(50).optional().describe("最多返回条数，默认 15"),
+    }),
+    async exec(args, ctx) {
+      const nodes = ctx.taskNodes ?? boundRuntime?.nodes;
+      const limit = args.limit ?? 15;
+      const status = args.status ?? "all";
+      const privateAllowed = privacyCol(ctx.col, ctx.lane) === "typed";
+      const now = Date.now();
+
+      const where: string[] = [
+        "NOT EXISTS (SELECT 1 FROM kv WHERE k = 'task.profile:' || tasks.id AND v = 'lens')",
+      ];
+      const params: (string | number)[] = [];
+
+      if (!privateAllowed) {
+        where.push(
+          "(tasks.matter_id IS NULL OR NOT EXISTS (SELECT 1 FROM matters m WHERE m.id = tasks.matter_id AND m.domain = 'personal'))",
+        );
+      }
+
+      if (status === "open") {
+        where.push(`tasks.status IN (${OPEN_STATUSES.map(() => "?").join(",")})`);
+        params.push(...OPEN_STATUSES);
+      } else if (status !== "all") {
+        where.push("tasks.status = ?");
+        params.push(status);
+      }
+
+      const rows = ctx.db.all<Row>(
+        `SELECT * FROM tasks
+          WHERE ${where.join(" AND ")}
+          ORDER BY
+            CASE tasks.status
+              WHEN 'waiting' THEN 0
+              WHEN 'interrupted' THEN 1
+              WHEN 'running' THEN 2
+              WHEN 'queued' THEN 3
+              WHEN 'waiting_node' THEN 4
+              ELSE 5
+            END,
+            COALESCE(tasks.ended, tasks.started, tasks.ts) DESC
+          LIMIT ?`,
+        ...params,
+        limit,
+      );
+
+      if (!rows.length) {
+        return status === "open" ? "当前没有进行中或待处理的后台任务。" : `没有符合条件（status=${status}）的后台任务。`;
+      }
+
+      const blocks = rows.map((r) => {
+        const id = String(r.id);
+        const st = String(r.status);
+        const nodeId = String(r.node ?? "local");
+        const nodeLabel = nodeLabelOf(ctx.db, nodes, nodeId);
+        const agentLabel = r.agent ? String(r.agent) : "自动";
+        const baseTs = r.started != null ? Number(r.started) : Number(r.ts);
+        const endTs = r.ended != null ? Number(r.ended) : now;
+        const elapsed = formatTaskDuration(Math.max(0, endTs - baseTs));
+        const goal = redact(String(r.goal ?? "")).replace(/\s+/g, " ").slice(0, 160);
+
+        const lines: string[] = [
+          `- **${id}** [${STATUS_ZH[st] ?? st} (${st})] · ${nodeLabel} / ${agentLabel} · 耗时 ${elapsed}`,
+          `  目标：${goal}`,
+        ];
+        if (r.repo) lines.push(`  仓库：${redact(String(r.repo))}`);
+        if (r.matter_id != null) lines.push(`  事项：#${Number(r.matter_id)}`);
+
+        if (st === "waiting") {
+          const card = ctx.db.one<{ id: number; kind: string; title: string | null }>(
+            "SELECT id, kind, title FROM approvals WHERE task_id = ? AND attempt = ? AND status = 'pending' AND kind IN ('glance','ask') ORDER BY id LIMIT 1",
+            id,
+            Number(r.attempt ?? 0),
+          );
+          if (card) {
+            const cardType = card.kind === "ask" ? "提问卡" : "权限卡";
+            lines.push(`  待用户处理：${cardType} #${card.id}${card.title ? `「${redact(card.title).slice(0, 80)}」` : ""}`);
+          }
+        }
+
+        const { summary, prs } = extractTaskSummary(ctx.db, ctx.h.blobs, r);
+        if (prs.length) {
+          lines.push(`  PR：${prs.map((p) => `${p.number != null ? `#${p.number} ` : ""}${p.url} (${p.state}${p.ci ? ` / CI:${p.ci}` : ""})`).join("；")}`);
+        }
+        if (st === "done" || st === "failed") {
+          const shortSummary = summary.replace(/\s+/g, " ").slice(0, 260);
+          lines.push(`  ${st === "failed" ? "错误" : "摘要"}：${shortSummary}`);
+        }
+        return lines.join("\n");
+      });
+
+      return `共 ${rows.length} 个后台任务（筛选：${status}）：\n${blocks.join("\n")}`;
+    },
+  });
+
+  registerTool({
+    name: "task_steer",
+    level: "L1",
+    readOnly: false,
+    cols: { typed: true, system: false, others: false },
+    description:
+      "向指定后台任务补充指令或调整方向（复用 TaskEngine.steer）。若任务正在等待用户处理权限或提问卡，不会代答或拒掉卡片，而是排队等用户处理完卡片后生效。",
+    schema: z.object({
+      task_id: z.string().trim().min(1).max(40).describe("任务 ID，如 t12"),
+      message: z.string().trim().min(1).max(20_000).describe("要传达给该后台任务的新要求或补充信息"),
+    }),
+    async exec({ task_id, message }, ctx) {
+      const engine = engineOf(ctx);
+      assertNotLensTask(ctx.db, task_id);
+
+      const before = ctx.db.one<{ status: string; attempt: number }>("SELECT status, attempt FROM tasks WHERE id = ?", task_id);
+      const pendingCard = before?.status === "waiting"
+        ? ctx.db.one<{ id: number; kind: string }>(
+            "SELECT id, kind FROM approvals WHERE task_id = ? AND attempt = ? AND status = 'pending' AND kind IN ('glance','ask') ORDER BY id LIMIT 1",
+            task_id,
+            Number(before.attempt ?? 0),
+          )
+        : undefined;
+
+      const msgId = `agent:${ctx.run_id}:${ctx.call_id ?? Date.now().toString(36)}:${Math.random().toString(36).slice(2, 6)}`;
+      const res = await engine.steer(task_id, message, {
+        source: `agent:${ctx.run_id}`,
+        msg_id: msgId,
+        refuseWaiting: false,
+      });
+
+      if (pendingCard) {
+        const label = pendingCard.kind === "ask" ? "提问卡" : "权限卡";
+        return `任务 ${task_id} 当前正等待用户亲自处理${label} #${pendingCard.id}（主 Agent 不可代答或拒掉卡片）。你的补充指令已排队，待用户处理完卡片后会自动带入下一轮。`;
+      }
+      if (res.applied) {
+        return `已将补充指令实时插话送入任务 ${task_id} 当前运行轮次。`;
+      }
+      return `已将补充指令排入任务 ${task_id} 的下一轮队列（待当前轮次结束或唤醒后执行）。`;
+    },
+  });
+
+  registerTool({
+    name: "task_stop",
+    level: "L1",
+    readOnly: false,
+    cols: { typed: true, system: false, others: false },
+    description: "停下指定后台任务当前正在运行的这一轮（复用 TaskEngine.stopTurn），任务本身和会话保留，后续仍可继续补充指令。",
+    schema: z.object({
+      task_id: z.string().trim().min(1).max(40).describe("任务 ID，如 t12"),
+    }),
+    async exec({ task_id }, ctx) {
+      const engine = engineOf(ctx);
+      assertNotLensTask(ctx.db, task_id);
+      const row = await engine.stopTurn(task_id);
+      const st = String(row.status);
+      return `已停止任务 ${task_id} 当前轮次（当前状态：${STATUS_ZH[st] ?? st} (${st})）。任务会话已保留，需要时可继续用 task_steer 接着推进。`;
+    },
+  });
+
+  registerTool({
+    name: "task_cancel",
+    level: "L1",
+    readOnly: false,
+    cols: { typed: true, system: false, others: false },
+    description: "彻底取消指定后台任务（复用 TaskEngine.cancel），清空未处理输入并标记关联 worktree 为可清理（仍需用户手动确认删除）。",
+    schema: z.object({
+      task_id: z.string().trim().min(1).max(40).describe("任务 ID，如 t12"),
+    }),
+    async exec({ task_id }, ctx) {
+      const engine = engineOf(ctx);
+      assertNotLensTask(ctx.db, task_id);
+      await engine.cancel(task_id);
+      return `已取消任务 ${task_id}。如该任务创建了独立 worktree，已标记为可清理（需用户确认后手动清理）。`;
+    },
+  });
+}

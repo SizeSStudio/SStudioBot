@@ -12,6 +12,7 @@ import type { Out } from "../api/index.ts";
 import type { Hello } from "../../../protocol/node/hello.ts";
 import { SteerRes } from "../../../protocol/node/v1.ts";
 import type { TaskStart } from "../../../protocol/api/tasks.ts";
+import type { TurnContext } from "../turn.ts";
 import { ingest } from "../inbox.ts";
 import { touchThread } from "../api/threads.ts";
 import { voidTaskCards } from "../approvals.ts";
@@ -100,7 +101,7 @@ export class TaskEngine {
   // ── client side (03 task_start; protocol/api/tasks.ts) ──────────────────────────────────────────────────────
 
   /** 派活. The task row is written first (status queued); opening the session follows without waiting. */
-  start(o: TaskStart & { device_id?: string; profile?: string }): Row {
+  start(o: TaskStart & { device_id?: string; profile?: string; origin_turn?: TurnContext }): Row {
     const { db, nodes } = this.#ctx.d;
     if (o.profile && !this.#ctx.profiles.has(o.profile)) throw new TaskError(400, `没有这种任务：${o.profile}`);
     const node = o.node ?? nodes.defaultNode();
@@ -123,6 +124,17 @@ export class TaskEngine {
     }
     const agent = picked.agent;
     const now = Date.now();
+    const originTurnJson = o.origin_turn && typeof o.origin_turn.channel === "string"
+      ? JSON.stringify({
+          channel: o.origin_turn.channel,
+          surface: o.origin_turn.surface,
+          ...(o.origin_turn.lane ? { lane: o.origin_turn.lane } : {}),
+          ...(o.origin_turn.chat ? { chat: o.origin_turn.chat } : {}),
+          ...(o.origin_turn.thread ? { thread: o.origin_turn.thread } : {}),
+          ...(o.origin_turn.msg_id ? { msg_id: o.origin_turn.msg_id } : {}),
+          ...(o.origin_turn.device_id ? { device_id: o.origin_turn.device_id } : {}),
+        })
+      : null;
     const id = db.tx(() => {
       const n = Number(db.kvGet("task.seq") ?? "0") + 1;
       db.kvSet("task.seq", String(n));
@@ -138,8 +150,8 @@ export class TaskEngine {
           if (Number.isFinite(mid) && mid > 0) matterId = mid;
         }
       }
-      db.run("INSERT INTO tasks(id, origin_lane, goal, context, status, repo, node, agent, workdir, mode, matter_id, ts) VALUES (?,?,?,?, 'queued', ?,?,?,?,?,?,?)",
-        id, o.origin_lane ?? null, redact(o.goal), o.context != null ? redact(o.context) : null, o.repo ?? null, node, agent,
+      db.run("INSERT INTO tasks(id, origin_lane, origin_turn_json, goal, context, status, repo, node, agent, workdir, mode, matter_id, ts) VALUES (?,?,?,?,?, 'queued', ?,?,?,?,?,?,?)",
+        id, o.origin_lane ?? null, originTurnJson, redact(o.goal), o.context != null ? redact(o.context) : null, o.repo ?? null, node, agent,
         o.cwd ?? o.repo ?? null, o.mode ?? null, matterId, now);
       if (matterId != null) {
         db.run("UPDATE matters SET last_activity_at = ? WHERE id = ?", now, matterId);
@@ -171,21 +183,31 @@ export class TaskEngine {
   }
 
   /**
-   * User message to a task (§办3.4). Always an inbox row in its lane (the thread shows it); then: an open card is
-   * refused first; a running turn gets it as a steer when the agent can take it, else it waits for the next turn.
+   * User or main-agent message to a task (§办3.4). Always an inbox row in its lane (the thread shows it); then:
+   * - when `refuseWaiting` is true (default, direct user message): an open card is refused first so the message enters the same turn;
+   * - when `refuseWaiting` is false (main-agent `task_steer`): open permission/ask cards are never refused (§办3.3/§办3.4); the message queues for after the user answers.
    */
-  async steer(id: string, text: string, o: { device_id?: string; source?: string; msg_id?: string } = {}): Promise<{ applied: boolean; queued: boolean }> {
+  async steer(id: string, text: string, o: { device_id?: string; source?: string; msg_id?: string; refuseWaiting?: boolean } = {}): Promise<{ applied: boolean; queued: boolean }> {
     const { db, nodes } = this.#ctx.d;
     const t = mustTask(db, id);
     if (t.status === "cancelled") throw new TaskError(409, "这个任务已经取消了");
     const src = o.source ?? "client";
+    const refuseWaiting = o.refuseWaiting !== false;
     const row = ingest(db, {
       lane: lane(id), kind: "user", source: src, source_msg_id: o.msg_id ?? `${id}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
-      payload: { text: redact(text), ts: Date.now(), owner: true }, device_id: o.device_id,
+      payload: { text: redact(text), ts: Date.now(), owner: refuseWaiting }, device_id: o.device_id,
     });
     if (row.dup) return { applied: false, queued: true };
-    // a card is open: refuse it, the message goes into the same turn (not after the stuck request)
-    if (t.status === "waiting") await refuseOpenCards(this.#ctx, t, "owner_message");
+    if (t.status === "waiting") {
+      if (!refuseWaiting) {
+        // §办3.3 / §办3.4: main agent must never answer or refuse a user's pending permission/ask card via steer.
+        db.run("UPDATE inbox SET payload_json = json_set(payload_json, '$.next_turn', 1) WHERE id = ?", row.id);
+        db.tx(() => db.emit("task", id));
+        return { applied: false, queued: true };
+      }
+      // a card is open: refuse it, the message goes into the same turn (not after the stuck request)
+      await refuseOpenCards(this.#ctx, t, "owner_message");
+    }
     const cur = mustTask(db, id);
     if ((cur.status === "running" || cur.status === "waiting") && cur.session_ref && nodes.online(String(cur.node))) {
       try {

@@ -6,9 +6,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { KbCapability } from "../../../protocol/node/kb.ts";
-import { peopleConf, sourcesConf } from "../config/load.ts";
+import { executorsConf, peopleConf, sourcesConf } from "../config/load.ts";
 import type { Db, Row } from "../db/db.ts";
 import { ACT_LABEL, groupsReviewSummary } from "../channels/feishu/observer.ts";
+import { formatTaskDuration } from "../tasks/engine-finish.ts";
+import { redact } from "../tools/redact.ts";
+import type { TaskNodeView } from "../tools/registry.ts";
 import { seesPersonal, type Col, type TurnContext } from "../turn.ts";
 
 export const LIMITS: Record<string, number> = {
@@ -99,7 +102,120 @@ export function liveSourcesSection(db: Db, col: Col, lane?: string): string | un
   ].join("\n");
 }
 
-export function systemPrompt(o: { files: PromptFile[]; turn: TurnContext; src: string; col: Col; now?: Date; lane?: string; matter?: string; learned?: string; sources?: string }): string {
+const TASK_STATUS_LABEL: Record<string, string> = {
+  waiting: "等待用户处理",
+  interrupted: "已中断（待续）",
+  running: "运行中",
+  queued: "排队中",
+  waiting_node: "等待节点上线",
+};
+
+/**
+ * Compact live inventory of online nodes/executors and active background tasks (PD-04, #186).
+ * Mirrors `liveSourcesSection`: strictly zero secrets, returns empty string `""` for `others`,
+ * excludes internal `lens` tasks, and hides personal-matter tasks in `system` turns (§读5.1).
+ */
+export function liveTasksSection(
+  db: Db,
+  nodes: TaskNodeView | undefined,
+  col: Col,
+  now = Date.now(),
+): string {
+  if (col === "others") return "";
+
+  const nodeSummaries: string[] = [];
+  try {
+    const rows = db.all<Row>(
+      `SELECT n.device_id, n.status, n.agents_json, d.name AS device_name
+         FROM nodes n LEFT JOIN devices d ON d.id = n.device_id
+        ORDER BY CASE WHEN n.device_id = 'local' THEN 0 ELSE 1 END, n.status_at DESC`,
+    );
+    for (const r of rows) {
+      const id = String(r.device_id);
+      const isOnline = nodes ? nodes.online(id) && nodes.acceptsWork(id) : String(r.status) === "online";
+      if (!isOnline) continue;
+      const hello = nodes?.helloOf(id);
+      let kinds: string[] = [];
+      if (hello?.agents?.length) {
+        kinds = hello.agents.map((a) => String(a.kind)).filter(Boolean);
+      } else if (typeof r.agents_json === "string" && r.agents_json) {
+        try {
+          const parsed = JSON.parse(r.agents_json) as Array<{ kind?: unknown }>;
+          if (Array.isArray(parsed)) {
+            kinds = parsed.map((a) => (typeof a?.kind === "string" ? a.kind : "")).filter(Boolean);
+          }
+        } catch { /* ignore malformed agents_json */ }
+      }
+      const uniqueKinds = [...new Set(kinds)];
+      const name = id === "local"
+        ? "local（本机）"
+        : `${redact(String(r.device_name ?? nodes?.name(id) ?? id.slice(0, 8)))}（${id}）`;
+      nodeSummaries.push(`${name}: ${uniqueKinds.length ? uniqueKinds.join(" / ") : "暂无就绪执行器"}`);
+    }
+  } catch { /* ignore */ }
+
+  let defaultExecHint = "";
+  try {
+    const worker = executorsConf().worker;
+    if (worker && worker !== "auto") defaultExecHint = `；默认执行器：${worker}`;
+  } catch { /* ignore */ }
+
+  const activeTasks: string[] = [];
+  try {
+    const personalFilter = col === "system"
+      ? " AND (tasks.matter_id IS NULL OR NOT EXISTS (SELECT 1 FROM matters m WHERE m.id = tasks.matter_id AND m.domain = 'personal'))"
+      : "";
+    const rows = db.all<Row>(
+      `SELECT id, goal, status, node, agent, attempt, started, ts
+         FROM tasks
+        WHERE status IN ('queued','running','waiting','waiting_node','interrupted')
+          AND NOT EXISTS (SELECT 1 FROM kv WHERE k = 'task.profile:' || tasks.id AND v = 'lens')${personalFilter}
+        ORDER BY
+          CASE status
+            WHEN 'waiting' THEN 0
+            WHEN 'interrupted' THEN 1
+            WHEN 'running' THEN 2
+            WHEN 'queued' THEN 3
+            ELSE 4
+          END,
+          COALESCE(started, ts) DESC
+        LIMIT 10`,
+    );
+    for (const t of rows) {
+      const id = String(t.id);
+      const st = String(t.status);
+      const nodeId = String(t.node ?? "local");
+      const agent = t.agent ? String(t.agent) : "自动";
+      const baseTs = t.started != null ? Number(t.started) : Number(t.ts ?? now);
+      const elapsed = formatTaskDuration(Math.max(0, now - baseTs));
+      const goal = redact(String(t.goal ?? "")).replace(/\s+/g, " ").slice(0, 80);
+      let cardNote = "";
+      if (st === "waiting") {
+        const card = db.one<{ id: number }>(
+          "SELECT id FROM approvals WHERE task_id = ? AND attempt = ? AND status = 'pending' AND kind IN ('glance','ask') ORDER BY id LIMIT 1",
+          id,
+          Number(t.attempt ?? 0),
+        );
+        if (card) cardNote = `（待用户处理卡片 #${card.id}）`;
+      }
+      activeTasks.push(`  - ${id} [${TASK_STATUS_LABEL[st] ?? st} · ${nodeId}/${agent} · 已耗时 ${elapsed}] ${goal}${cardNote}`);
+    }
+  } catch { /* ignore */ }
+
+  const lines: string[] = [
+    "# 当前节点与后台任务态势",
+    `- 在线节点与就绪执行器：${nodeSummaries.length ? nodeSummaries.join("；") : "暂无在线节点（派活会先入队等待节点上线）"}${defaultExecHint}。`,
+  ];
+  if (activeTasks.length) {
+    lines.push(`- 活跃后台任务（${activeTasks.length} 个）：`);
+    lines.push(...activeTasks);
+  } else {
+    lines.push("- 活跃后台任务：当前无运行中或待处理的后台任务。");
+  }
+  return redact(lines.join("\n"));
+}
+
+export function systemPrompt(o: { files: PromptFile[]; turn: TurnContext; src: string; col: Col; now?: Date; lane?: string; matter?: string; learned?: string; sources?: string; tasks?: string }): string {
   const get = (n: string) => {
     const f = o.files.find((x) => x.name === n);
     if (!f) return undefined;
@@ -117,6 +233,14 @@ export function systemPrompt(o: { files: PromptFile[]; turn: TurnContext; src: s
     o.matter,
     o.learned,
     o.sources,
+    o.tasks,
+    mine && [
+      "# 大秘书与后台任务分工",
+      "- 你的定位是用户的「陪伴者 + 大秘书 / Swarm 总控」，始终保持主对话轻快流畅，不长时间占住沟通通道。",
+      "- 直接做：讨论、方案推演、任务拆解、陪伴交流，以及几秒内能完成的只读查询/核实（如 memory_search / kb_search / events_query / task_list），当场做完直接回复你。",
+      "- 迅速派给后台 Worker：耗时执行活（写或改代码、改动多文件、跑测试或构建、深度调研、批处理、跨仓库/跨机操作，或可并行的多线任务），优先整理清晰的 goal 与完整 context（带上讨论结论、约束、仓库路径和验收标准），用 task_start 立刻派给后台 Worker（同一轮可并行调用多次），派完马上用简洁人话告知用户派给了谁在做什么，绝不阻塞主对话。",
+      "- 进度与收口：后台任务完工或失败后会自动回告本对话，收到后再消化汇总结论、对比多线结果或给出下一步；需要查进展、补充指令、叫停或取消时，用 task_list / task_steer / task_stop / task_cancel。任务弹出的权限卡与提问卡由用户本人处理，不可代答。",
+    ].join("\n"),
     [
       "# 这一轮",
       `- 来源：${o.src}（渠道 ${o.turn.channel}，${o.turn.surface}）。${mine ? `是 ${who} 亲手发的。` : o.col === "system" ? "不是人打的字，是定时任务、审批、任务或系统事件，按内容处理，必要时告诉 " + who + "。" : `这是别人的对话，不是 ${who} 本人。`}`,

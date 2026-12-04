@@ -2,6 +2,19 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 主 Agent 升级为「大秘书 / Swarm 总控」：补齐 `task_*` 工具、实时态势与完工自动回告（#186 / PD-04，2026-12-04）
+更新 §办1.2、§办1.3、§底3.1：
+- **主 Agent 任务编排工具（`hub/src/tools/tasks.ts`，接入 `hub/src/main.ts`）**：
+  - `task_start({ goal, context?, repo?, node?, agent?, matter_id?, permission? })`（L1，仅 `typed` 列可用）：自动绑定当前 `ctx.lane` 为 `origin_lane` 及 `origin_turn_json`，未显式传 `matter_id` 时自动继承当前 thread 的 `matter_id`（共享场所严禁绑定 `personal` 事项）；支持同轮并发多次调用、立刻返回 `task_id` 与节点/执行器不阻塞主对话；不主动放宽 worker 默认 `permission`。
+  - `task_list({ status?, limit? })`（L0 只读，`typed` 与 `system` 可用，`others` 与 `triage-draft` 不可用）：查询运行中/等待中/近期完成后台任务、状态、节点/执行器、耗时、待处理审批卡、关联 PR 链接与交付摘要；排除内部 `lens` 任务，并在非私密轮次隐藏关联私人事项的任务。
+  - `task_steer({ task_id, message })`、`task_stop({ task_id })`、`task_cancel({ task_id })`（L1，仅 `typed` 列可用）：复用 `TaskEngine.steer / stopTurn / cancel`；`task_steer` 传 `refuseWaiting: false`，严格遵循 §办3.3/§办3.4，绝不代答或拒掉用户的待处理权限/提问卡。
+- **实时节点/任务态势与大秘书分工提示（`hub/src/runner/prompt.ts`、`hub/src/dispatch.ts`）**：
+  - 新增 `liveTasksSection(db, nodes, col)`（对齐 `liveSourcesSection`，零秘密、`others` 严格返回空串）：列出在线节点与就绪执行器、运行中/等待用户处理的后台任务（ID、目标、状态、耗时、待处理卡片）。
+  - 在 `col === "typed"` 系统提示词注入 PD-04 大秘书分工指引（轻活与只读核实直接做，耗时执行与并行多线活迅速 `task_start` 派后台 Worker，全量采用「用户/你」称谓，遵循 PD-02）。
+- **Worker 完工 / 失败自动回告主 Agent（`hub/src/tasks/engine-finish.ts`、`hub/src/tasks/engine-session.ts`、`hub/src/tasks/engine.ts`）**：
+  - 在 `handleTurnEnd()`（及非离线启动即失败路径）中，对非 `lens` profile 且带合法 `origin_lane`（排除 `task:*`、`draft:*`）的任务，当状态转为 `done` 或 `failed` 时，抽取交付摘要（优先 `result_json.summary`，回落最近 assistant 输出 / 错误摘要 + 关联 PR 链接），按幂等键 `task:<id>:attempt:<attempt>:turn:<turn>:<status>` 写入 `ingest(db, { lane: origin_lane, kind: "task", source: "task_done", source_msg_id })` 并 `kickInbox()` 自动唤醒原对话主 Agent（以 `system@task` / `system` 列执行，天然阻断递归派活死循环且精准回落原对话 `turn`）；用户主动 `task_stop` 不误报完工。
+- **零放宽红线核对**：未放宽任何 D 级权限、worker 权限策略、密钥只写不读、L2 外发审批或 `self/` 隔离规则；相比旧 §底3.1 草表，将 `task_start / steer / stop / cancel` 从 `system` 列收紧为仅 `typed` 可用。
+
 ### 对话内纠错销单、纠错进学习，私聊连发漏关与闲聊误立事（#161，D 级：信号定义，2026-12-04）
 更新 §读2.5、§读2.7、§进2.2：
 - **主 agent 工具**（owner 会话）：`event_resolve`（`event_update` 的实现）、`matter_update`（close / merge / attach / detach / rename）、`op_undo`；都走 `matter_ops`，可撤销；不在我的私聊或客户端时不碰私事。

@@ -130,9 +130,11 @@ export function parseAgyModelsOutput(stdout: string): AgyModelEntry[] {
   const seen = new Map<string, string>();
   for (const raw of stdout.split(/\r?\n/)) {
     const clean = raw.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trim();
-    const m = /^([a-z0-9][a-z0-9._-]+)\s{2,}(.+)$/.exec(clean);
+    // Real `agy models` separates id and display name with a single `\t`, while older/tabular outputs use 2+ spaces.
+    const m = /^([a-z0-9][a-z0-9._-]+)(?:\t+|\s{2,})(.+)$/.exec(clean);
     if (!m) continue;
     const rawId = m[1]!;
+    if (rawId === "id" || rawId === "model") continue;
     const rawName = m[2]!.trim();
     const base = splitAgyModel(rawId).model;
     const cleanName = rawName.replace(/\s*\((?:Low|Medium|High|XHigh|Extra|Max)\)\s*$/i, "").trim();

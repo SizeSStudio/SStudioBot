@@ -18,7 +18,7 @@ import { probeModelEndpoint } from "../models-probe.ts";
 import type { Req } from "../../../protocol/frames.ts";
 import { putBlob } from "../blobs.ts";
 import { alertLines, cached, dreamConf, executorsConf, gateConf, groupsConf, harnessConf, sourcesConf, TIERS, type Activation, type ModelsConf } from "../config/load.ts";
-import { getCachedAgyDetection, refreshAgyDetection } from "../runner/agy-acp.ts";
+import { getCachedAgyDetection, refreshAgyDetection, type AgyDetection } from "../runner/agy-acp.ts";
 import { readConfigFile } from "../config/write.ts";
 import type { Db, Row } from "../db/db.ts";
 import { home, type Home } from "../home.ts";
@@ -474,10 +474,10 @@ export function memoryKbStatus(db: Db, kbNodes?: KbNodeTransport): MemoryKbStatu
 
 // ───────── models, groups ─────────
 
-function modelsView(db: Db, now: number): ModelsRes {
+function modelsView(db: Db, now: number, detOverride?: AgyDetection): ModelsRes {
   const m = models();
   const h = harnessConf();
-  const det = getCachedAgyDetection(h.binary);
+  const det = detOverride ?? getCachedAgyDetection(h.binary);
   const today = localMidnight(now);
   const cost = new Map(db.all<{ tier: string; c: number | null }>("SELECT tier, SUM(cost) c FROM usage WHERE ts >= ? GROUP BY tier", today).map((r) => [String(r.tier), Number(r.c ?? 0)]));
   return {
@@ -495,7 +495,7 @@ function modelsView(db: Db, now: number): ModelsRes {
       binary: h.binary,
       model: h.model,
       thought_level: h.thought_level,
-      tier_models: h.tier_models as Record<string, string>,
+      tier_models: { ...h.tier_models } as Record<string, string>,
       triage_via_harness: h.triage_via_harness,
       triage_model: h.triage_model,
       sandbox: h.sandbox,
@@ -690,8 +690,10 @@ export function itselfStatusRoutes(d: StatusDeps): { method: Req["method"]; path
     }) },
 
     { method: "GET", path: "/api/v1/models", fn: async (req) => {
-      if (req.query?.refresh === "1") await refreshAgyDetection(harnessConf().binary).catch(() => {});
-      return ok(modelsView(db, now()));
+      const freshDet = req.query?.refresh === "1"
+        ? await refreshAgyDetection(harnessConf().binary).catch(() => undefined)
+        : undefined;
+      return ok(modelsView(db, now(), freshDet));
     } },
     { method: "POST", path: "/api/v1/models/probe", fn: async (req) => {
       const b = parse(ModelProbeReq, req.body);

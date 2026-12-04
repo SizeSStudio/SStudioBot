@@ -1,34 +1,31 @@
 import type { z } from 'zod'
 import type {
   ConfigRefused,
-  DiscoveredModel,
   ExecutorChoice,
-  ModelProbeRes,
+  HarnessModelOption,
   ModelsRes,
 } from '../../../../../../protocol/api/itself.ts'
-import type { SaveModelProfileReq } from '../../../../../shared/src/bridge.ts'
 
 export type ModelsData = z.infer<typeof ModelsRes>
 export type ConfigRefusedData = z.infer<typeof ConfigRefused>
+export type AgyModelChoice = HarnessModelOption
 
-export type EndpointObj = {
-  base_url: string
-  auth: 'bearer' | 'x-api-key'
-  key_ref: string
-  [k: string]: unknown
-}
+export type TierKey = 'chat' | 'work' | 'light' | 'expert' | 'bulk'
+export type ThoughtLevel = 'low' | 'medium' | 'high' | 'xhigh'
+export type TierThoughtValue = '' | ThoughtLevel
 
-export type TierObj = {
-  endpoint: string
+export type TierDraft = {
   model: string
-  [k: string]: unknown
+  thought: TierThoughtValue
 }
+
+export type TierDraftMap = Record<TierKey, TierDraft>
 
 export type HarnessObj = {
   kind?: 'pi' | 'agy-acp'
   binary?: string
   model?: string
-  thought_level?: 'low' | 'medium' | 'high' | 'xhigh'
+  thought_level?: ThoughtLevel
   tier_models?: Record<string, string>
   triage_via_harness?: boolean
   triage_model?: string
@@ -46,19 +43,67 @@ export type ExecutorsObj = {
 export type ModelsFormVal = {
   harness?: HarnessObj
   executors?: ExecutorsObj
-  endpoints?: Record<string, EndpointObj>
-  tiers?: Record<string, TierObj>
-  budgets?: Record<string, unknown>
   [k: string]: unknown
 }
-
-export type ProbeEntry = { busy: boolean; res: ModelProbeRes | null }
 
 export type PendingModelAck = {
   keys: string[]
   values: ModelsFormVal
   onSuccess?: () => void
 }
+
+export const TIER_ORDER: readonly TierKey[] = ['chat', 'work', 'light', 'expert', 'bulk']
+
+export const TIER_META: Record<
+  TierKey,
+  { label: string; code: TierKey; desc: string; defaultHint: string }
+> = {
+  chat: {
+    label: '主对话',
+    code: 'chat',
+    desc: '日常对话、主线思考与回复起草',
+    defaultHint: 'Gemini 4 Neon',
+  },
+  work: {
+    label: '干活档',
+    code: 'work',
+    desc: '任务编排、夜间整理与结构化总结',
+    defaultHint: 'Gemini 4 Carbon',
+  },
+  light: {
+    label: '轻量/分拣档',
+    code: 'light',
+    desc: '高频消息分拣、承诺核查与快速初筛',
+    defaultHint: 'Gemini 4 Hydrogen',
+  },
+  expert: {
+    label: '专家档',
+    code: 'expert',
+    desc: '深度复盘、多视角互参与复杂判断',
+    defaultHint: '同主对话',
+  },
+  bulk: {
+    label: '批量/整理档',
+    code: 'bulk',
+    desc: '历史资料批量导入与归纳',
+    defaultHint: '同轻量档',
+  },
+}
+
+export const THOUGHT_OPTIONS: ReadonlyArray<{ value: TierThoughtValue; label: string }> = [
+  { value: '', label: '默认深度' },
+  { value: 'low', label: '低 (Low)' },
+  { value: 'medium', label: '中 (Medium)' },
+  { value: 'high', label: '高 (High)' },
+  { value: 'xhigh', label: '极高 (XHigh)' },
+]
+
+export const DEFAULT_THOUGHT_SEGMENTS: ReadonlyArray<{ value: ThoughtLevel; label: string }> = [
+  { value: 'low', label: '低' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '高' },
+  { value: 'xhigh', label: '极高' },
+]
 
 export const EXECUTOR_LABELS: Record<string, { name: string; desc: string }> = {
   agy: { name: 'Antigravity (agy)', desc: '支持常规任务与受限断网镜头（六爻 / 紫微）' },
@@ -67,25 +112,7 @@ export const EXECUTOR_LABELS: Record<string, { name: string; desc: string }> = {
   pi: { name: 'Pi (pi)', desc: '轻量终端执行器（不支持断网镜头）' },
 }
 
-export const TIER_DESC: Record<string, { label: string; short: string; desc: string }> = {
-  chat: { label: '主对话档 (chat)', short: 'chat', desc: '日常对话、主线思考与回复起草' },
-  work: { label: '干活档 (work)', short: 'work', desc: '任务编排、夜间整理与结构化总结' },
-  light: { label: '轻量档 (light)', short: 'light', desc: '高频消息分拣、初筛与快速摘要' },
-  expert: { label: '专家档 (expert)', short: 'expert', desc: '深度复盘、多视角互参与复杂判断' },
-  bulk: { label: '批量导入档 (bulk)', short: 'bulk', desc: '历史资料导入专用，未配置时回落到 light' },
-}
-
-export const ASSIGNABLE_TIERS = ['chat', 'work', 'light', 'expert'] as const
-
-export const BUDGET_LABEL: Record<string, string> = {
-  daily_cost: '每日总费用提醒线 (USD)',
-  daily: '每日总预算 (USD)',
-  monthly: '每月总预算 (USD)',
-  tier_daily: '各档每日提醒线',
-  run_output_tokens: '单轮最大输出 Token',
-}
-
-export const DEFAULT_AGY_MODELS: ReadonlyArray<{ id: string; name: string }> = [
+export const DEFAULT_AGY_MODELS: ReadonlyArray<AgyModelChoice> = [
   { id: 'gemini-4-neon', name: 'Gemini 4 Neon' },
   { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
   { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' },
@@ -93,85 +120,107 @@ export const DEFAULT_AGY_MODELS: ReadonlyArray<{ id: string; name: string }> = [
   { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
 ]
 
-export function formatBudgetVal(v: unknown): string {
-  if (v === null || v === undefined) return '未设上限'
-  if (typeof v !== 'object') return String(v)
-  if (Array.isArray(v)) return v.map(formatBudgetVal).join(', ')
-  const pairs = Object.entries(v as Record<string, unknown>)
-  if (pairs.length === 0) return '默认'
-  return pairs.map(([k, val]) => `${k}: ${val}`).join(' · ')
+export const DEFAULT_CHAT_MODEL = 'gemini-4-neon'
+export const DEFAULT_TRIAGE_MODEL = 'gemini-4-hydrogen-low'
+
+const EFFORT_SUFFIX_RE = /-(low|medium|high|xhigh)$/
+
+/** Split a model spec like `gemini-4-hydrogen-low` into base model id + optional effort suffix. */
+export function splitTierModelSpec(spec?: string | null): TierDraft {
+  const s = typeof spec === 'string' ? spec.trim() : ''
+  if (!s) return { model: '', thought: '' }
+  const m = EFFORT_SUFFIX_RE.exec(s)
+  if (m) return { model: s.slice(0, -m[0].length), thought: m[1] as ThoughtLevel }
+  return { model: s, thought: '' }
 }
 
-export function filterDiscoveredModels(models: DiscoveredModel[], query: string): DiscoveredModel[] {
-  const q = query.trim().toLowerCase()
-  if (!q) return models
-  return models.filter(
-    (m) => m.id.toLowerCase().includes(q) || (m.name?.toLowerCase().includes(q) ?? false),
-  )
+/** Combine base model id and optional effort level back into a tier_models spec string. */
+export function composeTierModelSpec(model: string, thought: TierThoughtValue): string {
+  const base = splitTierModelSpec(model).model
+  if (!base) return ''
+  return thought ? `${base}-${thought}` : base
 }
 
-/** Smart-pick main (sonnet/opus/gpt/pro) and light (haiku/mini/flash) models from upstream catalog. */
-export function pickSmartInitialModels(
-  models: ReadonlyArray<{ id: string }>,
-  currentDefault: string,
-  currentLight: string,
-): { defaultModel: string; lightModel: string } {
-  if (models.length === 0) {
-    return { defaultModel: currentDefault, lightModel: currentLight }
+/** Hydrate the five tier rows from live `/api/v1/models` harness state. */
+export function initTierDrafts(liveHarness?: ModelsData['harness']): TierDraftMap {
+  const tm = liveHarness?.tier_models ?? {}
+  const chatSpec = tm.chat?.trim() || liveHarness?.model?.trim() || ''
+  const lightSpec = tm.light?.trim() || liveHarness?.triage_model?.trim() || ''
+  return {
+    chat: splitTierModelSpec(chatSpec),
+    work: splitTierModelSpec(tm.work),
+    light: splitTierModelSpec(lightSpec),
+    expert: splitTierModelSpec(tm.expert),
+    bulk: splitTierModelSpec(tm.bulk),
   }
-  const ids = models.map((m) => m.id)
-  const defaultModel =
-    !currentDefault || !ids.includes(currentDefault)
-      ? ids.find((id) => /sonnet|opus|gpt-5|gpt-4|pro/i.test(id)) ?? ids[0]!
-      : currentDefault
-  const lightModel =
-    !currentLight || !ids.includes(currentLight)
-      ? ids.find((id) => /haiku|mini|flash|lite|small/i.test(id)) ?? ids[Math.min(1, ids.length - 1)]!
-      : currentLight
-  return { defaultModel, lightModel }
 }
 
-/** Build a SaveModelProfileReq payload for the local Keychain Model Vault, or null when no endpoints exist. */
-export function buildModelVaultPayload(
-  nextValues: ModelsFormVal,
-  addedSecret?: { keyRef: string; apiKey: string },
-): SaveModelProfileReq | null {
-  const endpointsObj = nextValues.endpoints ?? {}
-  const tiersObj = nextValues.tiers ?? {}
-  const endpoints: SaveModelProfileReq['endpoints'] = Object.entries(endpointsObj).map(([name, ep]) => ({
-    name,
-    base_url: ep.base_url,
-    auth: ep.auth === 'x-api-key' ? 'x-api-key' : 'bearer',
-    key_ref: ep.key_ref,
-    ...(ep.api === 'anthropic' || ep.api === 'openai' ? { api: ep.api } : {}),
-    ...(addedSecret && addedSecret.apiKey && ep.key_ref === addedSecret.keyRef ? { api_key: addedSecret.apiKey } : {}),
-  }))
-  if (endpoints.length === 0) return null
-
-  const tiers: SaveModelProfileReq['tiers'] = {}
-  for (const [k, t] of Object.entries(tiersObj)) {
-    if (!t?.endpoint || !t?.model) continue
-    const priceObj = t.price && typeof t.price === 'object' ? (t.price as Record<string, unknown>) : null
-    const price =
-      priceObj && typeof priceObj.in === 'number' && typeof priceObj.out === 'number'
-        ? {
-            in: priceObj.in,
-            out: priceObj.out,
-            ...(typeof priceObj.cache_read === 'number' ? { cache_read: priceObj.cache_read } : {}),
-            ...(typeof priceObj.cache_write === 'number' ? { cache_write: priceObj.cache_write } : {}),
-          }
-        : undefined
-    const thinking_budget = typeof t.thinking_budget === 'number' ? t.thinking_budget : undefined
-    tiers[k] = {
-      endpoint: t.endpoint,
-      model: t.model,
-      ...(price ? { price } : {}),
-      ...(thinking_budget !== undefined ? { thinking_budget } : {}),
-    }
+/**
+ * Build the `models.yaml` harness patch from the 5-tier form.
+ * Syncs `harness.model` from `chat` (base id, avoiding double effort suffix in triage) and
+ * `harness.triage_model` from `light`. Deliberately omits PD-01 advanced fields (`sandbox`,
+ * `include_default_customizations`) so existing user settings or PD-01 defaults remain untouched.
+ */
+export function buildHarnessTierSaveDraft(input: {
+  tiers: TierDraftMap
+  defaultThought: ThoughtLevel
+  triageViaHarness: boolean
+}): HarnessObj {
+  const tier_models: Record<string, string> = {}
+  for (const tier of TIER_ORDER) {
+    const entry = input.tiers[tier]
+    tier_models[tier] = composeTierModelSpec(entry.model, entry.thought)
   }
+  const chatBase = splitTierModelSpec(tier_models.chat).model || DEFAULT_CHAT_MODEL
+  const lightSpec = tier_models.light || DEFAULT_TRIAGE_MODEL
+  return {
+    kind: 'agy-acp',
+    model: chatBase,
+    thought_level: input.defaultThought,
+    triage_via_harness: input.triageViaHarness,
+    triage_model: lightSpec,
+    tier_models,
+  }
+}
 
-  const firstEp = endpoints[0]?.name || '默认模型档案'
-  const tierCount = Object.keys(tiers).length
-  const label = tierCount > 0 ? `${firstEp} · ${tierCount} 档` : firstEp
-  return { label, endpoints, tiers }
+/** Merge detected `agy_models` with any custom model IDs currently configured in tier drafts. */
+export function ensureModelChoices(
+  detected: ReadonlyArray<AgyModelChoice> | undefined,
+  drafts: TierDraftMap,
+): AgyModelChoice[] {
+  const baseList = detected && detected.length > 0 ? detected : DEFAULT_AGY_MODELS
+  const out: AgyModelChoice[] = []
+  const seen = new Set<string>()
+  for (const item of baseList) {
+    if (!item.id || seen.has(item.id)) continue
+    seen.add(item.id)
+    out.push(item)
+  }
+  for (const tier of TIER_ORDER) {
+    const id = drafts[tier].model.trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push({ id, name: `${id}（当前已配）` })
+  }
+  return out
+}
+
+/** Human-readable label for a model option, disambiguating duplicate display names with the raw id. */
+export function formatModelOptionLabel(
+  model: AgyModelChoice,
+  allModels: ReadonlyArray<AgyModelChoice>,
+): string {
+  const cleanName = model.name.trim()
+  if (!cleanName || cleanName === model.id) return model.id
+  const dup = allModels.filter((m) => m.name.trim() === cleanName).length > 1
+  return dup ? `${cleanName} (${model.id})` : cleanName
+}
+
+/** Describe what a tier falls back to when left empty ("跟随默认"). Keep concise so <select> never truncates. */
+export function describeTierDefault(
+  tier: TierKey,
+  _drafts?: TierDraftMap,
+  _choices?: ReadonlyArray<AgyModelChoice>,
+): string {
+  return TIER_META[tier].defaultHint
 }

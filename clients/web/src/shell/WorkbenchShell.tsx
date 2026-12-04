@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels'
 import type { MattersRes } from '../../../../protocol/api/ledgers.ts'
 import { bridge, type LocalHubState, type Pairing as BridgePairing, type TunnelStatus } from '../../../shared/src/bridge.ts'
 import { store, useConn, useHubMeta, usePairing } from '../conn/client.ts'
@@ -246,33 +247,29 @@ export function WorkbenchShell({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [cmdOpen, selection, narrowWindow, inspectorOpen, onNavigate, onNewThread, onOpenSettings, onSelect, setSidebarCollapsed, setInspectorOpen, toggleInspector])
 
-  // Pointer drag resizers
-  const draggingRef = useRef<'left' | 'right' | null>(null)
-  const startDrag = (side: 'left' | 'right') => (e: React.PointerEvent) => {
-    e.preventDefault()
-    // Capture so a release outside the window still ends the drag; cancel/blur end it too.
-    try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* pointer already gone */ }
-    draggingRef.current = side
-    document.body.style.cursor = 'col-resize'
-    document.body.style.userSelect = 'none'
-    const onMove = (ev: PointerEvent) => {
-      if (draggingRef.current === 'left') setSidebarW(ev.clientX)
-      else if (draggingRef.current === 'right') setInspectorW(window.innerWidth - ev.clientX)
-    }
-    const onUp = () => {
-      draggingRef.current = null
-      document.body.style.cursor = ''
-      document.body.style.userSelect = ''
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onUp)
-      window.removeEventListener('blur', onUp)
-    }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onUp)
-    window.addEventListener('blur', onUp)
-  }
+  const sidebarPanelRef = usePanelRef()
+  const inspectorPanelRef = usePanelRef()
+
+  const handleLayoutChanged = useCallback(
+    (_layout: Record<string, number>, meta: { isUserInteraction: boolean }) => {
+      if (!meta.isUserInteraction) return
+      const sbPx = sidebarPanelRef.current?.getSize().inPixels
+      if (sbPx !== undefined && sbPx >= 200) setSidebarW(sbPx)
+      const insPx = inspectorPanelRef.current?.getSize().inPixels
+      if (insPx !== undefined && insPx >= 260) setInspectorW(insPx)
+    },
+    [sidebarPanelRef, inspectorPanelRef, setSidebarW, setInspectorW],
+  )
+
+  const handleResetSidebar = useCallback(() => {
+    resetSidebarW()
+    sidebarPanelRef.current?.resize('248px')
+  }, [resetSidebarW, sidebarPanelRef])
+
+  const handleResetInspector = useCallback(() => {
+    resetInspectorW()
+    inspectorPanelRef.current?.resize('328px')
+  }, [resetInspectorW, inspectorPanelRef])
 
   const connMeta = connStatusMeta(c)
   const activeThread = allThreads.find((t) => t.data.id === activeThreadId)?.data
@@ -342,29 +339,10 @@ export function WorkbenchShell({
 
       <UpdateBanner />
 
-      {/* ── 3-Pane Desktop Workbench Body ── */}
+      {/* ── 3-Pane Desktop Workbench Body (react-resizable-panels v4) ── */}
       <div className="flex-1 min-h-0 flex relative overflow-hidden">
-        {/* Left Sidebar */}
-        {!sidebarCollapsed ? (
-          <>
-            <aside
-              data-testid="left-sidebar"
-              style={{ width: `${sidebarW}px` }}
-              className="h-full shrink-0 border-r border-[var(--border-subtle)] overflow-hidden"
-            >
-              {sidebarElement}
-            </aside>
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="调整左侧栏宽度"
-              onPointerDown={startDrag('left')}
-              onDoubleClick={resetSidebarW}
-              className="ut-resizer -ml-[3px] -mr-[2px]"
-            />
-          </>
-        ) : (
-          /* Left-edge Hover-Peek trigger when collapsed */
+        {/* Left-edge Hover-Peek overlay kept outside Group so Group children stay strictly Panel/Separator */}
+        {sidebarCollapsed ? (
           <div
             onMouseEnter={() => setHoverPeek(true)}
             onMouseLeave={() => setHoverPeek(false)}
@@ -380,42 +358,97 @@ export function WorkbenchShell({
               </div>
             ) : null}
           </div>
-        )}
-
-        {/* Center Main Stage */}
-        <main className="flex-1 min-w-0 h-full overflow-hidden flex flex-col bg-[var(--bg-canvas)]">
-          {children}
-        </main>
-
-        {/* Right Workbench Inspector (hidden in Settings for spacious 2-pane Cindy/Paseo layout) */}
-        {docked.mounted ? (
-          <>
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="调整检查器宽度"
-              onPointerDown={startDrag('right')}
-              onDoubleClick={resetInspectorW}
-              className="ut-resizer -ml-[2px] -mr-[3px]"
-            />
-            <div ref={inspectorHostRef} style={{ width: `${inspectorW}px` }} className="h-full shrink-0 overflow-hidden">
-              <div data-closing={docked.closing || undefined} className="ut-panel h-full">
-                <InspectorPane
-                  selection={selection}
-                  activeMatterId={activeMatterId}
-                  onClear={() => onSelect(null)}
-                  onClose={handleCloseInspector}
-                  onSelect={onSelect}
-                  onNavigate={onNavigate}
-                  onSelectThread={onSelectThread}
-                  onOpenMatter={(id) => onOpenMatter?.(id)}
-                  onOpenSettings={onOpenSettings}
-                />
-              </div>
-            </div>
-          </>
         ) : null}
 
+        <Group
+          id="ut-workbench-panes"
+          orientation="horizontal"
+          onLayoutChanged={handleLayoutChanged}
+          className="flex-1 min-w-0 h-full overflow-hidden"
+        >
+          {/* Left Sidebar */}
+          {!sidebarCollapsed ? (
+            <>
+              <Panel
+                id="ut-sidebar-panel"
+                panelRef={sidebarPanelRef}
+                defaultSize={`${sidebarW}px`}
+                minSize="210px"
+                maxSize="340px"
+                groupResizeBehavior="preserve-pixel-size"
+                className="h-full overflow-hidden"
+              >
+                <aside
+                  data-testid="left-sidebar"
+                  className="h-full w-full border-r border-[var(--border-subtle)] overflow-hidden"
+                >
+                  {sidebarElement}
+                </aside>
+              </Panel>
+              <Separator
+                id="ut-sidebar-resizer"
+                data-testid="sidebar-resizer"
+                aria-label="调整左侧栏宽度"
+                disableDoubleClick
+                onDoubleClick={handleResetSidebar}
+                className="ut-resizer"
+              />
+            </>
+          ) : null}
+
+          {/* Center Main Stage */}
+          <Panel
+            id="ut-main-panel"
+            minSize="320px"
+            groupResizeBehavior="preserve-relative-size"
+            className="min-w-0 h-full overflow-hidden"
+          >
+            <main className="w-full h-full overflow-hidden flex flex-col bg-[var(--bg-canvas)]">
+              {children}
+            </main>
+          </Panel>
+
+          {/* Right Workbench Inspector (hidden in Settings for spacious 2-pane Cindy/Paseo layout) */}
+          {docked.mounted ? (
+            <>
+              <Separator
+                id="ut-inspector-resizer"
+                data-testid="inspector-resizer"
+                aria-label="调整检查器宽度"
+                disableDoubleClick
+                onDoubleClick={handleResetInspector}
+                className="ut-resizer"
+              />
+              <Panel
+                id="ut-inspector-panel"
+                panelRef={inspectorPanelRef}
+                defaultSize={`${inspectorW}px`}
+                minSize="280px"
+                maxSize="460px"
+                groupResizeBehavior="preserve-pixel-size"
+                className="h-full overflow-hidden"
+              >
+                <div ref={inspectorHostRef} className="h-full w-full overflow-hidden">
+                  <div data-closing={docked.closing || undefined} className="ut-panel h-full">
+                    <InspectorPane
+                      selection={selection}
+                      activeMatterId={activeMatterId}
+                      onClear={() => onSelect(null)}
+                      onClose={handleCloseInspector}
+                      onSelect={onSelect}
+                      onNavigate={onNavigate}
+                      onSelectThread={onSelectThread}
+                      onOpenMatter={(id) => onOpenMatter?.(id)}
+                      onOpenSettings={onOpenSettings}
+                    />
+                  </div>
+                </div>
+              </Panel>
+            </>
+          ) : null}
+        </Group>
+
+        {/* Narrow-window (<1040px) Inspector Overlay */}
         {overlay.mounted ? (
           <div
             data-closing={overlay.closing || undefined}

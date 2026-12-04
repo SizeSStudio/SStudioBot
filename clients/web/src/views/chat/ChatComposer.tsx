@@ -96,6 +96,7 @@ export function ChatComposer({
   const prefs = usePrefs()
   const [dragActive, setDragActive] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const composerBoxRef = useRef<HTMLDivElement>(null)
 
   const slashMatch = useMemo(() => {
     if (slashDismissed) return null
@@ -260,9 +261,11 @@ export function ChatComposer({
           onFocusedIndexChange={onSlashIdxChange}
           onSelect={onExecuteSlash}
           onClose={onSlashDismiss}
+          anchor={composerBoxRef}
         />
 
         <div
+          ref={composerBoxRef}
           onDragOver={(e) => {
             e.preventDefault()
             if (!dragActive) setDragActive(true)

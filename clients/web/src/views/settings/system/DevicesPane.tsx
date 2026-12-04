@@ -17,7 +17,7 @@ import {
 } from '../../../conn/client.ts'
 import { useList } from '../../../store/hooks.ts'
 import { agentProbesOf, agentsOf, nodeStatusText } from '../../../../../shared/src/task/status.ts'
-import { ModalSheet, SettingsPageHeader, SettingsRow, SettingsSection, StatusPill } from '../../../components/ui.tsx'
+import { ModalSheet, SettingsPageHeader, SettingsRow, SettingsSection, StatusPill, toast } from '../../../components/ui.tsx'
 import { Icon } from '../../../lib/icons.tsx'
 import { fmtTime } from '../../../lib/runtime.tsx'
 
@@ -71,7 +71,6 @@ export function DevicesPane() {
   const [pairMeta, setPairMeta] = useState<BridgePairing | null>(null)
   const [localStatus, setLocalStatus] = useState<LocalHubState | null>(null)
   const [localBusy, setLocalBusy] = useState(false)
-  const [localMsg, setLocalMsg] = useState<string | null>(null)
   const [localErr, setLocalErr] = useState<string | null>(null)
 
   const [inviteCode, setInviteCode] = useState<string | null>(null)
@@ -92,7 +91,6 @@ export function DevicesPane() {
   const [sshHost, setSshHost] = useState('')
   const [preflight, setPreflight] = useState<BootstrapPreflight | null>(null)
   const [sshErr, setSshErr] = useState<string | null>(null)
-  const [sshMsg, setSshMsg] = useState<string | null>(null)
   const [sshBusy, setSshBusy] = useState(false)
   const [sshStep, setSshStep] = useState<string | null>(null)
   const [tunnel, setTunnel] = useState<TunnelStatus | null>(null)
@@ -159,16 +157,16 @@ export function DevicesPane() {
 
   const restartLocalHub = async () => {
     if (!localHub || localBusy) return
-    setLocalBusy(true); setLocalErr(null); setLocalMsg(null)
+    setLocalBusy(true); setLocalErr(null)
     const r = await localHub.restart()
     setLocalBusy(false)
     if (!r.ok) setLocalErr(r.error)
-    else setLocalMsg('本机主节点已重启')
+    else toast.success('本机主节点已重启')
   }
 
   const startLocalHub = async () => {
     if (!localHub || localBusy) return
-    setLocalBusy(true); setLocalErr(null); setLocalMsg(null)
+    setLocalBusy(true); setLocalErr(null)
     const r = await localHub.startAndPair()
     setLocalBusy(false)
     if (!r.ok) setLocalErr(r.error)
@@ -225,7 +223,7 @@ export function DevicesPane() {
   const runPreflight = async () => {
     if (!bridge?.bootstrap || !sshHost.trim()) return
     setActiveOp('secondary')
-    setSshBusy(true); setSshErr(null); setSshMsg(null)
+    setSshBusy(true); setSshErr(null)
     const r = await bridge.bootstrap.preflight({ host: sshHost.trim() })
     setSshBusy(false); setActiveOp(null)
     if (r.ok) setPreflight(r)
@@ -235,11 +233,11 @@ export function DevicesPane() {
   const connectExisting = async () => {
     if (!bridge?.bootstrap || !sshHost.trim()) return
     setActiveOp('secondary')
-    setSshBusy(true); setSshErr(null); setSshMsg(null); setSshStep(null)
+    setSshBusy(true); setSshErr(null); setSshStep(null)
     const r = await bridge.bootstrap.connectExisting({ host: sshHost.trim() })
     setSshBusy(false); setActiveOp(null)
     if (!r.ok) setSshErr(r.error)
-    else setSshMsg('已建立回环隧道并接管远端主节点')
+    else toast.success('已建立回环隧道并接管远端主节点')
   }
 
   const runProvision = async () => {
@@ -250,7 +248,7 @@ export function DevicesPane() {
     }
     setProvisionOpen(false)
     setActiveOp('secondary')
-    setSshBusy(true); setSshErr(null); setSshMsg(null); setSshStep('clone')
+    setSshBusy(true); setSshErr(null); setSshStep('clone')
     const r = await bridge.bootstrap.provision({ host: sshHost.trim() }, provisionConfirm.trim())
     setSshBusy(false); setActiveOp(null)
     if (!r.ok) {
@@ -258,7 +256,7 @@ export function DevicesPane() {
       return
     }
     setProvisionConfirm('')
-    setSshMsg('全新 VPS 已安装主节点、建立回环隧道并完成本机配对')
+    toast.success('全新 VPS 已安装主节点、建立回环隧道并完成本机配对')
     void bridge.bootstrap.tunnelStatus().then(setTunnel).catch(() => {})
     void bridge.bootstrap.preflight({ host: sshHost.trim() }).then((p) => {
       if (p.ok) setPreflight(p)
@@ -269,14 +267,14 @@ export function DevicesPane() {
     const target = (hostOverride ?? sshHost).trim()
     if (!bridge?.bootstrap?.upgrade || !target) return
     setActiveOp('secondary')
-    setSshBusy(true); setSshErr(null); setSshMsg(null); setSshStep('hub')
+    setSshBusy(true); setSshErr(null); setSshStep('hub')
     const r = await bridge.bootstrap.upgrade({ host: target })
     setSshBusy(false); setActiveOp(null)
     if (!r.ok) {
       setSshErr(r.error)
       return
     }
-    setSshMsg('远端主节点已拉取最新代码并重启服务')
+    toast.success('远端主节点已拉取最新代码并重启服务')
     void bridge.bootstrap.preflight({ host: target }).then((p) => {
       if (p.ok) setPreflight(p)
     }).catch(() => {})
@@ -286,14 +284,14 @@ export function DevicesPane() {
     const target = (hostOverride ?? sshHost).trim()
     if (!bridge?.bootstrap?.restart || !target) return
     setActiveOp('secondary')
-    setSshBusy(true); setSshErr(null); setSshMsg(null); setSshStep('hub')
+    setSshBusy(true); setSshErr(null); setSshStep('hub')
     const r = await bridge.bootstrap.restart({ host: target })
     setSshBusy(false); setActiveOp(null)
     if (!r.ok) {
       setSshErr(r.error)
       return
     }
-    setSshMsg('远端主节点服务已重启')
+    toast.success('远端主节点服务已重启')
     void bridge.bootstrap.preflight({ host: target }).then((p) => {
       if (p.ok) setPreflight(p)
     }).catch(() => {})
@@ -380,7 +378,6 @@ export function DevicesPane() {
                   </span>
                 </div>
               </div>
-              {localMsg ? <div className="mt-2 text-xs text-[var(--status-ok)]">{localMsg}</div> : null}
               {localErr ? <div className="mt-2 text-xs text-[var(--status-danger)]">{localErr}</div> : null}
               {localStatus && localStatus.migratedBackups.length > 0 ? (
                 <div className="mt-2.5 p-2.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--ink-secondary)]">
@@ -452,7 +449,6 @@ export function DevicesPane() {
                 </div>
               }
             >
-              {sshMsg ? <div className="text-xs text-[var(--status-ok)]">{sshMsg}</div> : null}
               {sshErr ? <div className="text-xs text-[var(--status-danger)]">{sshErr}</div> : null}
               {inviteErr ? (
                 <div className="px-3 py-2 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] text-xs text-[var(--status-danger)]">
@@ -776,7 +772,6 @@ export function DevicesPane() {
                   </div>
                 </div>
               ) : null}
-              {sshMsg ? <div className="mt-2 text-xs text-[var(--status-ok)]">{sshMsg}</div> : null}
               {sshErr ? <div className="mt-2 text-xs text-[var(--status-danger)]">{sshErr}</div> : null}
               {preflight ? (
                 <div className="mt-2 p-3 rounded-[var(--r-inset)] bg-[var(--bg-subtle)] text-xs flex flex-wrap gap-3 text-[var(--ink-secondary)]">

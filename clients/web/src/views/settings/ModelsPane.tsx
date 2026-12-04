@@ -3,7 +3,7 @@ import type { FormPayload } from '../../../../../protocol/api/config-form.ts'
 import type { ExecutorChoice } from '../../../../../protocol/api/itself.ts'
 import type { LensesRes } from '../../../../../protocol/api/ledgers.ts'
 import { agentProbesOf } from '../../../../shared/src/task/status.ts'
-import { EmptyCard, SettingsPageHeader } from '../../components/ui.tsx'
+import { EmptyCard, SettingsPageHeader, toast } from '../../components/ui.tsx'
 import { conn, store, w5, writes } from '../../conn/client.ts'
 import { Icon } from '../../lib/icons.tsx'
 import { RefusalBanner, useTarget } from '../../lib/runtime.tsx'
@@ -36,7 +36,6 @@ export function ModelsPane({
   const [agyRefreshing, setAgyRefreshing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [localErr, setLocalErr] = useState<string | null>(null)
-  const [toast, setToast] = useState<string | null>(null)
   const [pendingAck, setPendingAck] = useState<PendingModelAck | null>(null)
 
   const formValues = useMemo<ModelsFormVal>(() => {
@@ -116,7 +115,7 @@ export function ModelsPane({
         tier_models: draft.tier_models,
       }
       await saveModelsValues({ ...formValues, harness: nextHarness }, undefined, () => {
-        setToast(
+        toast.success(
           `已保存模型与档位配置（主对话：${nextHarness.tier_models?.chat || nextHarness.model} · 轻量档：${nextHarness.tier_models?.light || nextHarness.triage_model}），下一轮立刻生效`,
         )
       })
@@ -135,7 +134,7 @@ export function ModelsPane({
       }
       await saveModelsValues(nextValues, undefined, () => {
         reloadLenses()
-        setToast(`已更新执行器路由（任务 Worker：${next.worker} · 镜头：${next.lens}）`)
+        toast.success(`已更新执行器路由（任务 Worker：${next.worker} · 镜头：${next.lens}）`)
       })
     } finally {
       setSaving(false)
@@ -160,15 +159,6 @@ export function ModelsPane({
           </button>
         }
       />
-
-      {toast ? (
-        <div className="px-3.5 py-2.5 rounded-[var(--r-inset)] bg-[var(--status-online-bg)] border border-[var(--status-ok)]/25 text-xs text-[var(--status-ok)] flex items-center justify-between gap-3">
-          <span>{toast}</span>
-          <button type="button" aria-label="关闭提示" onClick={() => setToast(null)} className="opacity-70 hover:opacity-100 shrink-0">
-            <Icon name="close" size={12} />
-          </button>
-        </div>
-      ) : null}
 
       {localErr ? (
         <div className="px-3.5 py-2.5 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] border border-[var(--status-danger)]/25 text-xs text-[var(--status-danger)]">

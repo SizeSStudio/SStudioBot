@@ -3,7 +3,7 @@ import type { z } from 'zod'
 import type { SecretsRes } from '../../../../../../protocol/api/itself.ts'
 import { w5 } from '../../../conn/client.ts'
 import { isComposingKey } from '../../../../../shared/src/render/ime.ts'
-import { EmptyCard, SettingsPageHeader, SettingsRow, SettingsSection, StatusPill } from '../../../components/ui.tsx'
+import { EmptyCard, SettingsPageHeader, SettingsRow, SettingsSection, StatusPill, toast } from '../../../components/ui.tsx'
 import { RefusalBanner, useTarget } from '../../../lib/runtime.tsx'
 import { useHubGet } from '../../../lib/workbench.ts'
 
@@ -17,7 +17,6 @@ export function SecretsPane({ highlightSecret }: { highlightSecret?: string | nu
   const [secretVal, setSecretVal] = useState('')
   const [customName, setCustomName] = useState('')
   const [customVal, setCustomVal] = useState('')
-  const [feedback, setFeedback] = useState<string | null>(null)
   const [secretErr, setSecretErr] = useState<string | null>(null)
   const { busy: editBusy, refusal: editRefusal } = useTarget(editingName ? `secret:${editingName}` : null)
 
@@ -32,15 +31,16 @@ export function SecretsPane({ highlightSecret }: { highlightSecret?: string | nu
     if (!name.trim() || !val) return
     const trimmed = name.trim().toUpperCase()
     setSecretErr(null)
-    setFeedback(null)
     clearFn() // Immediately drop secret value from React state before awaiting network
     const r = await w5.setSecret(trimmed, val)
     if (r.ok) {
-      setFeedback(`已安全写入 ${trimmed}（仅存主节点 secrets.env，客户端不保留明文）`)
+      toast.success(`已安全写入 ${trimmed}（仅存主节点 secrets.env，客户端不保留明文）`)
       setEditingName(null)
       reload()
     } else {
-      setSecretErr(r.error || `写入密钥 ${trimmed} 失败`)
+      const msg = r.error || `写入密钥 ${trimmed} 失败`
+      setSecretErr(msg)
+      toast.error(msg)
     }
   }
 
@@ -51,11 +51,6 @@ export function SecretsPane({ highlightSecret }: { highlightSecret?: string | nu
         description="遵循「密钥只写不读」底线：主节点只返回名称与使用方，永不回显值；提交后本地内存立即清零。"
       />
 
-      {feedback ? (
-        <div className="px-3.5 py-2.5 rounded-[var(--r-inset)] bg-[var(--status-online-bg)] border border-[var(--status-ok)]/25 text-xs text-[var(--status-ok)]">
-          {feedback}
-        </div>
-      ) : null}
       {secretErr ? (
         <div className="px-3.5 py-2.5 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] border border-[var(--status-danger)]/25 text-xs text-[var(--status-danger)]">
           {secretErr}
@@ -98,7 +93,16 @@ export function SecretsPane({ highlightSecret }: { highlightSecret?: string | nu
                       {s.set ? (
                         <button
                           type="button"
-                          onClick={() => void w5.clearSecret(s.name).then((r) => { if (r.ok) reload() })}
+                          onClick={() =>
+                            void w5.clearSecret(s.name).then((r) => {
+                              if (r.ok) {
+                                toast.message(`已清除密钥 ${s.name}`)
+                                reload()
+                              } else {
+                                toast.error(r.error || `清除密钥 ${s.name} 失败`)
+                              }
+                            })
+                          }
                           className="ut-btn-ghost px-2 py-1 text-xs text-[var(--status-danger)]"
                         >
                           清除

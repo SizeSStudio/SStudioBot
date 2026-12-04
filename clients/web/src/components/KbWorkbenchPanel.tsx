@@ -8,6 +8,7 @@ import { parseMarkdown } from '../../../shared/src/render/md.ts'
 import { Icon } from '../lib/icons.tsx'
 import { useHubGet } from '../lib/workbench.ts'
 import { Markdown } from '../render/Markdown.tsx'
+import { toast } from './ui.tsx'
 
 type KbStatusData = z.infer<typeof MemoryKbStatusRes>
 type KbQueryData = z.infer<typeof MemoryKbQueryRes>
@@ -21,7 +22,6 @@ export function KbWorkbenchPanel() {
   const [kbInfo, setKbInfo] = useState<LocalKbInfo | null>(null)
   const [mountDomain, setMountDomain] = useState<'work:main' | 'study:personal'>('work:main')
   const [mountBusy, setMountBusy] = useState<'mount' | 'ingest' | 'inspector' | 'remove' | null>(null)
-  const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [statusErr, setStatusErr] = useState<string | null>(null)
 
   const [mode, setMode] = useState<KbSubMode>('claims')
@@ -91,12 +91,12 @@ export function KbWorkbenchPanel() {
 
   const handleMount = async () => {
     if (!localKb || mountBusy) return
-    setMountBusy('mount'); setStatusErr(null); setStatusMsg(null)
+    setMountBusy('mount'); setStatusErr(null)
     try {
       const r = await localKb.addMount(mountDomain)
       if (r.ok) {
         setKbInfo(r.info)
-        setStatusMsg('已挂载本地目录；点击「立即扫描」即可建立联邦索引与 Claims。')
+        toast.success('已挂载本地目录；点击「立即扫描」即可建立联邦索引与 Claims。')
       } else if (!r.cancelled && r.error) {
         setStatusErr(r.error)
       }
@@ -109,12 +109,12 @@ export function KbWorkbenchPanel() {
 
   const handleRemoveMount = async (dirPath: string) => {
     if (!localKb || mountBusy) return
-    setMountBusy('remove'); setStatusErr(null); setStatusMsg(null)
+    setMountBusy('remove'); setStatusErr(null)
     try {
       const r = await localKb.removeMount(dirPath)
       if (r.ok) {
         setKbInfo(r.info)
-        setStatusMsg('已移除挂载目录。')
+        toast.message('已移除挂载目录。')
       } else if (r.error) {
         setStatusErr(r.error)
       }
@@ -127,11 +127,11 @@ export function KbWorkbenchPanel() {
 
   const handleIngest = async () => {
     if (!localKb || mountBusy) return
-    setMountBusy('ingest'); setStatusErr(null); setStatusMsg(null)
+    setMountBusy('ingest'); setStatusErr(null)
     try {
       const r = await localKb.ingestNow()
       if (r.ok) {
-        setStatusMsg(r.summary || '知识库扫描已完成')
+        toast.success(r.summary || '知识库扫描已完成')
         reloadKbStatus()
         void reloadLocalKb()
         if (mode !== 'search' || query.trim()) void runKbQuery(mode, query, claimFilter)
@@ -150,7 +150,7 @@ export function KbWorkbenchPanel() {
     setMountBusy('inspector'); setStatusErr(null)
     try {
       const r = await localKb.openInspector()
-      if (r.ok) setStatusMsg(`已在系统浏览器打开知识总控台（${r.url}）`)
+      if (r.ok) toast.message(`已在系统浏览器打开知识总控台（${r.url}）`)
       else setStatusErr(r.error || '打开知识总控台失败')
     } catch (e) {
       setStatusErr(e instanceof Error ? e.message : '打开知识总控台失败')
@@ -261,11 +261,6 @@ export function KbWorkbenchPanel() {
           </div>
         </div>
 
-        {statusMsg ? (
-          <div className="px-3 py-2 rounded-[var(--r-inset)] bg-[var(--status-online-bg)] text-xs text-[var(--status-ok)]">
-            {statusMsg}
-          </div>
-        ) : null}
         {statusErr ? (
           <div className="px-3 py-2 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] text-xs text-[var(--status-danger)]">
             {statusErr}

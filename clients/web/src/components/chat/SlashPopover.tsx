@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, type RefObject } from 'react'
 import { isComposingKey } from '../../../../shared/src/render/ime.ts'
 import { Icon, type IconName } from '../../lib/icons.tsx'
-import { usePresence } from '../../lib/motion.ts'
+import { FloatingPopover } from '../ui.tsx'
+import { filterSlashCommands, handleSlashKeyDown } from './slash-helpers.ts'
+
+export { filterSlashCommands, handleSlashKeyDown }
 
 export type SlashCommand = {
   name: string
@@ -24,58 +27,6 @@ export const DEFAULT_SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: 'connectors', label: '/connectors', description: '打开设置 · 飞书 / 微信 / 信息源接入', group: '快捷跳转', icon: 'plug' },
 ]
 
-export function filterSlashCommands(commands: readonly SlashCommand[], rawQuery: string): SlashCommand[] {
-  const q = rawQuery.replace(/^\/+/, '').trim().toLowerCase()
-  if (!q) return [...commands]
-  return commands.filter(
-    (c) =>
-      c.name.toLowerCase().includes(q) ||
-      c.description.toLowerCase().includes(q) ||
-      c.group.toLowerCase().includes(q),
-  )
-}
-
-/**
- * Pure keyboard event helper for a composer textarea hosting SlashPopover.
- * Returns true if the key event was consumed (Up/Down/Enter/Tab/Escape); skips IME composition.
- */
-export function handleSlashKeyDown(
-  e: { key: string; preventDefault: () => void; nativeEvent?: KeyboardEvent },
-  opts: {
-    open: boolean
-    filteredCount: number
-    focusedIndex: number
-    onFocusedIndexChange: (next: number) => void
-    onConfirm: (index: number) => void
-    onClose: () => void
-  },
-): boolean {
-  if (!opts.open) return false
-  if (e.nativeEvent && isComposingKey(e.nativeEvent)) return false
-  if (e.key === 'Escape') {
-    e.preventDefault()
-    opts.onClose()
-    return true
-  }
-  if (opts.filteredCount === 0) return false
-  if (e.key === 'ArrowDown') {
-    e.preventDefault()
-    opts.onFocusedIndexChange((opts.focusedIndex + 1) % opts.filteredCount)
-    return true
-  }
-  if (e.key === 'ArrowUp') {
-    e.preventDefault()
-    opts.onFocusedIndexChange((opts.focusedIndex - 1 + opts.filteredCount) % opts.filteredCount)
-    return true
-  }
-  if (e.key === 'Enter' || e.key === 'Tab') {
-    e.preventDefault()
-    opts.onConfirm(opts.focusedIndex)
-    return true
-  }
-  return false
-}
-
 export type SlashPopoverProps = {
   open: boolean
   /** Everything typed after `/` up to the cursor. */
@@ -85,10 +36,13 @@ export type SlashPopoverProps = {
   onFocusedIndexChange: (index: number) => void
   onSelect: (command: SlashCommand) => void
   onClose: () => void
+  /** Anchor element (typically the composer container) for collision-aware positioning. */
+  anchor?: RefObject<HTMLElement | null>
 }
 
 /**
- * Cindy-style `/` slash-command floating popover anchored above the chat composer.
+ * Cindy-style `/` slash-command floating popover anchored above the chat composer via @base-ui/react Popover.
+ * Keeps textarea focus intact (initialFocus/finalFocus = false) so IME and arrow/enter selection stay seamless.
  */
 export function SlashPopover({
   open,
@@ -98,12 +52,13 @@ export function SlashPopover({
   onFocusedIndexChange,
   onSelect,
   onClose,
+  anchor,
 }: SlashPopoverProps) {
-  const rootRef = useRef<HTMLDivElement>(null)
+  const fallbackAnchorRef = useRef<HTMLSpanElement>(null)
   const focusedRef = useRef<HTMLButtonElement>(null)
-  const { mounted, closing } = usePresence(open)
-  // While exiting, keep showing what was on screen when it closed (the composer has usually
-  // cleared the `/query` already) so the fade-out doesn't flash the full command list.
+  const anchorRef = anchor ?? fallbackAnchorRef
+
+  // Keep showing the last active query/index while Base UI animates out so exit doesn't flash the full list.
   const shown = useRef({ query, focusedIndex })
   if (open) shown.current = { query, focusedIndex }
   const viewQuery = open ? query : shown.current.query
@@ -120,78 +75,95 @@ export function SlashPopover({
     focusedRef.current?.scrollIntoView({ block: 'nearest' })
   }, [open, focusedIndex])
 
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) onClose()
-    }
-    document.addEventListener('mousedown', onPointerDown)
-    return () => document.removeEventListener('mousedown', onPointerDown)
-  }, [open, onClose])
-
-  if (!mounted) return null
-
   return (
-    <div
-      ref={rootRef}
-      role="listbox"
-      aria-label="斜杠命令"
-      data-testid="slash-popover"
-      data-closing={closing || undefined}
-      aria-hidden={closing || undefined}
-      className="ut-pop ut-pop-up origin-bottom-left absolute left-0 bottom-full mb-2 z-30 w-[min(360px,100%)] ut-card shadow-[var(--shadow-lg)] overflow-hidden"
-    >
-      <div className="px-3 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 flex items-center justify-between text-xs text-[var(--ink-tertiary)]">
-        <span>斜杠命令</span>
-        <span className="font-mono">↑↓ 选择 · ↵ 执行 · ESC 关闭</span>
-      </div>
-      <div className="max-h-[280px] overflow-y-auto py-1">
-        {filtered.length === 0 ? (
-          <div className="px-3.5 py-5 text-center text-xs text-[var(--ink-tertiary)]">
-            没有匹配的命令「/{viewQuery.replace(/^\/+/, '')}」
-          </div>
-        ) : (
-          filtered.map((cmd, idx) => {
-            const active = idx === viewIndex
-            const prevGroup = idx > 0 ? filtered[idx - 1]!.group : null
-            const showGroup = cmd.group !== prevGroup
-            return (
-              <div key={cmd.name}>
-                {showGroup ? (
-                  <div className="px-3 pt-1.5 pb-0.5 text-xs font-medium text-[var(--ink-tertiary)]">
-                    {cmd.group}
-                  </div>
-                ) : null}
-                <button
-                  ref={active ? focusedRef : undefined}
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  data-testid={`slash-cmd-${cmd.name}`}
-                  onMouseEnter={() => onFocusedIndexChange(idx)}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => onSelect(cmd)}
-                  className={`w-full px-3 py-1.5 text-left flex items-center gap-2.5 transition-colors ${
-                    active
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]'
-                  }`}
-                >
-                  <Icon
-                    name={cmd.icon}
-                    size={13}
-                    className={active ? 'text-[var(--accent)] shrink-0' : 'text-[var(--ink-tertiary)] shrink-0'}
-                  />
-                  <span className="font-mono text-xs font-medium shrink-0">{cmd.label}</span>
-                  <span className="text-xs text-[var(--ink-secondary)] truncate flex-1">
-                    {cmd.description}
-                  </span>
-                </button>
-              </div>
-            )
-          })
-        )}
-      </div>
-    </div>
+    <>
+      {!anchor ? <span ref={fallbackAnchorRef} className="block h-0 w-full pointer-events-none" aria-hidden="true" /> : null}
+      <FloatingPopover
+        open={open}
+        anchor={anchorRef}
+        side="top"
+        align="start"
+        sideOffset={8}
+        collisionPadding={8}
+        initialFocus={false}
+        finalFocus={false}
+        role="listbox"
+        ariaLabel="斜杠命令"
+        testId="slash-popover"
+        className="w-[min(396px,calc(100vw-40px))]"
+        onOpenChange={(next, details) => {
+          if (next) return
+          // Never dismiss when Escape is canceling an active Chinese IME composition.
+          if (details.reason === 'escape-key' && details.event instanceof KeyboardEvent && isComposingKey(details.event)) {
+            details.cancel()
+            return
+          }
+          // Clicking back inside the anchored composer/textarea keeps `/` editing alive.
+          const anchorEl = anchorRef.current
+          if (
+            details.reason === 'outside-press' &&
+            anchorEl &&
+            details.event?.target instanceof Node &&
+            anchorEl.contains(details.event.target)
+          ) {
+            details.cancel()
+            return
+          }
+          onClose()
+        }}
+      >
+        <div className="px-3 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 flex items-center justify-between text-xs text-[var(--ink-tertiary)]">
+          <span>斜杠命令</span>
+          <span className="font-mono">↑↓ 选择 · ↵ 执行 · ESC 关闭</span>
+        </div>
+        <div className="max-h-[280px] overflow-y-auto py-1">
+          {filtered.length === 0 ? (
+            <div className="px-3.5 py-5 text-center text-xs text-[var(--ink-tertiary)]">
+              没有匹配的命令「/{viewQuery.replace(/^\/+/, '')}」
+            </div>
+          ) : (
+            filtered.map((cmd, idx) => {
+              const active = idx === viewIndex
+              const prevGroup = idx > 0 ? filtered[idx - 1]!.group : null
+              const showGroup = cmd.group !== prevGroup
+              return (
+                <div key={cmd.name}>
+                  {showGroup ? (
+                    <div className="px-3 pt-1.5 pb-0.5 text-xs font-medium text-[var(--ink-tertiary)]">
+                      {cmd.group}
+                    </div>
+                  ) : null}
+                  <button
+                    ref={active ? focusedRef : undefined}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    data-testid={`slash-cmd-${cmd.name}`}
+                    onMouseEnter={() => onFocusedIndexChange(idx)}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => onSelect(cmd)}
+                    className={`w-full px-3 py-1.5 text-left flex items-center gap-2.5 transition-colors ${
+                      active
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]'
+                    }`}
+                  >
+                    <Icon
+                      name={cmd.icon}
+                      size={13}
+                      className={active ? 'text-[var(--accent)] shrink-0' : 'text-[var(--ink-tertiary)] shrink-0'}
+                    />
+                    <span className="font-mono text-xs font-medium shrink-0 w-[86px]">{cmd.label}</span>
+                    <span className="text-xs text-[var(--ink-secondary)] truncate flex-1">
+                      {cmd.description}
+                    </span>
+                  </button>
+                </div>
+              )
+            })
+          )}
+        </div>
+      </FloatingPopover>
+    </>
   )
 }

@@ -134,7 +134,6 @@ export function SourcesSection({
   sourcesDraft,
   setSourcesDraft,
   sourcesErrors,
-  sourcesSaveMsg,
   srcBusy,
   srcErr,
   wizardSignal,
@@ -154,7 +153,6 @@ export function SourcesSection({
   sourcesDraft: unknown
   setSourcesDraft: (v: unknown) => void
   sourcesErrors: FormFieldError[]
-  sourcesSaveMsg: string | null
   srcBusy: boolean
   srcErr: string | null
   wizardSignal: number
@@ -247,11 +245,6 @@ export function SourcesSection({
           </div>
         </div>
 
-        {sourcesSaveMsg ? (
-          <div className="px-3.5 py-2 rounded-[var(--r-inset)] bg-[var(--status-online-bg)] border border-[var(--status-ok)]/25 text-xs text-[var(--status-ok)]">
-            {sourcesSaveMsg}
-          </div>
-        ) : null}
         {srcErr ? (
           <div className="px-3.5 py-2 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] border border-[var(--status-danger)]/25 text-xs text-[var(--status-danger)]">
             {srcErr}

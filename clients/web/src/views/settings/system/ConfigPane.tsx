@@ -11,6 +11,7 @@ import {
   SettingsRow,
   SettingsSection,
   Switch,
+  toast,
 } from '../../../components/ui.tsx'
 import { fmtTime, RefusalBanner, useTarget } from '../../../lib/runtime.tsx'
 import { useHubGet } from '../../../lib/workbench.ts'
@@ -29,7 +30,6 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
   const [rawYaml, setRawYaml] = useState('')
   const [needAck, setNeedAck] = useState<string[] | null>(null)
   const [fieldErrors, setFieldErrors] = useState<FormFieldError[]>([])
-  const [saveMsg, setSaveMsg] = useState<string | null>(null)
 
   useEffect(() => {
     if (initialFile) setSelectedFile(initialFile)
@@ -64,7 +64,6 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
   const { busy, refusal } = useTarget(targetKey)
 
   const doSave = async (ack?: string[]) => {
-    setSaveMsg(null)
     setNeedAck(null)
     setFieldErrors([])
     const r =
@@ -78,7 +77,7 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
       const stale = writes.refusal(targetKey)
       if (stale) writes.dismiss(stale.id)
       setFieldErrors([])
-      setSaveMsg('已保存并写入配置仓库 git 版本')
+      toast.success('已保存并写入配置仓库 git 版本')
       if (effectiveRaw || !formPath) reloadRaw()
       else reloadForm()
     } else {
@@ -138,7 +137,7 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
                 role="tab"
                 aria-selected={active}
                 data-testid={`config-file-${f.file}`}
-                onClick={() => { setSelectedFile(f.file); setSaveMsg(null); setNeedAck(null); setFieldErrors([]) }}
+                onClick={() => { setSelectedFile(f.file); setNeedAck(null); setFieldErrors([]) }}
                 className={`px-3 py-1.5 rounded-[var(--r-inset)] text-[13px] transition-colors ${
                   active
                     ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
@@ -163,11 +162,6 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
         ) : null}
       </div>
 
-      {saveMsg ? (
-        <div className="px-4 py-2.5 rounded-[var(--r-inset)] bg-[var(--status-online-bg)] border border-[var(--status-ok)]/25 text-[13px] text-[var(--status-ok)]">
-          {saveMsg}
-        </div>
-      ) : null}
       <RefusalBanner op={refusal} />
 
       {/* Structured Sections or Raw YAML */}
@@ -239,7 +233,13 @@ export function ConfigPane({ initialFile }: { initialFile?: string | null }) {
                       ? w5.rollbackProfile(h.sha)
                       : w5.rollbackConfig(selectedFile, h.sha)
                     ).then((r) => {
-                      if (r.ok) { reloadForm(); reloadRaw() }
+                      if (r.ok) {
+                        toast.success(`已回滚 ${selectedFile} 到 ${h.sha.slice(0, 7)}`)
+                        reloadForm()
+                        reloadRaw()
+                      } else {
+                        toast.error(r.error || '回滚配置失败')
+                      }
                     })
                   }
                   className="ut-btn-sec px-3 py-1.5 text-[13px]"

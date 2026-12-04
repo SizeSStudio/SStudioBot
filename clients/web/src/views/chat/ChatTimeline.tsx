@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useStickToBottom } from 'use-stick-to-bottom'
 import type { Approval, Input, Item, Run, Task, Thread } from '../../../../../protocol/api/entities.ts'
 import type { PlanStep } from '../../../../../protocol/plan.ts'
 import type { Live, Rec, TimelineRow } from '../../../../shared/src/store/store.ts'
@@ -8,9 +10,20 @@ import { TaskStatusCapsule } from '../../components/TaskStatusCapsule.tsx'
 import { TaskStepsCard } from '../../components/TaskStepsCard.tsx'
 import { ToolActionsGroup } from '../../components/chat/ToolActionsGroup.tsx'
 import { formatThinkingElapsed } from '../../lib/chat-ergonomics.ts'
+import {
+  TIMELINE_INITIAL_RECT,
+  TIMELINE_STICK_OPTIONS,
+  computePrependScrollTop,
+  effectiveTimelineOverscan,
+  estimateSegmentHeight,
+  findPrependAnchor,
+  segmentKey,
+  shouldAdjustScrollForSizeChange,
+  timelineBottomLayout,
+} from '../../lib/chat-timeline.ts'
 import { BrandMark, Icon } from '../../lib/icons.tsx'
 import { capsuleStage, displayExecutorHost, isLocalOnlyNodes } from '../../lib/task-capsule.ts'
-import { buildTimelineSegments } from '../../lib/task-steps.ts'
+import { buildTimelineSegments, type ChatTimelineSegment } from '../../lib/task-steps.ts'
 import type { InspectorSelection, SettingsPane } from '../../lib/workbench.ts'
 import { AssistantMessage, CopyButton, HtmlArtifactBar, LiveStreamBubble, UserMessage } from './ChatMessageItems.tsx'
 
@@ -20,30 +33,7 @@ const STARTERS = [
   '看看最近我身上反复出现的习气或耗神点',
 ]
 
-export function ChatTimeline({
-  scrollRef,
-  thread,
-  taskSteps,
-  rows,
-  live,
-  nodes,
-  activeRun,
-  latestFailedRun,
-  lastOwnerText,
-  nextBefore,
-  paging,
-  sticky,
-  queuedCount = 0,
-  missingModels,
-  missingProfile,
-  onStickyChange,
-  onScrollToBottom,
-  onLoadOlder,
-  onSend,
-  onSelect,
-  onOpenSettings,
-}: {
-  scrollRef: RefObject<HTMLDivElement | null>
+export type ChatTimelineProps = {
   thread: Thread | undefined
   taskSteps?: readonly PlanStep[]
   rows: TimelineRow[]
@@ -54,17 +44,58 @@ export function ChatTimeline({
   lastOwnerText: string | null
   nextBefore: string | null | undefined
   paging: boolean
-  sticky: boolean
   queuedCount?: number
+  /** Monotonically incremented by ChatView when user sends a new message so viewport sticks back to bottom. */
+  scrollToBottomSeq?: number
   missingModels: boolean
   missingProfile: boolean
-  onStickyChange: (sticky: boolean) => void
-  onScrollToBottom: (smooth?: boolean) => void
   onLoadOlder: () => void
   onSend: (text: string) => void
   onSelect: (sel: InspectorSelection) => void
   onOpenSettings: (pane: SettingsPane) => void
-}) {
+}
+
+type PrevViewportSnapshot = {
+  keys: string[]
+  /** Absolute Y position relative to scroll container top (listOffsetTop + itemStartInList) for visible & leading keys. */
+  absTopByKey: Map<string, number>
+  visibleAnchorKey: string | null
+  /** Real viewport-relative top (anchorRect.top - scrollRect.top) captured before prepend for exact post-measure alignment. */
+  visibleAnchorRelTop: number | null
+}
+
+function measureBorderBoxHeight(el: HTMLDivElement, entry: ResizeObserverEntry | undefined): number {
+  const box = entry?.borderBoxSize?.[0]
+  if (box) return Math.ceil(box.blockSize)
+  return Math.ceil(el.getBoundingClientRect().height)
+}
+
+export function ChatTimeline(props: ChatTimelineProps) {
+  // Keying the scrollable viewport on thread?.id resets both useStickToBottom (fresh initial:'instant'
+  // bottom lock with cleared escape state) and useVirtualizer (clean per-thread size cache) on switch.
+  return <ChatTimelineViewport key={props.thread?.id ?? '__none__'} {...props} />
+}
+
+function ChatTimelineViewport({
+  thread,
+  taskSteps,
+  rows,
+  live,
+  nodes,
+  activeRun,
+  latestFailedRun,
+  lastOwnerText,
+  nextBefore,
+  paging,
+  queuedCount = 0,
+  scrollToBottomSeq = 0,
+  missingModels,
+  missingProfile,
+  onLoadOlder,
+  onSend,
+  onSelect,
+  onOpenSettings,
+}: ChatTimelineProps) {
   const localOnly = useMemo(() => isLocalOnlyNodes(nodes.map((n) => n.data)), [nodes])
 
   // Track live ticking seconds while the model is thinking before the first stream token arrives.
@@ -88,277 +119,546 @@ export function ChatTimeline({
   // Group consecutive tool items into ToolActionsGroup, consecutive tasks into a compact batch,
   // and hoist each run's live plan checklist cleanly above its WorkLog without splitting tool groups.
   const segments = useMemo(() => buildTimelineSegments(rows), [rows])
+  const segmentKeys = useMemo(() => segments.map(segmentKey), [segments])
   const hasTimelinePlan = useMemo(() => segments.some((s) => s.kind === 'plan'), [segments])
 
-  const bottomPadCls = queuedCount >= 2 ? 'pb-72' : queuedCount === 1 ? 'pb-56' : 'pb-40'
-  const scrollPillBottomCls = queuedCount >= 2 ? 'bottom-[260px]' : queuedCount === 1 ? 'bottom-[198px]' : 'bottom-[126px]'
+  // Streaming sticky-bottom management via use-stick-to-bottom (replaces hand-rolled scroll polling).
+  const {
+    scrollRef,
+    contentRef,
+    scrollToBottom,
+    stopScroll,
+    isAtBottom,
+    escapedFromLock,
+  } = useStickToBottom(TIMELINE_STICK_OPTIONS)
+
+  const bindScrollRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      scrollRef(node)
+    },
+    [scrollRef],
+  )
+  const bindContentRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      contentRef(node)
+    },
+    [contentRef],
+  )
+
+  const stickingRef = useRef(true)
+  stickingRef.current = isAtBottom && !escapedFromLock
+
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const [scrollMargin, setScrollMargin] = useState(0)
+
+  const virtualizer = useVirtualizer({
+    count: segments.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: (index) => {
+      const seg = segments[index]
+      return seg ? estimateSegmentHeight(seg) : 88
+    },
+    getItemKey: (index) => segmentKeys[index] ?? index,
+    measureElement: measureBorderBoxHeight,
+    overscan: effectiveTimelineOverscan(segments.length),
+    scrollMargin,
+    initialRect: TIMELINE_INITIAL_RECT,
+    // Defer ResizeObserver batches to rAF so virtual item height updates never collide in the same
+    // layout tick with use-stick-to-bottom's outer contentRef ResizeObserver (0 ResizeObserver loop errors).
+    useAnimationFrameWithResizeObserver: true,
+    enabled: segments.length > 0,
+  })
+
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
+    const scrollOffset = instance.scrollOffset ?? 0
+    const isFirstMeasure = !instance.itemSizeCache.has(item.key)
+    return shouldAdjustScrollForSizeChange({
+      isStickingToBottom: stickingRef.current,
+      isFirstMeasure,
+      itemStart: item.start,
+      itemEnd: item.end,
+      scrollOffset,
+      scrollDirection: instance.scrollDirection,
+    })
+  }
+
+  const virtualItems = virtualizer.getVirtualItems()
+  const totalSize = virtualizer.getTotalSize()
+
+  // Snapshot visible & leading item coordinates so older-page prepends keep the reading anchor still.
+  const prevSnapshotRef = useRef<PrevViewportSnapshot>({
+    keys: [],
+    absTopByKey: new Map(),
+    visibleAnchorKey: null,
+    visibleAnchorRelTop: null,
+  })
+  const pendingLoadOlderRef = useRef(false)
+  const anchorSettleRafRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (anchorSettleRafRef.current !== null) {
+        window.cancelAnimationFrame(anchorSettleRafRef.current)
+        anchorSettleRafRef.current = null
+      }
+    }
+  }, [])
+
+  // Keep scrollMargin synced with the real offsetTop of the virtual list (e.g. when "load older" button toggles).
+  useLayoutEffect(() => {
+    const nextMargin = listRef.current?.offsetTop ?? 0
+    if (nextMargin !== scrollMargin) {
+      setScrollMargin(nextMargin)
+    }
+  }, [nextBefore, segments.length, scrollMargin])
+
+  // Preserve scroll anchor on older-page prepends and jump straight to bottom on first hydration.
+  useLayoutEffect(() => {
+    const scrollEl = scrollRef.current
+    const prev = prevSnapshotRef.current
+    const currentListTop = listRef.current?.offsetTop ?? scrollMargin
+
+    if (scrollEl && segments.length > 0) {
+      if (prev.keys.length === 0) {
+        // First hydration on an already-mounted thread (e.g. rows arriving right after thread metadata).
+        if (stickingRef.current && !pendingLoadOlderRef.current) {
+          void scrollToBottom('instant')
+        }
+      } else {
+        const anchor = findPrependAnchor(prev.keys, segmentKeys, prev.visibleAnchorKey)
+        if (anchor) {
+          stickingRef.current = false
+          stopScroll()
+          const nextMeasurement = virtualizer.measurementsCache[anchor.nextIndex]
+          const nextAnchorAbsTop = nextMeasurement
+            ? currentListTop + (nextMeasurement.start - virtualizer.options.scrollMargin)
+            : null
+          const prevAnchorAbsTop = prev.absTopByKey.get(anchor.anchorKey) ?? null
+          let fallbackInsertedHeight = 0
+          for (let i = 0; i < anchor.prependedCount; i++) {
+            const seg = segments[i]
+            if (seg) fallbackInsertedHeight += estimateSegmentHeight(seg)
+          }
+          const nextScrollTop = computePrependScrollTop({
+            prevScrollTop: scrollEl.scrollTop,
+            prevAnchorStart: prevAnchorAbsTop,
+            nextAnchorStart: nextAnchorAbsTop,
+            fallbackInsertedHeight,
+          })
+          if (Math.abs(nextScrollTop - scrollEl.scrollTop) >= 1) {
+            scrollEl.scrollTop = nextScrollTop
+          }
+
+          // Re-align once newly mounted items above the anchor finish their first ResizeObserver measurement pass.
+          const targetRelTop =
+            anchor.anchorKey === prev.visibleAnchorKey ? prev.visibleAnchorRelTop : null
+          if (targetRelTop !== null) {
+            if (anchorSettleRafRef.current !== null) {
+              window.cancelAnimationFrame(anchorSettleRafRef.current)
+            }
+            const anchorKey = anchor.anchorKey
+            let cancelled = false
+            const cancelOnUserWheel = () => {
+              cancelled = true
+            }
+            scrollEl.addEventListener('wheel', cancelOnUserWheel, { passive: true, once: true })
+            let framesLeft = 3
+            const settle = () => {
+              anchorSettleRafRef.current = null
+              if (cancelled || !scrollRef.current || !listRef.current) {
+                scrollEl.removeEventListener('wheel', cancelOnUserWheel)
+                return
+              }
+              const children = listRef.current.children
+              let anchorNode: HTMLElement | null = null
+              for (let i = 0; i < children.length; i++) {
+                const el = children[i] as HTMLElement
+                if (el.dataset.segmentKey === anchorKey) {
+                  anchorNode = el
+                  break
+                }
+              }
+              if (anchorNode) {
+                const curRelTop =
+                  anchorNode.getBoundingClientRect().top - scrollRef.current.getBoundingClientRect().top
+                const residual = curRelTop - targetRelTop
+                if (Math.abs(residual) >= 1) {
+                  scrollRef.current.scrollTop = Math.max(0, scrollRef.current.scrollTop + residual)
+                }
+              }
+              framesLeft -= 1
+              if (framesLeft > 0) {
+                anchorSettleRafRef.current = window.requestAnimationFrame(settle)
+              } else {
+                scrollEl.removeEventListener('wheel', cancelOnUserWheel)
+              }
+            }
+            anchorSettleRafRef.current = window.requestAnimationFrame(settle)
+          }
+        }
+      }
+      pendingLoadOlderRef.current = false
+    }
+  }, [segmentKeys, segments, scrollMargin, scrollRef, scrollToBottom, stopScroll, virtualizer])
+
+  // Refresh the lightweight anchor snapshot after layout & virtualizer updates.
+  useLayoutEffect(() => {
+    const scrollEl = scrollRef.current
+    const listTop = listRef.current?.offsetTop ?? scrollMargin
+    const margin = virtualizer.options.scrollMargin
+    const absTopByKey = new Map<string, number>()
+
+    const leadCount = Math.min(5, segmentKeys.length)
+    for (let i = 0; i < leadCount; i++) {
+      const m = virtualizer.measurementsCache[i]
+      const k = segmentKeys[i]
+      if (m && k) absTopByKey.set(k, listTop + (m.start - margin))
+    }
+
+    let visibleAnchorKey: string | null = null
+    const scrollTop = scrollEl?.scrollTop ?? 0
+    for (const vi of virtualItems) {
+      const key = String(vi.key)
+      absTopByKey.set(key, listTop + (vi.start - margin))
+      if (visibleAnchorKey === null && vi.end > scrollTop) {
+        visibleAnchorKey = key
+      }
+    }
+
+    let visibleAnchorRelTop: number | null = null
+    if (visibleAnchorKey && scrollEl && listRef.current) {
+      const scrollRectTop = scrollEl.getBoundingClientRect().top
+      const children = listRef.current.children
+      for (let i = 0; i < children.length; i++) {
+        const el = children[i] as HTMLElement
+        if (el.dataset.segmentKey === visibleAnchorKey) {
+          visibleAnchorRelTop = el.getBoundingClientRect().top - scrollRectTop
+          break
+        }
+      }
+    }
+
+    prevSnapshotRef.current = {
+      keys: segmentKeys,
+      absTopByKey,
+      visibleAnchorKey,
+      visibleAnchorRelTop,
+    }
+  })
+
+  // Jump cleanly to bottom whenever the user sends a new message from anywhere in history.
+  const lastScrollSeqRef = useRef(scrollToBottomSeq)
+  useEffect(() => {
+    if (scrollToBottomSeq === lastScrollSeqRef.current) return
+    lastScrollSeqRef.current = scrollToBottomSeq
+    void scrollToBottom({ animation: 'instant', duration: 120 })
+  }, [scrollToBottomSeq, scrollToBottom])
+
+  const handleLoadOlder = () => {
+    pendingLoadOlderRef.current = true
+    stickingRef.current = false
+    stopScroll()
+    onLoadOlder()
+  }
+
+  const { bottomPadCls, scrollPillBottomCls } = timelineBottomLayout(queuedCount)
+  const isEmpty = rows.length === 0 && live.length === 0
+
+  const renderSegment = (seg: ChatTimelineSegment) => {
+    if (seg.kind === 'plan') {
+      return (
+        <TaskStepsCard
+          steps={seg.steps}
+          variant="inline"
+          testId={`chat-plan-steps-${seg.item.run_id}`}
+        />
+      )
+    }
+    if (seg.kind === 'tools') {
+      return (
+        <div>
+          <ToolActionsGroup
+            items={seg.items}
+            onExpandItem={(it, open) => {
+              if (open) void conn.expand(it.id)
+              else void conn.collapse(it.id)
+            }}
+          />
+          {seg.items.map((it) => (
+            <HtmlArtifactBar key={`html-${it.id}`} item={it} />
+          ))}
+        </div>
+      )
+    }
+    if (seg.kind === 'tasks') {
+      const renderCapsule = (r: TimelineRow, compact: boolean) => {
+        const t = r.rec.data as Task
+        const rawNodeName = t.node ? nodes.find((n) => n.data.id === t.node)?.data.name ?? t.node : undefined
+        const hostLabel = displayExecutorHost(t.node, rawNodeName, localOnly)
+        return (
+          <TaskStatusCapsule
+            key={`tk-${r.id}`}
+            task={t}
+            variant="inline"
+            compact={compact}
+            nodeName={hostLabel ?? undefined}
+            onInspect={() => onSelect({ kind: 'task', id: t.id })}
+          />
+        )
+      }
+      if (seg.rows.length === 1) {
+        return renderCapsule(seg.rows[0]!, false)
+      }
+      let runningCount = 0
+      let waitingCount = 0
+      let doneCount = 0
+      for (const r of seg.rows) {
+        const st = capsuleStage(r.rec.data as Task).stage
+        if (st === 'running') runningCount++
+        else if (st === 'waiting_you') waitingCount++
+        else if (st === 'done') doneCount++
+      }
+      return (
+        <div data-testid="chat-task-batch" className="my-2 flex flex-col gap-1.5">
+          <div className="flex items-center gap-2 px-1 text-xs text-[var(--ink-tertiary)]">
+            <Icon name="tasks" size={12} className="text-[var(--accent)] shrink-0" />
+            <span>后台并行 · {seg.rows.length} 项任务</span>
+            {runningCount > 0 ? <span className="text-[var(--accent)] ut-num">{runningCount} 运行中</span> : null}
+            {waitingCount > 0 ? <span className="text-[var(--status-warn)] ut-num">{waitingCount} 等你点头</span> : null}
+            {doneCount > 0 ? <span className="text-[var(--status-ok)] ut-num">{doneCount} 已完成</span> : null}
+          </div>
+          {seg.rows.map((r) => renderCapsule(r, true))}
+        </div>
+      )
+    }
+    const row = seg.row
+    if (row.entity === 'input') {
+      return <UserMessage input={row.rec.data as Input} onSelect={onSelect} />
+    }
+    if (row.entity === 'item') {
+      const it = row.rec.data as Item
+      if (it.kind === 'notice') {
+        const body = (it.body as { text?: string; approved_text?: string } | null) ?? null
+        const txt = body?.text ?? ''
+        const approvedText = typeof body?.approved_text === 'string' ? body.approved_text : ''
+        const isDeliveryFail = it.name === 'approval_delivery_failed'
+        const isRunErr = !isDeliveryFail && (it.status === 'error' || it.name === 'run_error')
+        const isErr = isDeliveryFail || isRunErr
+        return (
+          <div
+            data-testid={isDeliveryFail ? 'delivery-failed-notice' : isRunErr ? 'run-error-notice' : undefined}
+            className={`my-2 px-3.5 py-2.5 rounded-[var(--r-inset)] text-xs leading-relaxed flex items-start justify-between gap-3 ${
+              isErr
+                ? 'bg-[var(--status-danger-bg)] border border-[var(--status-danger)]/25 text-[var(--status-danger)]'
+                : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
+            }`}
+          >
+            <span className={`min-w-0 flex-1 break-words ${isDeliveryFail ? 'whitespace-pre-wrap select-text' : ''}`}>
+              {txt}
+            </span>
+            {isDeliveryFail && approvedText ? (
+              <CopyButton text={approvedText} label="复制原文" />
+            ) : isRunErr && lastOwnerText ? (
+              <button
+                type="button"
+                data-testid="retry-failed-run"
+                onClick={() => onSend(lastOwnerText)}
+                className="ut-btn-sec px-2.5 py-1 text-xs shrink-0 text-[var(--ink-primary)]"
+              >
+                重试
+              </button>
+            ) : null}
+          </div>
+        )
+      }
+      return <AssistantMessage item={it} />
+    }
+    if (row.entity === 'approval') {
+      const a = row.rec.data as Approval
+      return (
+        <div className="my-2.5">
+          <ApprovalCard
+            approval={a}
+            compact
+            onInspect={() => onSelect({ kind: 'approval', id: a.id })}
+          />
+        </div>
+      )
+    }
+    return null
+  }
 
   return (
     <>
       <div
-        ref={scrollRef}
-        onScroll={(e) => {
-          const el = e.currentTarget
-          onStickyChange(el.scrollHeight - el.scrollTop - el.clientHeight < 90)
-        }}
-        className={`flex-1 overflow-y-auto px-5 pt-5 ${bottomPadCls}`}
+        ref={bindScrollRef}
+        data-testid="chat-timeline-scroll"
+        className="relative flex-1 overflow-y-auto px-5"
       >
-        <div className="mx-auto w-full max-w-[780px] flex flex-col">
-          {nextBefore ? (
-            <div className="flex justify-center mb-4">
-              <button
-                type="button"
-                disabled={paging}
-                onClick={onLoadOlder}
-                className="ut-btn-ghost px-3 py-1 text-xs"
-              >
-                {paging ? '加载中…' : '加载更早消息'}
-              </button>
-            </div>
-          ) : null}
-
-          {rows.length === 0 && live.length === 0 ? (
-            <div className="py-16 flex flex-col items-center text-center">
-              <BrandMark size={38} />
-              <h2 className="mt-4 text-[18px] font-semibold tracking-tight text-[var(--ink-primary)]">
-                {thread?.title || '开始一段清净的对话'}
-              </h2>
-              <p className="mt-1.5 text-xs text-[var(--ink-secondary)] max-w-[420px] leading-relaxed">
-                直接聊当下要办的事、让它把重活派给后台执行、或者回看这一段日子的脉络。输入 <code className="font-mono">/</code> 可呼出斜杠命令。
-              </p>
-              <div className="mt-6 flex flex-wrap justify-center gap-2 max-w-[620px]">
-                {STARTERS.map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => onSend(s)}
-                    className="ut-card ut-card-hover px-3.5 py-2 text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] text-left"
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
-              {missingModels || missingProfile ? (
+        {/* Keep vertical padding inside a child of contentRef so queuedCount padding changes
+            update contentRef's contentRect.height and notify use-stick-to-bottom's ResizeObserver. */}
+        <div ref={bindContentRef} className="mx-auto w-full max-w-[780px]">
+          <div className={`flex flex-col pt-5 ${bottomPadCls}`}>
+            {nextBefore ? (
+              <div className="flex justify-center mb-4">
                 <button
                   type="button"
-                  data-testid="empty-init-shortcut"
-                  onClick={() => onOpenSettings(missingModels ? 'models' : 'profile')}
-                  className="mt-5 text-xs text-[var(--accent)] hover:underline underline-offset-4 inline-flex items-center gap-1"
+                  data-testid="load-older-messages"
+                  disabled={paging}
+                  onClick={handleLoadOlder}
+                  className="ut-btn-ghost px-3 py-1 text-xs"
                 >
-                  <span>{missingModels ? '先完成对话引擎与模型配置' : '补全个人资料与称呼'}</span>
-                  <Icon name="chevron" size={12} />
+                  {paging ? '加载中…' : '加载更早消息'}
                 </button>
-              ) : null}
-            </div>
-          ) : (
-            segments.map((seg) => {
-              if (seg.kind === 'plan') {
-                return (
-                  <TaskStepsCard
-                    key={seg.key}
-                    steps={seg.steps}
-                    variant="inline"
-                    testId={`chat-plan-steps-${seg.item.run_id}`}
-                  />
-                )
-              }
-              if (seg.kind === 'tools') {
-                return (
-                  <div key={seg.key}>
-                    <ToolActionsGroup
-                      items={seg.items}
-                      onExpandItem={(it, open) => {
-                        if (open) void conn.expand(it.id)
-                        else void conn.collapse(it.id)
-                      }}
-                    />
-                    {seg.items.map((it) => (
-                      <HtmlArtifactBar key={`html-${it.id}`} item={it} />
-                    ))}
-                  </div>
-                )
-              }
-              if (seg.kind === 'tasks') {
-                const renderCapsule = (r: TimelineRow, compact: boolean) => {
-                  const t = r.rec.data as Task
-                  const rawNodeName = t.node ? nodes.find((n) => n.data.id === t.node)?.data.name ?? t.node : undefined
-                  const hostLabel = displayExecutorHost(t.node, rawNodeName, localOnly)
-                  return (
-                    <TaskStatusCapsule
-                      key={`tk-${r.id}`}
-                      task={t}
-                      variant="inline"
-                      compact={compact}
-                      nodeName={hostLabel ?? undefined}
-                      onInspect={() => onSelect({ kind: 'task', id: t.id })}
-                    />
-                  )
-                }
-                if (seg.rows.length === 1) {
-                  return renderCapsule(seg.rows[0]!, false)
-                }
-                let runningCount = 0
-                let waitingCount = 0
-                let doneCount = 0
-                for (const r of seg.rows) {
-                  const st = capsuleStage(r.rec.data as Task).stage
-                  if (st === 'running') runningCount++
-                  else if (st === 'waiting_you') waitingCount++
-                  else if (st === 'done') doneCount++
-                }
-                return (
-                  <div key={seg.key} data-testid="chat-task-batch" className="my-2 flex flex-col gap-1.5">
-                    <div className="flex items-center gap-2 px-1 text-xs text-[var(--ink-tertiary)]">
-                      <Icon name="tasks" size={12} className="text-[var(--accent)] shrink-0" />
-                      <span>后台并行 · {seg.rows.length} 项任务</span>
-                      {runningCount > 0 ? <span className="text-[var(--accent)] ut-num">{runningCount} 运行中</span> : null}
-                      {waitingCount > 0 ? <span className="text-[var(--status-warn)] ut-num">{waitingCount} 等你点头</span> : null}
-                      {doneCount > 0 ? <span className="text-[var(--status-ok)] ut-num">{doneCount} 已完成</span> : null}
-                    </div>
-                    {seg.rows.map((r) => renderCapsule(r, true))}
-                  </div>
-                )
-              }
-              const row = seg.row
-              if (row.entity === 'input') {
-                return <UserMessage key={`in-${row.id}`} input={row.rec.data as Input} onSelect={onSelect} />
-              }
-              if (row.entity === 'item') {
-                const it = row.rec.data as Item
-                if (it.kind === 'notice') {
-                  const body = (it.body as { text?: string; approved_text?: string } | null) ?? null
-                  const txt = body?.text ?? ''
-                  const approvedText = typeof body?.approved_text === 'string' ? body.approved_text : ''
-                  const isDeliveryFail = it.name === 'approval_delivery_failed'
-                  const isRunErr = !isDeliveryFail && (it.status === 'error' || it.name === 'run_error')
-                  const isErr = isDeliveryFail || isRunErr
-                  return (
-                    <div
-                      key={`it-${row.id}`}
-                      data-testid={isDeliveryFail ? 'delivery-failed-notice' : isRunErr ? 'run-error-notice' : undefined}
-                      className={`my-2 px-3.5 py-2.5 rounded-[var(--r-inset)] text-xs leading-relaxed flex items-start justify-between gap-3 ${
-                        isErr
-                          ? 'bg-[var(--status-danger-bg)] border border-[var(--status-danger)]/25 text-[var(--status-danger)]'
-                          : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
-                      }`}
-                    >
-                      <span className={`min-w-0 flex-1 break-words ${isDeliveryFail ? 'whitespace-pre-wrap select-text' : ''}`}>
-                        {txt}
-                      </span>
-                      {isDeliveryFail && approvedText ? (
-                        <CopyButton text={approvedText} label="复制原文" />
-                      ) : isRunErr && lastOwnerText ? (
-                        <button
-                          type="button"
-                          data-testid="retry-failed-run"
-                          onClick={() => onSend(lastOwnerText)}
-                          className="ut-btn-sec px-2.5 py-1 text-xs shrink-0 text-[var(--ink-primary)]"
-                        >
-                          重试
-                        </button>
-                      ) : null}
-                    </div>
-                  )
-                }
-                return <AssistantMessage key={`it-${row.id}`} item={it} />
-              }
-              if (row.entity === 'approval') {
-                const a = row.rec.data as Approval
-                return (
-                  <div key={`ap-${row.id}`} className="my-2.5">
-                    <ApprovalCard
-                      approval={a}
-                      compact
-                      onInspect={() => onSelect({ kind: 'approval', id: a.id })}
-                    />
-                  </div>
-                )
-              }
-              return null
-            })
-          )}
+              </div>
+            ) : null}
 
-          {!hasTimelinePlan && taskSteps && taskSteps.length > 0 ? (
-            <TaskStepsCard
-              steps={taskSteps}
-              variant="inline"
-              testId="thread-task-steps"
-            />
-          ) : null}
-
-          {live.map((l) => (
-            <LiveStreamBubble key={`${l.run}:${l.item}`} text={l.text} />
-          ))}
-
-          {activeRun && live.length === 0 ? (
-            <div data-testid="run-thinking" className="py-2.5 flex items-center gap-1.5 text-xs text-[var(--ink-tertiary)]">
-              <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse shrink-0" />
-              <span>正在思考</span>
-              {thinkingTiming ? (
-                <span
-                  data-testid="run-thinking-elapsed"
-                  className={`font-mono ut-num ${thinkingTiming.slow ? 'text-[var(--status-warn)]' : ''}`}
-                >
-                  · {thinkingTiming.elapsed}
-                </span>
-              ) : null}
-              {activeRun.model ? (
-                <span className="font-mono text-[11.5px] opacity-70 truncate max-w-[220px]">
-                  · {activeRun.model}
-                </span>
-              ) : null}
-            </div>
-          ) : null}
-
-          {latestFailedRun ? (
-            <div
-              data-testid="run-failed-banner"
-              className="my-2.5 p-3.5 rounded-[var(--r-card)] border border-[var(--status-danger)]/30 bg-[var(--status-danger-bg)] text-xs text-[var(--status-danger)] flex flex-col gap-2"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="font-medium">这一轮回复未能完成</div>
-                  <div className="mt-1 font-mono text-xs opacity-90 break-words">
-                    {latestFailedRun.error || '主节点运行出错（未返回错误详情）'}
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {lastOwnerText ? (
+            {isEmpty ? (
+              <div className="py-16 flex flex-col items-center text-center">
+                <BrandMark size={38} />
+                <h2 className="mt-4 text-[18px] font-semibold tracking-tight text-[var(--ink-primary)]">
+                  {thread?.title || '开始一段清净的对话'}
+                </h2>
+                <p className="mt-1.5 text-xs text-[var(--ink-secondary)] max-w-[420px] leading-relaxed">
+                  直接聊当下要办的事、让它把重活派给后台执行、或者回看这一段日子的脉络。输入 <code className="font-mono">/</code> 可呼出斜杠命令。
+                </p>
+                <div className="mt-6 flex flex-wrap justify-center gap-2 max-w-[620px]">
+                  {STARTERS.map((s) => (
                     <button
+                      key={s}
                       type="button"
-                      data-testid="retry-failed-banner"
-                      onClick={() => onSend(lastOwnerText)}
-                      className="ut-btn-primary px-2.5 py-1 text-xs font-medium"
+                      onClick={() => onSend(s)}
+                      className="ut-card ut-card-hover px-3.5 py-2 text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] text-left"
                     >
-                      重试
+                      {s}
                     </button>
-                  ) : null}
+                  ))}
+                </div>
+                {missingModels || missingProfile ? (
                   <button
                     type="button"
-                    onClick={() => onOpenSettings('models')}
-                    className="ut-btn-sec px-2.5 py-1 text-xs text-[var(--ink-primary)]"
+                    data-testid="empty-init-shortcut"
+                    onClick={() => onOpenSettings(missingModels ? 'models' : 'profile')}
+                    className="mt-5 text-xs text-[var(--accent)] hover:underline underline-offset-4 inline-flex items-center gap-1"
                   >
-                    检查模型配置
+                    <span>{missingModels ? '先完成对话引擎与模型配置' : '补全个人资料与称呼'}</span>
+                    <Icon name="chevron" size={12} />
                   </button>
-                </div>
+                ) : null}
               </div>
-              {latestFailedRun.error && /not configured|models\.yaml|endpoint|tier/i.test(latestFailedRun.error) ? (
-                <div className="text-xs text-[var(--ink-secondary)] leading-relaxed">
-                  提示：请确认 <code className="font-mono">{latestFailedRun.tier || 'chat'}</code> 档位已绑定有效端点与模型；若主节点版本偏旧，可在「设置 → 设备、节点与配对」一键升级或重启主节点。
+            ) : segments.length > 0 ? (
+              <div
+                ref={listRef}
+                data-testid="chat-virtual-list"
+                data-total-count={segments.length}
+                data-rendered-count={virtualItems.length}
+                className="relative w-full"
+                style={{ height: `${totalSize}px` }}
+              >
+                {virtualItems.map((virtualRow) => {
+                  const seg = segments[virtualRow.index]
+                  if (!seg) return null
+                  return (
+                    <div
+                      key={virtualRow.key}
+                      data-index={virtualRow.index}
+                      data-segment-key={String(virtualRow.key)}
+                      ref={virtualizer.measureElement}
+                      className="absolute top-0 left-0 w-full flex flex-col"
+                      style={{
+                        transform: `translateY(${virtualRow.start - virtualizer.options.scrollMargin}px)`,
+                      }}
+                    >
+                      {renderSegment(seg)}
+                    </div>
+                  )
+                })}
+              </div>
+            ) : null}
+
+            {!hasTimelinePlan && taskSteps && taskSteps.length > 0 ? (
+              <TaskStepsCard
+                steps={taskSteps}
+                variant="inline"
+                testId="thread-task-steps"
+              />
+            ) : null}
+
+            {live.map((l) => (
+              <LiveStreamBubble key={`${l.run}:${l.item}`} text={l.text} />
+            ))}
+
+            {activeRun && live.length === 0 ? (
+              <div data-testid="run-thinking" className="py-2.5 flex items-center gap-1.5 text-xs text-[var(--ink-tertiary)]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse shrink-0" />
+                <span>正在思考</span>
+                {thinkingTiming ? (
+                  <span
+                    data-testid="run-thinking-elapsed"
+                    className={`font-mono ut-num ${thinkingTiming.slow ? 'text-[var(--status-warn)]' : ''}`}
+                  >
+                    · {thinkingTiming.elapsed}
+                  </span>
+                ) : null}
+                {activeRun.model ? (
+                  <span className="font-mono text-[11.5px] opacity-70 truncate max-w-[220px]">
+                    · {activeRun.model}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+
+            {latestFailedRun ? (
+              <div
+                data-testid="run-failed-banner"
+                className="my-2.5 p-3.5 rounded-[var(--r-card)] border border-[var(--status-danger)]/30 bg-[var(--status-danger-bg)] text-xs text-[var(--status-danger)] flex flex-col gap-2"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-medium">这一轮回复未能完成</div>
+                    <div className="mt-1 font-mono text-xs opacity-90 break-words">
+                      {latestFailedRun.error || '主节点运行出错（未返回错误详情）'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {lastOwnerText ? (
+                      <button
+                        type="button"
+                        data-testid="retry-failed-banner"
+                        onClick={() => onSend(lastOwnerText)}
+                        className="ut-btn-primary px-2.5 py-1 text-xs font-medium"
+                      >
+                        重试
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => onOpenSettings('models')}
+                      className="ut-btn-sec px-2.5 py-1 text-xs text-[var(--ink-primary)]"
+                    >
+                      检查模型配置
+                    </button>
+                  </div>
                 </div>
-              ) : null}
-            </div>
-          ) : null}
+                {latestFailedRun.error && /not configured|models\.yaml|endpoint|tier/i.test(latestFailedRun.error) ? (
+                  <div className="text-xs text-[var(--ink-secondary)] leading-relaxed">
+                    提示：请确认 <code className="font-mono">{latestFailedRun.tier || 'chat'}</code> 档位已绑定有效端点与模型；若主节点版本偏旧，可在「设置 → 设备、节点与配对」一键升级或重启主节点。
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
 
       {/* Floating Scroll-to-Bottom Pill */}
-      {!sticky ? (
+      {!isAtBottom ? (
         <div className={`absolute ${scrollPillBottomCls} left-1/2 -translate-x-1/2 z-10`}>
           <button
             type="button"
-            onClick={() => onScrollToBottom(true)}
-            className="ut-card px-3 py-1.5 rounded-full text-xs font-medium text-[var(--ink-primary)] inline-flex items-center gap-1.5 shadow-[var(--shadow-md)] hover:border-[var(--accent)]/40"
+            data-testid="scroll-to-bottom-pill"
+            onClick={() => void scrollToBottom('smooth')}
+            className="px-3.5 py-1.5 rounded-full text-xs font-medium text-[var(--ink-primary)] bg-[var(--bg-elevated)]/95 backdrop-blur-md border border-[var(--border-strong)] inline-flex items-center gap-1.5 shadow-[var(--shadow-md)] hover:border-[var(--accent)]/55 transition-colors cursor-pointer"
           >
             <Icon name="arrowDown" size={13} />
             <span>回到底部</span>

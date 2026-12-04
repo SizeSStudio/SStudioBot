@@ -29,10 +29,15 @@ describe('ChatComposer 1.0 single-row layout & Stop/Send ergonomics (#171)', () 
     assert.equal(composerSrc.includes('<span>停止</span>'), false, 'Stop button should use a crisp circular square icon without wrappable text')
   })
 
-  it('preserves all required testids and moves engine/ease controls cleanly into TierSwitcher popover', () => {
-    for (const id of ['chat-composer', 'composer-attach', 'composer-dispatch-toggle', 'thinking-toggle', 'stop-run', 'chat-send']) {
+  it('removes dual-input node dispatch button from chat composer (PD-04 / #187) and keeps minimal single-row controls', () => {
+    for (const id of ['chat-composer', 'composer-attach', 'thinking-toggle', 'stop-run', 'chat-send']) {
       assert.ok(composerSrc.includes(`data-testid="${id}"`), `missing data-testid="${id}"`)
     }
+    assert.equal(composerSrc.includes('composer-dispatch-toggle'), false, 'chat composer must not render 派给节点 toggle')
+    assert.equal(composerSrc.includes('CompactDispatchBar'), false, 'chat composer must not embed CompactDispatchBar dual-input form')
+    assert.equal(composerSrc.includes('派给节点'), false, 'chat composer must not expose 派给节点 copy')
+    assert.equal(composerSrc.includes('\u4e3b\u4eba'), false, 'chat composer must not contain banned honorific')
+
     assert.ok(switcherSrc.includes('data-testid="tier-switcher-trigger"'))
     assert.ok(switcherSrc.includes('data-testid="tier-switcher-menu"'))
     assert.ok(switcherSrc.includes('data-testid="composer-ease-toggle"'))

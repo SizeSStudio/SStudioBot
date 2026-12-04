@@ -9,6 +9,7 @@ export function WorkRuntimeStrip({
   localStatus,
   onlineNodesCount,
   totalNodesCount,
+  localOnly = false,
   localKbOnline,
   feishuStatus,
   feishuEventCount,
@@ -22,6 +23,7 @@ export function WorkRuntimeStrip({
   localStatus: LocalHubState | null
   onlineNodesCount: number
   totalNodesCount: number
+  localOnly?: boolean
   localKbOnline: boolean
   feishuStatus: FeishuConnectorStatusRes | null
   feishuEventCount: number
@@ -58,7 +60,7 @@ export function WorkRuntimeStrip({
         className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)]/40 text-[var(--ink-secondary)] transition-colors"
       >
         <Icon name="server" size={11} className={onlineNodesCount > 0 ? 'text-[var(--status-ok)]' : 'text-[var(--ink-tertiary)]'} />
-        <span>节点 {onlineNodesCount}/{totalNodesCount} 在线</span>
+        <span>{localOnly ? '本机执行器在线' : `节点 ${onlineNodesCount}/${totalNodesCount} 在线`}</span>
         {localKbOnline ? <span className="text-xs text-[var(--accent)]">· KB 已挂载</span> : null}
       </button>
       <button

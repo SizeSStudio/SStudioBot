@@ -4,6 +4,7 @@ import { agentProbesOf, isEnded, nodeStatusText, quotaLines, taskLine, taskRank 
 import { CompactDispatchBar } from '../../components/CompactDispatchBar.tsx'
 import { TaskStatusCapsule } from '../../components/TaskStatusCapsule.tsx'
 import { Icon } from '../../lib/icons.tsx'
+import { displayExecutorHost, isLocalOnlyNodes } from '../../lib/task-capsule.ts'
 import type { InspectorSelection } from '../../lib/workbench.ts'
 
 export function TasksTab({
@@ -21,6 +22,7 @@ export function TasksTab({
 }) {
   const [taskFilter, setTaskFilter] = useState<'all' | 'you' | 'run' | 'done'>('all')
   const [dispatchOpen, setDispatchOpen] = useState(false)
+  const localOnly = useMemo(() => isLocalOnlyNodes(nodes.map((n) => n.data)), [nodes])
 
   const sortedTasks = useMemo(() => {
     const readMap = new Map(reads.map((r) => [r.data.ref, r.data.upto_ts ?? 0]))
@@ -66,6 +68,9 @@ export function TasksTab({
         </div>
         <button
           type="button"
+          data-testid="tasks-dispatch-toggle"
+          aria-expanded={dispatchOpen}
+          title={localOnly ? '手动指定仓库或执行器派发后台任务（日常可直接和助手对话派活）' : '手动指定节点、仓库或执行器派发后台任务'}
           onClick={() => setDispatchOpen((v) => !v)}
           className="ut-btn-primary px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1"
         >
@@ -80,20 +85,26 @@ export function TasksTab({
         onDispatched={(id) => onSelect({ kind: 'task', id })}
       />
 
-      {/* Connected Nodes Strip */}
+      {/* Connected Execution Hosts Strip */}
       {nodes.length > 0 ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+        <div
+          data-testid="tasks-executor-strip"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"
+        >
           {nodes.map((n) => {
             const nd = n.data
             const online = nd.status === 'online'
             const probes = agentProbesOf(nd)
             const unavailable = probes.filter((p) => !p.available && p.reason)
             const quotas = quotaLines(nd)
+            const hostLabel = displayExecutorHost(nd.id, nd.name, localOnly) ?? nd.name
             return (
               <div key={nd.id} className="ut-card p-3 flex flex-col gap-1.5" data-testid={`work-node-card-${nd.id}`}>
                 <div className="flex items-center gap-2">
                   <span className={`w-2 h-2 rounded-full ${online ? 'bg-[var(--status-ok)]' : 'bg-[var(--ink-tertiary)]'}`} />
-                  <span className="text-xs font-semibold text-[var(--ink-primary)] truncate">{nd.name}</span>
+                  <span className="text-xs font-semibold text-[var(--ink-primary)] truncate" title={nd.name}>
+                    {hostLabel}
+                  </span>
                   <span className="ml-auto text-xs text-[var(--ink-tertiary)]">{nodeStatusText(nd.status)}</span>
                 </div>
                 <div className="text-xs text-[var(--ink-secondary)] flex flex-wrap gap-1.5">
@@ -135,12 +146,15 @@ export function TasksTab({
 
       {/* Task Rows */}
       {sortedTasks.length === 0 ? (
-        <div className="ut-card p-8 text-center text-xs text-[var(--ink-tertiary)]">暂无符合条件的任务</div>
+        <div className="ut-card p-8 text-center text-xs text-[var(--ink-tertiary)]">
+          {localOnly ? '暂无符合条件的后台任务' : '暂无符合条件的任务'}
+        </div>
       ) : (
         <div className="flex flex-col gap-2">
           {sortedTasks.map((r) => {
             const t = r.data
-            const nodeName = t.node ? nodes.find((n) => n.data.id === t.node)?.data.name ?? t.node : undefined
+            const rawNodeName = t.node ? nodes.find((n) => n.data.id === t.node)?.data.name ?? t.node : undefined
+            const nodeName = displayExecutorHost(t.node, rawNodeName, localOnly) ?? undefined
             const selected = selection?.kind === 'task' && selection.id === t.id
             return (
               <TaskStatusCapsule

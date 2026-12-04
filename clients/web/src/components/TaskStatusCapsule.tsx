@@ -22,6 +22,8 @@ export type TaskStatusCapsuleProps = {
   variant: 'inline' | 'row'
   nodeName?: string
   selected?: boolean
+  /** Omit outer vertical margin when rendered inside a grouped concurrent batch container. */
+  compact?: boolean
   onInspect: () => void
 }
 
@@ -55,6 +57,7 @@ export function TaskStatusCapsule({
   variant,
   nodeName,
   selected = false,
+  compact = false,
   onInspect,
 }: TaskStatusCapsuleProps) {
   const askLink = useLinkGate()
@@ -83,7 +86,7 @@ export function TaskStatusCapsule({
       data-variant={variant}
       onClick={onInspect}
       className={`ut-card ut-card-hover w-full text-left flex flex-col gap-1.5 cursor-pointer transition-colors ${
-        variant === 'inline' ? 'my-2 px-3.5 py-2.5' : 'px-3.5 py-3'
+        variant === 'inline' ? (compact ? 'px-3.5 py-2.5' : 'my-2 px-3.5 py-2.5') : 'px-3.5 py-3'
       } ${selected ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/30' : ''}`}
     >
       {/* Row 1: Stage badge + Goal title + Safe PR/Issue chips + Inspect button */}

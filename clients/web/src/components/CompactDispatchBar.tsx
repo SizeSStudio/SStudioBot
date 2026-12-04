@@ -9,6 +9,7 @@ import { useList } from '../store/hooks.ts'
 import { agentProbesOf, agentsOf } from '../../../shared/src/task/status.ts'
 import { Icon } from '../lib/icons.tsx'
 import { RefusalBanner, useTarget } from '../lib/runtime.tsx'
+import { displayExecutorHost, isLocalOnlyNodes } from '../lib/task-capsule.ts'
 import { useHubGet } from '../lib/workbench.ts'
 
 export type AgentChoice = {
@@ -108,6 +109,7 @@ export function CompactDispatchBar({
 
   const { nodes, repoChoices, defaultNodeId, agentChoices } = useDispatchOptions(open, selectedNode)
   const { busy, refusal } = useTarget('task-new')
+  const localOnly = useMemo(() => isLocalOnlyNodes(nodes.map((n) => n.data)), [nodes])
 
   // Prefill goal & focus when opening; pick default online node when unset.
   useEffect(() => {
@@ -176,7 +178,9 @@ export function CompactDispatchBar({
               ? `归属事项：#${matterId}${matterTitle ? ` ${matterTitle}` : ''}`
               : originLane
                 ? '回传至当前对话'
-                : '派给节点执行'}
+                : localOnly
+                  ? '后台任务 · 本机执行器'
+                  : '派给节点执行'}
           </span>
         </div>
         <button
@@ -210,7 +214,11 @@ export function CompactDispatchBar({
             void handleSubmit()
           }
         }}
-        placeholder="写清要节点完成的一件具体事（⌘Enter 派发，ESC 收起）…"
+        placeholder={
+          localOnly
+            ? '写清要在后台完成的一件具体事（⌘Enter 派发，ESC 收起）…'
+            : '写清要节点完成的一件具体事（⌘Enter 派发，ESC 收起）…'
+        }
         className="w-full px-3 py-2 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none focus:border-[var(--accent)] resize-none leading-relaxed"
       />
 
@@ -265,22 +273,25 @@ export function CompactDispatchBar({
           )}
         </div>
 
-        {/* Node selector */}
+        {/* Node / execution host selector */}
         <select
-          aria-label="选择执行节点"
+          aria-label={localOnly ? '选择执行环境' : '选择执行节点'}
           data-testid="compact-dispatch-node"
           value={effectiveNode}
           onChange={(e) => setSelectedNode(e.target.value)}
           className="px-2 py-1.5 rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent)]"
         >
           {nodes.length === 0 ? (
-            <option value="">节点：默认</option>
+            <option value="">本机执行器（默认）</option>
           ) : (
-            nodes.map((n) => (
-              <option key={n.data.id} value={n.data.id}>
-                {n.data.name}（{n.data.status === 'online' ? '在线' : n.data.status}）
-              </option>
-            ))
+            nodes.map((n) => {
+              const hostLabel = displayExecutorHost(n.data.id, n.data.name, localOnly) ?? n.data.name
+              return (
+                <option key={n.data.id} value={n.data.id}>
+                  {hostLabel}（{n.data.status === 'online' ? '在线' : n.data.status}）
+                </option>
+              )
+            })
           )}
         </select>
 
@@ -321,7 +332,7 @@ export function CompactDispatchBar({
 
       {selectedAgentInfo && selectedAgentInfo.available === false ? (
         <div className="text-xs text-[var(--status-warn)] leading-snug">
-          执行器 {selectedAgentInfo.kind} 在所选节点暂不可用：{selectedAgentInfo.reason || '未检测到可执行环境'}
+          执行器 {selectedAgentInfo.kind} 在{localOnly ? '本机' : '所选节点'}暂不可用：{selectedAgentInfo.reason || '未检测到可执行环境'}
         </div>
       ) : null}
 

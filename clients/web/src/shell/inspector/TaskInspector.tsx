@@ -8,6 +8,7 @@ import { can, isEnded, steerHint, steerOutcome, taskLine } from '../../../../sha
 import { useEntity, useList, useTimeline } from '../../store/hooks.ts'
 import { Icon } from '../../lib/icons.tsx'
 import { fmtTime, RefusalBanner, useTarget } from '../../lib/runtime.tsx'
+import { displayExecutorHost, isLocalOnlyNodes } from '../../lib/task-capsule.ts'
 import type { InspectorSelection } from '../../lib/workbench.ts'
 import { DiffView } from '../../render/DiffView.tsx'
 import { useLinkGate } from '../LinkGate.tsx'
@@ -18,7 +19,9 @@ export function TaskInspector({ id, onSelect }: { id: string; onSelect: (sel: In
   const rec = useEntity(store, 'task', id)
   const task = rec?.data
   const nodes = useList(store, 'node')
-  const nodeName = task?.node ? nodes.find((n) => n.data.id === task.node)?.data.name ?? task.node : undefined
+  const localOnly = useMemo(() => isLocalOnlyNodes(nodes.map((n) => n.data)), [nodes])
+  const rawNodeName = task?.node ? nodes.find((n) => n.data.id === task.node)?.data.name ?? task.node : undefined
+  const nodeName = displayExecutorHost(task?.node, rawNodeName, localOnly) ?? undefined
   const { rows } = useTimeline(store, task ? `task:${task.id}` : undefined)
   const { busy, refusal } = useTarget(`task:${id}`)
 

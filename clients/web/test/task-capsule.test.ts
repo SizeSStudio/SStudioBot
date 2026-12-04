@@ -6,10 +6,14 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { Task, TaskPr } from '../../../protocol/api/entities.ts'
 import {
+  TASK_SLASH_PROMPT_PREFIX,
   capsuleStage,
+  displayExecutorHost,
   extractTaskLinks,
   formatCiBadge,
   formatTaskDuration,
+  formatTaskSlashPrompt,
+  isLocalOnlyNodes,
   parseTaskSlashInput,
   safeHttpUrl,
   shortRepoName,
@@ -203,7 +207,7 @@ test('extractTaskLinks deduplicates structured PRs, result/goal links, and block
   assert.equal(shortRepoName(''), null)
 })
 
-test('parseTaskSlashInput intercepts /task with optional goal without misclassifying /tasks or normal text', () => {
+test('parseTaskSlashInput and formatTaskSlashPrompt turn /task into natural-language main-agent handoff (#187)', () => {
   assert.deepEqual(parseTaskSlashInput('/task'), { matched: true, goal: '' })
   assert.deepEqual(parseTaskSlashInput('  /task   '), { matched: true, goal: '' })
   assert.deepEqual(parseTaskSlashInput('/task 修复时间线分页游标'), { matched: true, goal: '修复时间线分页游标' })
@@ -211,6 +215,38 @@ test('parseTaskSlashInput intercepts /task with optional goal without misclassif
   assert.deepEqual(parseTaskSlashInput('/tasks list'), { matched: false })
   assert.deepEqual(parseTaskSlashInput('/new'), { matched: false })
   assert.deepEqual(parseTaskSlashInput('请帮我看看 /task 命令怎么用'), { matched: false })
+
+  assert.equal(formatTaskSlashPrompt(''), TASK_SLASH_PROMPT_PREFIX)
+  assert.equal(formatTaskSlashPrompt('   '), TASK_SLASH_PROMPT_PREFIX)
+  assert.equal(formatTaskSlashPrompt('修复时间线分页游标'), `${TASK_SLASH_PROMPT_PREFIX}修复时间线分页游标`)
+})
+
+test('isLocalOnlyNodes and displayExecutorHost weaken infra jargon when only local node is online (#187)', () => {
+  assert.equal(isLocalOnlyNodes([{ id: 'local', status: 'online' }]), true)
+  assert.equal(
+    isLocalOnlyNodes([
+      { id: 'local', status: 'online' },
+      { id: 'mac-office', status: 'offline' },
+    ]),
+    true,
+  )
+  assert.equal(
+    isLocalOnlyNodes([
+      { id: 'local', status: 'online' },
+      { id: 'mac-office', status: 'online' },
+    ]),
+    false,
+  )
+  assert.equal(isLocalOnlyNodes([{ id: 'mac-office', status: 'online' }]), false)
+  assert.equal(isLocalOnlyNodes([{ id: 'local', status: 'offline' }]), false)
+  assert.equal(isLocalOnlyNodes([]), false)
+
+  assert.equal(displayExecutorHost('local', 'local', true), '本机执行器')
+  assert.equal(displayExecutorHost('local', 'Studio Mac', true), '本机执行器')
+  assert.equal(displayExecutorHost('local', 'Studio Mac', false), 'Studio Mac')
+  assert.equal(displayExecutorHost('local', 'local', false), '本机执行器')
+  assert.equal(displayExecutorHost('mac-mini', '工作室 Mac', false), '工作室 Mac')
+  assert.equal(displayExecutorHost(null, null, true), null)
 })
 
 function readTree(entry: string, subdir?: string): string {
@@ -223,10 +259,11 @@ function readTree(entry: string, subdir?: string): string {
   return parts.join('\n')
 }
 
-test('static guardrails: #126 data-testids, /task slash command, light coding UI, LinkGate, and zero regressions', () => {
+test('static guardrails: PD-04/#187 composer simplification, /task natural-language handoff, inline capsules, TasksTab dispatch, LinkGate, and zero regressions', () => {
   const files: readonly (readonly [string, string, string?])[] = [
     ['task-capsule.ts', path.join(webSrc, 'lib/task-capsule.ts')],
     ['TaskStatusCapsule.tsx', path.join(webSrc, 'components/TaskStatusCapsule.tsx')],
+    ['CompactDispatchBar.tsx', path.join(webSrc, 'components/CompactDispatchBar.tsx')],
     ['SlashPopover.tsx', path.join(webSrc, 'components/chat/SlashPopover.tsx')],
     ['ChatView.tsx', path.join(webSrc, 'views/ChatView.tsx'), path.join(webSrc, 'views/chat')],
     ['WorkView.tsx', path.join(webSrc, 'views/WorkView.tsx'), path.join(webSrc, 'views/work')],
@@ -235,28 +272,37 @@ test('static guardrails: #126 data-testids, /task slash command, light coding UI
 
   const sources = new Map<string, string>(files.map(([name, file, subdir]) => [name, readTree(file, subdir)]))
 
-  // 1. SlashPopover registers /task under 会话控制 with data-testid="slash-cmd-task" pattern
+  // 1. SlashPopover keeps /task under 会话控制 with natural-language handoff description
   const slashSrc = sources.get('SlashPopover.tsx')!
   assert.match(slashSrc, /name:\s*'task'[\s\S]*?label:\s*'\/task'[\s\S]*?group:\s*'会话控制'/)
   assert.ok(slashSrc.includes('data-testid={`slash-cmd-${cmd.name}`}'))
+  assert.equal(slashSrc.includes('在线节点'), false, '/task slash hint should guide natural-language handoff, not raw node dispatch')
 
-  // 2. ChatView integrates composer-dispatch-toggle, CompactDispatchBar, TaskStatusCapsule, /task, and preserves #125 blocks
+  // 2. ChatView removes dual-input dispatch bar, keeps /task natural-language prompt & inline TaskStatusCapsule (including parallel batch)
   const chatSrc = sources.get('ChatView.tsx')!
-  assert.ok(chatSrc.includes('data-testid="composer-dispatch-toggle"'))
-  assert.ok(chatSrc.includes('<CompactDispatchBar'))
+  assert.equal(chatSrc.includes('data-testid="composer-dispatch-toggle"'), false, 'ChatComposer must not render 派给节点 toggle')
+  assert.equal(chatSrc.includes('<CompactDispatchBar'), false, 'ChatComposer must not mount CompactDispatchBar dual-input form')
+  assert.equal(chatSrc.includes('派给节点'), false, 'ChatView must not expose 派给节点 button copy')
   assert.ok(chatSrc.includes('<TaskStatusCapsule'))
+  assert.ok(chatSrc.includes('data-testid="chat-task-batch"'))
   assert.ok(chatSrc.includes('parseTaskSlashInput'))
+  assert.ok(chatSrc.includes('formatTaskSlashPrompt'))
   assert.ok(chatSrc.includes("case 'task':"))
-  assert.ok(chatSrc.includes('ensureOriginLane'))
   assert.equal(chatSrc.includes('function InlineTaskCard'), false, 'InlineTaskCard must be replaced by TaskStatusCapsule')
   // Preserve #125 approval dock and delivery failed notice intact
   assert.ok(chatSrc.includes('data-testid="chat-pending-approval-dock"'))
   assert.ok(chatSrc.includes("it.name === 'approval_delivery_failed'"))
 
-  // 3. WorkView converges tasks tab to CompactDispatchBar + TaskStatusCapsule without disturbing approvals or matters
+  // 3. WorkView › TasksTab retains manual CompactDispatchBar + TaskStatusCapsule and softens local-only jargon
   const workSrc = sources.get('WorkView.tsx')!
+  const dispatchSrc = sources.get('CompactDispatchBar.tsx')!
   assert.ok(workSrc.includes('<CompactDispatchBar'))
+  assert.ok(workSrc.includes('data-testid="tasks-dispatch-toggle"'))
   assert.ok(workSrc.includes('<TaskStatusCapsule'))
+  assert.ok(workSrc.includes('isLocalOnlyNodes'))
+  assert.ok(workSrc.includes('后台任务'))
+  assert.ok(dispatchSrc.includes('isLocalOnlyNodes'))
+  assert.ok(dispatchSrc.includes('后台任务 · 本机执行器'))
   assert.ok(workSrc.includes('<MatterDetailView'))
   assert.ok(workSrc.includes('<ApprovalCard'))
   assert.equal(workSrc.includes('data-testid="dispatch-agent-select"'), false, 'Legacy duplicate dispatch form must be removed')
@@ -284,8 +330,8 @@ test('static guardrails: #126 data-testids, /task slash command, light coding UI
   const navIds = [...navBlock.matchAll(/id:\s*'([^']+)'/g)].map((m) => m[1])
   assert.deepEqual(navIds, ['chat', 'work', 'reflect', 'self'])
 
-  // 6. Security & tone guardrails across all #126 files
-  for (const name of ['task-capsule.ts', 'TaskStatusCapsule.tsx', 'SlashPopover.tsx', 'ChatView.tsx', 'WorkView.tsx'] as const) {
+  // 6. Security & tone guardrails across all #126/#187 files
+  for (const name of ['task-capsule.ts', 'TaskStatusCapsule.tsx', 'CompactDispatchBar.tsx', 'SlashPopover.tsx', 'ChatView.tsx', 'WorkView.tsx'] as const) {
     const src = sources.get(name)!
     assert.equal(src.includes('\u4e3b\u4eba'), false, `${name} must not contain banned honorific`)
     assert.equal(/dangerouslySetInnerHTML|\.innerHTML\b/.test(src), false, `${name} must not inject raw HTML`)

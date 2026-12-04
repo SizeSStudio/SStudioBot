@@ -21,7 +21,7 @@ import {
 } from '../lib/approvals.ts'
 import { Icon } from '../lib/icons.tsx'
 import { useTarget, useViewing } from '../lib/runtime.tsx'
-import { parseTaskSlashInput } from '../lib/task-capsule.ts'
+import { formatTaskSlashPrompt, parseTaskSlashInput } from '../lib/task-capsule.ts'
 import { useHubGet, type InspectorSelection, type SettingsPane } from '../lib/workbench.ts'
 import { ChatComposer } from './chat/ChatComposer.tsx'
 import { ChatTimeline } from './chat/ChatTimeline.tsx'
@@ -121,10 +121,6 @@ export function ChatView({
   const [paging, setPaging] = useState(false)
   const [editingTitle, setEditingTitle] = useState(false)
   const [titleDraft, setTitleDraft] = useState('')
-  const [dispatchBarOpen, setDispatchBarOpen] = useState(false)
-  const [dispatchInitialGoal, setDispatchInitialGoal] = useState('')
-  const [dispatchFromDraft, setDispatchFromDraft] = useState(false)
-  const [dispatchNonce, setDispatchNonce] = useState(0)
   const scrollRef = useRef<HTMLDivElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
 
@@ -151,35 +147,21 @@ export function ChatView({
     setSlashIdx(0)
     setAttachments([])
     setEditingTitle(false)
-    setDispatchBarOpen(false)
-    setDispatchInitialGoal('')
-    setDispatchFromDraft(false)
   }, [draftKey])
 
-  const threadMatterTitle = useMemo(() => {
-    if (thread?.matter_id == null) return null
-    const found = matters.find((m) => m.data.id === String(thread.matter_id))
-    return found?.data.title ?? null
-  }, [matters, thread?.matter_id])
   const matterList = useMemo(() => matters.map((m) => m.data), [matters])
 
-  const openDispatchBar = (prefill = '', fromDraft = false) => {
-    setDispatchInitialGoal(prefill)
-    setDispatchFromDraft(fromDraft)
-    setDispatchNonce((n) => n + 1)
-    setDispatchBarOpen(true)
+  const prefillTaskPrompt = (goal = '') => {
+    const nextPrompt = formatTaskSlashPrompt(goal)
+    setDraft(nextPrompt)
     setSlashDismissed(true)
-  }
-
-  const ensureOriginLane = async (): Promise<string | null> => {
-    if (thread?.lane) return thread.lane
-    const created = await actions.createThread({ domain: 'work' })
-    if (!created.ok) {
-      setSendErr(created.error || '新建对话失败，请检查与主节点的连接状态')
-      return null
-    }
-    const createdThread = (created.body as { thread?: Thread } | null)?.thread
-    return createdThread?.lane ?? null
+    requestAnimationFrame(() => {
+      const ta = taRef.current
+      if (!ta) return
+      ta.focus()
+      const end = nextPrompt.length
+      ta.setSelectionRange(end, end)
+    })
   }
 
   const nextBefore = thread ? store.nextBefore(thread.id) : null
@@ -345,12 +327,14 @@ export function ChatView({
 
   const send = async (overrideText?: string, overrideTier?: ChatTier) => {
     const pendingAtt = overrideText ? [] : attachments
-    const rawText = (overrideText ?? draft).trim()
+    let rawText = (overrideText ?? draft).trim()
     const taskSlash = parseTaskSlashInput(rawText)
     if (taskSlash.matched) {
-      if (!overrideText) setDraft('')
-      openDispatchBar(taskSlash.goal, false)
-      return
+      if (!taskSlash.goal) {
+        if (!overrideText) prefillTaskPrompt('')
+        return
+      }
+      rawText = formatTaskSlashPrompt(taskSlash.goal)
     }
     const text = rawText || (pendingAtt.length > 0 ? '请看附件' : '')
     if (!text) return
@@ -398,7 +382,7 @@ export function ChatView({
         void send('/new')
         break
       case 'task':
-        openDispatchBar('', false)
+        prefillTaskPrompt('')
         break
       case 'stop':
         if (activeRun) void actions.stopRun(activeRun.id)
@@ -542,8 +526,6 @@ export function ChatView({
       {/* Floating Island Composer */}
       <ChatComposer
         taRef={taRef}
-        thread={thread}
-        threadMatterTitle={threadMatterTitle}
         connState={connState}
         activeRun={activeRun}
         refusal={refusal}
@@ -568,31 +550,6 @@ export function ChatView({
         slashDismissed={slashDismissed}
         onSlashDismiss={() => setSlashDismissed(true)}
         onExecuteSlash={executeSlash}
-        dispatchBarOpen={dispatchBarOpen}
-        dispatchNonce={dispatchNonce}
-        dispatchInitialGoal={dispatchInitialGoal}
-        ensureOriginLane={ensureOriginLane}
-        onToggleDispatchBar={() => {
-          if (dispatchBarOpen) {
-            setDispatchBarOpen(false)
-            setDispatchFromDraft(false)
-            return
-          }
-          const trimmed = draft.trim()
-          const fromDraft = Boolean(trimmed) && !trimmed.startsWith('/')
-          openDispatchBar(fromDraft ? trimmed : '', fromDraft)
-        }}
-        onDispatched={() => {
-          if (dispatchFromDraft) setDraft('')
-          setDispatchFromDraft(false)
-          setDispatchInitialGoal('')
-          setSticky(true)
-          requestAnimationFrame(() => scrollToBottom(true))
-        }}
-        onCloseDispatchBar={() => {
-          setDispatchBarOpen(false)
-          setDispatchFromDraft(false)
-        }}
         onSend={() => void send()}
         onOpenSettings={onOpenSettings}
       />

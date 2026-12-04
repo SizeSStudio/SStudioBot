@@ -130,12 +130,14 @@ export function registerBuiltinTools() {
     cols: { typed: true, system: true, others: false },
     description: "以 bot 或我的身份给别人发一条消息。永远先进审批卡片，我点了才原样发出；工具立刻返回，不要等，也别说已经发了。",
     schema: z.object({
-      channel: z.string().min(1), to: z.string().min(1).describe("渠道里的会话 id"), text: z.string().min(1).max(8000),
+      channel: z.string().min(1), to: z.string().min(1).describe("渠道里的会话 id"),
+      to_name: z.string().min(1).max(80).optional().describe("接收方的群名或人名（如「Huye」「王犇骏」），供审批卡展示"),
+      text: z.string().min(1).max(8000),
       as: z.enum(["bot", "user"]).default("bot"), thread: z.string().optional(),
     }),
-    approval: ({ channel, to, text, as, thread }) => ({
-      kind: "send", title: `发给 ${to}`, draft: text, channel, as_identity: as,
-      target: { chat: to, to, ...(thread ? { thread } : {}), surface: `${channel}:send` },
+    approval: ({ channel, to, to_name, text, as, thread }) => ({
+      kind: "send", title: to_name ? `发给 ${to_name}` : `发给 ${to}`, draft: text, channel, as_identity: as,
+      target: { chat: to, to, ...(to_name ? { name: to_name } : {}), ...(thread ? { thread } : {}), surface: `${channel}:send` },
     }),
   });
 

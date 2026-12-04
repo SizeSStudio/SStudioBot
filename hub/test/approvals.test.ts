@@ -227,3 +227,50 @@ test("a secret in a draft: the card, approvals.draft and the sent text are the s
   assert.equal(db.one<{ p: string }>("SELECT payload AS p FROM outbox WHERE id = ?", d2.ok ? d2.outbox_id! : 0)!.p, "改成：[已打码]");
   done();
 });
+
+test("send approval humanizes raw Feishu chat IDs into group/DM names across title, card, and push text", async () => {
+  const { db, done } = await setup();
+  const { cardOf } = await import("../src/approvals.ts");
+  db.run("INSERT INTO chats(chat_id, name, external, muted, chat_mode, seen_at) VALUES ('oc_fakegrp9001', '虚构项目群甲', 0, 0, 'group', 1000)");
+  db.run("INSERT INTO chats(chat_id, name, external, muted, chat_mode, seen_at) VALUES ('oc_fakep2p9002', '虚构同事乙', 0, 0, 'p2p', 1000)");
+
+  // 1. Group chat ID resolves to human group name everywhere while target_json keeps the real chat_id
+  const gId = submitApproval(db, {
+    kind: "send", title: "发给 oc_fakegrp9001", draft: "同步一下方案进展", channel: "feishu", as_identity: "user",
+    target: { chat: "oc_fakegrp9001", to: "oc_fakegrp9001", surface: "feishu:send" }, origin_lane: "feishu:dm:owner",
+  });
+  const gRow = db.one<Record<string, any>>("SELECT * FROM approvals WHERE id = ?", gId)!;
+  const gPush = db.one<{ text: string }>("SELECT text FROM push_queue WHERE ref = ?", `approval:${gId}`)!.text;
+  const gCard = cardOf(gRow);
+  assert.equal(gRow.title, "发到群「虚构项目群甲」");
+  assert.match(gPush, /^等你过目：发到群「虚构项目群甲」/);
+  assert.equal(gPush.includes("oc_fakegrp9001"), false);
+  assert.ok(gCard.lines.some((l) => l.includes("群「虚构项目群甲」") && !l.includes("oc_fakegrp9001")));
+  assert.equal(JSON.parse(gRow.target_json).chat, "oc_fakegrp9001");
+
+  // 2. P2P chat ID resolves to 私聊「人名」 instead of 群「...」
+  const pId = submitApproval(db, {
+    kind: "send", title: "发给 oc_fakep2p9002", draft: "核对一下分工", channel: "feishu", as_identity: "user",
+    target: { chat: "oc_fakep2p9002", to: "oc_fakep2p9002", surface: "feishu:send" }, origin_lane: "feishu:dm:owner",
+  });
+  const pRow = db.one<Record<string, any>>("SELECT * FROM approvals WHERE id = ?", pId)!;
+  const pPush = db.one<{ text: string }>("SELECT text FROM push_queue WHERE ref = ?", `approval:${pId}`)!.text;
+  const pCard = cardOf(pRow);
+  assert.equal(pRow.title, "发给 虚构同事乙（私聊）");
+  assert.match(pPush, /^等你过目：发给 虚构同事乙（私聊）/);
+  assert.ok(pCard.lines.some((l) => l.includes("私聊「虚构同事乙」")));
+
+  // 3. Uncataloged raw chat ID never leaks raw `oc_...` into title, card, or push text
+  const uId = submitApproval(db, {
+    kind: "send", title: "发给 oc_fakeunknown99", draft: "测试草稿", channel: "feishu",
+    target: { chat: "oc_fakeunknown99", to: "oc_fakeunknown99", surface: "feishu:send" }, origin_lane: "feishu:dm:owner",
+  });
+  const uRow = db.one<Record<string, any>>("SELECT * FROM approvals WHERE id = ?", uId)!;
+  const uPush = db.one<{ text: string }>("SELECT text FROM push_queue WHERE ref = ?", `approval:${uId}`)!.text;
+  const uCard = cardOf(uRow);
+  assert.equal(uRow.title.includes("oc_fakeunknown99"), false);
+  assert.equal(uPush.includes("oc_fakeunknown99"), false);
+  assert.equal(uCard.lines.join("\n").includes("oc_fakeunknown99"), false);
+  assert.equal(JSON.parse(uRow.target_json).chat, "oc_fakeunknown99");
+  done();
+});

@@ -118,8 +118,104 @@ function asReminder(s: ApprovalSpec, why: string): ApprovalSpec {
 
 /** What a triage card (and the like) carries in context_json; all optional, all shown as data. */
 interface CardContext {
-  chat_name?: string; sender_name?: string; trigger_text?: string; context_text?: string; in_thread?: boolean; link?: string;
+  chat_name?: string; chat_mode?: string; sender_name?: string; trigger_text?: string; context_text?: string; in_thread?: boolean; link?: string;
   hold?: boolean; matter?: string; not_drafted?: string;
+}
+
+const OPAQUE_ID_RE = /^(?:oc|ou|om|on|cli)_[a-zA-Z0-9_-]{6,}$/;
+
+function placeLabelOf(name: string, chatMode?: string, inThread?: boolean): string {
+  const clean = clip(name, 40);
+  if (chatMode === "p2p") return `私聊「${clean}」`;
+  return `群「${clean}」${inThread ? "（话题内）" : ""}`;
+}
+
+function lookupChatInfo(db: Db, channel: string | undefined, rawTo: string): { name?: string; chatMode?: string } {
+  const id = rawTo.trim();
+  if (!id) return {};
+  const prefixed = channel ? `${channel}:${id}` : id;
+  try {
+    const row = db.one<{ name: string | null; chat_mode: string | null }>(
+      "SELECT name, chat_mode FROM chats WHERE chat_id = ? OR chat_id = ? LIMIT 1",
+      id,
+      prefixed,
+    );
+    const name = row?.name?.trim();
+    if (name) return { name, chatMode: row?.chat_mode?.trim() || undefined };
+  } catch { /* chats table optional in minimal test DBs */ }
+  try {
+    const msg = db.one<{ surface: string | null; raw_json: string | null }>(
+      "SELECT surface, raw_json FROM messages WHERE chat_id = ? ORDER BY ts DESC LIMIT 1",
+      id,
+    );
+    if (msg?.raw_json) {
+      const raw = JSON.parse(msg.raw_json) as { chat_name?: unknown; sender_name?: unknown };
+      const name = typeof raw.chat_name === "string" && raw.chat_name.trim() && raw.chat_name.trim() !== "私聊"
+        ? raw.chat_name.trim()
+        : undefined;
+      if (name) return { name, chatMode: msg.surface === "feishu:p2p" ? "p2p" : "group" };
+    }
+  } catch { /* ignore */ }
+  if (id.startsWith("ou_")) {
+    try {
+      const msg = db.one<{ raw_json: string | null }>(
+        "SELECT raw_json FROM messages WHERE sender_id = ? AND raw_json IS NOT NULL ORDER BY ts DESC LIMIT 1",
+        id,
+      );
+      if (msg?.raw_json) {
+        const raw = JSON.parse(msg.raw_json) as { sender_name?: unknown };
+        const name = typeof raw.sender_name === "string" ? raw.sender_name.trim() : "";
+        if (name) return { name, chatMode: "p2p" };
+      }
+    } catch { /* ignore */ }
+  }
+  return {};
+}
+
+/** Resolve raw channel IDs (e.g. `oc_...`, `ou_...`) into business-readable chat/person names before storing or pushing an approval. */
+function humanizeSendApproval(db: Db, s: ApprovalSpec): ApprovalSpec {
+  const target = s.target ?? {};
+  const rawTo = String(target.to ?? target.chat ?? target.chat_id ?? "").trim();
+  const ctx = (s.context ?? {}) as CardContext & Record<string, unknown>;
+  const existingName = typeof ctx.chat_name === "string" && ctx.chat_name.trim()
+    ? ctx.chat_name.trim()
+    : typeof target.name === "string" && target.name.trim()
+      ? target.name.trim()
+      : undefined;
+  const looked = rawTo ? lookupChatInfo(db, s.channel, rawTo) : {};
+  const chatName = existingName ?? looked.name;
+  const chatMode = (typeof ctx.chat_mode === "string" && ctx.chat_mode.trim() ? ctx.chat_mode.trim() : undefined)
+    ?? looked.chatMode
+    ?? (String(target.surface ?? "").includes("p2p") ? "p2p" : undefined);
+
+  let title = String(s.title ?? "").trim();
+  const rawIsOpaque = OPAQUE_ID_RE.test(rawTo);
+  if (chatName) {
+    const readableTitle = chatMode === "p2p" ? `发给 ${clip(chatName, 40)}（私聊）` : `发到群「${clip(chatName, 40)}」`;
+    if (!title || (rawTo && (title === `发给 ${rawTo}` || title === rawTo))) {
+      title = readableTitle;
+    } else if (rawIsOpaque && title.includes(rawTo)) {
+      title = title.replaceAll(rawTo, placeLabelOf(chatName, chatMode));
+    }
+  } else if (rawIsOpaque && (!title || title === `发给 ${rawTo}` || title.includes(rawTo))) {
+    const ch = channelDisplayName(s.channel);
+    title = title && title !== `发给 ${rawTo}` && title !== rawTo
+      ? title.replaceAll(rawTo, `${ch}会话`)
+      : `发到${ch}会话（未收录群名）`;
+  }
+
+  const nextContext: Record<string, unknown> = {
+    ...ctx,
+    ...(chatName ? { chat_name: chatName } : {}),
+    ...(chatMode ? { chat_mode: chatMode } : {}),
+  };
+  const nextTarget = chatName && !target.name ? { ...target, name: chatName } : s.target;
+  return {
+    ...s,
+    title,
+    ...(nextTarget ? { target: nextTarget } : {}),
+    ...(Object.keys(nextContext).length ? { context: nextContext } : {}),
+  };
 }
 
 const clip = (s: unknown, n: number) => {
@@ -134,7 +230,7 @@ function contextOf(a: Row): CardContext {
 /** 【上下文】 who said what where, the last few lines around it, the link to the original message. */
 function contextSection(c: CardContext): string | undefined {
   const out: string[] = [];
-  const place = c.chat_name ? `群「${clip(c.chat_name, 40)}」${c.in_thread ? "的话题" : ""}` : "";
+  const place = c.chat_name ? placeLabelOf(c.chat_name, c.chat_mode, c.in_thread) : "";
   if (place || c.sender_name) out.push(`来源：${[place, c.sender_name ? clip(c.sender_name, 30) : ""].filter(Boolean).join(" · ")}`);
   if (c.trigger_text) out.push(`原话：${clip(c.trigger_text, 300)}`);
   const recent = String(c.context_text ?? "").split("\n").map((l) => l.trim()).filter(Boolean).slice(-3);
@@ -191,7 +287,12 @@ export function cardOf(a: Row): Card {
   const lines: string[] = [];
   if (ctxText) lines.push(ctxText);
   if (kind === "send" && target) {
-    const to = c.chat_name ? `群「${clip(c.chat_name, 40)}」` : `${a.channel ?? ""} ${target.to ?? target.chat ?? ""}`.trim();
+    const rawTarget = String(target.name ?? target.to ?? target.chat ?? "").trim();
+    const to = c.chat_name
+      ? placeLabelOf(c.chat_name, c.chat_mode, c.in_thread)
+      : OPAQUE_ID_RE.test(rawTarget)
+        ? `${channelDisplayName(String(a.channel ?? ""))}会话（未收录群名）`
+        : `${a.channel ? `${channelDisplayName(String(a.channel))} ` : ""}${rawTarget}`.trim();
     lines.push(`【准备回啥】发到：${to}${a.as_identity === "user" ? "（用我的身份）" : ""}`);
   } else if (c.not_drafted) lines.push(`【准备回啥】这次没有稿：${c.not_drafted}。不替你发，你自己回。`);
   if (a.draft) lines.push(String(a.draft));
@@ -221,6 +322,7 @@ export function submitApproval(db: Db, spec: ApprovalSpec): number {
   let s = spec;
   let downgradeReason: string | undefined;
   if (s.kind === "send") {
+    s = humanizeSendApproval(db, s);
     // an empty draft or a system / error text is never a send card: a reminder with the context instead (#105)
     const bad = draftProblem(s.draft);
     if (bad) {
@@ -972,9 +1074,12 @@ function targetDescription(a: Row, row: OutboxRow): string {
   const ch = channelDisplayName(String(a.channel ?? row.channel ?? ""));
   const ctx = contextOf(a);
   const t = row.target ?? {};
+  const fallback = String(t.name ?? t.title ?? t.chat_id ?? t.chat ?? t.to ?? t.email ?? a.title ?? "指定会话").trim();
   const to = ctx.chat_name
-    ? `群「${clip(ctx.chat_name, 40)}」${ctx.in_thread ? "（话题内）" : ""}`
-    : String(t.name ?? t.title ?? t.chat_id ?? t.chat ?? t.to ?? t.email ?? a.title ?? "指定会话");
+    ? placeLabelOf(ctx.chat_name, ctx.chat_mode, ctx.in_thread)
+    : OPAQUE_ID_RE.test(fallback)
+      ? `${ch}会话`
+      : fallback;
   const idLabel = String(a.as_identity ?? row.as_identity) === "user" ? "用你的身份" : "用机器人身份";
   return `${ch} · ${to}（${idLabel}）`;
 }

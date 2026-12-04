@@ -1,233 +1,284 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   SegmentedControl,
   SelectField,
   SettingsSection,
   StatusPill,
+  Switch,
 } from '../../../components/ui.tsx'
-import { conn } from '../../../conn/client.ts'
-import { Icon } from '../../../lib/icons.tsx'
-import { DEFAULT_AGY_MODELS, type HarnessObj, type ModelsData } from './helpers.ts'
+import {
+  buildHarnessTierSaveDraft,
+  DEFAULT_THOUGHT_SEGMENTS,
+  describeTierDefault,
+  ensureModelChoices,
+  formatModelOptionLabel,
+  initTierDrafts,
+  THOUGHT_OPTIONS,
+  TIER_META,
+  TIER_ORDER,
+  type HarnessObj,
+  type ModelsData,
+  type ThoughtLevel,
+  type TierDraftMap,
+  type TierKey,
+  type TierThoughtValue,
+} from './helpers.ts'
 
 export function HarnessSection({
   liveHarness,
-  isAgyActive,
-  harnessKind,
-  setHarnessKind,
   saving,
   cfgBusy,
-  onReloadModels,
   onSaveHarness,
 }: {
   liveHarness: ModelsData['harness'] | undefined
-  isAgyActive: boolean
-  harnessKind: 'pi' | 'agy-acp'
-  setHarnessKind: (v: 'pi' | 'agy-acp') => void
   saving: boolean
   cfgBusy: boolean
-  onReloadModels: () => void
   onSaveHarness: (draft: HarnessObj) => void
 }) {
-  const [agyModel, setAgyModel] = useState('gemini-4-neon')
-  const [agyThought, setAgyThought] = useState<'low' | 'medium' | 'high' | 'xhigh'>('high')
-  const [agyTriageOn, setAgyTriageOn] = useState(true)
-  const [agyTriageModel, setAgyTriageModel] = useState('gemini-4-hydrogen-low')
-  const [agySandbox, setAgySandbox] = useState(true)
-  const [agyIsolateGlobal, setAgyIsolateGlobal] = useState(true)
-  const [agyRefreshing, setAgyRefreshing] = useState(false)
+  const [tiers, setTiers] = useState<TierDraftMap>(() => initTierDrafts(liveHarness))
+  const [defaultThought, setDefaultThought] = useState<ThoughtLevel>(
+    liveHarness?.thought_level ?? 'high',
+  )
+  const [triageViaHarness, setTriageViaHarness] = useState<boolean>(
+    liveHarness?.triage_via_harness ?? true,
+  )
 
+  const savedSignature = useMemo(
+    () =>
+      JSON.stringify({
+        model: liveHarness?.model ?? '',
+        thought: liveHarness?.thought_level ?? 'high',
+        triageOn: liveHarness?.triage_via_harness ?? true,
+        triageModel: liveHarness?.triage_model ?? '',
+        tiers: liveHarness?.tier_models ?? {},
+      }),
+    [
+      liveHarness?.model,
+      liveHarness?.thought_level,
+      liveHarness?.triage_via_harness,
+      liveHarness?.triage_model,
+      liveHarness?.tier_models,
+    ],
+  )
+
+  // Only resync local form drafts when persisted harness values actually change,
+  // so clicking "刷新底层模型" updates the model dropdown catalog without wiping unsaved edits.
   useEffect(() => {
     if (!liveHarness) return
-    setAgyModel(liveHarness.model || 'gemini-4-neon')
-    setAgyThought(liveHarness.thought_level || 'high')
-    setAgyTriageOn(liveHarness.triage_via_harness)
-    setAgyTriageModel(liveHarness.triage_model || 'gemini-4-hydrogen-low')
-    setAgySandbox(liveHarness.sandbox)
-    setAgyIsolateGlobal(!liveHarness.include_default_customizations)
-  }, [
-    liveHarness?.model,
-    liveHarness?.thought_level,
-    liveHarness?.triage_via_harness,
-    liveHarness?.triage_model,
-    liveHarness?.sandbox,
-    liveHarness?.include_default_customizations,
-  ])
+    setTiers(initTierDrafts(liveHarness))
+    setDefaultThought(liveHarness.thought_level || 'high')
+    setTriageViaHarness(liveHarness.triage_via_harness)
+  }, [savedSignature])
 
-  const refreshAgyStatus = async () => {
-    setAgyRefreshing(true)
-    try {
-      await conn.request('GET', '/api/v1/models', { query: { refresh: '1' } })
-      onReloadModels()
-    } finally {
-      setAgyRefreshing(false)
-    }
+  const modelChoices = useMemo(
+    () => ensureModelChoices(liveHarness?.agy_models, tiers),
+    [liveHarness?.agy_models, tiers],
+  )
+
+  const baseline = useMemo(
+    () =>
+      buildHarnessTierSaveDraft({
+        tiers: initTierDrafts(liveHarness),
+        defaultThought: liveHarness?.thought_level || 'high',
+        triageViaHarness: liveHarness?.triage_via_harness ?? true,
+      }),
+    [savedSignature],
+  )
+
+  const currentDraft = useMemo(
+    () =>
+      buildHarnessTierSaveDraft({
+        tiers,
+        defaultThought,
+        triageViaHarness,
+      }),
+    [tiers, defaultThought, triageViaHarness],
+  )
+
+  const hasChanges = JSON.stringify(baseline) !== JSON.stringify(currentDraft)
+  const isAgyActive = liveHarness?.kind === 'agy-acp'
+  const detectedCount = liveHarness?.agy_models?.length ?? 0
+
+  const updateTierModel = (tier: TierKey, nextModel: string) => {
+    setTiers((prev) => ({
+      ...prev,
+      [tier]: {
+        model: nextModel,
+        thought: nextModel ? prev[tier].thought : '',
+      },
+    }))
   }
 
-  const submitHarness = (targetKind: 'pi' | 'agy-acp') => {
-    onSaveHarness({
-      kind: targetKind,
-      model: agyModel.trim() || 'gemini-4-neon',
-      thought_level: agyThought,
-      triage_via_harness: agyTriageOn,
-      triage_model: agyTriageModel.trim() || 'gemini-4-hydrogen-low',
-      sandbox: agySandbox,
-      include_default_customizations: !agyIsolateGlobal,
-    })
+  const updateTierThought = (tier: TierKey, nextThought: TierThoughtValue) => {
+    setTiers((prev) => ({
+      ...prev,
+      [tier]: {
+        ...prev[tier],
+        thought: nextThought,
+      },
+    }))
   }
-
-  const modelChoices = liveHarness?.agy_models?.length ? liveHarness.agy_models : DEFAULT_AGY_MODELS
 
   return (
     <SettingsSection
-      title="主 Agent 运行引擎（Harness）"
-      description="通过官方 ACP 协议直接让原版 Antigravity (agy) 运行并复用你的订阅额度；UnTread 仅提供界面、MCP 工具桥接、记忆与审批闸门。"
+      title="各档位模型分配"
+      description="基于本机探测到的 Antigravity (agy) 可用模型，按任务场景为五档分别指定模型与思考深度；留空即跟随系统默认。"
       actions={
-        <button
-          type="button"
-          disabled={agyRefreshing}
-          onClick={() => void refreshAgyStatus()}
-          className="ut-btn-ghost px-2.5 py-1 text-xs inline-flex items-center gap-1"
-        >
-          <Icon name="refresh" size={11} className={agyRefreshing ? 'animate-spin' : ''} />
-          <span>{agyRefreshing ? '检测中…' : '检测本机 agy'}</span>
-        </button>
+        <div className="flex items-center gap-1.5 flex-wrap justify-end">
+          {liveHarness?.agy_available ? (
+            <StatusPill tone="ok" dot>
+              agy {liveHarness.agy_version || ''} · {detectedCount} 个可用模型
+            </StatusPill>
+          ) : (
+            <StatusPill tone="warn" dot>
+              未检测到本机 agy
+            </StatusPill>
+          )}
+          {liveHarness && !isAgyActive ? (
+            <StatusPill tone="neutral">当前：自定义端点 (Pi)</StatusPill>
+          ) : null}
+        </div>
       }
     >
-      <div className="p-4 flex flex-col gap-4" data-testid="harness-selector-card">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <SegmentedControl
-            value={harnessKind}
-            onChange={(v) => setHarnessKind(v as 'pi' | 'agy-acp')}
-            options={[
-              { value: 'agy-acp', label: 'Antigravity（agy 订阅）' },
-              { value: 'pi', label: '内置 Pi（API Key）' },
-            ]}
-          />
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {liveHarness?.agy_available ? (
-              <StatusPill tone="ok" dot>
-                agy {liveHarness.agy_version || ''} · 本机订阅就绪
-              </StatusPill>
-            ) : (
-              <StatusPill tone="warn" dot>
-                未检测到本机 agy
-              </StatusPill>
-            )}
-            <StatusPill tone={isAgyActive ? 'accent' : 'neutral'}>
-              当前生效：{isAgyActive ? 'Antigravity 订阅' : '内置 Pi'}
-            </StatusPill>
+      <div className="divide-y divide-[var(--border-subtle)]" data-testid="harness-selector-card">
+        {liveHarness && !liveHarness.agy_available ? (
+          <div className="px-4 py-3 bg-[var(--status-pending-bg)] text-xs text-[var(--status-warn)] leading-relaxed">
+            主节点宿主机暂未在 PATH 中找到 <code className="font-mono">agy</code>。请先安装 Antigravity CLI 并完成官方登录，再点击右上角「刷新底层模型」。
           </div>
+        ) : null}
+
+        {/* Column caption row on desktop */}
+        <div className="hidden md:flex md:items-center gap-3 px-4 py-2 bg-[var(--bg-subtle)]/45 text-[11.5px] font-medium text-[var(--ink-tertiary)]">
+          <span className="flex-1 min-w-0">档位与场景</span>
+          <span className="w-64 shrink-0">底层模型</span>
+          <span className="w-32 shrink-0">思考深度</span>
         </div>
 
-        {harnessKind === 'agy-acp' ? (
-          <div className="flex flex-col gap-3.5 pt-2 border-t border-[var(--border-subtle)]">
-            {!liveHarness?.agy_available ? (
-              <div className="px-3 py-2.5 rounded-[var(--r-inset)] bg-[var(--status-pending-bg)] border border-[var(--status-warn)]/25 text-xs text-[var(--status-warn)] leading-relaxed">
-                主节点宿主机未在 PATH 中找到 <code className="font-mono">agy</code>。请先安装 Antigravity CLI 并运行一次 <code className="font-mono">agy</code> 完成官方登录，再点右上角「检测本机 agy」。
+        {/* Five-tier mapping rows */}
+        {TIER_ORDER.map((tier) => {
+          const meta = TIER_META[tier]
+          const draft = tiers[tier]
+          const fallbackHint = describeTierDefault(tier, tiers, modelChoices)
+          return (
+            <div
+              key={tier}
+              data-testid={`tier-row-${tier}`}
+              className="px-4 py-3 flex flex-col md:flex-row md:items-center gap-2.5 md:gap-3"
+            >
+              <div className="min-w-0 md:flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm font-medium text-[var(--ink-primary)]">{meta.label}</span>
+                  <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] font-mono text-[11px] text-[var(--ink-tertiary)]">
+                    {meta.code}
+                  </span>
+                </div>
+                <div className="text-xs text-[var(--ink-secondary)] mt-0.5 leading-snug">
+                  {meta.desc}
+                </div>
               </div>
-            ) : null}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-medium text-[var(--ink-primary)]">主对话默认模型</label>
-                <SelectField value={agyModel} onChange={setAgyModel} ariaLabel="主对话默认模型">
+              <div data-testid={`tier-model-select-${tier}`} className="w-full md:w-64 shrink-0">
+                <SelectField
+                  value={draft.model}
+                  onChange={(v) => updateTierModel(tier, v)}
+                  ariaLabel={`${meta.label}模型`}
+                  className="w-full"
+                >
+                  <option value="">跟随默认（{fallbackHint}）</option>
                   {modelChoices.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name} ({m.id})
+                    <option key={m.id} value={m.id} title={m.id}>
+                      {formatModelOptionLabel(m, modelChoices)}
                     </option>
                   ))}
                 </SelectField>
               </div>
 
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-medium text-[var(--ink-primary)]">默认思考深度</label>
-                <SegmentedControl
-                  value={agyThought}
-                  onChange={(v) => setAgyThought(v as 'low' | 'medium' | 'high' | 'xhigh')}
-                  options={[
-                    { value: 'low', label: '低' },
-                    { value: 'medium', label: '中' },
-                    { value: 'high', label: '高' },
-                    { value: 'xhigh', label: '极高' },
-                  ]}
-                />
+              <div data-testid={`tier-thought-select-${tier}`} className="w-full md:w-32 shrink-0">
+                <SelectField
+                  value={draft.model ? draft.thought : ''}
+                  disabled={!draft.model}
+                  onChange={(v) => updateTierThought(tier, v as TierThoughtValue)}
+                  ariaLabel={`${meta.label}思考深度`}
+                  className="w-full"
+                >
+                  {!draft.model ? (
+                    <option value="">跟随默认</option>
+                  ) : (
+                    THOUGHT_OPTIONS.map((opt) => (
+                      <option key={opt.value || 'default'} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))
+                  )}
+                </SelectField>
               </div>
             </div>
+          )
+        })}
 
-            <div className="rounded-[var(--r-inset)] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/45 p-3 flex flex-col gap-2.5">
-              <div className="flex items-center justify-between gap-3 flex-wrap">
-                <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--ink-primary)] cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={agyTriageOn}
-                    onChange={(e) => setAgyTriageOn(e.target.checked)}
-                    className="accent-[var(--accent)]"
-                  />
-                  <span>高频分拣与后台轻任务也走 agy 订阅（推荐 Hydrogen）</span>
-                </label>
-                {agyTriageOn ? (
-                  <div className="w-56">
-                    <SelectField value={agyTriageModel} onChange={setAgyTriageModel} ariaLabel="分拣模型">
-                      <option value="gemini-4-hydrogen-low">Gemini 4 Hydrogen (Low · 推荐)</option>
-                      <option value="gemini-4-hydrogen-medium">Gemini 4 Hydrogen (Medium)</option>
-                      <option value="gemini-4-carbon-low">Gemini 4 Carbon (Low)</option>
-                    </SelectField>
-                  </div>
-                ) : null}
+        {/* Shared default thought level & warm triage toggle */}
+        <div className="px-4 py-3.5 bg-[var(--bg-subtle)]/30 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <div className="min-w-0">
+              <div className="text-[13px] font-medium text-[var(--ink-primary)]">默认思考深度</div>
+              <div className="text-xs text-[var(--ink-secondary)] mt-0.5">
+                未单独指定思考深度的档位会自动跟随该强度。
               </div>
-              <p className="text-xs text-[var(--ink-tertiary)] leading-relaxed">
-                开启后，飞书消息分拣、承诺检测与轻量整理会复用一个常驻的 <code className="font-mono">agy --input-format stream-json</code> 暖进程，零额外 API 账单。
-              </p>
             </div>
+            <SegmentedControl
+              size="xs"
+              value={defaultThought}
+              onChange={(v) => setDefaultThought(v)}
+              options={[...DEFAULT_THOUGHT_SEGMENTS]}
+            />
+          </div>
 
-            <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
-              <div className="flex items-center gap-4 flex-wrap text-xs text-[var(--ink-secondary)]">
-                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={agySandbox}
-                    onChange={(e) => setAgySandbox(e.target.checked)}
-                    className="accent-[var(--accent)]"
-                  />
-                  <span>启用终端沙箱（--sandbox）</span>
-                </label>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={agyIsolateGlobal}
-                    onChange={(e) => setAgyIsolateGlobal(e.target.checked)}
-                    className="accent-[var(--accent)]"
-                  />
-                  <span>隔离全局编程插件（保持纯粹陪伴人设）</span>
-                </label>
+          <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <div className="text-[13px] font-medium text-[var(--ink-primary)]">
+                高频分拣与后台轻任务走 agy 订阅
               </div>
-              <button
-                type="button"
-                data-testid="save-harness-btn"
-                disabled={saving || cfgBusy}
-                onClick={() => submitHarness('agy-acp')}
-                className="ut-btn-primary px-3.5 py-1.5 text-xs font-medium"
-              >
-                {saving ? '保存中…' : isAgyActive ? '保存 Antigravity 设置' : '启用 Antigravity 订阅'}
-              </button>
+              <div className="text-xs text-[var(--ink-secondary)] mt-0.5 leading-relaxed">
+                开启后，飞书消息分拣、承诺核查与轻量整理复用常驻 <code className="font-mono">agy</code> 暖进程（使用上方轻量档模型），零额外 API 费用。
+              </div>
             </div>
+            <Switch
+              checked={triageViaHarness}
+              onChange={setTriageViaHarness}
+              label="高频分拣与后台轻任务走 agy 订阅"
+              testId="triage-via-harness-switch"
+            />
           </div>
-        ) : (
-          <div className="flex items-center justify-between gap-3 flex-wrap pt-2 border-t border-[var(--border-subtle)] text-xs text-[var(--ink-secondary)]">
-            <span>内置 Pi 模式使用下方自定义的 API 供应商端点与四档模型映射。</span>
-            {isAgyActive ? (
-              <button
-                type="button"
-                data-testid="save-harness-btn"
-                disabled={saving || cfgBusy}
-                onClick={() => submitHarness('pi')}
-                className="ut-btn-sec px-3 py-1.5 text-xs font-medium"
-              >
-                {saving ? '切换中…' : '切回内置 Pi 模式'}
-              </button>
-            ) : null}
+        </div>
+
+        {/* Save footer */}
+        <div className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap bg-[var(--bg-surface)]">
+          <div className="text-xs text-[var(--ink-tertiary)] flex items-center gap-2">
+            {hasChanges ? (
+              <>
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />
+                <span className="text-[var(--ink-secondary)]">
+                  有未保存的档位调整；保存后将同步更新默认模型与分拣模型
+                </span>
+              </>
+            ) : (
+              <span>保存时自动同步五档映射，并将主对话写入默认模型、轻量档写入分拣模型</span>
+            )}
           </div>
-        )}
+          <button
+            type="button"
+            data-testid="save-harness-btn"
+            disabled={saving || cfgBusy}
+            onClick={() => onSaveHarness(currentDraft)}
+            className="ut-btn-primary px-3.5 py-1.5 text-xs font-medium shrink-0"
+          >
+            {saving
+              ? '保存中…'
+              : isAgyActive
+                ? '保存模型与档位'
+                : '启用 Antigravity 并保存档位'}
+          </button>
+        </div>
       </div>
     </SettingsSection>
   )

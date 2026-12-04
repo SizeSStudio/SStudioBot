@@ -28,7 +28,7 @@ const PANES: PaneDef[] = [
   { id: 'appearance', group: '客户端偏好', label: '外观与排版', keywords: '主题 浅色 深色 素瓷 寒山 字号 密度 发送键 预览 更新', icon: 'sun' },
   { id: 'shortcuts', group: '客户端偏好', label: '快捷键', keywords: '键盘 快捷键 command shortcut', icon: 'keyboard' },
   { id: 'connectors', group: '接入与能力', label: '接入源与通道插件', keywords: '飞书 feishu 微信 wechat 插件 邮箱 mail git 群聊 信息源 sources groups', icon: 'plug' },
-  { id: 'models', group: '接入与能力', label: '模型与供应商', keywords: '模型 model tier chat work light expert 预算 budget 供应商 endpoint', icon: 'cpu' },
+  { id: 'models', group: '接入与能力', label: '模型与档位', keywords: '模型 档位 model tier chat work light expert bulk agy 思考 深度 执行器 供应商 endpoint', icon: 'cpu' },
   { id: 'jobs', group: '接入与能力', label: '定时任务与整理', keywords: '定时 jobs cron dream 做梦 夜间整理 早报', icon: 'clock' },
   { id: 'memory', group: '接入与能力', label: '记忆库与审计', keywords: '记忆 memory wiki search 搜索 git diff 回滚', icon: 'book' },
   { id: 'secrets', group: '安全与主节点', label: '密钥管理', keywords: '密钥 secret api key token 只写', icon: 'key' },

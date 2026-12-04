@@ -68,6 +68,64 @@ test("parseAgyModelsOutput, splitAgyModel, and resolveAgyTierModel map models an
   useConfigDir(undefined);
 });
 
+test("#197 parseAgyModelsOutput handles single-tab real agy models output and keeps orchestrator variants", () => {
+  const tabSample = [
+    "Fetching available models...",
+    "id\tname",
+    "gemini-4-neon-high\tGemini 4 Neon (High)",
+    "gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)",
+    "gemini-4-neon-medium\tGemini 4 Neon (Medium)",
+    "gemini-4-neon-low\tGemini 4 Neon (Low)",
+    "gemini-4-carbon-medium\tGemini 4 Carbon (Medium)",
+    "gemini-4-carbon-high\tGemini 4 Carbon (High)",
+    "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)",
+    "gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
+    "gemini-pro-orchestrator\tOrchestrator (Carbon)",
+    "gemini-pro-orchestrator-argon\tOrchestrator (Argon)",
+    "\x1b[32mclaude-opus-5-5-high\x1b[0m\tClaude Opus 5.5 (High)",
+    "claude-sonnet-5-5-medium\t\tClaude Sonnet 5.5 (Medium)",
+  ].join("\n");
+
+  const parsed = parseAgyModelsOutput(tabSample);
+  assert.deepEqual(parsed, [
+    { id: "gemini-4-neon", name: "Gemini 4 Neon" },
+    { id: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+    { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
+    { id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+    { id: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)" },
+    { id: "gemini-pro-orchestrator-argon", name: "Orchestrator (Argon)" },
+    { id: "claude-opus-5-5", name: "Claude Opus 5.5" },
+    { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+  ]);
+
+  const h = tempHome("agy-five-tiers");
+  useConfigDir(h.config);
+  writeFileSync(
+    join(h.config, "models.yaml"),
+    [
+      "harness:",
+      "  kind: agy-acp",
+      "  model: gemini-pro-orchestrator-neon",
+      "  thought_level: medium",
+      "  triage_model: gemini-4-hydrogen-low",
+      "  tier_models:",
+      "    chat: gemini-pro-orchestrator-neon",
+      "    work: gemini-4-carbon-high",
+      "    light: gemini-4-hydrogen-low",
+      "    expert: claude-opus-5-5-xhigh",
+      "    bulk: gemini-pro-orchestrator-argon",
+    ].join("\n"),
+  );
+  loadAll();
+  const cfg = harnessConf();
+  assert.deepEqual(resolveAgyTierModel(cfg, "chat"), { model: "gemini-pro-orchestrator-neon", thought: "medium" });
+  assert.deepEqual(resolveAgyTierModel(cfg, "work"), { model: "gemini-4-carbon", thought: "high" });
+  assert.deepEqual(resolveAgyTierModel(cfg, "light"), { model: "gemini-4-hydrogen", thought: "low" });
+  assert.deepEqual(resolveAgyTierModel(cfg, "expert"), { model: "claude-opus-5-5", thought: "xhigh" });
+  assert.deepEqual(resolveAgyTierModel(cfg, "bulk"), { model: "gemini-pro-orchestrator-argon", thought: "medium" });
+  useConfigDir(undefined);
+});
+
 test("AgyAcpRunner bridges Hub MCP tools via mcp-shim, denies native host commands, and resumes sessions", async () => {
   const h = tempHome("agy-acp-fake");
   useConfigDir(h.config);

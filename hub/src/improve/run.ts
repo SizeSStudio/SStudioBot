@@ -97,6 +97,7 @@ export function improveDue(db: Db, job: ImproveJob, now = Date.now()): { due: bo
 
 // ── the evidence pack ───────────────────────────────────────────────────────────────────────────────────────────
 
+const TRIAGE_EXPECTED: Record<string, string> = { raise: "提醒或起草", no_draft: "不起草", ignore: "不提醒、不记事（我说是闲聊或不用跟进）", already_replied: "提醒没错，但我已经回过了，不该再催" };
 const clip = (s: unknown, n: number) => String(s ?? "").replace(/\s*\n\s*/g, " / ").slice(0, n);
 
 export function evidencePack(db: Db, blobs: string, since: number, now = Date.now()): { text: string; ids: Set<string> } {
@@ -112,7 +113,7 @@ export function evidencePack(db: Db, blobs: string, since: number, now = Date.no
     const meta = JSON.parse(String(c.meta_json ?? "{}")) as Record<string, unknown>;
     const inp = getBlob(blobs, String(c.input_ref))?.toString("utf8") ?? "";
     return c.kind === "triage"
-      ? `- [c${c.id}] 分拣：当时判 ${meta.was ?? "?"}，应该 ${c.expected === "raise" ? "提醒或起草" : "不起草"}${meta.missed ? "（漏了：之后我自己在群里说话了）" : ""}\n  ${clip(inp.split("新消息：")[1] ?? inp, 260)}`
+      ? `- [c${c.id}] 分拣：当时判 ${meta.was ?? "?"}，应该 ${TRIAGE_EXPECTED[String(c.expected)] ?? "不起草"}${meta.missed ? "（漏了：之后我自己在群里说话了）" : ""}${meta.quote ? `（我说：${clip(meta.quote, 80)}）` : ""}\n  ${clip(inp.split("新消息：")[1] ?? inp, 260)}`
       : `- [c${c.id}] 起草：我${meta.self ? "自己回的" : "最终发出的"}是「${clip(c.expected, 260)}」`;
   }).join("\n"));
   const sigs = db.all<Row>("SELECT id, kind, value_json FROM signals WHERE ts >= ? AND src = 'owner' ORDER BY id DESC LIMIT 40", since);
@@ -206,7 +207,9 @@ export async function replay(db: Db, blobs: string, llm: Llm, p: Draft, runId: s
       const a = await classifyOne(llm, oldSys, inp, id()), b = await classifyOne(llm, newSys, inp, id());
       if (!a || !b) continue;
       s.n++;
-      const miss = (x: string) => c.expected === "raise" && !RAISED.includes(x), over = (x: string) => c.expected === "no_draft" && x === "draft";
+      // ignore (#161): he said it was chit-chat, so raising it at all is one too many; already_replied isn't scored
+      const miss = (x: string) => c.expected === "raise" && !RAISED.includes(x);
+      const over = (x: string) => (c.expected === "no_draft" && x === "draft") || (c.expected === "ignore" && RAISED.includes(x));
       if (miss(a)) s.old_miss++; if (miss(b)) s.new_miss++;
       if (over(a)) s.old_over++; if (over(b)) s.new_over++;
       if (a !== b) s.changed.push(`c${c.id}: ${a}→${b}`);

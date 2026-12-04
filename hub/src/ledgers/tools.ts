@@ -28,6 +28,10 @@ import {
   listSelfText, profileForm, readSelfText, restoreSelfPage, rollbackProfile, saveProfileForm, selfHistoryText, writeSelfPage,
 } from "./self.ts";
 import { suggest } from "./suggest.ts";
+import { LEVELS } from "./events.ts";
+import { familyIds } from "./matters.ts";
+import { attachMatters, closeMatter, detachMatter, eventAction, mergeMatters, moveEvent, renameMatter, undoOp, type Actor } from "./matter-ops.ts";
+import { VERDICTS, recordCorrection, withdrawCorrection, type Verdict } from "../improve/corrections.ts";
 
 const access = (ctx: ToolCtx) => colAccess(ctx.col, ctx.lane);
 /** the refusal for owner-level work outside a whole turn, as the tool's answer */
@@ -171,6 +175,118 @@ export function registerLedgerTools() {
         srcLines,
         `- ${obsLine}`,
       ].join("\n");
+    },
+  });
+
+  // #161: fixing the ledger from what he just said, instead of sending him to the client. Every change is a matter_op
+  // (undoable with op_undo); a correction of triage also teaches it (improve/corrections.ts). Owner turns only; outside
+  // a whole turn (a shared place) personal events and matters are left alone, as events_query hides them there.
+  const err = (e: unknown) => String((e as Error)?.message ?? e).slice(0, 200);
+  const actorOf = (ctx: ToolCtx, why: string): Actor => ({ by: ctx.src, why });
+  const learnedLine = (r: { signal: number; cases: number; learned: number | null }) =>
+    `\n已记成分拣纠错：信号 #${r.signal}${r.cases ? `，回放样本 ${r.cases} 条` : ""}${r.learned ? `，规则 #${r.learned}（下一批分拣就用，我可以在「学到的」里否掉）` : ""}`;
+
+  registerTool({
+    name: "event_resolve", level: "L1", readOnly: false, cols: { typed: true, system: false, others: false },
+    description: "按我刚说的改事件（events_query 里的 #id，可一次几条）：state done（我已经回了 / 办了）、dropped（误报、闲聊、不用跟进）；level 改级别；matter_id 换挂到别的事，null 摘下来。why 写我的原话。每条改动都有操作号，可以用 op_undo 撤销，回复里把操作号告诉我。我是在纠正分拣（「这个我回了」「这是闲聊」）时 learn 保持 true，会记成纠错样本和一条分拣规则；rule 可写一句从我的话里提炼的通用规则（写行为，不写人名以外的私事）。事情本身办完了、不是系统判错时 learn=false。",
+    schema: z.object({
+      event_ids: z.array(z.number().int().positive()).min(1).max(20),
+      state: z.enum(["done", "dropped", "open", "seen"]).optional(),
+      level: z.enum(LEVELS).optional(),
+      matter_id: z.number().int().positive().nullable().optional().describe("换挂到这件事；null 摘下来"),
+      why: z.string().min(1).max(500).describe("我的原话"),
+      verdict: z.enum(VERDICTS).optional().describe("ignore 不该提 / already_replied 我回过了 / wrong_level / wrong_matter；不填按 state 推"),
+      rule: z.string().max(300).optional(),
+      learn: z.boolean().default(true),
+    }),
+    async exec(a, ctx) {
+      if (a.state === undefined && a.level === undefined && a.matter_id === undefined) return "error: 至少要给 state、level 或 matter_id 之一";
+      const whole = access(ctx) === "whole", by = actorOf(ctx, a.why);
+      const ops: number[] = [], done: number[] = [], lines: string[] = [];
+      for (const id of [...new Set(a.event_ids)]) {
+        const e = one("SELECT id, domain FROM events WHERE id=?", id);
+        if (!e) { lines.push(`- #${id}：没有这个事件`); continue; }
+        if (!whole && e.domain === "personal") { lines.push(`- #${id}：私事，在我的私聊或客户端里改`); continue; }
+        const mine: number[] = [];
+        try {
+          if (a.state || a.level) mine.push(eventAction(id, { state: a.state, level: a.level }, by));
+          if (a.matter_id !== undefined) mine.push(moveEvent(id, a.matter_id, by));
+        } catch (x) { lines.push(`- #${id}：${err(x)}`); }
+        if (mine.length) {
+          ops.push(...mine); done.push(id);
+          const now = one("SELECT state, level, matter_id FROM events WHERE id=?", id)!;
+          lines.push(`- #${id} → ${now.state} / ${LEVEL_ZH[now.level] ?? now.level}${now.matter_id ? ` / 事#${now.matter_id}` : ""}（操作 ${mine.map((o) => `#${o}`).join("、")}）`);
+        }
+      }
+      let tail = "";
+      const verdict: Verdict | undefined = a.verdict ?? (a.state === "dropped" ? "ignore" : a.state === "done" ? "already_replied"
+        : a.matter_id !== undefined ? "wrong_matter" : a.level ? "wrong_level" : undefined);
+      if (a.learn && verdict && done.length) {
+        try { tail = learnedLine(recordCorrection(ctx.db, ctx.h.blobs, { verdict, eventIds: done, quote: a.why, rule: a.rule, opIds: ops, runId: ctx.run_id })); }
+        catch (x) { tail = `\n（纠错没记上：${err(x)}）`; }
+      }
+      return `${done.length ? `改好了 ${done.length} 条，可以撤销（op_undo）：` : "没有改动："}\n${lines.join("\n")}${tail}`;
+    },
+  });
+
+  registerTool({
+    name: "matter_update", level: "L1", readOnly: false, cols: { typed: true, system: false, others: false },
+    description: "按我刚说的整理一件事：close 收掉（status done 办完 / dropped 放下，dropped 连带关掉还开着的事件，同类以后不再自动建）；merge 把它并进 target；attach 挂到主线 target 下；detach 从主线拆出来；rename 改名 title。why 写我的原话。有操作号，可以用 op_undo 撤销，告诉我操作号。我说这件事是误立的（「这是闲聊，不是要跟进的事」）时用 close + dropped，learn 保持 true，会记成分拣纠错；rule 同 event_resolve。",
+    schema: z.object({
+      action: z.enum(["close", "merge", "attach", "detach", "rename"]),
+      matter_id: z.number().int().positive(),
+      status: z.enum(["done", "dropped"]).optional().describe("close 用"),
+      target: z.number().int().positive().optional().describe("merge 并进它 / attach 挂到它下面"),
+      title: z.string().max(60).optional().describe("rename 用"),
+      why: z.string().min(1).max(500).describe("我的原话"),
+      rule: z.string().max(300).optional(),
+      learn: z.boolean().default(true),
+    }),
+    async exec(a, ctx) {
+      const whole = access(ctx) === "whole", by = actorOf(ctx, a.why);
+      const m = one("SELECT id, title, domain FROM matters WHERE id=?", a.matter_id);
+      if (!m) return `error: 没有事 #${a.matter_id}`;
+      const t = a.target ? one("SELECT id, domain FROM matters WHERE id=?", a.target) : undefined;
+      if (!whole && (m.domain === "personal" || t?.domain === "personal")) return "error: 私事在我的私聊或客户端里整理";
+      // the events it held, taken before close moves them, for the lesson
+      const evIds = a.action === "close" && a.status === "dropped"
+        ? (() => { const f = familyIds(Number(m.id)); return f.length ? ctx.db.all<{ id: number }>(`SELECT id FROM events WHERE matter_id IN (${f.map(() => "?").join(",")}) ORDER BY ts LIMIT 20`, ...f).map((r) => Number(r.id)) : []; })()
+        : [];
+      let op = 0;
+      try {
+        switch (a.action) {
+          case "close": if (!a.status) return "error: close 要带 status（done 或 dropped）"; op = closeMatter(Number(m.id), a.status, by); break;
+          case "merge": if (!a.target) return "error: merge 要带 target"; op = mergeMatters([Number(m.id)], a.target, by); break;
+          case "attach": if (!a.target) return "error: attach 要带 target"; op = attachMatters([Number(m.id)], a.target, by); break;
+          case "detach": op = detachMatter(Number(m.id), by); break;
+          case "rename": if (!a.title?.trim()) return "error: rename 要带 title"; op = renameMatter(Number(m.id), a.title, by); break;
+        }
+      } catch (x) { return `error: ${err(x)}`; }
+      const after = one("SELECT status, title, parent_id, merged_into FROM matters WHERE id=?", m.id);
+      let tail = "";
+      if (a.learn && a.action === "close" && a.status === "dropped") {
+        try { tail = learnedLine(recordCorrection(ctx.db, ctx.h.blobs, { verdict: "ignore", eventIds: evIds, matterId: Number(m.id), quote: a.why, rule: a.rule, opIds: [op], runId: ctx.run_id })); }
+        catch (x) { tail = `\n（纠错没记上：${err(x)}）`; }
+      }
+      return `好了：事 #${m.id}「${after?.title ?? m.title}」${after?.status ? ` → ${after.status}` : ""}${after?.merged_into ? `（并进 #${after.merged_into}）` : after?.parent_id ? `（在 #${after.parent_id} 下）` : ""}，操作 #${op}，可以用 op_undo 撤销。${tail}`;
+    },
+  });
+
+  registerTool({
+    name: "op_undo", level: "L1", readOnly: false, cols: { typed: true, system: false, others: false },
+    description: "撤销一次事 / 事件的改动（event_resolve、matter_update 回复里的操作号，或客户端改动记录里的）。我说「改错了」「撤回刚才那个」时用。那次改动带来的分拣纠错规则会一起否掉。后面有操作动过同样的事时会被拒，先撤后面的。",
+    schema: z.object({ op_id: z.number().int().positive(), why: z.string().max(300).optional() }),
+    async exec(a, ctx) {
+      const o = one("SELECT id, summary, touches_json, undone_at FROM matter_ops WHERE id=?", a.op_id);
+      if (!o) return `error: 没有操作 #${a.op_id}`;
+      if (o.undone_at) return `error: 操作 #${a.op_id} 已经撤销过了`;
+      if (access(ctx) !== "whole") {
+        const ids = (JSON.parse(String(o.touches_json ?? "[]")) as string[]).filter((t) => /^m\d+$/.test(t)).map((t) => Number(t.slice(1)));
+        if (ids.length && one(`SELECT 1 FROM matters WHERE domain='personal' AND id IN (${ids.map(() => "?").join(",")})`, ...ids)) return "error: 动过私事的操作在我的私聊或客户端里撤";
+      }
+      try { undoOp(a.op_id, ctx.src); } catch (x) { return `error: ${err(x)}`; }
+      const w = withdrawCorrection(ctx.db, a.op_id, { by: ctx.src, agentHome: ctx.h.agentHome });
+      return `撤销了操作 #${a.op_id}：${o.summary ?? ""}${w.vetoed || w.cases ? `\n它带来的分拣纠错一起撤了（规则 ${w.vetoed} 条，样本 ${w.cases} 条）` : ""}`;
     },
   });
 

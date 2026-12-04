@@ -22,7 +22,7 @@ export const sideName = pick({ drain: "耗", nourish: "养" });
 export const suggestionStatus = pick({ new: "新", acted: "去做了", dismissed: "不要了", expired: "过了" });
 export const dismissalKind = pick({ suggestion: "建议", outlook_item: "前瞻", tidy: "整理", self_candidate: "看法候选", proposal: "提案", learned: "学到的" });
 export const dismissalStatus = pick({ active: "不再提", reraised: "又提了一次", final: "不再提（定了）", lifted: "恢复了" });
-export const learnedKind = pick({ insight: "体会", style: "说话方式", reminder_pref: "提醒习惯", example: "例子", memory_edit: "记忆改动" });
+export const learnedKind = pick({ insight: "体会", style: "说话方式", reminder_pref: "提醒习惯", example: "例子", memory_edit: "记忆改动", triage_rule: "分拣纠错" });
 export const learnedStatus = pick({ live: "在用", vetoed: "否掉了", superseded: "被新的换掉" });
 export const proposalStatus = pick({
   proposed: "等批", held: "先挂着（对不上）", approved: "批了", live: "上线中", kept: "留下了", rolled_back: "回滚了", rejected: "拒了",

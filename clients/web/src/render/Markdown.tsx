@@ -110,7 +110,8 @@ function renderBlock(n: MdNode, i: number, ask: AskLink): ReactNode {
         </p>
       )
     case 'pre':
-      return <CodeBlock key={i} text={n.text} lang={n.lang} open={n.open} />
+      // fenced code ends with a newline; drawn as-is it adds an empty last line to every block
+      return <CodeBlock key={i} text={n.text.replace(/\n+$/, '')} lang={n.lang} open={n.open} />
     case 'quote':
       return (
         <blockquote

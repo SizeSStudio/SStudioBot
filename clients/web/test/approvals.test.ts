@@ -15,6 +15,9 @@ import {
   isRetainedApproval,
   parseApprovalView,
   resetDismissedDeliveriesForTest,
+  awaitingAuthLines,
+  knownSendAsMeBlock,
+  sendsAsMe,
 } from '../src/lib/approvals.ts'
 
 const webSrc = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src')
@@ -230,6 +233,10 @@ test('ApprovalCard, WorkView, ChatView, and lib/approvals enforce render safety,
     'retry-send-',
     'copy-approved-',
     'dismiss-delivery-',
+    'send-condition-',
+    'approve-note-',
+    'delivery-await-auth-',
+    'delivery-fix-',
   ]) {
     assert.ok(cardSrc.includes(hook), `ApprovalCard.tsx missing ${hook}`)
   }
@@ -265,4 +272,41 @@ test('ApprovalCard, WorkView, ChatView, and lib/approvals enforce render safety,
     chatSrc.indexOf("it.name === 'approval_delivery_failed'") + 1200,
   )
   assert.equal(/<img[\s>]/.test(deliveryNoticeSlice), false, 'delivery failed notice branch must not render <img>')
+})
+
+test('S3 发送条件: knownSendAsMeBlock only blocks cards sent as me via feishu, on the hub verdict or connector status', () => {
+  const ready = { lark_cli_installed: true, lark_user_ready: true }
+  const notAuthed = { lark_cli_installed: true, lark_user_ready: false }
+  const noCli = { lark_cli_installed: false, lark_user_ready: false }
+
+  assert.equal(sendsAsMe(mkApproval()), true)
+  assert.equal(sendsAsMe(mkApproval({ as_identity: 'bot' })), false)
+  assert.equal(sendsAsMe(mkApproval({ channel: 'mail' })), false)
+  assert.equal(sendsAsMe(mkApproval({ kind: 'plan' })), false)
+
+  // nothing known: unknown status (older hub, failed read) never blocks
+  assert.equal(knownSendAsMeBlock(null, []), null)
+  assert.equal(knownSendAsMeBlock(ready, []), null)
+  assert.deepEqual(knownSendAsMeBlock(notAuthed, []), { reason_code: 'user_auth_missing', title: '飞书个人身份未授权', action_hint: 'settings:connectors' })
+  assert.equal(knownSendAsMeBlock(noCli, [])?.reason_code, 'lark_cli_missing')
+
+  // another approved card parked on a personal-identity code is the hub's own verdict: it wins, newest first
+  const parked = (id: string, code: string, ts: number) => mkApproval({
+    id, status: 'approved', delivery: { status: 'awaiting_auth', error: `awaiting_auth:${code}: x`, ts, reason: null, reason_code: code, action_hint: 'settings:connectors', retryable: true },
+  })
+  assert.equal(knownSendAsMeBlock(ready, [parked('1', 'user_auth_missing', 10), parked('2', 'user_auth_expired', 20)])?.reason_code, 'user_auth_expired')
+  // a parked card with an unknown code, or a bot card, or a failed one, says nothing about the personal identity
+  assert.equal(knownSendAsMeBlock(ready, [parked('3', 'something_else', 30)]), null)
+  assert.equal(knownSendAsMeBlock(ready, [{ ...parked('4', 'user_auth_missing', 40), as_identity: 'bot' }]), null)
+  assert.equal(knownSendAsMeBlock(ready, [mkApproval({ id: '5', status: 'approved', delivery: { status: 'failed', error: 'boom', ts: 1 } })]), null)
+})
+
+test('S3 等授权: awaitingAuthLines never words a parked card as a failure and keeps the hub reason', () => {
+  const withReason = awaitingAuthLines({ status: 'awaiting_auth', error: 'awaiting_auth:user_auth_missing: x', ts: 1, reason: '飞书个人身份未授权，授权后自动发出', reason_code: 'user_auth_missing' })
+  assert.equal(withReason.title, '等授权，授权后自动发出')
+  assert.equal(withReason.reason, '飞书个人身份未授权，授权后自动发出')
+  assert.equal(/失败/.test(withReason.title), false)
+  // older hub: no reason, the code still reads
+  assert.equal(awaitingAuthLines({ status: 'awaiting_auth', error: null, ts: 1, reason_code: 'user_auth_expired' }).reason, '飞书个人身份授权已过期')
+  assert.equal(awaitingAuthLines({ status: 'awaiting_auth', error: null, ts: 1 }).reason, null)
 })

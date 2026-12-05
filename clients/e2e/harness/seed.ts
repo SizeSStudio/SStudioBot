@@ -140,3 +140,21 @@ export async function seedAgyHarness(hub: Hub): Promise<string[]> {
   if (!r.available) throw new Error('the fake agy was not detected')
   return r.models as string[]
 }
+
+/**
+ * Whether sending as me is authorised, as the hub's connector status reads it (a stand-in lark-cli in the harness;
+ * default ready). `cli: false`: no lark-cli on the hub at all.
+ */
+export async function setFeishuUser(hub: Hub, ready: boolean, opts: { cli?: boolean } = {}): Promise<void> {
+  await hub.ctl('feishu_user', { ready, cli: opts.cli ?? true })
+}
+
+/** A feishu channel where an approved card whose text matches `fail` (regex source) fails for good; others go out. */
+export async function setFeishuFlaky(hub: Hub, fail: string): Promise<void> {
+  await hub.ctl('feishu_flaky', { fail })
+}
+
+/** The outbox status behind an approval (null before it is approved). */
+export async function deliveryOf(hub: Hub, approval: number): Promise<{ status: string; error: string | null } | null> {
+  return ((await hub.ctl('delivery', { approval })).delivery ?? null) as { status: string; error: string | null } | null
+}

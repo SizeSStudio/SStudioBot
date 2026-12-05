@@ -40,7 +40,7 @@ import { loadAll, useConfigDir } from "../hub/src/config/load.ts";
 import { refreshKnown } from "../hub/src/tools/redact.ts";
 import { setAdminSink } from "../hub/src/notify.ts";
 import { refreshAgyDetection } from "../hub/src/runner/agy-acp.ts";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const { h, db } = await ambientHome("clients-e2e", { "people.yaml": "owner:\n  name: 小测\n  ids:\n    github: demo-owner\n" });
@@ -266,7 +266,7 @@ async function control(c: Ctl): Promise<object> {
       api.pump.kick();
       return {};
     case "quit": await quit(); return {};
-    default: return { error: `unknown ${c.cmd}` };
+    default: return (await s3Control(c)) ?? { error: `unknown ${c.cmd}` };
   }
 }
 
@@ -288,3 +288,59 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   chain = chain.then(async () => { try { say({ id: c.id, ...(await control(c)) }); } catch (e) { say({ id: c.id, error: String((e as Error).message) }); } });
 }).on("close", () => void quit());
 say({ ready: true, port });
+
+// ── S3 外发卡可信 (clients/e2e/tests/e3-*): the personal identity and failing sends, all fictional ───────────────
+// GET /api/v1/connectors/feishu/status asks lark-cli; here it is a stand-in script (UT_LARK_CLI) that answers
+// `--version` and `auth status` from a file, so the harness never runs a real lark-cli and a scene can say whether
+// sending as me is authorised. Set before the first command is read (this runs right after the ready line).
+const fakeLarkDir = join(h.root, "fake-lark-cli"); // inside the throwaway home
+mkdirSync(fakeLarkDir, { recursive: true });
+const fakeLarkState = join(fakeLarkDir, "auth-status.json");
+const fakeLarkBin = join(fakeLarkDir, "lark-cli");
+const larkStatus = (ready: boolean) => JSON.stringify({
+  identities: { bot: { status: "ready" }, ...(ready ? { user: { status: "ready", userName: "小测" } } : {}) },
+});
+writeFileSync(fakeLarkState, larkStatus(true));
+writeFileSync(fakeLarkBin, [
+  "#!/bin/sh",
+  "# clients/e2e stand-in for lark-cli: answers only --version and auth status; sends nothing anywhere",
+  'case "$1 $2" in',
+  '  "--version "*) echo "lark-cli 0.0.0-e2e" ;;',
+  `  "auth status") cat '${fakeLarkState.replace(/'/g, "'\\''")}' ;;`,
+  '  *) echo "fake lark-cli: $1 $2 not supported" >&2; exit 1 ;;',
+  "esac",
+  "",
+].join("\n"), { mode: 0o755 });
+process.env.UT_LARK_CLI = fakeLarkBin;
+
+/** feishu channels for the batch scenes: a send whose text matches `fail` fails for good (retry: false). */
+function flakyFeishu(fail: RegExp | null) {
+  unregisterChannel("feishu");
+  registerChannel({
+    id: "feishu", caps: { cards: true },
+    async send(o) {
+      if (fail && fail.test(o.payload)) return { ok: false, error: "演示：飞书接口返回 500", retry: false };
+      return { ok: true, msg_id: `om_demo_sent_${o.id}` };
+    },
+  });
+}
+
+async function s3Control(c: Ctl): Promise<object | null> {
+  switch (c.cmd) {
+    /** sending as me: `ready` (default true) whether the personal identity is authorised; `cli: false` no lark-cli */
+    case "feishu_user": {
+      const ready = c.ready !== false, cli = c.cli !== false;
+      writeFileSync(fakeLarkState, larkStatus(ready));
+      process.env.UT_LARK_CLI = cli ? fakeLarkBin : join(fakeLarkDir, "missing-lark-cli");
+      return { ready, cli };
+    }
+    /** approved send cards whose text matches `fail` (a regex source) fail for good; the rest go out */
+    case "feishu_flaky": flakyFeishu(c.fail ? new RegExp(String(c.fail)) : null); return { fail: c.fail ?? null };
+    /** the outbox status of an approval's row (what the card's delivery line reads) */
+    case "delivery": {
+      const r = db.one<{ status: string; error: string | null }>("SELECT status, error FROM outbox WHERE approval_id = ?", Number(c.approval));
+      return { delivery: r ?? null };
+    }
+    default: return null;
+  }
+}

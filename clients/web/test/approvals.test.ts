@@ -16,7 +16,11 @@ import {
   parseApprovalView,
   resetDismissedDeliveriesForTest,
   awaitingAuthLines,
+  deliveryBatchIds,
+  deliveryBatchLine,
+  deliveryBatchSig,
   knownSendAsMeBlock,
+  retryStuckReceipt,
   sendsAsMe,
 } from '../src/lib/approvals.ts'
 
@@ -309,4 +313,50 @@ test('S3 等授权: awaitingAuthLines never words a parked card as a failure and
   // older hub: no reason, the code still reads
   assert.equal(awaitingAuthLines({ status: 'awaiting_auth', error: null, ts: 1, reason_code: 'user_auth_expired' }).reason, '飞书个人身份授权已过期')
   assert.equal(awaitingAuthLines({ status: 'awaiting_auth', error: null, ts: 1 }).reason, null)
+})
+
+test('S3 批次: deliveryBatchIds takes approved sends with an outbox row, never pending ones, minus what I put away', () => {
+  const sent = mkApproval({ id: '3', status: 'approved', delivery: { status: 'sent', error: null, ts: 5 } })
+  const failed = mkApproval({ id: '12', status: 'approved', delivery: { status: 'failed', error: 'boom', ts: 6 } })
+  const parked = mkApproval({ id: '7', status: 'approved', delivery: { status: 'awaiting_auth', error: null, ts: 7 } })
+  const pending = mkApproval({ id: '20' })
+  const approvedNoRow = mkApproval({ id: '21', status: 'approved' })
+  const plan = mkApproval({ id: '22', kind: 'plan', status: 'approved', delivery: { status: 'failed', error: 'x', ts: 1 } })
+  const all = [failed, pending, sent, parked, approvedNoRow, plan]
+  assert.deepEqual(deliveryBatchIds(all, {}), ['3', '7', '12'])
+  // a problem I put away (same delivery signature) leaves the batch; a new delivery state brings it back
+  assert.deepEqual(deliveryBatchIds(all, { '12': deliveryDismissSig(failed) }), ['3', '7'])
+  assert.deepEqual(deliveryBatchIds(all, { '12': 'failed:1' }), ['3', '7', '12'])
+  // sent cards can't be put away (only alert states are dismissable)
+  assert.deepEqual(deliveryBatchIds([sent], { '3': deliveryDismissSig(sent) }), ['3'])
+  // at most 200, the newest
+  const many = Array.from({ length: 205 }, (_, i) => mkApproval({ id: String(i + 1), status: 'approved', delivery: { status: 'sent', error: null, ts: i } }))
+  const ids = deliveryBatchIds(many, {})
+  assert.equal(ids.length, 200)
+  assert.equal(ids[0], '6')
+
+  const sig1 = deliveryBatchSig(all, ['3', '12'])
+  const sig2 = deliveryBatchSig([sent, { ...failed, delivery: { status: 'queued', error: null, ts: 9 } }], ['3', '12'])
+  assert.notEqual(sig1, sig2)
+})
+
+test('S3 批次: one line, and the 全部重试 receipt is never silent', () => {
+  assert.equal(deliveryBatchLine({ sent: 1, in_flight: 0, stuck: 2, retryable: 2, reasons: [] }), '已发 1，卡住 2')
+  assert.equal(deliveryBatchLine({ sent: 0, in_flight: 1, stuck: 1, retryable: 1, reasons: [] }), '已发 0，卡住 1，在发 1')
+  assert.equal(retryStuckReceipt({ ok: true, retried: ['1', '2'], skipped: [] }), '已重新排队 2 张，正在发出')
+  assert.equal(
+    retryStuckReceipt({ ok: true, retried: ['1'], skipped: [{ id: '2', error: '回执不明，可能已发出，不重试' }, { id: '3', error: '回执不明，可能已发出，不重试' }] }),
+    '已重新排队 1 张，正在发出；跳过 2 张（回执不明，可能已发出，不重试）',
+  )
+  assert.equal(retryStuckReceipt({ ok: true, retried: [], skipped: [] }), '这批没有可以重试的卡')
+  assert.equal(retryStuckReceipt({ ok: false, error: 'offline' }), '全部重试没成功：offline')
+})
+
+test('S3 全部重试 approves nothing: the bar only calls retry-stuck, and the action posts ids only', () => {
+  const bar = readFileSync(path.join(webSrc, 'components/DeliveryBatchBar.tsx'), 'utf8')
+  assert.equal(/actions\.decide|\/decide/.test(bar), false, 'the batch bar must never decide a card')
+  for (const id of ['delivery-batch', 'delivery-batch-line', 'delivery-batch-reasons', 'retry-stuck', 'retry-stuck-receipt']) {
+    assert.ok(bar.includes(`"${id}"`), `DeliveryBatchBar.tsx missing ${id}`)
+  }
+  assert.equal(/dangerouslySetInnerHTML|<a[\s>]|<img[\s>]/.test(bar), false)
 })

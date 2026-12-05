@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Approval } from '../../../../../protocol/api/entities.ts'
 import { ApprovalCard } from '../../components/ApprovalCard.tsx'
+import { DeliveryBatchBar } from '../../components/DeliveryBatchBar.tsx'
 import { WaitingItemRow } from '../../components/WaitingItemRow.tsx'
 import { store } from '../../conn/client.ts'
 import { useWaiting, waitingSummary } from '../../lib/waiting.ts'
@@ -30,7 +31,8 @@ export function PendingApprovalDock({
 
   if (empty) return null
 
-  const hasProblem = byKind.delivery > 0
+  // a card waiting for authorisation goes out by itself once authorised: it waits on me, but isn't a failure (S3)
+  const hasProblem = items.some((it) => it.kind === 'delivery' && it.approval.delivery?.status !== 'awaiting_auth')
   const tone = hasProblem
     ? {
         box: 'border-[var(--status-danger)]/35 bg-[var(--status-danger-bg)]/85',
@@ -78,6 +80,10 @@ export function PendingApprovalDock({
         >
           {tone.btn}
         </button>
+      </div>
+      {/* approved sends that didn't go out: one line and 全部重试, without opening the list (S3) */}
+      <div className="px-3 pb-2 empty:hidden">
+        <DeliveryBatchBar compact />
       </div>
       {open ? (
         <div

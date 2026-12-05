@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import type { Approval } from '../../../../../protocol/api/entities.ts'
 import type { Rec } from '../../../../shared/src/store/store.ts'
 import { ApprovalCard } from '../../components/ApprovalCard.tsx'
+import { DeliveryBatchBar } from '../../components/DeliveryBatchBar.tsx'
 import { WaitingItemRow } from '../../components/WaitingItemRow.tsx'
 import { store } from '../../conn/client.ts'
 import { useFlipList } from '../../lib/motion.ts'
@@ -46,6 +47,7 @@ export function ApprovalsTab({
           </button>
         ) : null}
       </div>
+      <DeliveryBatchBar />
       {dismissStorageWarning ? (
         <div className="px-3 py-2 rounded-[var(--r-inset)] border border-[var(--status-warn)]/30 bg-[var(--status-pending-bg)] text-xs text-[var(--status-warn)]">
           {dismissStorageWarning}

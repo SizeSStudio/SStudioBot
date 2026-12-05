@@ -108,8 +108,14 @@ export function buildWaiting({ approvals, tasks = [], matters = [], dismissed = 
   inFlight.sort((x, y) => y.ts - x.ts)
 
   const byKind: Record<WaitingKind, number> = { delivery: 0, approval: 0, task: 0, matter: 0 }
-  for (const it of items) byKind[it.kind]++
+  // a task's question or permission card is the task asking me, so the summary says so instead of 「张待批」
+  for (const it of items) byKind[it.kind === 'approval' && isTaskCard(it.approval) ? 'task' : it.kind]++
   return { items, count: items.length, byKind, inFlight }
+}
+
+/** A card a running task raised (ask / glance): counted with the tasks in the summary, still listed as its card. */
+export function isTaskCard(a: Approval | undefined): boolean {
+  return a != null && a.task_id != null && (a.kind === 'ask' || a.kind === 'glance')
 }
 
 /** The one number (for badges). */

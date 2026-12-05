@@ -2,6 +2,14 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 一批外发卡一句「已发 N，卡住 M」和「全部重试」（S3 客户端，2026-12-05）
+更新 §底3.3（批次汇总一条下加「客户端」）：
+- **缘由**：一次来多张外发卡，发不出去的要逐张点重试，也看不出这批整体怎样（4 天 9 张只发出 4 张）。hub 已有批次汇总和 `retry-stuck`（#213），客户端没接。
+- **做法**（`clients/web/src/components/DeliveryBatchBar.tsx`，用在 `views/chat/PendingApprovalDock.tsx` 顶部条、`views/work/ApprovalsTab.tsx` 顶部）：批次取客户端见过的已批外发卡（去掉我收起的异常，最多 200），投递状态一变就读 `GET /api/v1/approvals/delivery?ids=…`；有卡住时显示「已发 N，卡住 M」、按原因分组和「全部重试」，按下调 `POST /api/v1/approvals/retry-stuck`（`clients/shared` `actions.retryStuck`，确认型写），回执写清重新排队和跳过的张数与原因，失败也显示。纯逻辑在 `lib/approvals.ts`（`deliveryBatchIds`、`deliveryBatchLine`、`retryStuckReceipt`）。
+- 只有等授权的卡时，「等你」条用警示色而不是失败色。
+- **不放宽审批**：待批卡不在批次里，「全部重试」只发 `ids`，从不调 `decide`；E3-2 断言重试后另一张待批卡仍待批、没有投递行。
+- 验收：`clients/e2e/tests/e3-delivery-batch.spec.ts`（E3-2：3 张卡 2 张发送失败 →「已发 1，卡住 2」和原因 → 通道恢复后全部重试，有回执，3 张都发出）。
+
 ### 外发卡批准前说清发不发得出去，等授权不显示成失败（S3 客户端，2026-12-05）
 更新 §底3.3（等授权一条下加「卡上的发送条件」）：
 - **缘由**：hub 已把个人身份不可用时的外发卡留置为 `awaiting_auth` 并在授权后续发（#210），但卡上没有说明：批准前看不出发不出去，批准后等授权的卡只显示「已批准」。

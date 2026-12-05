@@ -113,6 +113,53 @@ export function awaitingAuthLines(d: NonNullable<Approval['delivery']>): { title
   return { title: '等授权，授权后自动发出', reason: d.reason?.trim() || b?.title || null }
 }
 
+// ── A batch of approved sends: one line and 「全部重试」 (S3, GET /api/v1/approvals/delivery, POST …/retry-stuck) ──────
+
+/**
+ * The batch the screen speaks for: approved sends with an outbox row that this client has seen (sent ones from this
+ * session included, so 「已发 N」 counts them), minus the delivery problems I put away. Oldest first, at most 200 (the
+ * hub's limit). Pending cards are never part of a batch.
+ */
+export function deliveryBatchIds(approvals: readonly Approval[], dismissed: Record<string, string>): string[] {
+  return approvals
+    .filter((a) => a.kind === 'send' && a.status === 'approved' && a.delivery != null && /^\d{1,12}$/.test(a.id))
+    .filter((a) => !(ALERT_DELIVERY.has(a.delivery!.status) && dismissed[a.id] === deliveryDismissSig(a)))
+    .map((a) => a.id)
+    .sort((x, y) => Number(x) - Number(y))
+    .slice(-200)
+}
+
+/** Changes whenever a card of the batch changes delivery state: when to ask the hub for the summary again. */
+export function deliveryBatchSig(approvals: readonly Approval[], ids: readonly string[]): string {
+  const byId = new Map(approvals.map((a) => [a.id, a]))
+  return ids.map((id) => `${id}:${deliveryDismissSig(byId.get(id) ?? { delivery: null })}`).join(',')
+}
+
+export type DeliveryBatchSummary = {
+  sent: number
+  in_flight: number
+  stuck: number
+  retryable: number
+  reasons: { reason: string; reason_code: string | null; action_hint: string | null; count: number }[]
+}
+
+/** 「已发 1，卡住 2」 (and what is still on its way). */
+export function deliveryBatchLine(s: DeliveryBatchSummary): string {
+  return `已发 ${s.sent}，卡住 ${s.stuck}${s.in_flight > 0 ? `，在发 ${s.in_flight}` : ''}`
+}
+
+/** The receipt of 「全部重试」: what was re-queued and what was left alone and why; never silent. */
+export function retryStuckReceipt(r: { ok: true; retried: string[]; skipped: { id: string; error: string }[] } | { ok: false; error: string }): string {
+  if (!r.ok) return `全部重试没成功：${r.error}`
+  const parts: string[] = []
+  if (r.retried.length) parts.push(`已重新排队 ${r.retried.length} 张，正在发出`)
+  if (r.skipped.length) {
+    const why = [...new Set(r.skipped.map((s) => s.error))].slice(0, 2).join('；')
+    parts.push(`跳过 ${r.skipped.length} 张（${why}）`)
+  }
+  return parts.length ? parts.join('；') : '这批没有可以重试的卡'
+}
+
 /** Window event the shell listens to (App.tsx) so a card anywhere can open 设置 at the pane an action_hint names. */
 export const OPEN_SETTINGS_EVENT = 'ut:open-settings'
 

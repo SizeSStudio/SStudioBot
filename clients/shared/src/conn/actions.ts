@@ -15,6 +15,9 @@ export const taskLane = (id: string) => `task:${id}`;
 /** what a worktree's 清理 button watches */
 export const worktreeRef = (node: string, path: string) => `worktree:${node}:${path}`;
 
+/** what the 「全部重试」 button watches */
+export const RETRY_STUCK_TARGET = "approvals:retry-stuck";
+
 export type Actions = ReturnType<typeof makeActions>;
 
 export function makeActions(w: Writes, store: Store, me: () => string | null, now: () => number = Date.now) {
@@ -112,6 +115,11 @@ export function makeActions(w: Writes, store: Store, me: () => string | null, no
     /** Re-queue an approved `send` card whose delivery ended in `failed` or `unrouted` (§底3.3: refuses `unknown`). */
     retryApproval(id: string): Promise<WriteResult> {
       return w.write({ method: "POST", path: `/api/v1/approvals/${enc(id)}/retry`, body: {}, target: refOf("approval", id) });
+    },
+    /** 「全部重试」 (S3): the hub re-queues only this batch's approved sends that are not out and may be retried; it
+     *  never approves a card. `ids`: the batch the screen shows (protocol ApprovalsRetryStuckReq, at most 200). */
+    retryStuck(ids: string[]): Promise<WriteResult> {
+      return w.write({ method: "POST", path: "/api/v1/approvals/retry-stuck", body: { ids: ids.slice(0, 200) }, target: RETRY_STUCK_TARGET });
     },
 
     // ── devices ─────────────────────────────────────────────────────────────────────────────────────────────

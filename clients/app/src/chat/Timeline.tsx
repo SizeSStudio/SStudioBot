@@ -6,7 +6,7 @@ import { LogBox, Pressable, Text, View, type NativeScrollEvent, type NativeSynth
 import type { LegendListRef } from '@legendapp/list/react-native'
 import { Link } from 'expo-router'
 import { ThreadItemsRes } from '../../../../protocol/api/read.ts'
-import type { Item, Task } from '../../../../protocol/api/entities.ts'
+import type { Input, Item, Task } from '../../../../protocol/api/entities.ts'
 import { normalizePlanSteps } from '../../../../protocol/plan.ts'
 import { actions, conn, store, useConn, useHubPresence, writes } from '../conn/client.ts'
 import { refOf } from '../conn/actions.ts'
@@ -42,6 +42,10 @@ const Md = memo(function Md({ text }: { text: string }) {
   const tree = useMemo(() => parseMarkdown(text), [text])
   return <Markdown tree={tree} />
 })
+
+function isTaskWakeUp(inp: Pick<Input, 'kind' | 'source'>): boolean {
+  return inp.kind === 'task' && inp.source === 'task_done'
+}
 
 const INPUT_STATUS: Record<string, string> = { failed: '出错了', dropped: '撤回了', interrupted: '被打断了' }
 
@@ -272,7 +276,9 @@ export function Timeline({ lane, threadId }: { lane: string; threadId: string | 
     if (threadId && !threadId.startsWith('op:') && newest > 0 && fg && liveConn) void actions.markRead('thread', threadId, newest)
   }, [threadId, newest, fg, liveConn])
   const data = useMemo<Row[]>(() => [
-    ...rows.map((row) => ({ key: `${row.entity}:${row.id}`, kind: 'row' as const, row })),
+    // the engine's wake-up after a task ends is an instruction to the main agent, not something I said (same as web)
+    ...rows.filter((row) => !(row.entity === 'input' && isTaskWakeUp(row.rec.data as Input)))
+      .map((row) => ({ key: `${row.entity}:${row.id}`, kind: 'row' as const, row })),
     ...live.map((l) => ({ key: `live:${l.run}:${l.item}`, kind: 'live' as const, live: l })),
   ], [rows, live])
   const listRef = useRef<LegendListRef>(null)

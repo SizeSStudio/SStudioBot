@@ -48,7 +48,7 @@ test('two send cards and a task asking me: 3, and the task is its card (not coun
   })
   assert.equal(w.count, 3)
   assert.deepEqual(w.items.map((i) => i.key), ['approval:3', 'approval:2', 'approval:1'])
-  assert.deepEqual(w.byKind, { delivery: 0, approval: 3, task: 0, matter: 0 })
+  assert.deepEqual(w.byKind, { delivery: 0, approval: 2, task: 1, matter: 0 })
 })
 
 test('外发异常: failed, unrouted, awaiting_auth and unknown count and come first; in flight and sent do not count', () => {

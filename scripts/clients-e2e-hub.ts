@@ -20,7 +20,8 @@ import { createInvite } from "../hub/src/link/pairing.ts";
 import { removeDevice } from "../hub/src/link/devices.ts";
 import { ingest } from "../hub/src/inbox.ts";
 import { itemEnd, itemStart, itemUpsertPlan } from "../hub/src/items.ts";
-import { submitApproval } from "../hub/src/approvals.ts";
+import { handleApprovalDeliverySettled, submitApproval } from "../hub/src/approvals.ts";
+import { Outbox } from "../hub/src/outbox.ts";
 import { ensureMainThread } from "../hub/src/api/writes.ts";
 import { ambientHome } from "../hub/test/helpers.ts";
 import type { Req, Res } from "../protocol/frames.ts";
@@ -168,8 +169,15 @@ async function control(c: Ctl): Promise<object> {
     case "offline": if (c.on) await linkDown(); else { linkUp(); await until(() => link!.connected); } return {};
     case "remove": return { removed: !!removeDevice(db, String(c.device_id), "cli", { dropChannels: (d) => link?.dropDevice(d) ?? 0, stopRun: () => {} }) };
     // ── clients/e2e seeds (fictional): an outbound card waiting for me, a task asking me something ────────────
-    /** a send card (外发卡) as triage drafts one: as me (user identity) into a fictional group, pending */
+    /** a send card (外发卡) as triage drafts one: as me (user identity) into a fictional group, pending. The hub's
+     *  real outbox starts with the first card (not before, so flows that never make one run as they always did); with
+     *  no feishu channel here an approved card settles as unrouted, which the clients' delivery line has to say */
     case "send_card": {
+      if (!outbox) {
+        outbox = new Outbox(db);
+        outbox.onSettled((row, st, detail) => handleApprovalDeliverySettled(db, h.blobs, row, st, detail));
+        outbox.start(200);
+      }
       const chat = String(c.chat_name ?? "演示项目群"), sender = String(c.sender_name ?? "林演示");
       const n = randomBytes(4).toString("hex");
       const id = submitApproval(db, {
@@ -226,7 +234,9 @@ async function control(c: Ctl): Promise<object> {
   }
 }
 
+let outbox: Outbox | null = null;
 async function quit() {
+  outbox?.stop();
   engine.stopLoop();
   await linkDown();
   await relay.close();

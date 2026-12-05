@@ -19,10 +19,13 @@ import { RelayLink } from "../hub/src/link/relay-link.ts";
 import { createInvite } from "../hub/src/link/pairing.ts";
 import { removeDevice } from "../hub/src/link/devices.ts";
 import { ingest } from "../hub/src/inbox.ts";
-import { itemEnd, itemStart } from "../hub/src/items.ts";
+import { itemEnd, itemStart, itemUpsertPlan } from "../hub/src/items.ts";
+import { submitApproval } from "../hub/src/approvals.ts";
+import { ensureMainThread } from "../hub/src/api/writes.ts";
 import { ambientHome } from "../hub/test/helpers.ts";
 import type { Req, Res } from "../protocol/frames.ts";
 import { PROTOCOL } from "../protocol/version.ts";
+import { normalizePlanSteps } from "../protocol/plan.ts";
 import type { DispatchCaller } from "../hub/src/api/index.ts";
 import type { NodePeer } from "../hub/src/link/session.ts";
 import { NodeRegistry } from "../hub/src/tasks/nodes.ts";
@@ -39,6 +42,7 @@ const { h, db } = await ambientHome("clients-e2e", { "people.yaml": "owner:\n  n
 useConfigDir(h.config); loadAll(); refreshKnown();
 if (!allTools().length) registerBuiltinTools();
 setAdminSink(() => {}); // admin notices would go to a channel; there is none here
+ensureMainThread(db); // as hub/src/main.ts does on start: the desktop's sidebar shows 主对话 from the first bootstrap
 let pumpItem: ((run: string, lane: string, e: never) => void) | null = null;
 const nodes = new NodeRegistry({ db, hubSha: () => "e2esha", tools: nodeTools });
 const engine = new TaskEngine({ db, h, nodes, onItem: (run, lane, e) => pumpItem?.(run, lane, e as never) });
@@ -149,14 +153,44 @@ async function control(c: Ctl): Promise<object> {
     case "tool_start":
       return { item: itemStart(db, h.blobs, { lane: String(c.lane), run_id: String(c.run), kind: "tool", name: String(c.name), call_id: `call_${randomBytes(3).toString("hex")}`, body: { args: { cmd: "ls" } }, status: "running" }), kick: api.pump.kick() };
     case "tool_end": itemEnd(db, h.blobs, Number(c.item), "done", { args: { cmd: "ls" }, result: "exit 0" }); api.pump.kick(); return {};
+    /** a run's plan steps, upserted in place as the dispatcher does (#195); steps: [{ title, status }] */
+    case "plan": {
+      const steps = normalizePlanSteps(c.steps);
+      const status = steps.some((x) => x.status === "pending" || x.status === "in_progress") ? "running" : steps.some((x) => x.status === "failed") ? "error" : "done";
+      const item = itemUpsertPlan(db, h.blobs, { lane: String(c.lane), run_id: String(c.run), steps, status });
+      api.pump.kick();
+      return { item };
+    }
     case "end_run": db.run("UPDATE runs SET status = 'done', ended = ? WHERE id = ?", Date.now(), String(c.run)); api.pump.kick(); return {};
     // the network drops: the relay goes away and comes back on the same port; the hub's link re-registers by itself
     case "drop": await relay.close(); relay = await startRelay(relayConf(port), quiet); return {};
     // the hub goes offline (devices get 4404 from the relay) and comes back
     case "offline": if (c.on) await linkDown(); else { linkUp(); await until(() => link!.connected); } return {};
     case "remove": return { removed: !!removeDevice(db, String(c.device_id), "cli", { dropChannels: (d) => link?.dropDevice(d) ?? 0, stopRun: () => {} }) };
+    // ── clients/e2e seeds (fictional): an outbound card waiting for me, a task asking me something ────────────
+    /** a send card (外发卡) as triage drafts one: as me (user identity) into a fictional group, pending */
+    case "send_card": {
+      const chat = String(c.chat_name ?? "演示项目群"), sender = String(c.sender_name ?? "林演示");
+      const n = randomBytes(4).toString("hex");
+      const id = submitApproval(db, {
+        kind: "send", title: String(c.title ?? `回复 · ${chat}`), draft: String(c.draft ?? "收到，周五下午三点前发最终版。"),
+        channel: "feishu", as_identity: c.as_identity === "bot" ? "bot" : "user", origin_lane: String(c.lane ?? "triage"), requester: "e2e",
+        target: { channel: "feishu", chat_id: `oc_demo_${n}`, message_id: `om_demo_${n}`, in_thread: false, surface: "feishu:group" },
+        context: { chat_name: chat, sender_name: sender, trigger_text: String(c.trigger_text ?? "方案什么时候发？"), link: `https://example.invalid/msg/${n}` },
+        trigger: { chat: `oc_demo_${n}`, msg_id: `om_demo_${n}`, ts: Date.now() },
+      });
+      api.pump.kick();
+      return { approval_id: id };
+    }
+    /** 派活 on the fake node as if I had (the node must have said hello) */
+    case "task_start": {
+      const t = engine.start({ goal: String(c.goal), node: "local", agent: String(c.agent ?? "claude"), ...(c.repo ? { repo: String(c.repo) } : {}), ...(c.origin_lane ? { origin_lane: String(c.origin_lane) } : {}) });
+      api.pump.kick();
+      return { task: String(t.id) };
+    }
     case "state": return {
       online: link?.connected ?? false,
+      threads: db.all<{ id: string; lane: string }>("SELECT id, lane FROM threads"),
       devices: db.all<{ id: string; name: string; platform: string }>("SELECT id, name, platform FROM devices"),
       invites_used: db.one<{ n: number }>("SELECT count(*) AS n FROM device_invites WHERE used_at IS NOT NULL")!.n,
     };
@@ -178,7 +212,8 @@ async function control(c: Ctl): Promise<object> {
     }
     /** what the hub sent down to the node, whose `METHOD path` matches */
     case "node_sent": { const re = new RegExp(String(c.re)); return { got: fake.got.filter((g) => re.test(`${g.method} ${g.path}`)) }; }
-    case "task": { await engine.idle(); return { task: taskRow(String(c.id)) ?? null }; }
+    // the task id is `task`: `id` is the command's own (it was read from `id` before, which no caller could send)
+    case "task": { await engine.idle(); return { task: taskRow(String(c.task)) ?? null }; }
     /** a worktree I can clean, of a task that is over (cancel makes one cleanable in the engine; this is the row) */
     case "worktree_cleanable":
       db.run("INSERT INTO worktrees(node, path, task_id, repo, branch, state, cleanable_at, created_at) VALUES ('local', ?, ?, '/home/demo/repo', ?, 'cleanable', ?, ?)",

@@ -15,9 +15,10 @@ import type { MetaRes } from "../../../protocol/api/meta.ts";
 import type { StatusRes } from "../../../protocol/api/status.ts";
 import { BootstrapReq, StreamItemReq, StreamReq, type BootstrapRes } from "../../../protocol/api/stream.ts";
 import {
-  ApprovalsQuery, BLOB_CHUNK, BlobQuery, DevicesQuery, ThreadItemsQuery, ThreadsQuery,
-  type ApprovalsRes, type BlobRes, type DevicesRes, type ThreadItemsRes, type ThreadsRes,
+  ApprovalsDeliveryQuery, ApprovalsQuery, BLOB_CHUNK, BlobQuery, DevicesQuery, ThreadItemsQuery, ThreadsQuery,
+  type ApprovalsDeliveryRes, type ApprovalsRes, type BlobRes, type DevicesRes, type ThreadItemsRes, type ThreadsRes,
 } from "../../../protocol/api/read.ts";
+import { deliverySummary } from "../approvals.ts";
 import { TasksQuery, type NodesRes, type TaskRes, type TasksRes } from "../../../protocol/api/tasks.ts";
 import { TracesQuery, type TraceDetailRes, type TracesRes } from "../../../protocol/api/traces.ts";
 import type { Db, Row } from "../db/db.ts";
@@ -150,6 +151,7 @@ export class Api {
       r("GET", "/api/v1/threads", (q) => this.#threads(q)),
       r("GET", "/api/v1/threads/([^/]{1,80})/items", (q, _c, m) => this.#threadItems(q, m[1]!)),
       r("GET", "/api/v1/approvals", (q) => this.#approvals(q)),
+      r("GET", "/api/v1/approvals/delivery", (q) => this.#approvalsDelivery(q)),
       r("GET", "/api/v1/devices", (q) => this.#devices(q)),
       r("GET", "/api/v1/blobs/([^/]{1,80})", (q, _c, m) => this.#blob(q, m[1]!)),
       ...localImageRoutes({ db: d.db, blobs: d.blobs, home: d.home, strictDevices: Boolean(d.devices) }).map((w) => r(w.method, w.path, w.fn)),
@@ -361,6 +363,18 @@ export class Api {
         : st === "decided" ? db.all<Row>("SELECT * FROM approvals WHERE status <> 'pending' AND COALESCE(decided_at, ts) >= ? ORDER BY id DESC LIMIT ?", Date.now() - 2 * 86_400_000, LIST_MAX)
         : db.all<Row>("SELECT * FROM approvals WHERE status = ? ORDER BY id DESC LIMIT ?", st, LIST_MAX);
       const body: ApprovalsRes = { seq: headSeq(db), approvals: rows.map((r) => approvalView(db, blobs, r)) };
+      return { status: 200, body };
+    });
+  }
+
+  /** S3: how a batch of approved sends went out (protocol read.ts ApprovalsDeliveryQuery) */
+  #approvalsDelivery(req: Req): Out {
+    const q = parse(ApprovalsDeliveryQuery, req.query);
+    const ids = q?.ids?.split(",").filter(Boolean);
+    if (!q || (ids && !ids.every((x) => /^\d{1,12}$/.test(x)))) return bad("ids is comma-separated approval ids; since is ms");
+    const { db } = this;
+    return db.tx(() => {
+      const body: ApprovalsDeliveryRes = { seq: headSeq(db), ...deliverySummary(db, { ids: ids?.map(Number), since: q.since ? Number(q.since) : undefined }) };
       return { status: 200, body };
     });
   }

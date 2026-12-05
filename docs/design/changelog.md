@@ -2,6 +2,12 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 外发卡批次汇总与「全部重试」（S3，2026-12-05）
+更新 §底3.3（同步 `tech/02-protocol.md`）：
+- **协议纯加法**：`protocol/api/read.ts` 新增 `ApprovalsDeliveryQuery`、`DeliveryItem`、`DeliverySummary`、`ApprovalsDeliveryRes`；`protocol/api/write.ts` 新增 `ApprovalsRetryStuckReq`、`ApprovalsRetryStuckRes`，`WRITES` 登记 `POST /api/v1/approvals/retry-stuck`（`confirmed`）；`protocol/schemas.ts` 登记两条路由。
+- **后端（`hub/src/approvals.ts`）**：`deliverySummary()` 按客户端给的 `ids`（或近 24 小时 / `since`）汇总已批 `send` 卡的已发、在路上、卡住、可重试数与分组原因；`retryStuck()` 逐张调 `retryApproval()`，只收 `failed` / `unrouted` / `awaiting_auth`，`unknown`、`expired` 进 `skipped`，待批卡不在批次里。路由接在 `hub/src/api/index.ts`（读）与 `hub/src/api/writes.ts`（写，`client_ops` 幂等）。
+- **不放宽审批**：「全部重试」不批准任何卡，每张照旧过 `retryApproval` 的准入与正文快照核对。
+
 ### 外发卡等授权续发：个人身份不可用时不算失败，授权后自动发一次（S3，2026-12-05）
 更新 §底3.3（同步 `tech/02-protocol.md`、`tech/03-hub.md`、`tech/04-schema.md`）：
 - **缘由**：4 天里 9 张外发卡只发出 4 张，原因是飞书个人身份授权缺失或过期；批准后才失败、失败后要逐张重试。

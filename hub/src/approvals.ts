@@ -1151,6 +1151,84 @@ export function retryApproval(
   });
 }
 
+// ───────── a batch of approved sends: summary and 「全部重试」 (S3) ─────────
+
+/** at most this many cards in one batch (the GET's ids and the POST's ids are capped the same) */
+const BATCH_MAX = 200;
+const IN_FLIGHT = new Set(["queued", "sending", "streaming"]);
+
+export interface DeliveryBatch { ids?: number[]; since?: number; now?: number }
+export interface DeliveryItem { approval_id: string; title: string; status: string; reason: string | null; reason_code: string | null; action_hint: string | null; retryable: boolean }
+export interface DeliverySummary {
+  sent: number; in_flight: number; stuck: number; retryable: number;
+  reasons: { reason: string; reason_code: string | null; action_hint: string | null; count: number }[];
+  items: DeliveryItem[];
+}
+
+/** approved sends with their outbox row: the given ids, or those approved since `since` (default 24 h) */
+function batchRows(db: Db, b: DeliveryBatch): Row[] {
+  const sql = `SELECT a.id, a.title, a.channel, o.status AS ob_status, o.error AS ob_error
+                 FROM approvals a JOIN outbox o ON o.approval_id = a.id
+                WHERE a.kind = 'send' AND a.status = 'approved'`;
+  if (b.ids) {
+    const ids = [...new Set(b.ids)].slice(0, BATCH_MAX);
+    if (!ids.length) return [];
+    return db.all<Row>(`${sql} AND a.id IN (${ids.map(() => "?").join(",")}) ORDER BY a.id`, ...ids);
+  }
+  const since = b.since ?? (b.now ?? Date.now()) - 24 * HOUR;
+  return db.all<Row>(`${sql} AND COALESCE(a.decided_at, a.ts) >= ? ORDER BY a.id LIMIT ?`, since, BATCH_MAX);
+}
+
+/** "已发 N，卡住 M" and why, for the cards a client shows together (GET /api/v1/approvals/delivery) */
+export function deliverySummary(db: Db, b: DeliveryBatch = {}): DeliverySummary {
+  const out: DeliverySummary = { sent: 0, in_flight: 0, stuck: 0, retryable: 0, reasons: [], items: [] };
+  const groups = new Map<string, DeliverySummary["reasons"][number]>();
+  for (const r of batchRows(db, b)) {
+    const status = String(r.ob_status);
+    const info = deliveryInfo(r.channel as string | null, status, r.ob_error as string | null);
+    out.items.push({ approval_id: String(r.id), title: clip(String(r.title ?? ""), 80), status, ...info });
+    if (status === "sent") { out.sent++; continue; }
+    if (IN_FLIGHT.has(status)) { out.in_flight++; continue; }
+    out.stuck++;
+    if (info.retryable) out.retryable++;
+    const reason = info.reason ?? humanizeDeliveryError(r.channel as string | null, status, r.ob_error as string | null);
+    const g = groups.get(reason);
+    if (g) g.count++;
+    else groups.set(reason, { reason, reason_code: info.reason_code, action_hint: info.action_hint, count: 1 });
+  }
+  out.reasons = [...groups.values()].sort((x, y) => y.count - x.count);
+  return out;
+}
+
+/**
+ * 「全部重试」: retryApproval card by card, only for approved sends that are not out and may be retried (failed,
+ * unrouted, awaiting_auth). Each card keeps its own approval, text, target and idem_key; nothing is approved here,
+ * and unknown (may have gone out), expired and sent cards are reported as skipped, never re-queued.
+ */
+export function retryStuck(
+  db: Db,
+  r: DeliveryBatch & { by: Decider },
+): { ok: true; retried: string[]; skipped: { id: string; error: string }[]; summary: DeliverySummary } | Refused {
+  if (!isMe(db, r.by)) return no("not_me", "只有本人能重试发送");
+  return db.tx(() => {
+    const retried: string[] = [], skipped: { id: string; error: string }[] = [];
+    for (const row of batchRows(db, r)) {
+      const status = String(row.ob_status);
+      if (status === "sent" || IN_FLIGHT.has(status)) continue;
+      const id = Number(row.id);
+      if (!RETRYABLE.has(status)) {
+        skipped.push({ id: String(id), error: status === "unknown" ? "回执不明，可能已发出，不重试" : status === "expired" ? "已过发送时限作废" : `投递态 ${status} 不能重试` });
+        continue;
+      }
+      const res = retryApproval(db, id, { by: r.by, now: r.now });
+      if (res.ok) retried.push(String(id));
+      else skipped.push({ id: String(id), error: res.error });
+    }
+    if (retried.length) log("approvals", "batch retry queued", { n: retried.length, skipped: skipped.length });
+    return { ok: true as const, retried, skipped, summary: deliverySummary(db, r) };
+  });
+}
+
 function targetDescription(a: Row, row: OutboxRow): string {
   const ch = channelDisplayName(String(a.channel ?? row.channel ?? ""));
   const ctx = contextOf(a);

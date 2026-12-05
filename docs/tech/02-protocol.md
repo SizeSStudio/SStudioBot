@@ -90,6 +90,8 @@ type Pair   = { t: "pair"; secret: string; public_key: string; name: string; pla
 | `POST /api/v1/approvals/:id/redraft { note, draft_version }` | 让它改稿（同飞书卡片话题里回复，W3 加 ※） | 确认后才算 + 乐观锁 |
 | `POST /api/v1/approvals/:id/snooze { until: tonight|morning|monday }` | 暂缓 | 乐观 |
 | `POST /api/v1/approvals/:id/retry {}` | 对已批外发卡在投递失败（`failed`/`unrouted`）后原地重入队，复用已批正文；严拒 `unknown`/`sent`/`queued`/`sending`/`expired`（#125）。`awaiting_auth`（等授权）也收：立刻再问一次，不等 30 秒的自动复查 | 确认后才算 + 乐观锁 |
+| `GET /api/v1/approvals/delivery?ids=&since=` | 一批已批外发卡的投递汇总：已发 `sent`、在路上 `in_flight`、卡住 `stuck`、其中可重试 `retryable`，卡住原因按人读的那句话分组（`reasons`），逐张 `items`。`ids` 是客户端摆在一起的那批（逗号分隔，最多 200），不带就是近 24 小时（或 `since` 起）批的；待批的卡不算（S3） | — |
+| `POST /api/v1/approvals/retry-stuck { ids?, since? }` | 「全部重试」：对这批里已批准、没发出、可重试（`failed`/`unrouted`/`awaiting_auth`）的卡逐张走 `retry`；`unknown`、`expired` 列进 `skipped` 不碰，待批、已拒、已发的卡都不动；回 `retried`、`skipped` 和重试后的汇总（S3） | 确认后才算 |
 | `GET/POST /api/v1/tasks`、`POST /api/v1/tasks/:id/{steer,stop,cancel,move}` | 派活、插话、停、取消、换机器 | 确认后才算（插话乐观） |
 | `GET /api/v1/matters`、`GET /api/v1/events`、`PATCH /api/v1/events/:id` | 事和事件（`Matter` 可选携带 `waiting_on`、`wait_me_count`、`wait_them_count`、`wait_since`、`wait_summary`、`auto_created`、`last_auto_op_id`，#136） | 乐观 |
 | `POST /api/v1/matters { title, parent_id?, domain?, why? }` | 亲手开一件事：不带 `parent_id` 是主线，带了是它下面的子事（子事的 id 归到它的主线，只一层；子事跟主线的 domain）。记一条 `matter_ops`（kind `create`），可撤销；回 `MatterOpRes`（#160） | 确认后才算 |

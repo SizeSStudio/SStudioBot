@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { z } from 'zod'
 import type { FormPayload } from '../../../../protocol/api/config-form.ts'
-import type { Approval, Input, Item, Thread } from '../../../../protocol/api/entities.ts'
+import type { Input, Item, Thread } from '../../../../protocol/api/entities.ts'
 import type { ModelsRes } from '../../../../protocol/api/itself.ts'
 import type { MorningRes } from '../../../../protocol/api/ledgers.ts'
 import { ThreadItemsRes } from '../../../../protocol/api/read.ts'
@@ -14,11 +14,7 @@ import { SetupBanner, type SetupIssueKind } from '../components/chat/SetupBanner
 import type { SlashCommand } from '../components/chat/SlashPopover.tsx'
 import { DEFAULT_TIER_META, type ChatTier, type TierOption } from '../components/chat/TierSwitcher.tsx'
 import { prepareDraftAttachments, type DraftAttachment } from '../components/chat/attachments.ts'
-import {
-  compareActiveApprovals,
-  isRetainedApproval,
-  useDismissedDeliveries,
-} from '../lib/approvals.ts'
+import { useDismissedDeliveries } from '../lib/approvals.ts'
 import {
   canSteerTaskThread,
   chatDraftStore,
@@ -70,20 +66,7 @@ export function ChatView({
   const laneRuns = useList(store, 'run', (r) => r.data.lane === thread?.lane)
   const nodes = useList(store, 'node')
   const matters = useList(store, 'matter')
-  const allApprovals = useList(store, 'approval')
-  const { dismissed: dismissedDeliveries, dismiss: dismissDelivery } = useDismissedDeliveries()
-
-  const crossLanePendingApprovals = useMemo(() => {
-    const inTimeline = new Set(
-      rows
-        .filter((r) => r.entity === 'approval')
-        .map((r) => (r.rec.data as Approval).id),
-    )
-    return allApprovals
-      .map((r) => r.data)
-      .filter((a) => isRetainedApproval(a, dismissedDeliveries) && !inTimeline.has(a.id))
-      .sort(compareActiveApprovals)
-  }, [allApprovals, dismissedDeliveries, rows])
+  const { dismiss: dismissDelivery } = useDismissedDeliveries()
 
   const activeRun = useMemo(
     () => laneRuns.find((r) => r.data.status === 'running')?.data,
@@ -646,7 +629,6 @@ export function ChatView({
 
       {/* Zero-Jump Pending Approval Dock (handle Feishu/node/background approvals without leaving ChatView) */}
       <PendingApprovalDock
-        approvals={crossLanePendingApprovals}
         onSelect={onSelect}
         onDismissDelivery={dismissDelivery}
       />

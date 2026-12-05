@@ -42,11 +42,13 @@
 
 ### 触6.2 分层和仓库布局
 
+> 2026-12-05 改（S8）：原稿是一套 RN 界面、桌面用 RN Web 构建。实际桌面是 `clients/web`（React DOM），手机收窄成 Expo 的三屏伴侣，两端共用 `clients/shared`；理由见 §触6.3。
+
 ```
-   安卓（Expo）          Mac、Windows（Electron）
-          └───────────┬───────────┘
-          clients/app：同一套 RN 界面（桌面用 RN Web 构建）
-          规范化 store · 协议客户端 · 设备密钥
+   安卓（Expo，三屏伴侣）        Mac、Windows（Electron）
+   clients/app：RN 原生界面      clients/web：React DOM 界面（Vite 构建）
+          └───────────────┬───────────────┘
+          clients/shared：连接状态机 · 规范化 store · 写操作 · 渲染纯逻辑 · 设备密钥接口
                       │  WSS 往外连；里面是 Noise 加密通道：请求 + 事件流
           中继（只转密文；默认自建在 VPS，§触6.7）
                       │  主也往外连中继，不开端口
@@ -59,15 +61,17 @@
 **同一个仓库，新目录**。一个人维护，协议和两端最好在同一个 PR 里改、一起过 CI；拆仓库只多出版本对齐的工作。
 
 ```
-core/                  服务端。没有构建，部署方式不变
-  protocol/            线上协议：zod schema 和类型（可擦除 TS）。两端唯一共享的代码
-  src/ console/ …      console/ 是旧控制台，P5 之前继续服务
+protocol/              线上协议：zod schema 和类型（可擦除 TS）。服务端和客户端唯一共享的代码
+hub/ relay/ node/      服务端（core/ 是迁移期冻结的旧代码）
 clients/               npm workspace，自己的 lockfile
-  app/                 Expo 应用（RN + RN Web）：页面、store、协议客户端；安卓从这里出
-  desktop/             Electron：只加载打包进来的 app Web 构建
+  shared/              两端共用、不含界面框架：连接、store、写操作、markdown 和 diff 等渲染纯逻辑、设备密钥接口、bridge 类型
+  web/                 桌面界面：React + Vite，三栏工作台
+  desktop/             Electron：只加载打包进来的 web/dist；设备密钥、配对、外链在主进程
+  app/                 安卓：Expo（RN），三屏伴侣：主对话、等你、任务进度
+  e2e/                 桌面端到端测试：Playwright 跑 web/dist + 假 bridge + 真的中继和主
 ```
 
-依赖方向只有一条：`clients/` 可以 import `core/protocol/`，`core/` 不 import `clients/`。协议放在 `core/` 底下，是因为服务器只导出 `core/`。
+依赖方向：`clients/` 只 import `protocol/`，不 import `hub/`、`relay/`、`node/`；`clients/` 里 `web/`、`app/`、`desktop/` 只经 `shared/` 共享，`web/`、`desktop/` 不 import `app/`。都由 `scripts/import-check.ts` 检查。
 
 **发布**
 
@@ -79,16 +83,17 @@ clients/               npm workspace，自己的 lockfile
 
 ### 触6.3 技术选型
 
-**Expo（React Native + RN Web）加 Electron，一套界面**（2026-11-27 我定，像同类）。手机用 Expo 出安卓；桌面用 Electron 包 RN Web 的构建，Mac 先，Windows 用同一个包。iOS 先不做，要的时候再加（要苹果开发者账号，费用我定）。
+**两套界面，共用 `clients/shared`**（2026-12-05 改；2026-11-27 原定「Expo 加 Electron，一套界面，桌面用 RN Web」）。桌面：Electron 装 `clients/web`（React DOM，Vite 构建），Mac 先，Windows 用同一个包。手机：Expo 出安卓，只做三屏伴侣：**主对话、等你、任务进度**；设置、知识库工作台、回看全量、复杂排障留在桌面，手机不追平桌面。iOS 先不做，要的时候再加（要苹果开发者账号，费用我定）。
 
-- **同类**（《Agent 工作台产品设计与系统架构调研》，§附1 参考）：四款 TypeScript 产品都是 Electron 桌面加 Expo / RN 手机。Paseo 一个人维护，手机和 Web 用 Expo、桌面 Electron，一套界面，和我们最像；Orca、T3 Code、Cindy 是桌面 React、手机 RN 两套界面。
-- **好处**：手机上的长列表、手势、相机、Health Connect、以后的系统通知（D15）都走原生。
-- **代价**：markdown、diff、代码块要用 RN 控件渲染，Web 生态的现成组件大多用不上（Paseo 为此 fork 了一个 markdown 渲染包）。渲染包要能关掉原始 HTML 和远程图片（不可信内容，§触6.8）。2026-11-27 定了：markdown-it + cjk-friendly + remend，token → RN 组件的渲染器只做映射；diff 两端都先列文件、点开一个看一个，桌面用 `@pierre/diffs`（不用 wasm），安卓看原文块，太大的去 git 上看；全表见 `docs/tech/07-clients.md`。
+- **为什么改**：桌面界面实际一直按 DOM 写（三栏、可调宽面板、悬停、虚拟列表、`@pierre/diffs`），约 3.5 万行、迭代很快，按「一套 RN 界面」把手机追平维护不了；手机的场景本来就窄（看主对话、批等我的卡、看任务进度）。两端共享的是不带界面的那层：连接、store、写操作、markdown 和 diff 的解析、链接判定、设备密钥接口，都在 `clients/shared`，界面层只做映射。代价：时间线条目和审批卡两端各渲染一遍。
+- **同类**（《Agent 工作台产品设计与系统架构调研》，§附1 参考）：四款 TypeScript 产品都是 Electron 桌面加 Expo / RN 手机。Paseo 一套界面；Orca、T3 Code、Cindy 是桌面 React、手机 RN 两套界面，我们现在是后一种。
+- **好处**：手机上的长列表、手势、相机（扫码配对）、系统通知（D15）走原生；桌面直接用 DOM 生态。
+- **渲染**：markdown 两端共用 `clients/shared` 里的 markdown-it + cjk-friendly + remend 和白名单，token → 组件的映射各写一份，越薄越好；要能关掉原始 HTML 和远程图片（不可信内容，§触6.8）。diff 两端都先列文件、点开一个看一个，桌面用 `@pierre/diffs`（不用 wasm），安卓看原文块，太大的去 git 上看；全表见 `docs/tech/07-clients.md`。
 - **不用 Expo 的云服务**：构建和更新见 §触6.2。推送直接发 FCM，不经 Expo 的推送服务（Paseo 是先发给 Expo，Expo 再转 FCM）；见下面的系统通知。
 - **传输**：WebSocket 上的加密通道（§触6.4、§触6.7）。RN 和 Electron 都自带 WebSocket，不用 `expo/fetch`；Noise 在 Hermes 上的速度 spike 里实测（§触6.9）。
 - **Electron**：`contextIsolation`、`sandbox` 开，`nodeIntegration` 关；只加载包里的文件；origin 用固定的自定义协议，第一次发版前定死（换了 origin，存着的设备密钥就没了）；严格 CSP；外链交给系统浏览器，先确认。
-- 依赖从少开始：Expo、React Native、RN Web、虚拟列表、markdown 解析。状态用手写的 store 加 `useSyncExternalStore`。每加一个依赖都是供应链风险（§触6.8）。
-- 没选的：React + Vite 加 Tauri 或 Capacitor 的壳（v0.20 原稿推荐 Tauri；同类里没有这样做手机端的）；PWA（后台、通知、密钥存储受限）；Flutter（放弃整个 JS 生态）。
+- 依赖从少开始：手机是 Expo、React Native、虚拟列表；桌面是 React、Vite、虚拟列表；markdown 解析在 `shared`。状态用手写的 store 加 `useSyncExternalStore`。每加一个依赖都是供应链风险（§触6.8）。
+- 没选的：Tauri（v0.20 原稿推荐的桌面壳）；手机用 WebView 或 Capacitor 壳装 `clients/web`（桌面三栏要整体改成响应式，还要另写一套安卓 bridge）；PWA（浏览器里没有可用的密钥存储，后台、通知也受限）；Flutter（放弃整个 JS 生态）。手机三屏若在真机上跑不通，备选是保留 Expo 壳和原生件，只把对话时间线换成内嵌的 web 渲染。
 
 **界面**：分区见 §触6.1。主对话里工具调用收成一行；任务 thread 照 T3 Code 全显示，工具调用运行中显示状态、完了折叠；审批卡、看一眼卡、任务卡就地出现在时间线里；只渲染可见区域；切 thread 直接读 store，不发请求、不白屏。
 
@@ -398,17 +403,17 @@ device_audit(id, ts, device_id, action, actor, ip_masked, detail)
 
 施工顺序和验收在 `docs/tech/09-waves.md` 里重排，探针在 `08-probes.md`；下表留作需求参考。
 
-每个阶段都能单独上线，也能单独停掉。冒烟测试在服务器上跑。P1 起安卓和 Mac 两端一起做（一套界面）。
+每个阶段都能单独上线，也能单独停掉。冒烟测试在服务器上跑。P1 起安卓和 Mac 两端一起做；2026-12-05 起桌面是 `clients/web`、手机是三屏伴侣（§触6.3），下表凡写「追平」的都只指桌面，手机只做主对话、等你、任务进度。桌面的验收场景在 `clients/e2e`（Playwright，跑构建好的 `web/dist`，主和中继是真的，数据虚构）。
 
 | 阶段 | 做什么 | 里程碑（可验证） |
 |---|---|---|
 | **P0** | 这一章 | PR 合入 |
 | **P1 连上，只读** | 先改 `sbot-deploy`。中继（VPS 上，先试 Paseo 的）、Noise 通道、主上的 `sbot pair`、`devices`；`core/protocol`、`change_log`、`run_items`、只读的 `/api/v1`；客户端只读的主对话、thread 列表 + 时间线 + 链路（开发版）。连中继的开关默认关，我开 | ① 手机开着 FlClash，扫主上的码配上，经中继连上 ② 飞书私聊说一句，客户端上逐字出现，工具调用实时开始和结束 ③ 反复断线重连，文字不重不缺 ④ 切 thread 不发请求 ⑤ 中继上抓包看不到明文；配对码里换一个主的公钥就连不上 ⑥ 主上 20 个连接时事件循环和内存有实测数字 ⑦ 只改 `clients/` 的合并不重启核心 ⑧ 旧控制台不受影响 |
-| **P1.5 spike** | 限时 1～2 天：Expo 安卓开发版和 Electron（Mac）接 P1 | 安卓：长列表流式不掉帧；中文输入法和软键盘正常；切后台再回来能续上；杀进程后 Keystore 里的密钥还在；能扫码；Hermes 上 Noise 握手和每帧加解密够快；HTML 文件能交给系统浏览器打开，页面里 localStorage 存得住；开着 FlClash 时 FCM 收得到；Health Connect 的包读得到。Electron：同一套界面跑通；设备密钥放 IndexedDB 还是系统钥匙串。中继：Paseo 的 `relay/` 能不能直接用。两端：markdown 渲染包能关掉原始 HTML 和远程图片。哪项不达标，带着结果回来再定 |
+| **P1.5 spike** | 限时 1～2 天：Expo 安卓开发版和 Electron（Mac）接 P1 | 安卓：长列表流式不掉帧；中文输入法和软键盘正常；切后台再回来能续上；杀进程后 Keystore 里的密钥还在；能扫码；Hermes 上 Noise 握手和每帧加解密够快；HTML 文件能交给系统浏览器打开，页面里 localStorage 存得住；开着 FlClash 时 FCM 收得到；Health Connect 的包读得到。Electron：界面跑通（当时按一套界面，后改两套，§触6.3）；设备密钥放 IndexedDB 还是系统钥匙串。中继：Paseo 的 `relay/` 能不能直接用。两端：markdown 渲染包能关掉原始 HTML 和远程图片。哪项不达标，带着结果回来再定 |
 | **P2 设备** | 已配对设备出码、飞书 `/pair`、设备页、删、`/devices`；节点并进同一张表 | 三条配对路都走通；删后 1 秒内断开；重放被拒；`node` 角色批不了审批、答不了看一眼 |
 | **P3 写操作** | 审批、看一眼、任务、事件的写操作，乐观更新和回滚；「办」追平旧控制台的待办和会话；任务步骤和 diff | 飞书和客户端同时点同一张审批，只有一个生效，两边状态一致；断网重试不重复；任务的工具调用和 diff 实时出现 |
 | **P4 对话** | 主对话和 thread（一般、主线、任务）；`personal` 隔离；在场推（§触1.1）；手机系统通知（D15，§触6.3） | 流式、停止、排队都通；飞书 lane 搜不到主对话和 `personal` 的内容；客户端里正看着的那条，飞书不响；走开后手机弹通知、飞书不响；令牌失效就改推飞书 |
-| **P5 替换** | 读、参、觉、改、它自己追平；旧控制台下线，tailscale serve 和公网密码入口一起撤 | 功能对照清单全部通过，`core/console` 删除，两个旧入口撤掉 |
+| **P5 替换** | 读、参、觉、改、它自己在桌面追平；旧控制台下线，tailscale serve 和公网密码入口一起撤 | 功能对照清单全部通过，`core/console` 删除，两个旧入口撤掉 |
 | **P6 身体输入（安卓）** | §读5.2 的三条：拍照或上传体检报告（PDF、照片、截图），确认后入账；一句话记身体感受；Health Connect 的日级睡眠、步数、心率摘要（新来源，默认关，我开，§0.3）。都走 owner 隔离接口写 `body_entries` 和私人附件区，不经信息源和分拣 | 三条都能入账；Health Connect 关着时一条都不读 |
 | **P7 发版** | 安卓安装包；Mac、Windows 的 Electron 安装包；签名看 D10 | 装好的版本日常可用；密钥重启后还在；扫码配对 |
 | **并行 F** | 飞书的确定性命令：`/approvals`、`/todo`、话题里的停止和取消、`/pair`、`/devices`；再做卡片按钮和改稿 | 每条命令不经模型就能用 |

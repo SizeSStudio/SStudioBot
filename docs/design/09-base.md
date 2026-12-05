@@ -391,7 +391,7 @@ pending ──批准──► approved ──► 发件箱：sending ──► s
 | **follow-up**（一次性） | 主 agent 在 owner 会话里调用 `followup_set({ at \| in, note })` | "周三下午看看对方回没回""下周一提醒我跟进 X" |
 
 - **Scheduler 每 30 秒轮询一次**。对每个到期的定时器：往它的 lane 投一条 `timer` 事件（去重 ID 是 `timer_id:due_at`），然后把 follow-up 标为 done，或者把 schedule 推进到下一次。**定时器自己从不直接起 run。**
-- 停机期间错过的 schedule 不补跑，记为 `missed`。上一次还在跑时，这一次记为 `skipped`。
+- 停机或合盖期间到期的 schedule（晚于 15 分钟 `GRACE_MS`）：只看最近一个已到期的周期，它到期不满 12 小时就在恢复后补发一次，事件文本开头写「【补发：本该 MM-DD HH:MM 发，当时不在线】」，`job.<name>.last` 记 `catchup: true`；去重键仍是 `任务名:原到期时间`，同一周期不会发两次。更早的周期、超过 12 小时的、或补发时已进入夜间静默而原定时间不在夜里的（非 `urgent` 的对话类任务）仍记 `missed`（S4，2026-12-05，此前一律不补跑）。上一次还在跑时，这一次记为 `skipped`。
 - **非紧急定时对话尊重活跃静默窗口（#119）**：`review_day`、`review_week`、`review_month`、`morning` 及未标 `urgent: true` 的 `event` 类定时对话触发前，检查目标 lane 及用户主会话是否有正在运行的 run 或距最后一次用户发言 / 刚结束的 run 不足 `gate.yaml` `push.quiet_minutes`（默认 5 分钟）。处于活跃期时不硬插队、也不直接推进到下一周期，而是把原定触发点记入 `kv` `job.<name>.deferred` 并顺延 `timers.due_at` 至 `min(最后活跃 + quiet_minutes, 原定时间 + max_delay_minutes)`（正有 run 运行时按至少一个静默窗口重试，上限同样不超过 `max_delay_minutes`）。处于合法顺延窗口内不受 15 分钟 `GRACE_MS` 误判 `missed`。静默满窗口后自动补发、清理 `deferred` 再推进到下一周期，并在事件文本与 payload 中注入清晰的话题边界提示（近期 30 分钟内目标 lane 刚聊过天也会注入），避免与刚结束的话题串台。到达 `max_delay_minutes` 上限时：目标 lane 无运行中 run 则按上限补发并带话题切换提示；仍有运行中 run 则记 `deferred_expired` 跳过并触发 `notRun`（复盘类照常落档不留空洞）；若顺延后跨入 `push.night` 夜间静默边界则记 `deferred_night` 跳过并触发 `notRun`。每次顺延与收口都写入 `job.<name>.last` 与结构化日志，可观测可审计。纯后台代码任务（`handlers`）与显式 `urgent: true` 任务不受对话静默窗口拖延。
 - run 结束时**可以什么都不发**，这本身就是正常结果，所以不再需要单独的 `quiet` 选项。
 - `jobs.yaml` 只放定义，`timers` 表只放运行状态（下次到期时间、上次运行时间），二者不重复。

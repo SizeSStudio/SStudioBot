@@ -283,7 +283,7 @@ export class Api {
                  AND EXISTS (
                    SELECT 1 FROM outbox o
                     WHERE o.approval_id = approvals.id
-                      AND o.status IN ('queued','streaming','sending','failed','unknown','unrouted')
+                      AND o.status IN ('queued','streaming','sending','failed','unknown','unrouted','awaiting_auth')
                  ))
           ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, id DESC
           LIMIT ?`,

@@ -39,6 +39,9 @@ import { registerBuiltinTools } from "../hub/src/tools/builtin.ts";
 import { loadAll, useConfigDir } from "../hub/src/config/load.ts";
 import { refreshKnown } from "../hub/src/tools/redact.ts";
 import { setAdminSink } from "../hub/src/notify.ts";
+import { refreshAgyDetection } from "../hub/src/runner/agy-acp.ts";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 const { h, db } = await ambientHome("clients-e2e", { "people.yaml": "owner:\n  name: 小测\n  ids:\n    github: demo-owner\n" });
 useConfigDir(h.config); loadAll(); refreshKnown();
@@ -51,6 +54,8 @@ const engine = new TaskEngine({ db, h, nodes, onItem: (run, lane, e) => pumpItem
 const api = createApi({
   db, blobs: h.blobs, home: h, hubSha: () => "e2esha", authorize, pump: { tickMs: 20, beatMs: 200 },
   tasks: engine, node: nodeRoutes({ blobs: h.blobs, nodes, engine }),
+  // the settings' config writes (S5's 模型与档位 saves models.yaml through them), on the throwaway home
+  itself: { writes: { agentHome: h.agentHome, secretsFile: h.secrets, keysDir: h.keys } },
 });
 pumpItem = (run, lane, e) => api.pump.onItem(run, lane, e);
 api.start();
@@ -169,6 +174,20 @@ async function control(c: Ctl): Promise<object> {
     // the hub goes offline (devices get 4404 from the relay) and comes back
     case "offline": if (c.on) await linkDown(); else { linkUp(); await until(() => link!.connected); } return {};
     case "remove": return { removed: !!removeDevice(db, String(c.device_id), "cli", { dropChannels: (d) => link?.dropDevice(d) ?? 0, stopRun: () => {} }) };
+    /** S5: put the hub on the agy harness, with a fake `agy` on disk that prints a fictional model list (`agy models`
+     *  is what fills the 模型与档位 table's choices). Nothing calls it beyond --version and models: runs here are faked */
+    case "agy_harness": {
+      const bin = join(h.root, "fake-agy");
+      const list = ["fic-alpha\tFiction Alpha", "fic-beta\tFiction Beta", "fic-gamma\tFiction Gamma"].join("\\n");
+      writeFileSync(bin, `#!/bin/sh\ncase "$1" in\n  --version) echo "agy 0.0.0-e2e" ;;\n  models) printf '${list}\\n' ;;\nesac\n`, { mode: 0o755 });
+      writeFileSync(join(h.config, "models.yaml"), [
+        "harness:", "  kind: agy-acp", `  binary: ${bin}`, "  model: fic-alpha", "  thought_level: high",
+        "  triage_model: fic-gamma-low", "  tier_models:", "    chat: fic-alpha", "    light: fic-gamma-low", "",
+      ].join("\n"));
+      loadAll();
+      const det = await refreshAgyDetection(bin);
+      return { available: det.available, models: det.models.map((m) => m.id) };
+    }
     // ── clients/e2e seeds (fictional): an outbound card waiting for me, a task asking me something ────────────
     /** a send card (外发卡) as triage drafts one: as me (user identity) into a fictional group, pending. The hub's
      *  real outbox starts with the first card (not before, so flows that never make one run as they always did); with

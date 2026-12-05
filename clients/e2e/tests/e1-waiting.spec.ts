@@ -57,7 +57,6 @@ test('E1-3 同时有 5 张卡：5 张都能滚动到，没有被截断', async (
 })
 
 test('E1-4 侧栏角标、对话页顶部条、办事页标签三处数字相同', async ({ paired, hub }) => {
-  test.skip(true, '等 S6：侧栏「办事」角标接 lib/waiting.ts 的 useWaitingCount，并加 data-testid="nav-work-badge"')
   await paired.getByTestId(`thread-row-${await mainThreadId(hub)}`).click()
   await seedSendCards(hub, 2)
   await seedAskTask(hub)

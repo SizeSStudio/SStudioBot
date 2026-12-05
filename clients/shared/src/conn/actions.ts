@@ -129,8 +129,9 @@ export function makeActions(w: Writes, store: Store, me: () => string | null, no
     removeDevice(id: string): Promise<WriteResult> {
       return w.write({ method: "DELETE", path: `/api/v1/devices/${enc(id)}`, target: refOf("device", id) });
     },
-    invite(): Promise<WriteResult> {
-      return w.write({ method: "POST", path: "/api/v1/devices/invites", body: { role: "client" }, target: "invite" });
+    /** `body` defaults to a desktop code; 加一台 › 手机 passes `{ role, device: "phone" }` (S7-M2 #211, ignored by older hubs). */
+    invite(body: { role: "client"; device?: "phone" } = { role: "client" }): Promise<WriteResult> {
+      return w.write({ method: "POST", path: "/api/v1/devices/invites", body, target: "invite" });
     },
     setPushToken(token: string | null): Promise<WriteResult> {
       return w.write({ method: "PUT", path: "/api/v1/devices/self/push-token", body: { token }, target: "push" });

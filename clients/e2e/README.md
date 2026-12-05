@@ -46,9 +46,10 @@ npm run e2e:test -- --headed                 # 看着它跑
 | `seedAskTask(hub, { goal?, title?, questions? })` | 假节点上一个运行中的任务，发来一张「问我」卡等回答 | `{ task, approval }` |
 | `seedTask(hub, goal?)` | 假节点上一个运行中的任务（不提问） | 任务 id |
 | `seedChat(hub, { lane?, user?, tools?, plan?, reply?, open? })` | 一轮对话：我的一句、带计划步骤和工具调用的回复。默认在主对话 | `{ run, lane }` |
+| `setFeishuChannel(hub, mode, delayMs?)` | 批准后的外发卡遇到什么：`ok` 假飞书通道（`delayMs` 后发出）、`awaiting_auth` 留置等授权、`off` 没有通道（默认，落成 unrouted）。不往外发任何东西 | — |
 | `mainThreadId(hub)` | 主对话线程的 id（侧栏行是 `thread-row-<id>`） | 线程 id |
 
-还缺的场景可以直接用 `hub.ctl`（命令见 `scripts/clients-e2e-hub.ts` 的 `control`：`say`、`run`、`delta`、`message`、`tool_start`、`tool_end`、`plan`、`end_run`、`send_card`、`task_start`、`node_hello`、`node_events`、`node_permission`、`drop`、`offline` 等）。需要新命令就加到那个文件里，只用虚构数据。
+还缺的场景可以直接用 `hub.ctl`（命令见 `scripts/clients-e2e-hub.ts` 的 `control`：`say`、`feishu_channel`、`run`、`delta`、`message`、`tool_start`、`tool_end`、`plan`、`end_run`、`send_card`、`task_start`、`node_hello`、`node_events`、`node_permission`、`drop`、`offline` 等）。需要新命令就加到那个文件里，只用虚构数据。
 
 ## 加一个场景
 

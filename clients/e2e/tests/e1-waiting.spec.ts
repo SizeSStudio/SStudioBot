@@ -1,6 +1,6 @@
 // S1 「等你」 inbox: one number at the top of the chat, every waiting thing in the list, nothing cut off. Fictional data.
 import { test, expect } from '../harness/fixtures.ts'
-import { mainThreadId, seedAskTask, seedSendCard, seedSendCards } from '../harness/seed.ts'
+import { mainThreadId, seedAskTask, seedSendCard, seedSendCards, setFeishuChannel } from '../harness/seed.ts'
 
 test('E1-1 两张外发卡和一个等回答的任务：顶部显示等你 3，展开后 3 项都在', async ({ paired, hub }) => {
   await paired.getByTestId(`thread-row-${await mainThreadId(hub)}`).click()
@@ -25,6 +25,18 @@ test('E1-1b 批了但没发出去的外发卡仍算在等你里（外发异常�
   await expect(paired.getByTestId(`delivery-banner-${id}`)).toBeVisible({ timeout: 10_000 })
   await expect(paired.getByTestId('waiting-count')).toHaveText('1')
   await expect(paired.getByTestId('waiting-summary')).toContainText('外发异常')
+})
+
+test('E1-1c 批了但发信身份未授权（等授权）的外发卡也算在等你里', async ({ paired, hub }) => {
+  await setFeishuChannel(hub, 'awaiting_auth')
+  await paired.getByTestId(`thread-row-${await mainThreadId(hub)}`).click()
+  const id = await seedSendCard(hub)
+  await paired.getByTestId('toggle-approval-dock').click()
+  await paired.getByTestId(`approve-${id}`).click()
+
+  await expect(paired.getByTestId(`approval-card-${id}`)).toHaveAttribute('data-state', 'approved')
+  await expect(paired.getByTestId('waiting-summary')).toContainText('外发异常', { timeout: 10_000 })
+  await expect(paired.getByTestId('waiting-count')).toHaveText('1')
 })
 
 test('E1-3 同时有 5 张卡：5 张都能滚动到，没有被截断', async ({ paired, hub }) => {

@@ -22,6 +22,7 @@ import { ingest } from "../hub/src/inbox.ts";
 import { itemEnd, itemStart, itemUpsertPlan } from "../hub/src/items.ts";
 import { handleApprovalDeliverySettled, submitApproval } from "../hub/src/approvals.ts";
 import { Outbox } from "../hub/src/outbox.ts";
+import { registerChannel, unregisterChannel } from "../hub/src/channels/registry.ts";
 import { ensureMainThread } from "../hub/src/api/writes.ts";
 import { ambientHome } from "../hub/test/helpers.ts";
 import type { Req, Res } from "../protocol/frames.ts";
@@ -189,6 +190,22 @@ async function control(c: Ctl): Promise<object> {
       });
       api.pump.kick();
       return { approval_id: id };
+    }
+    /** a fake feishu channel for approved send cards (nothing leaves the machine): `ok` sends after `delay_ms`,
+     *  `awaiting_auth` parks the row as sending-as-me-not-authorised, `off` (default before this command) is no plugin,
+     *  so a card settles as unrouted */
+    case "feishu_channel": {
+      unregisterChannel("feishu");
+      const mode = String(c.mode ?? "ok"), delay = Math.max(0, Number(c.delay_ms ?? 0));
+      if (mode !== "off") registerChannel({
+        id: "feishu", caps: { cards: true },
+        async send(o) {
+          if (delay) await new Promise((r) => setTimeout(r, delay));
+          if (mode === "awaiting_auth") return { ok: false, error: "awaiting_auth:user_auth_missing: 演示：个人身份未授权", await_auth: true };
+          return { ok: true, msg_id: `om_demo_sent_${o.id}` };
+        },
+      });
+      return { mode };
     }
     /** 派活 on the fake node as if I had (the node must have said hello) */
     case "task_start": {

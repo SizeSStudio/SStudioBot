@@ -60,7 +60,7 @@ export function ApprovalsTab({
         </div>
       ) : pendingApprovals.length === 0 ? null : (
         // Same gap as the parent column, so the wrapper is layout-neutral; it scopes the FLIP.
-        <div ref={approvalListRef} className="flex flex-col gap-4">
+        <div ref={approvalListRef} data-approval-scope className="flex flex-col gap-4">
           {pendingApprovals.map((r) => (
             <div key={r.data.id} data-flip-key={r.data.id}>
               <ApprovalCard

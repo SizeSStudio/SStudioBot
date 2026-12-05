@@ -82,29 +82,33 @@ export function PendingApprovalDock({
       {open ? (
         <div
           data-testid="waiting-list"
+          data-approval-scope
           className={`px-3 pb-3 pt-1 max-h-[min(60vh,560px)] overflow-y-auto overscroll-contain flex flex-col gap-2 border-t ${tone.sep} bg-[var(--bg-canvas)]/95`}
         >
-          {items.map((it) =>
-            it.kind === 'approval' || it.kind === 'delivery' ? (
-              <ApprovalCard
-                key={it.key}
-                approval={it.approval}
-                compact
-                onInspect={() => onSelect({ kind: 'approval', id: it.approval.id })}
-                onDismissDelivery={() => onDismissDelivery(it.approval)}
-              />
-            ) : (
-              <WaitingItemRow key={it.key} item={it} onSelect={onSelect} />
+          {/* one keyed list: a card I just approved keeps its element (and focus ring) as it moves to 发送中 */}
+          {[
+            ...items.map((it) =>
+              it.kind === 'approval' || it.kind === 'delivery' ? (
+                <ApprovalCard
+                  key={it.key}
+                  approval={it.approval}
+                  compact
+                  onInspect={() => onSelect({ kind: 'approval', id: it.approval.id })}
+                  onDismissDelivery={() => onDismissDelivery(it.approval)}
+                />
+              ) : (
+                <WaitingItemRow key={it.key} item={it} onSelect={onSelect} />
+              ),
             ),
-          )}
-          {inFlight.map((a) => (
-            <ApprovalCard
-              key={`flight:${a.id}`}
-              approval={a}
-              compact
-              onInspect={() => onSelect({ kind: 'approval', id: a.id })}
-            />
-          ))}
+            ...inFlight.map((a) => (
+              <ApprovalCard
+                key={`approval:${a.id}`}
+                approval={a}
+                compact
+                onInspect={() => onSelect({ kind: 'approval', id: a.id })}
+              />
+            )),
+          ]}
         </div>
       ) : null}
     </div>

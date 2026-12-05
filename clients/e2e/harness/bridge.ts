@@ -2,16 +2,23 @@
 // the test process plays desktop/main.ts behind them. The device key is desktop/keys.ts itself (real Ed25519, real
 // signed bytes); only safeStorage is swapped for a pass-through store in a throwaway directory, so nothing touches
 // the keychain. Pairing follows main.ts: accept checks the code, renews the key, keeps the code and reloads; save only
-// takes the pairing of that code with this device's id. Optional bridge parts (localHub, updater, …) are absent, so
-// the page behaves as a desktop build without them.
+// takes the pairing of that code with this device's id. `app.info` is desktop/build-info.ts as main runs it from a
+// checkout (git HEAD of this repo). Optional bridge parts (localHub, updater, …) are absent, so the page behaves as a
+// desktop build without them.
+import { readFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { BrowserContext, Page } from '@playwright/test'
 import type { PairCode } from '../../../protocol/pair.ts'
+import { readBuildInfo } from '../../desktop/build-info.ts'
 import { DeviceKeys, type SafeStorageLike } from '../../desktop/keys.ts'
 import { PAIR_ERROR_TEXT, readPairCode } from '../../shared/src/conn/pairCode.ts'
 import type { Pairing } from '../../shared/src/bridge.ts'
+
+const desktopDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../desktop')
+const desktopVersion = (JSON.parse(readFileSync(path.join(desktopDir, 'package.json'), 'utf8')) as { version: string }).version
 
 // test-only: the key file is written as is, inside a directory removed after the test
 const passThrough: SafeStorageLike = {
@@ -42,6 +49,7 @@ function pageBridge() {
       onLink: (cb: (l: string) => void) => { linkCbs.push(cb); void take() },
     },
     link: { open: (url: string) => call('link.open', String(url)) },
+    app: { info: () => call('app.info') },
   }
 }
 
@@ -120,6 +128,8 @@ export class FakeMain {
         return undefined
       case 'pair.takeLink': { const l = this.#incomingLink; this.#incomingLink = null; return l }
       case 'link.open': this.opened.push(String(args[0])); return false
+      // the test's device dir has no stamp, so this is the checkout path of main (git HEAD of the repo)
+      case 'app.info': return readBuildInfo(this.#dir, desktopVersion, { fromCheckout: true, repoDir: path.resolve(desktopDir, '../..') })
       default: throw new Error(`fake bridge: no ${method}`)
     }
   }

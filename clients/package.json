@@ -16,7 +16,8 @@
     "bundle-report": "node scripts/bundle-report.ts web/dist",
     "e2e": "npm run web && npm run e2e:test",
     "e2e:test": "playwright test -c e2e/playwright.config.ts",
-    "e2e:browser": "playwright install chromium"
+    "e2e:browser": "playwright install chromium",
+    "install:local": "node scripts/install-local.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.65.2"

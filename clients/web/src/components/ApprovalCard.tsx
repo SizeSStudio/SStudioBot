@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { Approval } from '../../../../protocol/api/entities.ts'
 import { answersOf, detailOf, pick, type Picks, type Question } from '../../../shared/src/chat/permission.ts'
 import { actions, conn } from '../conn/client.ts'
@@ -135,6 +135,20 @@ function AskQuestions({
   )
 }
 
+/** Cards I can step through with the keyboard: pending ones within the same list (dock, 办事) or the page. */
+function pendingCardsAround(el: HTMLElement): HTMLElement[] {
+  const scope: ParentNode = el.closest('[data-approval-scope]') ?? document
+  return Array.from(scope.querySelectorAll<HTMLElement>('[data-approval-nav="pending"]'))
+}
+
+/** The pending card after this one (or before it, at the end of the list); null when it is the only one. */
+function neighbourCard(el: HTMLElement, step: 1 | -1, wrapBack: boolean): HTMLElement | null {
+  const cards = pendingCardsAround(el)
+  const i = cards.indexOf(el)
+  if (i < 0) return cards[0] ?? null
+  return cards[i + step] ?? (wrapBack ? cards[i - step] ?? null : null)
+}
+
 export function ApprovalCard({
   approval: a,
   compact = false,
@@ -160,6 +174,7 @@ export function ApprovalCard({
   const [loadingBlob, setLoadingBlob] = useState(false)
   const [blobErr, setBlobErr] = useState<string | null>(null)
   const [expandContext, setExpandContext] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
 
   // Keep draft editor synced only when draft_version changes and user is not mid-edit
   useEffect(() => {
@@ -241,29 +256,62 @@ export function ApprovalCard({
     else setBlobErr(r.error)
   }
 
-  const handleApprove = async () => {
+  /** true when the decision went through (the keyboard moves on only then) */
+  const handleApprove = async (): Promise<boolean> => {
     if (isAsk) {
-      if (!askAnswers) return
-      await actions.decide(a, a.draft_version, { action: 'answer', answers: askAnswers })
-      return
+      if (!askAnswers) return false
+      return (await actions.decide(a, a.draft_version, { action: 'answer', answers: askAnswers })).ok
     }
     if (view.isDowngradedReminder) {
       const opts = Array.isArray(a.options) ? (a.options as { id?: string }[]) : []
       const firstId = typeof opts[0]?.id === 'string' ? opts[0].id : 'ok'
-      await actions.decide(a, a.draft_version, { action: 'answer', option_id: firstId })
-      return
+      return (await actions.decide(a, a.draft_version, { action: 'answer', option_id: firstId })).ok
     }
     if (editing && draftText !== (a.draft ?? '')) {
       const saved = await actions.saveDraft(a.id, draftText, a.draft_version)
-      if (!saved.ok) return
+      if (!saved.ok) return false
       setEditing(false)
       const nextVersion =
         (saved.body as { approval?: { draft_version?: number } } | null)?.approval?.draft_version ??
         a.draft_version + 1
-      await actions.decide(a, nextVersion, { action: 'approve' })
-      return
+      return (await actions.decide(a, nextVersion, { action: 'approve' })).ok
     }
-    await actions.decide(a, a.draft_version, { action: 'approve' })
+    return (await actions.decide(a, a.draft_version, { action: 'approve' })).ok
+  }
+
+  const canApprove = isPending && !busy && !(isAsk && !askAnswers)
+  const canReject = isPending && !busy && !view.isDowngradedReminder
+
+  /**
+   * Keyboard on a focused card (S1): A approves this one card (the same decision as the button, one card at a time,
+   * nothing batched), R opens the reject note (Enter confirms, Esc cancels), J / ↓ and K / ↑ step to the next or
+   * previous pending card. Only when the card itself has focus: typing in its draft, note or answer fields, or a
+   * focused button, never triggers a shortcut.
+   */
+  const onCardKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return
+    if (isComposingKey(e.nativeEvent)) return
+    const el = e.currentTarget
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key
+    // a shortcut key on a card is never also typed into the composer (ChatView's type-to-focus skips prevented keys)
+    if (key === 'a') {
+      if (!isPending) return
+      e.preventDefault()
+      if (!canApprove) return
+      void handleApprove().then((ok) => {
+        if (!ok) return
+        // the next card, or the one before when this was the last; it may have left the list since
+        const next = neighbourCard(el, 1, true)
+        ;(next?.isConnected ? next : pendingCardsAround(el).find((c) => c !== el))?.focus()
+      })
+    } else if (key === 'r') {
+      if (!isPending) return
+      e.preventDefault()
+      if (canReject) setMode('reject')
+    } else if (key === 'j' || key === 'ArrowDown' || key === 'k' || key === 'ArrowUp') {
+      e.preventDefault()
+      neighbourCard(el, key === 'j' || key === 'ArrowDown' ? 1 : -1, false)?.focus()
+    }
   }
 
   const handleSaveDraft = async () => {
@@ -386,8 +434,14 @@ export function ApprovalCard({
 
   return (
     <div
+      ref={rootRef}
       data-testid={`approval-card-${a.id}`}
-      className={`ut-card flex flex-col gap-2.5 ${compact ? 'p-3.5' : 'p-4'} ${headerMeta.cardBorder}`}
+      data-state={busy ? 'busy' : a.status}
+      data-approval-nav={isPending ? 'pending' : undefined}
+      tabIndex={isPending ? 0 : -1}
+      aria-keyshortcuts={isPending ? 'A R J K' : undefined}
+      onKeyDown={onCardKeyDown}
+      className={`ut-card flex flex-col gap-2.5 outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/45 ${compact ? 'p-3.5' : 'p-4'} ${headerMeta.cardBorder}`}
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-2">
@@ -778,6 +832,7 @@ export function ApprovalCard({
                         ? '保存并批准'
                         : '批准通过'}
               </span>
+              <kbd className="ut-kbd !py-0.5 !px-1 opacity-75" aria-hidden="true">A</kbd>
             </button>
 
             {a.draft != null && !editing ? (
@@ -820,11 +875,16 @@ export function ApprovalCard({
                 data-testid={`reject-${a.id}`}
                 disabled={Boolean(busy)}
                 onClick={() => setMode(mode === 'reject' ? 'none' : 'reject')}
-                className="ut-btn-ghost px-2.5 py-1.5 text-xs text-[var(--status-danger)] hover:bg-[var(--status-danger)]/8 ml-auto"
+                className="ut-btn-ghost px-2.5 py-1.5 text-xs text-[var(--status-danger)] hover:bg-[var(--status-danger)]/8 ml-auto inline-flex items-center gap-1.5"
               >
-                拒绝
+                <span>拒绝</span>
+                <kbd className="ut-kbd !py-0.5 !px-1 opacity-75" aria-hidden="true">R</kbd>
               </button>
             ) : null}
+          </div>
+
+          <div data-testid={`approval-keys-hint-${a.id}`} className="text-xs text-[var(--ink-tertiary)]">
+            选中卡片后：A 批准 · R 拒绝 · J / K 下一张 / 上一张
           </div>
 
           {mode === 'redraft' || mode === 'reject' ? (
@@ -832,6 +892,7 @@ export function ApprovalCard({
               <input
                 type="text"
                 autoFocus
+                data-testid={`approval-note-${a.id}`}
                 aria-label={mode === 'redraft' ? '重写要求' : '拒绝原因'}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
@@ -840,6 +901,7 @@ export function ApprovalCard({
                     // Collapse the note row only; don't also clear the inspector selection.
                     e.preventDefault()
                     setMode('none')
+                    rootRef.current?.focus()
                   } else if (e.key === 'Enter' && !isComposingKey(e.nativeEvent)) {
                     if (mode === 'redraft') void handleRedraft()
                     else void handleReject()

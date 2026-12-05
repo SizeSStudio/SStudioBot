@@ -37,6 +37,14 @@ export async function seedSendCard(hub: Hub, s: SendCardSeed = {}): Promise<numb
   return Number(r.approval_id)
 }
 
+/**
+ * What an approved send card meets (call before approving): `ok` a fake feishu channel that sends after `delayMs`,
+ * `awaiting_auth` one that parks it as not authorised, `off` no channel (the default: it settles as unrouted).
+ */
+export async function setFeishuChannel(hub: Hub, mode: 'ok' | 'awaiting_auth' | 'off', delayMs = 0): Promise<void> {
+  await hub.ctl('feishu_channel', { mode, delay_ms: delayMs })
+}
+
 /** Several send cards at once, distinct drafts; returns their ids in order. */
 export async function seedSendCards(hub: Hub, n: number, s: SendCardSeed = {}): Promise<number[]> {
   const ids: number[] = []

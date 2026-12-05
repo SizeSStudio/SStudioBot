@@ -516,7 +516,7 @@ function ChatTimelineViewport({
             {isEmpty ? (
               <div className="py-16 flex flex-col items-center text-center">
                 <BrandMark size={38} />
-                <h2 className="mt-4 text-[18px] font-semibold tracking-tight text-[var(--ink-primary)]">
+                <h2 className="mt-4 text-h2 font-semibold tracking-tight text-[var(--ink-primary)]">
                   {thread?.title || '开始一段清净的对话'}
                 </h2>
                 <p className="mt-1.5 text-xs text-[var(--ink-secondary)] max-w-[420px] leading-relaxed">
@@ -601,7 +601,7 @@ function ChatTimelineViewport({
                   </span>
                 ) : null}
                 {activeRun.model ? (
-                  <span className="font-mono text-[11.5px] opacity-70 truncate max-w-[220px]">
+                  <span className="font-mono text-xs opacity-70 truncate max-w-[220px]">
                     · {activeRun.model}
                   </span>
                 ) : null}

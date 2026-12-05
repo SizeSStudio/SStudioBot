@@ -89,7 +89,7 @@ type Pair   = { t: "pair"; secret: string; public_key: string; name: string; pla
 | `PUT /api/v1/approvals/:id/draft { text, draft_version }` | 自己改稿 | 乐观锁 |
 | `POST /api/v1/approvals/:id/redraft { note, draft_version }` | 让它改稿（同飞书卡片话题里回复，W3 加 ※） | 确认后才算 + 乐观锁 |
 | `POST /api/v1/approvals/:id/snooze { until: tonight|morning|monday }` | 暂缓 | 乐观 |
-| `POST /api/v1/approvals/:id/retry {}` | 对已批外发卡在投递失败（`failed`/`unrouted`）后原地重入队，复用已批正文；严拒 `unknown`/`sent`/`queued`/`sending`/`expired`（#125） | 确认后才算 + 乐观锁 |
+| `POST /api/v1/approvals/:id/retry {}` | 对已批外发卡在投递失败（`failed`/`unrouted`）后原地重入队，复用已批正文；严拒 `unknown`/`sent`/`queued`/`sending`/`expired`（#125）。`awaiting_auth`（等授权）也收：立刻再问一次，不等 30 秒的自动复查 | 确认后才算 + 乐观锁 |
 | `GET/POST /api/v1/tasks`、`POST /api/v1/tasks/:id/{steer,stop,cancel,move}` | 派活、插话、停、取消、换机器 | 确认后才算（插话乐观） |
 | `GET /api/v1/matters`、`GET /api/v1/events`、`PATCH /api/v1/events/:id` | 事和事件（`Matter` 可选携带 `waiting_on`、`wait_me_count`、`wait_them_count`、`wait_since`、`wait_summary`、`auto_created`、`last_auto_op_id`，#136） | 乐观 |
 | `POST /api/v1/matters { title, parent_id?, domain?, why? }` | 亲手开一件事：不带 `parent_id` 是主线，带了是它下面的子事（子事的 id 归到它的主线，只一层；子事跟主线的 domain）。记一条 `matter_ops`（kind `create`），可撤销；回 `MatterOpRes`（#160） | 确认后才算 |

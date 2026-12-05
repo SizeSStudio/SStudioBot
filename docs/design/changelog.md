@@ -2,6 +2,14 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 外发卡等授权续发：个人身份不可用时不算失败，授权后自动发一次（S3，2026-12-05）
+更新 §底3.3（同步 `tech/02-protocol.md`、`tech/03-hub.md`、`tech/04-schema.md`）：
+- **缘由**：4 天里 9 张外发卡只发出 4 张，原因是飞书个人身份授权缺失或过期；批准后才失败、失败后要逐张重试。
+- **等授权态（`hub/src/outbox.ts`、`hub/src/channels/feishu/{plugin,user}.ts`、`hub/src/channels/types.ts`）**：以我名义发送先过原有逐项核对（核对不过照旧 `failed`），再探 user 身份（`userSendBlocker`，10 秒缓存；探测失败不拦）或识别授权类发送错误（`userSendBlockOfError`）。不可用时 `SendResult` 加法字段 `await_auth`，outbox 把行标 `awaiting_auth`、不计尝试次数；每 30 秒原地复查（不改状态、不刷事件），授权恢复后原行原 `idem_key` 发出一次；过 `send_by` 作废并回执原文。
+- **客户端可见（协议纯加法）**：`Delivery` 新增可选 `reason`、`reason_code`、`action_hint`、`retryable`（`hub/src/approvals.ts` `deliveryInfo`，`hub/src/api/views.ts` 填入）；`bootstrap()` 的留置列表纳入 `awaiting_auth`；`POST /api/v1/approvals/:id/retry` 也收 `awaiting_auth`（立刻再问一次）。
+- **回执与提醒**：进入等授权时落一条本地 `run_items`（`name='approval_delivery_awaiting_auth'`）；用户本人飞书私聊 30 分钟内只提醒一次。
+- **不放宽审批**：仍一卡一批；只续发已批准的卡，正文、目标与幂等键不变。
+
 ### 贯通任务实时分步骤清单：三大执行器统一翻译与轻量折叠步骤条（#195，2026-12-04）
 更新 `tech/02-protocol.md`、`tech/04-schema.md`：
 - **协议纯加法与统一规范化（`protocol/plan.ts`、`protocol/node/v1.ts`、`protocol/api/entities.ts`、`protocol/schemas.ts`）**：定义极简 `PlanStep = { title, status: "pending" | "in_progress" | "done" | "failed" | "skipped" }` 与纯函数 `normalizePlanSteps()`（兼容 `completed`/`complete`/`done`、`in_progress`/`inProgress`/`running`、`pending`/`todo`、`failed`/`error`、`skipped`/`cancelled`，清理空白、裁剪标题与步数上限、防脏数据崩溃）。`/node/v1` `AgentEvent` 纯加法新增 `{ k: "plan", steps }`，`/api/v1` `Task` 实体纯加法新增可选 `steps?: PlanStep[]`。

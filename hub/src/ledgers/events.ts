@@ -72,6 +72,23 @@ export function isMutedByDismissal(fps: readonly string[]): boolean {
   );
 }
 
+// S4: pleasantries — greetings, thanks, acknowledgements, laughter, stickers — made of nothing but these words
+const SMALL_TALK_RE = /^(?:大家好|你好|您好|hello|hi|hey|嗨|哈喽|在吗|在么|在嘛|在不在|哈+|呵+|嘿+|嘻+|谢谢你|谢谢您|谢谢|谢啦|多谢|感谢|thx|thanks|thankyou|好的|好滴|好嘞|好哒|好|ok|okay|嗯+|恩+|噢+|哦+|喔+|收到|了解|明白|早上好|上午好|中午好|下午好|晚上好|早安|午安|晚安|早|辛苦|拜拜|再见|bye|了|啦|呀|啊|呢|吧|哒)+$/;
+const PICTURE = () => /\[[^[\]\s]{1,8}\]|\p{Extended_Pictographic}/gu;
+
+/**
+ * True when a message is only small talk: 「你好」「在吗」「哈哈」「谢谢」「收到」「早」, an emoji or a sticker code like
+ * 「[微笑]」 (mentions aside). Anything with content beyond that (「收到，下午三点评审」) is not.
+ */
+export function isSmallTalk(text: unknown): boolean {
+  const s = String(text ?? "").replace(/@\S+/g, " ").trim();
+  if (!s) return false;
+  const hadPicture = PICTURE().test(s);
+  const rest = s.replace(PICTURE(), "").replace(/[\p{P}\p{S}\p{Z}\s\uFE0F\u200D]/gu, "").toLowerCase();
+  if (!rest) return hadPicture;
+  return rest.length <= 20 && SMALL_TALK_RE.test(rest);
+}
+
 /** Deterministic broadcast noise guard: pure bot broadcasts & periodic digest/CI reports never become matters or tidy questions. */
 export function isBroadcastNoiseEvent(e: {
   level?: string | null;
@@ -100,8 +117,10 @@ export function isBroadcastNoiseEvent(e: {
   }
   if (msgIds.size) {
     const ids = [...msgIds];
-    const rows = all(`SELECT sender_kind FROM messages WHERE id IN (${ids.map(() => "?").join(",")})`, ...ids);
+    const rows = all(`SELECT sender_kind, text FROM messages WHERE id IN (${ids.map(() => "?").join(",")})`, ...ids);
     if (rows.length > 0 && rows.every((r) => r.sender_kind === "bot")) return true;
+    // S4: an event made only of pleasantries is no matter and nothing to watch
+    if (rows.length > 0 && rows.every((r) => isSmallTalk(r.text))) return true;
   }
 
   const kind = String(e.kind ?? "");

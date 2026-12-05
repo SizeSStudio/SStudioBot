@@ -22,7 +22,7 @@ import { localStamp } from "../time.ts";
 import { activationOf } from "../channels/feishu/observer.ts";
 import type { Lark } from "../channels/feishu/user.ts";
 import { ownerFeishu, ownerName, quietConf, waitMinutes } from "../ledgers/conf.ts";
-import { closeAnswered, isOpenAsk, maxLevel, needsHim, recordEvent, requeueVoidedDrafts, resolveEventMatter, responseTo, settleFromApprovals, settleProgressedWatches, triageMatterContext, type EventIn } from "../ledgers/events.ts";
+import { closeAnswered, isOpenAsk, isSmallTalk, maxLevel, needsHim, recordEvent, requeueVoidedDrafts, resolveEventMatter, responseTo, settleFromApprovals, settleProgressedWatches, triageMatterContext, type EventIn } from "../ledgers/events.ts";
 import { MAIN_OPEN } from "../ledgers/matters.ts";
 import { lastAutoTidyAt, runTidy } from "../ledgers/tidy.ts";
 import { ownerTurn, OWNER_LANE } from "../timers/schedule.ts";
@@ -355,6 +355,12 @@ export class Triage {
       // an event only made of messages said to others is not waiting on me: at most its loosest message's cap
       const cap = rows.map((r) => capOf(r).level).reduce((a, b) => maxLevel(a, b));
       if (maxLevel(level, cap) !== cap) level = cap;
+      // S4: pleasantries (greetings, thanks, 「收到」, stickers) wait on nobody, whatever the model read into them: the
+      // event is kept for the timeline at 「知道就行」, nothing is drafted, and only a line that @ me still tells me
+      if (rows.every((r) => isSmallTalk(r.text))) {
+        level = "fyi";
+        for (const i of idx) if (actions[i] !== "ignore") actions[i] = atMeOf(todo[i]!) ? "notify" : "archive";
+      }
       if (needsHim(level)) for (const i of idx) if (actions[i] === "ignore" || actions[i] === "archive") actions[i] = "notify";
       const last = rows[rows.length - 1]!;
       const ts = Math.max(...rows.map((r) => Number(r.ts)));

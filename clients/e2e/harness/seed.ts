@@ -132,3 +132,11 @@ export async function seedChat(hub: Hub, s: ChatSeed = {}): Promise<{ run: strin
   if (!s.open) await hub.ctl('end_run', { run })
   return { run: String(run), lane }
 }
+
+/** The hub on the agy harness with a fake `agy` listing fictional models (fic-alpha / fic-beta / fic-gamma); chat on
+ *  fic-alpha, light on fic-gamma at low. Returns the model ids the hub detected. */
+export async function seedAgyHarness(hub: Hub): Promise<string[]> {
+  const r = await hub.ctl('agy_harness')
+  if (!r.available) throw new Error('the fake agy was not detected')
+  return r.models as string[]
+}

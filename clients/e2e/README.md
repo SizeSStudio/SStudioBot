@@ -52,7 +52,7 @@ npm run e2e:test -- --headed                 # 看着它跑
 | `deliveryOf(hub, approvalId)` | 这张卡背后 outbox 行的 `{ status, error }`，没批准时为 null | 投递状态 |
 | `mainThreadId(hub)` | 主对话线程的 id（侧栏行是 `thread-row-<id>`） | 线程 id |
 
-还缺的场景可以直接用 `hub.ctl`（命令见 `scripts/clients-e2e-hub.ts` 的 `control`：`say`、`feishu_channel`、`run`、`delta`、`message`、`tool_start`、`tool_end`、`plan`、`end_run`、`send_card`、`task_start`、`node_hello`、`node_events`、`node_permission`、`drop`、`offline`，S3 的 `feishu_user`、`feishu_flaky`、`delivery` 在文件末尾的 `s3Control`）。需要新命令就加到那个文件里，只用虚构数据。
+还缺的场景可以直接用 `hub.ctl`（命令见 `scripts/clients-e2e-hub.ts` 的 `control`：`say`、`feishu_channel`、`run`、`delta`、`message`、`tool_start`、`tool_end`、`plan`、`end_run`、`send_card`、`task_start`、`node_hello`、`node_events`、`node_permission`、`drop`、`offline`，S6 的 `main_agent`（脚本扮演的主 agent 接管主对话：派活句调真 `task_start`，任务回告时回一句）和 `tasks`，S3 的 `feishu_user`、`feishu_flaky`、`delivery` 在文件末尾的 `s3Control`）。需要新命令就加到那个文件里，只用虚构数据。
 
 ## 加一个场景
 

@@ -42,6 +42,10 @@ import { setAdminSink } from "../hub/src/notify.ts";
 import { refreshAgyDetection } from "../hub/src/runner/agy-acp.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { Dispatcher } from "../hub/src/dispatch.ts";
+import { callTool, toolNamed } from "../hub/src/tools/registry.ts";
+import { registerTaskTools, setTaskRuntime } from "../hub/src/tools/tasks.ts";
+import type { Runner, RunOpts, RunResult } from "../hub/src/runner/types.ts";
 
 const { h, db } = await ambientHome("clients-e2e", { "people.yaml": "owner:\n  name: 小测\n  ids:\n    github: demo-owner\n" });
 useConfigDir(h.config); loadAll(); refreshKnown();
@@ -279,13 +283,61 @@ async function control(c: Ctl): Promise<object> {
       db.emit("task", String(c.task));
       api.pump.kick();
       return {};
+    /** the scripted main agent answers 主对话 from now on (see scriptedRunner) */
+    case "main_agent": mainAgentOn(); return {};
+    /** tasks, newest first: what the main agent dispatched */
+    case "tasks": { await engine.idle(); return { tasks: db.all<Record<string, unknown>>("SELECT id, status, origin_lane, goal, session_ref FROM tasks ORDER BY ts DESC") }; }
     case "quit": await quit(); return {};
     default: return (await s3Control(c)) ?? { error: `unknown ${c.cmd}` };
   }
 }
 
 let outbox: Outbox | null = null;
+
+// ── the main agent, scripted (PD-04 派活 / 回告, #186) ─────────────────────────────────────────────────────────────
+// The hub's real Dispatcher takes what I type in 主对话 and the engine's task_done wake-ups; only the model is a
+// script. It calls the real task_start tool (same column check, origin lane, item rows as a live run), so what the
+// client shows comes from the hub's own writes. Off until `main_agent`: other scenes keep their inbox rows unrun.
+const ZERO = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+/** 「帮我跑一下演示仓库的测试」→ task_start; a task_done wake-up → a one-line report; anything else → a short echo */
+function scriptedReply(input: string): { dispatch?: string; text: string } {
+  const done = /【后台任务(完成|失败)】任务 (\S+?)（/.exec(input);
+  if (done) {
+    const summary = /- (?:交付|错误)摘要：\n([^\n]+)/.exec(input)?.[1]?.trim() ?? "";
+    return { text: `后台任务 ${done[2]} ${done[1] === "完成" ? "跑完了" : "失败了"}：${summary}` };
+  }
+  // turnText: "[hh:mm]<label> text" per row; the last row is what I just said
+  const said = (input.trim().split("\n").pop() ?? "").replace(/^\[\d{2}:\d{2}\][^\s]*\s*/, "").trim();
+  if (/帮我|派/.test(said)) return { dispatch: said, text: "已经派给后台去跑了，跑完我在这里告诉你。" };
+  return { text: `收到：${said}` };
+}
+const scriptedRunner: Runner = {
+  async run(o: RunOpts): Promise<RunResult> {
+    const r = scriptedReply(o.input);
+    const tools: string[] = [];
+    if (r.dispatch) {
+      const call_id = `call_${randomBytes(3).toString("hex")}`;
+      o.onItem({ k: "tool_start", name: "task_start", call_id });
+      const out = await callTool(toolNamed("task_start")!, { goal: r.dispatch, repo: "/home/demo/repo", agent: "claude" }, { ...o.ctx, call_id });
+      o.onItem({ k: "tool_end", name: "task_start", call_id, error: out.startsWith("error:") });
+      tools.push("task_start");
+    }
+    o.onItem({ k: "message", text: r.text });
+    return { output: r.text, fullText: r.text, session_ref: o.session_ref ?? `s-main-${randomBytes(3).toString("hex")}`, stop: "done", usage: ZERO, tools, undelivered: [] };
+  },
+  async steer() { return false; },   // a line I type during a run waits for the next round, as with a model that can't take it
+};
+let dispatcher: Dispatcher | null = null;
+function mainAgentOn() {
+  if (dispatcher) return;
+  registerTaskTools();
+  setTaskRuntime({ tasks: engine, nodes });
+  dispatcher = new Dispatcher({ db, h, runner: scriptedRunner, nodes, tasks: engine, onItem: (run, lane, e) => api.pump.onItem(run, lane, e) });
+  dispatcher.start(100);
+}
+
 async function quit() {
+  await dispatcher?.stop(2_000);
   outbox?.stop();
   engine.stopLoop();
   await linkDown();

@@ -1,12 +1,27 @@
 # 07 客户端（`clients/`）
 
-设计在 §触6.1–§触6.5、§触6.8；这里定栈、目录、渲染规矩、壳和 CI。安卓用 Expo，桌面用 Electron 装同一份网页产物，一套界面。iOS、网页端不做。
+设计在 §触6.1–§触6.5、§触6.8；这里定栈、目录、渲染规矩、壳和 CI。两套界面，共用 `clients/shared`（2026-12-05 改，§触6.3）：桌面是 Electron 装 `clients/web`（React DOM + Vite）的产物；安卓是 Expo 的三屏伴侣（主对话、等你、任务进度），不追平桌面。iOS、网页端不做（浏览器里打开 `web/dist` 配不了对，密钥只在 Electron 主进程）。
+
+下面 `app/` 一节的路由、`src/w5` 等记的是 W3–W5 时「一套界面」的布局：那时桌面也跑 `app/` 的 RN Web 构建。现在这些路由大多还在代码里，手机按三屏收窄（S7），桌面以 `web/` 为准；纯逻辑已挪进 `shared/src/`，`app/src/` 下同名目录多是 RN 一侧的薄封装（如 `store/store.ts` 只是转出 `shared` 的）。
 
 ## 目录
 
 ```
 clients/                 npm workspace，自己的 lockfile；Node 24 构建（Expo 58 拒奇数版本）
-  app/                   Expo + expo-router
+  shared/                两端共用、零界面框架（import-check 只许它 import 自己和 protocol/）：
+    src/conn/            连接状态机（WS → Noise → auth → bootstrap → stream）、写层（writes.ts，离线排队）、actions、在场、配对码
+    src/store/           规范化 store（基线 + 乐观叠层）
+    src/render/          markdown（markdown-it 白名单）、代码高亮、链接判定、输入法
+    src/task/ src/w5/    diff 切分、任务状态措辞；读参觉改的写操作、读、配置、表单、上传、日期、隐私等纯逻辑
+    src/push/ src/html/  推送四渠道规则；agent 做的 HTML 拉取与校验
+    src/device/          设备密钥接口；web.ts 调 Electron bridge，没有 bridge 一律拒
+    bridge.ts            `window.ut` 的类型（desktop 的 preload 与页面之间的约定）
+  web/                   桌面界面：React 19 + Vite 7 + Tailwind 4，`@base-ui/react`、`@tanstack/react-virtual`、
+                         `react-resizable-panels`、`@pierre/diffs`、lucide-react；src/shell/（三栏工作台、侧栏、命令面板、检查器）、
+                         src/views/（对话、办事、回看、它自己、设置、自检）。`npm run web` 出 web/dist，`desktop:web` 拷进 desktop/web
+  e2e/                   桌面端到端：Playwright（Chromium）开 web/dist，假 `window.ut`（Node 侧按 desktop/main.ts 的语义），
+                         每个用例一个 `scripts/clients-e2e-hub.ts`（真中继 + 真主 + 假节点，虚构数据）；写法见 e2e/README.md
+  app/                   安卓：Expo + expo-router，三屏伴侣（主对话、等你、任务进度）
     app/                 路由：(tabs)/ 对话 · 办 · 读 · 参 · 觉 · 改；self/（它自己：提案、节点、用量、配置、设备、连接、信息源）；pair.tsx
                          W3 有 对话 · 线程 · 等你、thread/[id]、item/[ref]、self/（省心、手机通知、设备）、pair、selftest（P11 ③ 恶意样本，桌面自检用）；
                          W4 加 任务（(tabs)/tasks）、task/[id]、task/new（派活）、self/nodes；
@@ -31,7 +46,9 @@ clients/                 npm workspace，自己的 lockfile；Node 24 构建（E
     global.css           coss 变量 → Tailwind 4 `@theme`
   desktop/
     main.ts  preload.cjs  protocol.ts  keys.ts  html.ts    preload 是 CJS：sandbox 下的 preload 不能是 ESM
-  scripts/               lock-check.ts（两份 lockfile 比对）、bundle-report.ts（产物大小、产物里的 ws 地址）
+    build-info.ts        这次构建是哪个提交：stage-desktop 写的 build-info.json，从 checkout 跑时读 git
+  scripts/               lock-check.ts（两份 lockfile 比对）、bundle-report.ts（产物大小、产物里的 ws 地址）、
+                         stage-desktop.ts（打包前的 stage，写提交戳）、sign-mac.ts、install-local.ts（本机一条命令构建、打包、装）
 ```
 
 - `protocol/` 在仓库根，客户端经 Metro 的 `watchFolders` 引进来；`protocol/` 用到的 `zod`、`@noble/*` 从 `clients/node_modules` 解析。两份 lockfile 里这几个包的版本必须一样，CI 比对 ※（理由：同一份 schema 两边解析结果不同会出怪错）。
@@ -41,7 +58,7 @@ clients/                 npm workspace，自己的 lockfile；Node 24 构建（E
 
 | 用途 | 包和版本 | 备注 |
 |---|---|---|
-| 框架 | Expo SDK 58、expo-router、react-native-web `~0.21.4` | 我们的代码不用 RN Web 私有属性 |
+| 框架 | 桌面：React 19、Vite 7（`web/`）；安卓：Expo SDK 58、expo-router（`app/`，仍带 react-native-web `~0.21.4`，桌面不再用它） | 我们的代码不用 RN Web 私有属性 |
 | 样式 | Uniwind 1.14 + Tailwind 4 | 组件抄 react-native-reusables 的 Uniwind 版，需要时加 `@rn-primitives/*` |
 | 主题 | coss ui 的变量 | 原样：中性灰、黑色主按钮、圆角 10px、明暗两套；只借变量，不引 coss 的 React 组件（它是 DOM 的） |
 | markdown | markdown-it 15.0.3、markdown-it-cjk-friendly 3.0.0、remend 1.5.1 | token → RN 组件的渲染器自己写，只做映射，越薄越好 |
@@ -223,8 +240,8 @@ agent 输出、消息、邮件、diff、工具结果一律当不可信：
 ## Electron（`desktop/`）
 
 - `BrowserWindow`：`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`、`webSecurity: true`。`will-navigate` 一律拦；`setWindowOpenHandler` 一律拒，链接走 bridge；`session.setPermissionRequestHandler` 全拒 ※（桌面不扫码、不用摄像头和麦克风）。
-- **自定义协议**：`sbot-app://app/`，第一次发版前定死 ※。`protocol.registerSchemesAsPrivileged` 设 `standard`、`secure`、`supportFetchAPI`；`protocol.handle` 只从包内 `web/` 目录读：解码后 `path.normalize`，不在 `web/` 里就 404；没有扩展名的请求回 `index.html`。网页产物用 `expo export -p web`，`web.output = "single"`，网页上关异步路由。
-- **CSP** 由 `protocol.handle` 的响应头给（不写在 HTML 里）：`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'none'; object-src 'none'; frame-src 'none'; connect-src 'self' wss://<配对时存的中继主机>`。中继主机来自主进程存的配对信息，包里没有任何实例地址。`style-src 'unsafe-inline'` 去不掉（P3）：RN Web 运行时往 `<style id="react-native-stylesheet">` 里 `insertRule`，Uniwind 也注入 `<style>`，没有它布局全坏。`public/index.html` 用自定义模板，不带内联 `<style>`（Expo 默认那段根重置挪进 `global.css`）。
+- **自定义协议**：`sbot-app://app/`，第一次发版前定死 ※。`protocol.registerSchemesAsPrivileged` 设 `standard`、`secure`、`supportFetchAPI`；`protocol.handle` 只从包内 `web/` 目录读：解码后 `path.normalize`，不在 `web/` 里就 404；没有扩展名的请求回 `index.html`。包内 `web/` 是 `clients/web` 的 Vite 产物（`npm run web` → `desktop:web` 拷过去；原来是 `app/` 的 `expo export -p web`）。
+- **CSP** 由 `protocol.handle` 的响应头给（不写在 HTML 里）：`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'none'; object-src 'none'; frame-src 'none'; connect-src 'self' wss://<配对时存的中继主机>`。中继主机来自主进程存的配对信息，包里没有任何实例地址。`style-src 'unsafe-inline'` 现在仍开着（`main.ts` 传 `unsafeInlineStyle: true`）；当初去不掉的原因（P3）是 RN Web 运行时往 `<style id="react-native-stylesheet">` 里 `insertRule`、Uniwind 也注入 `<style>`。桌面换成 `web/` 后这条理由不再直接成立，能否收紧要另测。
 - **密钥**：`keys.ts` 在主进程用 `node:crypto` 生成 Ed25519，`safeStorage.encryptStringAsync` 后存 `userData/device.key`（同步版 Electron 45 起废弃）；后端 Mac 是钥匙串、Windows 是 DPAPI，Linux 看 `safeStorage.getSelectedStorageBackend()`，是 `basic_text` 就拒绝配对并说明（06）。
 - **bridge**（`preload.cjs` 的 `contextBridge`，就这几个；主进程只认自己窗口里 `sbot-app://app/` 发来的调用）：
   - `device.publicKey()`、`device.sign(handshakeHash, challenge, purpose)`：`purpose` 是 `auth` 或 `pair`，主进程按它加 `AUTH_PREFIX` / `PAIR_PREFIX`（`protocol/pair.ts`），页面拿不到别的签名用途
@@ -232,6 +249,7 @@ agent 输出、消息、邮件、diff、工具结果一律当不可信：
   - `pair.save(pairing)`：只收和内存里那张码对得上、`device_id` 是本机的配对信息，写 `userData/pairing.json`（主公钥、中继、`device_id`、角色，0600）；`pair.current()`；`pair.forget()` 删配对信息和私钥
   - `pair.onLink(cb)`：系统用 `sstudiobot://` 唤起时把链接交给页面（主进程先存着，页面 `takeLink` 取）
   - `link.open(url)`：主进程再查一遍协议白名单，`shell.openExternal`
+  - `app.info()`：只读的构建标识（版本、提交、是否有未提交改动、构建时间、来源），设置 › 运行状态显示客户端和主的提交
   - `html.open(sha, bytes)`：主进程核对 64 位小写 hex、非空且 ≤ 20 MiB、sha256 吻合后原子写 `<temp>/sbot-html/<sha>.html` 并 `shell.openPath`（同 `fromApp` 校验，不改 CSP 与 `webRequest`）
   - `notify(title, body, ref)`：桌面通知那一波再加
 - 出站：`webRequest` 再拦一层，不是 `ut-app://app/` 或同源内存 `blob:ut-app://app/` 的请求只放行连配对中继的 WebSocket ※。权限请求、权限检查一律否。
@@ -252,9 +270,10 @@ agent 输出、消息、邮件、diff、工具结果一律当不可信：
 改了 `clients/` 或 `protocol/` 时跑：
 
 1. Node 24；`npm ci --ignore-scripts`（`clients/`，还有根目录的，e2e 要起真的中继和主）；`scripts/lock-check.ts` 比对 `zod`、`@noble/*` 和根 lockfile 一致。
-2. `tsc --noEmit`（app、desktop 各一份 tsconfig）；`node --test`（store、连接状态机、markdown 白名单映射、链接判定、配对码、桌面密钥；e2e 经真的中继和主的 `RelayLink` 跑配对、bootstrap、流、断线补齐、4404、4410，W4 起还有派活到一个假节点、步骤和 diff、看一眼和多题问我卡、插话、换机器 409、清理、取消，主那边在 `scripts/clients-e2e-hub.ts` 子进程里，因为 `clients/` 不能 import `hub/`、`relay/`）。
-3. `expo export -p web`；`scripts/bundle-report.ts` 记下产物大小（P11 基线：首屏 gzip 1204 KiB，全部 gzip 2.9 MiB；涨超过 20% 标红不拦 ※），产物里出现回环和 `.example` / `.invalid` / `.test` 以外的 `ws(s)://` 地址就不过；`leak-guard.sh --dir app/dist` 用同一套规则扫产物，只去掉邮箱那条（压缩后的代码里满是长得像邮箱的串）。
-4. 装 Electron 二进制（`install.js`，按 electron 包自带的 `checksums.json` 校验），`xvfb-run` 跑 `--selftest`（上面）。Ubuntu 24.04 默认不许非特权 user namespace，CI 里用 sysctl 放开，不给 Electron 加 `--no-sandbox`。
-5. 常规 clients job 不出安卓 APK；客户端发布工作流另在 Ubuntu 上生成没有 FCM 的 debug APK，并在 macOS 上打包 unsigned DMG。两者都先扫产物，不带实例地址或密钥。
+2. `tsc --noEmit`（shared、app、web、desktop、e2e 各一份 tsconfig）；`node --test`（store、连接状态机、markdown 白名单映射、链接判定、配对码、桌面密钥；e2e 经真的中继和主的 `RelayLink` 跑配对、bootstrap、流、断线补齐、4404、4410，W4 起还有派活到一个假节点、步骤和 diff、看一眼和多题问我卡、插话、换机器 409、清理、取消，主那边在 `scripts/clients-e2e-hub.ts` 子进程里，因为 `clients/` 不能 import `hub/`、`relay/`）。
+3. `npm run web`（`web/` 的 Vite 构建）；`scripts/bundle-report.ts web/dist` 记下产物大小（P11 基线：首屏 gzip 1204 KiB，全部 gzip 2.9 MiB；涨超过 20% 标红不拦 ※），产物里出现回环和 `.example` / `.invalid` / `.test` 以外的 `ws(s)://` 地址就不过；`leak-guard.sh --dir web/dist` 用同一套规则扫产物，只去掉邮箱那条（压缩后的代码里满是长得像邮箱的串）。
+4. 桌面 e2e：`npx playwright install --with-deps chromium`（单独一步），`npm run e2e:test` 跑 `clients/e2e`；失败时上传 test-results 和报告（留 7 天）。
+5. 装 Electron 二进制（`install.js`，按 electron 包自带的 `checksums.json` 校验），`xvfb-run` 跑 `--selftest`（上面）。Ubuntu 24.04 默认不许非特权 user namespace，CI 里用 sysctl 放开，不给 Electron 加 `--no-sandbox`。
+6. 常规 clients job 不出安卓 APK；客户端发布工作流另在 Ubuntu 上生成没有 FCM 的 debug APK，并在 macOS 上打包 unsigned DMG。两者都先扫产物，不带实例地址或密钥。
 
 `clients/` 合进 `main` 不重启主（01 部署，`sbot-deploy` 先改好才合）。

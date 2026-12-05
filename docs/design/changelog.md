@@ -2,6 +2,14 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 客户端改写成现状：桌面是 `clients/web`，手机是三屏伴侣，两端共用 `clients/shared`（S8，2026-12-05）
+更新 §触6.2、§触6.3、§触6.9（同步 `tech/07-clients.md`、`README.md` 的 clients 一行）：
+- **缘由**：§触6.2、§触6.3 还写「一套 RN 界面，桌面用 RN Web 构建」。实际桌面一直加载 `clients/web`（React DOM + Vite，`desktop:web` 拷 `web/dist`），约 3.5 万行、迭代很快；`clients/app` 约 8 千行，按一套界面把手机追平维护不了。
+- **改成**：两套界面，共用 `clients/shared`（连接、store、写操作、markdown 和 diff 解析、链接判定、设备密钥接口）。手机只做主对话、等你、任务进度三屏，设置、知识库工作台、回看全量、复杂排障留在桌面；真机跑不通时的备选是保留 Expo 壳和原生件、对话时间线换成内嵌 web 渲染。
+- **§触6.3 没选的**：手机用 WebView / Capacitor 壳装 `clients/web` 不选，真实理由是桌面三栏要整体改响应式、还要另写安卓 bridge；PWA 仍不选（浏览器里没有可用的密钥存储）。
+- **§触6.9**：「追平」只指桌面；桌面验收场景在 `clients/e2e`（Playwright，跑 `web/dist`，真中继和主，虚构数据）。
+- `tech/07-clients.md`：目录补 `shared/`、`web/`、`e2e/`，框架、Electron 产物来源、CI 步骤改成现状，记下 `app.info` bridge 与 `install-local.ts`；`style-src 'unsafe-inline'` 的原理由（RN Web）已不直接成立，能否收紧另测。
+
 ### 停机错过的定时推送恢复后补发一次（S4，2026-12-05）
 更新 §底4.1（同步 `hub/seed/config/jobs.yaml` 注释）：
 - **缘由**：晚到 15 分钟以上的 schedule 一律记 `missed` 不跑，合盖过夜后早上的日运推送连着两天没收到。

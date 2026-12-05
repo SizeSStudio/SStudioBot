@@ -185,12 +185,21 @@ const MAX_BETWEEN = 3;
  * @-ing someone else is not a response.
  */
 function answerKind(w: Word, said: Said[], chat: string): "direct" | "plain" | null {
-  if (w.replyTo) return said.some((m) => m.id === w.replyTo) ? "direct" : null;
+  const conv = said.some(oneConversation);
+  if (w.replyTo) {
+    if (said.some((m) => m.id === w.replyTo)) return "direct";
+    // S4: in a DM, quoting one of the peer's lines that is no ask ("在吗") is still his answer there; a quote of
+    // another ask answers that one, and in a group a quote of something else never counts
+    if (!conv || one("SELECT 1 FROM messages WHERE id=? AND event_id IS NOT NULL", w.replyTo)) return null;
+  }
   const last = said.reduce((a, b) => (later(b, a) ? b : a));
   if (!later(w, last)) return null;
-  if (w.thread) return said.some((m) => m.thread === w.thread || m.id === w.thread) ? "direct" : null;
+  if (w.thread) {
+    if (said.some((m) => m.thread === w.thread || m.id === w.thread)) return "direct";
+    return conv ? "plain" : null;   // S4: a DM thread is still the same one-to-one conversation
+  }
+  if (conv) return "plain";
   if (said.every((m) => m.thread)) return null;   // asked in a thread, he spoke in the main chat
-  if (said.some(oneConversation)) return "plain";
   if (said.some((m) => m.surface?.startsWith("source:"))) return null;   // a feed: only reply_to / thread tie his word to an item
   if (w.mentions?.length) return said.some((m) => m.sender && w.mentions!.includes(m.sender)) ? "plain" : null;
   const mine = new Set(said.map((m) => m.id));
@@ -198,6 +207,19 @@ function answerKind(w: Word, said: Said[], chat: string): "direct" | "plain" | n
     .map(saidOf).filter((m) => !mine.has(m.id) && later(m, last) && later(w, m));
   return others.length <= MAX_BETWEEN ? "plain" : null;
 }
+
+/**
+ * S4: a Feishu message only carries its thread id once someone has replied in the thread, so an ask stored before
+ * that has none and his word in the thread would answer nothing. Asks still open in this chat that might be the root
+ * of a thread (no thread id yet); the observer looks them up and fills it in with `setMessageThread`.
+ */
+export function threadRootCandidates(chat: string, limit = 50): string[] {
+  return all(`SELECT m.id FROM messages m JOIN events e ON e.id=m.event_id
+      WHERE m.chat_id=? AND m.thread_id IS NULL AND m.id LIKE 'om_%' AND e.state='open' AND e.level IN ('reply','decide')
+      ORDER BY m.ts DESC LIMIT ?`, chat, limit).map((r) => String(r.id));
+}
+export const setMessageThread = (ids: readonly string[], thread: string) =>
+  ids.length ? Number(run(`UPDATE messages SET thread_id=? WHERE thread_id IS NULL AND id IN (${ids.map(() => "?").join(",")})`, thread, ...ids).changes) : 0;
 
 const PLAIN_BURST_MS = 30 * 60_000;
 /** #161: one person's split messages in a DM (「子账号」「抢机器」「让 X 去搞一下？」) are one turn; a quote of one closes them all */

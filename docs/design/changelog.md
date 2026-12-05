@@ -2,6 +2,13 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 已回过的不再提醒「要你回」：停机期间的本人回复、话题回复与私聊引用（S4，2026-12-05）
+更新 §读2.5「怎么关」：
+- **停机 / 合盖超过 6 小时**：观察器原来只回看 6 小时，期间我在飞书里回的话整段丢掉，问题第二天仍出现在早报的「等你回」。现在别人的旧消息照旧不补，我自己的话按发送人往回补到 72 小时，补进来照常 `markReplied`（`hub/src/channels/feishu/observer.ts`）。
+- **话题回复**：飞书消息有人回复后才带话题号，先入库的问题原消息没有，我在话题里回复因此谁也关不掉。我在不认识的话题里说话时，观察器用 `+messages-mget` 把这处还开着的问题再取一次，带上该话题号的补上 `thread_id`，每个话题每个进程只查一次，查不到维持原样（`threadRootCandidates` / `setMessageThread`，`hub/src/ledgers/events.ts`）。
+- **私聊**：引用对方一句不算事的话、或在私聊的另一个话题里说，按「私聊里说的话算回应最新的一件」处理；引用别的问题仍只算那件，群里规则不变（`answerKind`）。
+- 回归用例 `hub/test/s4-replied-closes.test.ts`，虚构数据。
+
 ### 外发卡批次汇总与「全部重试」（S3，2026-12-05）
 更新 §底3.3（同步 `tech/02-protocol.md`）：
 - **协议纯加法**：`protocol/api/read.ts` 新增 `ApprovalsDeliveryQuery`、`DeliveryItem`、`DeliverySummary`、`ApprovalsDeliveryRes`；`protocol/api/write.ts` 新增 `ApprovalsRetryStuckReq`、`ApprovalsRetryStuckRes`，`WRITES` 登记 `POST /api/v1/approvals/retry-stuck`（`confirmed`）；`protocol/schemas.ts` 登记两条路由。

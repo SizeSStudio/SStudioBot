@@ -1,4 +1,4 @@
-# Maestro suite for the phone's three screens (E7-1…E7-5, plan S7). Run with ../run.sh, which starts the bench
+# Maestro suite for the phone's three screens (E7-1…E7-6, plan S7). Run with ../run.sh, which starts the bench
 # (../hub.ts: real relay + hub, fictional data) and passes LINK and CTL. They share one paired app, in this order.
 flows:
   - "E7-*.yaml"
@@ -10,3 +10,4 @@ executionOrder:
     - E7-3-send-card
     - E7-4-offline
     - E7-5-background
+    - E7-6-deeplink

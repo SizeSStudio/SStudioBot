@@ -8,6 +8,7 @@ import { noticeCounts, type NoticeBatch, type NoticeItem } from "../../triage/pr
 import { UNNAMED_GROUP, scrubIds } from "../../triage/names.ts";
 import { localStamp } from "../../time.ts";
 import { redact } from "../../tools/redact.ts";
+import { channelsConf } from "../../config/load.ts";
 
 export type FeishuCard = Record<string, unknown>;
 export type Color = "blue" | "green" | "red" | "grey" | "orange" | "yellow" | "wathet" | "turquoise";
@@ -52,6 +53,38 @@ export function safeUrl(u: unknown): string | undefined {
     if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.toString();
   } catch { /* ignore invalid URLs */ }
   return undefined;
+}
+
+/**
+ * S7-M3 (§触6.3 「手机通知」 first step): an urgent card can say 「在 App 里打开」. The link is the App's own scheme
+ * (app.json; the hub mints untread://pair too) and carries the entity type and id only, never any content: the App
+ * opens /item/<ref> and shows the hub's state for that ref, the same landing a tapped phone notification uses.
+ */
+export const APP_ITEM_PREFIX = "untread://item/";
+/** what the App's item page opens (clients/app/app/item/[ref].tsx): its 等你 card, a conversation, a task */
+const APP_ENTITIES = new Set(["approval", "thread", "task"]);
+const APP_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** a Feishu chat, user or message id is never an App id: one in a link would put instance data in front of Feishu */
+const RAW_CHANNEL_ID = /^(?:oc|ou|on|om|omt|cli)_/;
+
+/** untread://item/<entity>:<id>, or undefined for anything that isn't a plain id of a type the App opens */
+export function appItemLink(entity: string, id: unknown): string | undefined {
+  if (!APP_ENTITIES.has(entity)) return undefined;
+  const s = typeof id === "number" ? (Number.isSafeInteger(id) && id > 0 ? String(id) : "") : typeof id === "string" ? id : "";
+  return APP_ID.test(s) && !RAW_CHANNEL_ID.test(s) ? `${APP_ITEM_PREFIX}${entity}:${s}` : undefined;
+}
+
+/** channels.yaml feishu.app_links, default off: a new way in from Feishu (§底 「新入口默认关」), and the phone only
+ *  reaches the hub once the second relay is on (S7-M2). A config that can't be read counts as off. */
+function appLinksOn(): boolean {
+  try { return channelsConf().feishu.app_links; } catch { return false; }
+}
+
+/** the 「在 App 里打开」 button, when switched on and the id is clean */
+export function appButton(entity: string, id: unknown): unknown | undefined {
+  if (!appLinksOn()) return undefined;
+  const u = appItemLink(entity, id);
+  return u ? linkButton("在 App 里打开", u, "default") : undefined;
 }
 
 const MAX_NOTICE_ITEMS = 12;
@@ -300,9 +333,8 @@ export function renderSendApprovalCard(c: SendApprovalCardInput): FeishuCard {
       button("不用回", { ...base, o: "reject" }, "danger"),
     ];
     elements.push(buttons(...row1));
-    if (url) {
-      elements.push(buttons(linkButton("打开原对话", url, "default")));
-    }
+    const links = [url ? linkButton("打开原对话", url, "default") : undefined, appButton("approval", c.approval_id)].filter(Boolean);
+    if (links.length) elements.push(buttons(...links));
     elements.push(md("要改字：点「改一改」或直接在卡片下「回复话题」说出怎么改。", true));
   }
 
@@ -332,6 +364,9 @@ export function renderCard(c: Card): FeishuCard {
     els.push(buttons(...c.options.map((o) => button(o.cost ? `${o.label}（${o.cost}）` : o.label, { ...(c.value ?? {}), o: o.id },
       o.recommended ? "primary_filled" : "default"))));
   }
+  // a pending approval (plugin.ts cardFor sets value {k:"appr", id} only while it waits): 等你回、审批 open in the App too
+  const app = c.value?.k === "appr" ? appButton("approval", c.value.id) : undefined;
+  if (app) els.push(buttons(app));
   return card({ title: c.title, color: c.tone ?? "blue", elements: els });
 }
 

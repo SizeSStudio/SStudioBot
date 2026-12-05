@@ -5,8 +5,9 @@ import type { Approval } from '../../../../protocol/api/entities.ts'
 import { classifyLink, type LinkVerdict } from '../../../shared/src/render/links.ts'
 
 export const IN_FLIGHT_DELIVERY = new Set(['queued', 'streaming', 'sending'])
-export const ALERT_DELIVERY = new Set(['failed', 'unrouted', 'unknown'])
-export const RETAINED_DELIVERY = new Set(['queued', 'streaming', 'sending', 'failed', 'unrouted', 'unknown'])
+// awaiting_auth: not out because sending as me isn't authorised; it waits on me like a failure does (lib/waiting.ts)
+export const ALERT_DELIVERY = new Set(['failed', 'unrouted', 'awaiting_auth', 'unknown'])
+export const RETAINED_DELIVERY = new Set(['queued', 'streaming', 'sending', 'failed', 'unrouted', 'awaiting_auth', 'unknown'])
 
 export const DISMISSED_STORAGE_KEY = 'ut.dismissedApprovalDeliveries.v1'
 const MAX_DISMISSED_KEYS = 200

@@ -47,9 +47,12 @@ npm run e2e:test -- --headed                 # 看着它跑
 | `seedTask(hub, goal?)` | 假节点上一个运行中的任务（不提问） | 任务 id |
 | `seedChat(hub, { lane?, user?, tools?, plan?, reply?, open? })` | 一轮对话：我的一句、带计划步骤和工具调用的回复。默认在主对话 | `{ run, lane }` |
 | `setFeishuChannel(hub, mode, delayMs?)` | 批准后的外发卡遇到什么：`ok` 假飞书通道（`delayMs` 后发出）、`awaiting_auth` 留置等授权、`off` 没有通道（默认，落成 unrouted）。不往外发任何东西 | — |
+| `setFeishuUser(hub, ready, { cli? })` | 以我名义发送的个人身份授权了没有（`GET /api/v1/connectors/feishu/status` 读到的；测试台里是替身 lark-cli，默认已授权）；`cli: false` 是主上没装 lark-cli | — |
+| `setFeishuFlaky(hub, fail)` | 假飞书通道：正文匹配 `fail`（正则）的已批卡发送失败且不再自动重试，其余发出 | — |
+| `deliveryOf(hub, approvalId)` | 这张卡背后 outbox 行的 `{ status, error }`，没批准时为 null | 投递状态 |
 | `mainThreadId(hub)` | 主对话线程的 id（侧栏行是 `thread-row-<id>`） | 线程 id |
 
-还缺的场景可以直接用 `hub.ctl`（命令见 `scripts/clients-e2e-hub.ts` 的 `control`：`say`、`feishu_channel`、`run`、`delta`、`message`、`tool_start`、`tool_end`、`plan`、`end_run`、`send_card`、`task_start`、`node_hello`、`node_events`、`node_permission`、`drop`、`offline` 等）。需要新命令就加到那个文件里，只用虚构数据。
+还缺的场景可以直接用 `hub.ctl`（命令见 `scripts/clients-e2e-hub.ts` 的 `control`：`say`、`feishu_channel`、`run`、`delta`、`message`、`tool_start`、`tool_end`、`plan`、`end_run`、`send_card`、`task_start`、`node_hello`、`node_events`、`node_permission`、`drop`、`offline`，S3 的 `feishu_user`、`feishu_flaky`、`delivery` 在文件末尾的 `s3Control`）。需要新命令就加到那个文件里，只用虚构数据。
 
 ## 加一个场景
 

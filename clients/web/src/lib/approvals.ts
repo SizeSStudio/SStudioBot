@@ -57,6 +57,71 @@ export function describeDeliveryError(
   return `${name}通道返回异常：${safe}`
 }
 
+// ── Sending as me: is it known not to go out, before I approve (S3, DESIGN §底3.3) ─────────────────────────────
+
+/** Why sending as me can't happen right now (the hub's `Delivery.reason_code` for awaiting_auth) and where to fix it. */
+export type SendAsMeBlock = {
+  reason_code: 'lark_cli_missing' | 'user_auth_missing' | 'user_auth_expired' | 'user_scope_missing'
+  /** one line for the card */
+  title: string
+  /** `settings:connectors` (parseActionHint) */
+  action_hint: string
+}
+
+const SEND_AS_ME_TITLES: Record<SendAsMeBlock['reason_code'], string> = {
+  user_auth_missing: '飞书个人身份未授权',
+  user_auth_expired: '飞书个人身份授权已过期',
+  user_scope_missing: '飞书个人身份缺少发消息权限',
+  lark_cli_missing: '主节点没装 lark-cli，飞书个人身份不可用',
+}
+
+function blockOf(code: string | null | undefined): SendAsMeBlock | null {
+  if (!code || !(code in SEND_AS_ME_TITLES)) return null
+  const c = code as SendAsMeBlock['reason_code']
+  return { reason_code: c, title: SEND_AS_ME_TITLES[c], action_hint: 'settings:connectors' }
+}
+
+/** A card that goes out as me through 飞书: the only kind the personal identity decides. */
+export function sendsAsMe(a: Pick<Approval, 'kind' | 'as_identity' | 'channel'>): boolean {
+  return a.kind === 'send' && a.as_identity === 'user' && String(a.channel ?? '').toLowerCase() === 'feishu'
+}
+
+/**
+ * What is already known to stop a card sent as me, from what the client has: another approved card parked
+ * `awaiting_auth` on a personal-identity code (the hub's own verdict, newest first), else the connector status
+ * (`GET /api/v1/connectors/feishu/status`). Null means nothing is known against it — not a promise that it will go out;
+ * an unknown status (older hub, request failed) never blocks.
+ */
+export function knownSendAsMeBlock(
+  status: { lark_cli_installed: boolean; lark_user_ready: boolean } | null,
+  approvals: readonly Approval[],
+): SendAsMeBlock | null {
+  const parked = approvals
+    .filter((a) => a.status === 'approved' && sendsAsMe(a) && a.delivery?.status === 'awaiting_auth')
+    .sort((x, y) => (y.delivery?.ts ?? y.ts) - (x.delivery?.ts ?? x.ts))
+  for (const a of parked) {
+    const b = blockOf(a.delivery?.reason_code)
+    if (b) return b
+  }
+  if (!status || status.lark_user_ready) return null
+  return blockOf(status.lark_cli_installed ? 'user_auth_missing' : 'lark_cli_missing')
+}
+
+/** The card's line while an approved send waits for authorisation: never worded as a failure. */
+export function awaitingAuthLines(d: NonNullable<Approval['delivery']>): { title: string; reason: string | null } {
+  const b = blockOf(d.reason_code)
+  return { title: '等授权，授权后自动发出', reason: d.reason?.trim() || b?.title || null }
+}
+
+/** Window event the shell listens to (App.tsx) so a card anywhere can open 设置 at the pane an action_hint names. */
+export const OPEN_SETTINGS_EVENT = 'ut:open-settings'
+
+/** Ask the shell to open the settings pane an action_hint names (e.g. `settings:connectors`). */
+export function requestOpenSettings(hint: string): void {
+  if (typeof window === 'undefined' || typeof CustomEvent !== 'function') return
+  window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { hint } }))
+}
+
 export function deliveryDismissSig(a: Pick<Approval, 'delivery'>): string {
   return `${a.delivery?.status ?? ''}:${a.delivery?.ts ?? 0}`
 }

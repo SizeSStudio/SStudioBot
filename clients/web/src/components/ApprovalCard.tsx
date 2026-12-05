@@ -1,21 +1,27 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import type { Approval } from '../../../../protocol/api/entities.ts'
 import { answersOf, detailOf, pick, type Picks, type Question } from '../../../shared/src/chat/permission.ts'
-import { actions, conn } from '../conn/client.ts'
+import { actions, conn, store, useConn } from '../conn/client.ts'
 import { pullBlob } from '../../../shared/src/html/pull.ts'
 import { isComposingKey } from '../../../shared/src/render/ime.ts'
 import { decodeText, DIFF_MAX, shaOf, splitDiff } from '../../../shared/src/task/diff.ts'
 import {
+  awaitingAuthLines,
   channelDisplayName,
   describeDeliveryError,
   IN_FLIGHT_DELIVERY,
+  knownSendAsMeBlock,
   parseApprovalView,
+  requestOpenSettings,
+  sendsAsMe,
+  type SendAsMeBlock,
 } from '../lib/approvals.ts'
 import { Icon } from '../lib/icons.tsx'
 import { fmtTime, RefusalBanner, useTarget } from '../lib/runtime.tsx'
 import { CodeBlock } from '../render/CodeBlock.tsx'
 import { DiffView } from '../render/DiffView.tsx'
 import { useLinkGate } from '../shell/LinkGate.tsx'
+import { useList } from '../store/hooks.ts'
 
 const KIND_LABEL: Record<string, string> = {
   send: '发消息确认',
@@ -135,6 +141,69 @@ function AskQuestions({
   )
 }
 
+// ── 发送条件 (S3): is sending as me known to fail before I approve? ─────────────────────────────────────────────
+// One connector-status read shared by every card on screen (it runs lark-cli on the hub, so not one per card): when a
+// pending card sent as me shows and the last read is over 15 s old, on window focus (over 3 s old: I may have just
+// authorised elsewhere) and whenever a parked card leaves awaiting_auth. A failed read is "unknown" and blocks nothing.
+type IdentityStatus = { lark_cli_installed: boolean; lark_user_ready: boolean }
+const IDENTITY_TTL_MS = 15_000
+const IDENTITY_FOCUS_TTL_MS = 3_000
+let identity: { status: IdentityStatus | null; at: number; inflight: boolean } = { status: null, at: 0, inflight: false }
+const identitySubs = new Set<() => void>()
+const subscribeIdentity = (f: () => void) => {
+  identitySubs.add(f)
+  return () => identitySubs.delete(f)
+}
+
+function refreshIdentity(maxAgeMs = IDENTITY_TTL_MS): void {
+  if (identity.inflight || conn.state.s !== 'live') return
+  if (identity.at > 0 && Date.now() - identity.at < maxAgeMs) return
+  identity = { ...identity, inflight: true }
+  const done = (status: IdentityStatus | null) => {
+    identity = { status, at: Date.now(), inflight: false }
+    for (const f of identitySubs) f()
+  }
+  conn.request('GET', '/api/v1/connectors/feishu/status').then(
+    (res) => {
+      const b = res.body as Partial<IdentityStatus> | null
+      const ok = res.status >= 200 && res.status < 300 && typeof b?.lark_user_ready === 'boolean'
+      done(ok ? { lark_cli_installed: b.lark_cli_installed !== false, lark_user_ready: b.lark_user_ready === true } : null)
+    },
+    () => done(null),
+  )
+}
+
+/** What is known to stop this pending card going out as me (lib/approvals.ts knownSendAsMeBlock); null otherwise. */
+function useSendAsMeBlock(a: Approval): SendAsMeBlock | null {
+  const need = a.status === 'pending' && sendsAsMe(a)
+  const live = useConn().s === 'live'
+  const status = useSyncExternalStore(subscribeIdentity, () => identity.status, () => null)
+  const approvals = useList(store, 'approval')
+  const parkedSig = useMemo(
+    () => approvals.filter((r) => r.data.delivery?.status === 'awaiting_auth').map((r) => r.data.id).join(','),
+    [approvals],
+  )
+  useEffect(() => {
+    if (need && live) refreshIdentity()
+  }, [need, live])
+  const prevParked = useRef(parkedSig)
+  useEffect(() => {
+    if (prevParked.current === parkedSig) return
+    prevParked.current = parkedSig
+    if (need && live) refreshIdentity(0)
+  }, [need, live, parkedSig])
+  useEffect(() => {
+    if (!need) return
+    const onFocus = () => refreshIdentity(IDENTITY_FOCUS_TTL_MS)
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [need])
+  return useMemo(
+    () => (need ? knownSendAsMeBlock(status, approvals.map((r) => r.data)) : null),
+    [need, status, approvals],
+  )
+}
+
 /** Cards I can step through with the keyboard: pending ones within the same list (dock, 办事) or the page. */
 function pendingCardsAround(el: HTMLElement): HTMLElement[] {
   const scope: ParentNode = el.closest('[data-approval-scope]') ?? document
@@ -188,6 +257,9 @@ export function ApprovalCard({
   const deliveryStatus = view.isSend && a.status === 'approved' ? a.delivery?.status ?? null : null
   const isInFlight = deliveryStatus != null && IN_FLIGHT_DELIVERY.has(deliveryStatus)
   const isFailedDelivery = deliveryStatus === 'failed' || deliveryStatus === 'unrouted'
+  // not out because sending as me isn't authorised: the hub sends it by itself once it is, so never a failure
+  const isAwaitingAuth = deliveryStatus === 'awaiting_auth'
+  const sendBlock = useSendAsMeBlock(a)
   const isUnknownDelivery = deliveryStatus === 'unknown'
   const isSentDelivery = deliveryStatus === 'sent'
   const isExpiredDelivery = deliveryStatus === 'expired'
@@ -199,6 +271,14 @@ export function ApprovalCard({
         tone: 'bg-[var(--status-danger-bg)] text-[var(--status-danger)] border-[var(--status-danger)]/35',
         dot: 'bg-[var(--status-danger)]',
         cardBorder: 'border-[var(--status-danger)]/45',
+      }
+    }
+    if (isAwaitingAuth) {
+      return {
+        text: '等授权 · 授权后自动发出',
+        tone: 'bg-[var(--status-pending-bg)] text-[var(--status-warn)] border-[var(--status-warn)]/35',
+        dot: 'bg-[var(--status-warn)]',
+        cardBorder: 'border-[var(--status-warn)]/45',
       }
     }
     if (isUnknownDelivery) {
@@ -243,7 +323,7 @@ export function ApprovalCard({
       dot: isPending ? 'bg-[var(--status-warn)]' : null,
       cardBorder: isPending ? 'border-[var(--status-warn)]/35' : '',
     }
-  }, [a.status, isExpiredDelivery, isFailedDelivery, isInFlight, isPending, isSentDelivery, isUnknownDelivery])
+  }, [a.status, isAwaitingAuth, isExpiredDelivery, isFailedDelivery, isInFlight, isPending, isSentDelivery, isUnknownDelivery])
 
   const loadFullRequest = async () => {
     const sha = shaOf(a.request_blob?.ref)
@@ -344,7 +424,8 @@ export function ApprovalCard({
   }
 
   const handleRetrySend = async () => {
-    if (busy || !isFailedDelivery) return
+    // awaiting_auth: ask the hub again now (it also rechecks by itself every 30 s)
+    if (busy || !(isFailedDelivery || isAwaitingAuth)) return
     await actions.retryApproval(a.id)
   }
 
@@ -437,6 +518,7 @@ export function ApprovalCard({
       ref={rootRef}
       data-testid={`approval-card-${a.id}`}
       data-state={busy ? 'busy' : a.status}
+      data-delivery={deliveryStatus ?? undefined}
       data-approval-nav={isPending ? 'pending' : undefined}
       tabIndex={isPending ? 0 : -1}
       aria-keyshortcuts={isPending ? 'A R J K' : undefined}
@@ -570,6 +652,31 @@ export function ApprovalCard({
             ) : null}
           </div>
 
+          {/* 发送条件 (S3): known before approving that sending as me won't go out now */}
+          {sendBlock ? (
+            <div
+              data-testid={`send-condition-${a.id}`}
+              data-block={sendBlock.reason_code}
+              className="rounded-[var(--r-inset)] border border-[var(--status-warn)]/35 bg-[var(--status-pending-bg)] px-3 py-2 flex items-center justify-between gap-2 flex-wrap text-xs text-[var(--status-warn)]"
+            >
+              <div className="flex items-start gap-1.5 min-w-0 leading-relaxed">
+                <Icon name="alert" size={13} className="mt-0.5 shrink-0" />
+                <span data-testid={`send-condition-text-${a.id}`} className="font-medium break-words">
+                  {sendBlock.title}：现在批准不会马上发出
+                </span>
+              </div>
+              <button
+                type="button"
+                data-testid={`send-condition-fix-${a.id}`}
+                onClick={() => requestOpenSettings(sendBlock.action_hint)}
+                className="ut-btn-sec px-2.5 py-1 text-xs text-[var(--ink-primary)] inline-flex items-center gap-1 shrink-0"
+              >
+                <span>去授权（设置 › 外部连接）</span>
+                <Icon name="external" size={11} />
+              </button>
+            </div>
+          ) : null}
+
           {/* Section 3: Follow-up on Approve / Reject / Timeout (shown while pending) */}
           {isPending ? (
             <div
@@ -693,6 +800,55 @@ export function ApprovalCard({
             </div>
             <CopyTextButton text={view.payloadSection.text} label="复制原文" testId={`copy-approved-${a.id}`} />
           </div>
+        ) : isAwaitingAuth ? (
+          <div
+            data-testid={`delivery-banner-${a.id}`}
+            data-delivery="awaiting_auth"
+            className="rounded-[var(--r-inset)] border border-[var(--status-warn)]/35 bg-[var(--status-pending-bg)] px-3 py-2.5 flex flex-col gap-2 text-xs text-[var(--status-warn)]"
+          >
+            <div className="flex items-start gap-2 leading-relaxed">
+              <span className="w-2 h-2 rounded-full bg-[var(--status-warn)] mt-1 shrink-0" />
+              <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                <div data-testid={`delivery-await-auth-${a.id}`} className="font-medium break-words">
+                  {awaitingAuthLines(a.delivery).title}
+                </div>
+                {awaitingAuthLines(a.delivery).reason ? (
+                  <div className="text-[var(--ink-secondary)] break-words">{awaitingAuthLines(a.delivery).reason}</div>
+                ) : null}
+                <div className="text-[var(--ink-tertiary)] break-words">
+                  已批准的原文不变，授权恢复后约 30 秒内自动发出一次，不用再批。
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center flex-wrap gap-1.5 pt-0.5">
+              {a.delivery.action_hint ? (
+                <button
+                  type="button"
+                  data-testid={`delivery-fix-${a.id}`}
+                  onClick={() => requestOpenSettings(a.delivery!.action_hint!)}
+                  className="ut-btn-primary px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1"
+                >
+                  <span>去授权（设置 › 外部连接）</span>
+                  <Icon name="external" size={11} />
+                </button>
+              ) : null}
+              <button
+                type="button"
+                data-testid={`retry-send-${a.id}`}
+                disabled={Boolean(busy)}
+                onClick={() => void handleRetrySend()}
+                className="ut-btn-ghost px-2.5 py-1.5 text-xs text-[var(--ink-primary)] inline-flex items-center gap-1"
+              >
+                <Icon name="refresh" size={12} />
+                <span>{busy ? '正在询问…' : '已授权，现在就发'}</span>
+              </button>
+              <CopyTextButton
+                text={view.payloadSection.text}
+                label="复制原文"
+                testId={`copy-approved-${a.id}`}
+              />
+            </div>
+          </div>
         ) : isFailedDelivery ? (
           <div
             data-testid={`delivery-banner-${a.id}`}
@@ -722,6 +878,17 @@ export function ApprovalCard({
                 <Icon name="refresh" size={12} />
                 <span>{busy ? '正在重入队…' : '重试发送'}</span>
               </button>
+              {a.delivery.action_hint ? (
+                <button
+                  type="button"
+                  data-testid={`delivery-fix-${a.id}`}
+                  onClick={() => requestOpenSettings(a.delivery!.action_hint!)}
+                  className="ut-btn-sec px-2.5 py-1.5 text-xs text-[var(--ink-primary)] inline-flex items-center gap-1"
+                >
+                  <span>去设置 › 外部连接</span>
+                  <Icon name="external" size={11} />
+                </button>
+              ) : null}
               <CopyTextButton
                 text={view.payloadSection.text}
                 label="一键复制原文"
@@ -882,6 +1049,12 @@ export function ApprovalCard({
               </button>
             ) : null}
           </div>
+
+          {sendBlock ? (
+            <div data-testid={`approve-note-${a.id}`} className="text-xs text-[var(--status-warn)] leading-relaxed">
+              授权后自动发送：现在批准，这张卡先等授权；授权恢复后约 30 秒内自动发出一次，不用再点。
+            </div>
+          ) : null}
 
           <div data-testid={`approval-keys-hint-${a.id}`} className="text-xs text-[var(--ink-tertiary)]">
             选中卡片后：A 批准 · R 拒绝 · J / K 下一张 / 上一张

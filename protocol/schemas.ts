@@ -58,6 +58,8 @@ export const SCHEMAS: Record<string, z.ZodType> = {
   "api.approvals.decide": write.DecideReq, "api.approval.res": write.ApprovalRes, "api.approvals.draft": write.DraftReq,
   "api.approvals.redraft": write.RedraftReq, "api.approvals.snooze": write.SnoozeReq, "api.approvals.snooze.res": write.SnoozeRes,
   "api.approvals.retry": write.ApprovalRetryReq,
+  "api.approvals.delivery.query": read.ApprovalsDeliveryQuery, "api.approvals.delivery.res": read.ApprovalsDeliveryRes,
+  "api.approvals.retry_stuck": write.ApprovalsRetryStuckReq, "api.approvals.retry_stuck.res": write.ApprovalsRetryStuckRes,
   "api.presence.req": push.PresenceReq, "api.presence.res": push.PresenceRes,
   "api.reads.req": push.ReadReq, "api.reads.res": push.ReadRes,
   "api.push_token.req": push.PushTokenReq, "api.push_token.res": push.PushTokenRes,
@@ -107,6 +109,8 @@ export const ROUTES: readonly string[] = [
   "POST /api/v1/approvals/:id/decide", "PUT /api/v1/approvals/:id/draft",
   "POST /api/v1/approvals/:id/redraft", "POST /api/v1/approvals/:id/snooze",
   "POST /api/v1/approvals/:id/retry",
+  // S3: batch delivery summary and 「全部重试」
+  "GET /api/v1/approvals/delivery", "POST /api/v1/approvals/retry-stuck",
   // W3b: push, presence, read marks, 省心
   "POST /api/v1/presence", "POST /api/v1/reads", "PUT /api/v1/devices/self/push-token", "PUT /api/v1/ease",
   // W4a: task and node reads; task writes (W3a write layer, client_ops)

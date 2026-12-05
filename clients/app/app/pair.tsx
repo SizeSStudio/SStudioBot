@@ -5,7 +5,7 @@ import { useRouter } from 'expo-router'
 import { defaultName, pair, useConn, usePairing } from '../src/conn/client.ts'
 import { bridge } from '../src/bridge.ts'
 import { device } from '../src/device/device'
-import { onIncomingLink, takeIncomingLink } from '../src/pair/incoming.ts'
+import { clearIncomingLink, onIncomingLink, peekIncomingLink } from '../src/pair/incoming.ts'
 import { Scanner } from '../src/pair/Scanner'
 import { Icon } from '../src/ui/Icon'
 
@@ -13,17 +13,18 @@ export default function Pair() {
   const router = useRouter()
   const s = useConn()
   const paired = usePairing()
-  const [code, setCode] = useState(() => takeIncomingLink() ?? '')
+  const [code, setCode] = useState(() => peekIncomingLink() ?? '')
   const [name, setName] = useState(defaultName)
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
-  useEffect(() => onIncomingLink(() => setCode(takeIncomingLink() ?? '')), [])
+  useEffect(() => onIncomingLink(setCode), [])
   useEffect(() => { if (busy && s.s === 'live') router.replace('/') }, [busy, s.s, router])
   useEffect(() => { if (s.s === 'pair_failed') { setBusy(false); setMsg(`主没收这个码：${s.why}`) } }, [s])
 
   const accept = async (text = code) => {
     setMsg('')
     setBusy(true)
+    clearIncomingLink()
     const r = await pair(text, name).catch((e: unknown) => ({ ok: false as const, error: String((e as Error)?.message ?? e) }))
     if (!r.ok) { setBusy(false); setMsg(r.error) }
     else setMsg('配对中…')

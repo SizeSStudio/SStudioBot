@@ -3,7 +3,7 @@
     "name": "SStudioBot",
     "slug": "sstudiobot",
     "version": "0.1.0",
-    "scheme": "sstudiobot",
+    "scheme": ["sstudiobot", "untread"],
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "android": { "package": "app.sbot.client", "allowBackup": false },

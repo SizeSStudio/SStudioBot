@@ -2,6 +2,14 @@
 
 从新到旧。设计变了，同一个 PR 里改对应文件、`../DESIGN.md` 的索引和这里。旧条目照当时写的留着，不改口吻和编号；v0.26 之前的纯数字号查 `renumber-v026.md`。
 
+### 第二中继：主同时连本机回环中继和 VPS 中继，给手机用（S7-M2，2026-12-05）
+更新 §触6.7、`tech/06-relay.md`「开关」：
+- **`console.yaml` 加 `relay.remote { enabled, url }`**（`hub/src/config/{schemas,load,form-specs,widening}.ts`）：第二个中继，地址规则同 `relay.url`；默认关，打开或改地址算放宽。令牌单独一个 `RELAY_REMOTE_TOKEN`（`ut up` 每次重写 `RELAY_TOKEN`，不能共用），和 `RELAY_TOKEN` 一样客户端改不了、不给插件和 MCP（`own-secrets.ts`、`schemas.ts`、`secrets-edit.ts`）。
+- **主开第二条 `RelayLink`**（`hub/src/main.ts` 中继启动段、`hub/src/link/{service,relay-link}.ts`）：独立的 WS、sid 表和会话；`online`、删设备、关机对两条都做。开关关着时不发起任何连接（`hub/test/link-remote-off.test.ts`）；两条同时在线时各自的设备互不影响、主不在远端中继上时手机收 4404（`hub/test/link-two-relays.test.ts`）。
+- **配对码按设备类型带中继地址**：协议纯加法 `InviteReq.device?: "desktop" | "phone"`、`InviteRes.relay_kind?`、`StatusRes.relay.remote?`；`ut pair --phone`、飞书私聊 `/pair phone`。手机码优先带远端中继，没有就用不是回环的主中继，否则拒绝出码。
+- **部署说明** `deploy/relay/remote-for-phone.md`：VPS 上起只转密文的中继、公网入口、本机打开开关、手机重新配对，全部由我手动做。
+- 动到设备配对和公网入口；默认关，不放宽任何权限。客户端「加一台」还没有选「手机」的入口（`clients/` 另一条线在改），在那之前用 `ut pair --phone` 或 `/pair phone`。
+
 ### 贯通任务实时分步骤清单：三大执行器统一翻译与轻量折叠步骤条（#195，2026-12-04）
 更新 `tech/02-protocol.md`、`tech/04-schema.md`：
 - **协议纯加法与统一规范化（`protocol/plan.ts`、`protocol/node/v1.ts`、`protocol/api/entities.ts`、`protocol/schemas.ts`）**：定义极简 `PlanStep = { title, status: "pending" | "in_progress" | "done" | "failed" | "skipped" }` 与纯函数 `normalizePlanSteps()`（兼容 `completed`/`complete`/`done`、`in_progress`/`inProgress`/`running`、`pending`/`todo`、`failed`/`error`、`skipped`/`cancelled`，清理空白、裁剪标题与步数上限、防脏数据崩溃）。`/node/v1` `AgentEvent` 纯加法新增 `{ k: "plan", steps }`，`/api/v1` `Task` 实体纯加法新增可选 `steps?: PlanStep[]`。

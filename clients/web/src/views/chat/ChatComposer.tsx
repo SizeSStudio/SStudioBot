@@ -29,6 +29,12 @@ import { RefusalBanner } from '../../lib/runtime.tsx'
 import type { SpecialistProfile } from '../../lib/sidebar-topology.ts'
 import type { SettingsPane } from '../../lib/workbench.ts'
 
+const COMPOSER_MIN_PX = 28
+/** about 12 lines, never more than 40% of the window so the conversation stays visible */
+function composerMaxPx(): number {
+  return Math.round(Math.min(320, window.innerHeight * 0.4))
+}
+
 function mentionTagClass(tag: MentionTag, active: boolean): string {
   const mono = /^[a-z0-9_-]+$/i.test(tag.text) ? 'font-mono' : ''
   const base = `${mono} px-1.5 py-[2.5px] rounded-[var(--r-micro)] text-xs leading-none whitespace-nowrap`
@@ -370,19 +376,42 @@ export function ChatComposer({
     })
   }
 
-  // Auto-grow textarea
+  // Auto-grow the textarea with its content up to COMPOSER_MAX_PX (then it scrolls inside). Re-measured when the
+  // window width changes, since the same draft wraps to more lines in a narrower window.
   useEffect(() => {
     const ta = taRef.current
     if (!ta) return
-    ta.style.height = 'auto'
-    ta.style.height = `${Math.min(180, Math.max(40, ta.scrollHeight))}px`
+    const fit = () => {
+      ta.style.height = 'auto'
+      const max = composerMaxPx()
+      ta.style.height = `${Math.min(max, Math.max(COMPOSER_MIN_PX, ta.scrollHeight))}px`
+      ta.style.overflowY = ta.scrollHeight > max ? 'auto' : 'hidden'
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
   }, [draft, taRef])
+
+  // Publish the composer's height (it floats over the timeline) as --composer-h on the chat column, so the
+  // timeline's bottom padding and the scroll-to-bottom pill clear it however tall the draft or the queue gets.
+  const dockRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const dock = dockRef.current
+    const host = dock?.parentElement
+    if (!dock || !host || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => host.style.setProperty('--composer-h', `${Math.ceil(dock.getBoundingClientRect().height)}px`))
+    ro.observe(dock)
+    return () => {
+      ro.disconnect()
+      host.style.removeProperty('--composer-h')
+    }
+  }, [])
 
   const canSend = Boolean(draft.trim() || attachments.length > 0)
   const sendTooltip = prefs.sendKey === 'enter' ? '发送 (Enter)' : '发送 (⌘Enter)'
 
   return (
-    <div className="absolute bottom-0 inset-x-0 px-5 pb-4 pt-6 pointer-events-none bg-gradient-to-t from-[var(--bg-canvas)] via-[var(--bg-canvas)]/92 to-transparent">
+    <div ref={dockRef} className="absolute bottom-0 inset-x-0 px-5 pb-4 pt-6 pointer-events-none bg-gradient-to-t from-[var(--bg-canvas)] via-[var(--bg-canvas)]/92 to-transparent">
       <div className="mx-auto w-full max-w-[780px] pointer-events-auto relative">
         {sendErr ? (
           <div className="mb-2 px-3 py-2 rounded-[var(--r-inset)] bg-[var(--status-danger-bg)] border border-[var(--status-danger)]/25 text-xs text-[var(--status-danger)] flex items-center justify-between gap-2">
@@ -685,11 +714,11 @@ export function ChatComposer({
             }}
             rows={1}
             placeholder="说一句当下要办的事，粘贴截图、输入 @ 提及或 / …"
-            className="w-full bg-transparent text-chat leading-[1.55] text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none resize-none min-h-[40px] max-h-[180px]"
+            className="block w-full bg-transparent text-chat leading-[1.6] text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none resize-none min-h-7 overflow-y-hidden"
           />
           <div data-testid="composer-toolbar" className="flex items-center justify-between gap-2 flex-nowrap">
             {/* Left: borderless ghost input tools (zero pill clutter) */}
-            <div className="flex items-center gap-0.5 min-w-0">
+            <div className="flex items-center gap-0.5 shrink-0">
               <button
                 type="button"
                 data-testid="composer-attach"
@@ -723,7 +752,7 @@ export function ChatComposer({
             </div>
 
             {/* Right: quiet model selector + unified circular Send/Stop action */}
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div data-testid="composer-actions" className="flex items-center justify-end gap-1.5 min-w-0">
               <TierSwitcher
                 tier={selectedTier}
                 onChangeTier={onChangeTier}

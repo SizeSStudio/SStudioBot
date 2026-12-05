@@ -94,7 +94,7 @@ export function TierSwitcher({
           data-testid="tier-switcher-trigger"
           disabled={disabled}
           title={`当前档位：${active.label}${active.model ? ` · ${active.model}` : ''}${isAgyHarness ? ' · agy 订阅' : ''}${easeOn ? ' · 省心模式已开' : ''}`}
-          className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-sm transition-colors whitespace-nowrap disabled:opacity-50 ${
+          className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 min-w-0 max-w-full text-sm transition-colors whitespace-nowrap disabled:opacity-50 ${
             open
               ? 'bg-[var(--bg-subtle)] text-[var(--ink-primary)]'
               : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]'
@@ -106,7 +106,7 @@ export function TierSwitcher({
               aria-label="省心模式已开启"
             />
           ) : null}
-          <span className="max-w-[175px] truncate">{compactTriggerText}</span>
+          <span className="min-w-0 max-w-[175px] truncate">{compactTriggerText}</span>
           <Icon
             name="chevronDown"
             size={13}

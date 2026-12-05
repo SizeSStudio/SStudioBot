@@ -49,8 +49,9 @@ export function AppearancePane() {
               style={{
                 background: 'var(--user-bubble-bg)',
                 color: 'var(--user-bubble-ink)',
+                borderColor: 'var(--user-bubble-border)',
               }}
-              className="px-3.5 py-2 rounded-[var(--r-card)] max-w-[78%] text-chat shadow-[var(--shadow-sm)]"
+              className="px-4 py-2.5 rounded-[18px] rounded-br-md border max-w-[78%] text-chat"
             >
               帮我把飞书群聊里的跟进事项归到这周主线里，先别对外回复。
             </div>

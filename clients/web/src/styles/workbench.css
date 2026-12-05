@@ -42,9 +42,11 @@
   --accent-soft: light-dark(rgba(27, 75, 107, 0.09), rgba(99, 172, 224, 0.14));
   --accent-ring: light-dark(rgba(27, 75, 107, 0.24), rgba(99, 172, 224, 0.30));
 
-  --user-bubble-bg: light-dark(#1b4b6b, #1d364a);
-  --user-bubble-ink: light-dark(#f7fafc, #eef2f6);
-  --user-bubble-border: light-dark(rgba(27, 75, 107, 0.18), rgba(99, 172, 224, 0.24));
+  /* My messages are a quiet raised surface, not a filled accent block: the reply is what I read, and a solid
+     indigo bubble was the loudest thing on the page (S2). */
+  --user-bubble-bg: light-dark(#ffffff, #1b222a);
+  --user-bubble-ink: var(--ink-primary);
+  --user-bubble-border: light-dark(rgba(20, 36, 48, 0.10), rgba(255, 255, 255, 0.08));
 
   --status-online: light-dark(#2e7d63, #4da88a);
   --status-ok: light-dark(#2e7d63, #4da88a);

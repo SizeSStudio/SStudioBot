@@ -31,7 +31,7 @@ import type { SettingsPane } from '../../lib/workbench.ts'
 
 function mentionTagClass(tag: MentionTag, active: boolean): string {
   const mono = /^[a-z0-9_-]+$/i.test(tag.text) ? 'font-mono' : ''
-  const base = `${mono} px-1.5 py-[2.5px] rounded-[var(--r-micro)] text-[10.5px] leading-none whitespace-nowrap`
+  const base = `${mono} px-1.5 py-[2.5px] rounded-[var(--r-micro)] text-xs leading-none whitespace-nowrap`
   if (active) {
     return `${base} bg-[var(--accent)]/14 text-[var(--accent)] border border-[var(--accent)]/25`
   }
@@ -124,7 +124,7 @@ function MentionPopover({
         onClose()
       }}
     >
-      <div className="px-3 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 flex items-center justify-between gap-2 text-[11.5px] text-[var(--ink-tertiary)]">
+      <div className="px-3 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 flex items-center justify-between gap-2 text-xs text-[var(--ink-tertiary)]">
         <span className="truncate font-medium">提及幕僚或主线</span>
         <span className="whitespace-nowrap shrink-0 tabular-nums opacity-85">↑↓ 选择 · ↵ 插入 · ESC 关闭</span>
       </div>
@@ -150,7 +150,7 @@ function MentionPopover({
               <div key={item.id}>
                 {showGroup ? (
                   <div
-                    className={`px-3 pb-1 text-[11px] font-medium text-[var(--ink-tertiary)] ${
+                    className={`px-3 pb-1 text-xs font-medium text-[var(--ink-tertiary)] ${
                       idx === 0 ? 'pt-1.5' : 'pt-2 mt-1 border-t border-[var(--border-subtle)]/70'
                     }`}
                   >
@@ -179,7 +179,7 @@ function MentionPopover({
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2 min-w-0">
-                      <span className="text-[13px] font-medium leading-snug truncate min-w-0">
+                      <span className="text-sm font-medium leading-snug truncate min-w-0">
                         <span className="opacity-55 mr-0.5 font-mono">@</span>
                         {item.label}
                       </span>
@@ -194,7 +194,7 @@ function MentionPopover({
                       ) : null}
                     </div>
                     {item.description ? (
-                      <div className="mt-0.5 text-[11.5px] leading-snug text-[var(--ink-secondary)] truncate">
+                      <div className="mt-0.5 text-xs leading-snug text-[var(--ink-secondary)] truncate">
                         {item.description}
                       </div>
                     ) : null}
@@ -431,7 +431,7 @@ export function ChatComposer({
                 <Icon name="clock" size={12} className="text-[var(--accent)] shrink-0" />
                 <span className="ut-num">排队中 · {queuedInputs.length} 条</span>
               </span>
-              <span className="text-[11.5px] text-[var(--ink-tertiary)] truncate">
+              <span className="text-xs text-[var(--ink-tertiary)] truncate">
                 {canSteerQueued ? '等待下一轮处理，可改回草稿或立刻插话' : '当前回复结束后依次发出'}
               </span>
             </div>
@@ -445,7 +445,7 @@ export function ChatComposer({
                     data-testid={`queued-msg-item-${inp.id}`}
                     className="px-3 py-1.5 flex items-center gap-2 text-xs hover:bg-[var(--bg-subtle)]/50 transition-colors"
                   >
-                    <span className="font-mono text-[11px] ut-num text-[var(--ink-tertiary)] shrink-0">
+                    <span className="font-mono text-xs ut-num text-[var(--ink-tertiary)] shrink-0">
                       {idx + 1}.
                     </span>
                     <button
@@ -459,7 +459,7 @@ export function ChatComposer({
                       {preview}
                     </button>
                     {attachmentCount > 0 ? (
-                      <span className="inline-flex items-center gap-0.5 text-[11px] text-[var(--ink-tertiary)] ut-num shrink-0">
+                      <span className="inline-flex items-center gap-0.5 text-xs text-[var(--ink-tertiary)] ut-num shrink-0">
                         <Icon name="paperclip" size={11} />
                         <span>{attachmentCount}</span>
                       </span>
@@ -471,7 +471,7 @@ export function ChatComposer({
                           disabled={busy}
                           data-testid={`queued-msg-steer-${inp.id}`}
                           onClick={() => onSteerQueued(inp)}
-                          className="px-1.5 py-0.5 rounded-[var(--r-micro)] text-[11.5px] font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors disabled:opacity-45"
+                          className="px-1.5 py-0.5 rounded-[var(--r-micro)] text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors disabled:opacity-45"
                         >
                           {busy ? '处理中…' : '立刻插话'}
                         </button>
@@ -481,7 +481,7 @@ export function ChatComposer({
                         disabled={busy}
                         data-testid={`queued-msg-edit-${inp.id}`}
                         onClick={() => onEditQueued(inp)}
-                        className="px-1.5 py-0.5 rounded-[var(--r-micro)] text-[11.5px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors disabled:opacity-45"
+                        className="px-1.5 py-0.5 rounded-[var(--r-micro)] text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors disabled:opacity-45"
                       >
                         改回草稿
                       </button>
@@ -542,6 +542,7 @@ export function ChatComposer({
 
         <div
           ref={composerBoxRef}
+          data-testid="composer-box"
           onDragOver={(e) => {
             e.preventDefault()
             if (!dragActive) setDragActive(true)
@@ -684,7 +685,7 @@ export function ChatComposer({
             }}
             rows={1}
             placeholder="说一句当下要办的事，粘贴截图、输入 @ 提及或 / …"
-            className="w-full bg-transparent text-[length:var(--text-body-size)] leading-[1.55] text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none resize-none min-h-[40px] max-h-[180px]"
+            className="w-full bg-transparent text-chat leading-[1.55] text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] focus:outline-none resize-none min-h-[40px] max-h-[180px]"
           />
           <div data-testid="composer-toolbar" className="flex items-center justify-between gap-2 flex-nowrap">
             {/* Left: borderless ghost input tools (zero pill clutter) */}
@@ -695,7 +696,7 @@ export function ChatComposer({
                 onClick={() => fileInputRef.current?.click()}
                 aria-label="添加附件"
                 title="添加图片或文件（支持直接粘贴截图 / 拖入）"
-                className={`h-8 rounded-lg inline-flex items-center justify-center gap-1 text-[13px] transition-colors shrink-0 ${
+                className={`h-8 rounded-lg inline-flex items-center justify-center gap-1 text-sm transition-colors shrink-0 ${
                   attachments.length > 0
                     ? 'px-2 bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
                     : 'w-8 text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]'
@@ -710,7 +711,7 @@ export function ChatComposer({
                 aria-pressed={thinking}
                 onClick={() => onToggleThinking(!thinking)}
                 title={thinking ? '深度思考已开启（点击关闭）' : '点击开启深度思考'}
-                className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-[13px] whitespace-nowrap shrink-0 transition-colors ${
+                className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-sm whitespace-nowrap shrink-0 transition-colors ${
                   thinking
                     ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
                     : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]'

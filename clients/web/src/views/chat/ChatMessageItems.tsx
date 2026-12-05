@@ -74,7 +74,7 @@ export function AssistantMessage({ item }: { item: Item }) {
 
   return (
     <article data-testid={`msg-assistant-${item.id}`} className="group py-2.5">
-      <div className="min-w-0 leading-[1.7]">
+      <div data-testid="assistant-body" className="min-w-0 leading-[1.7]">
         <Markdown tree={tree} />
       </div>
       <div className="mt-1.5 flex items-center gap-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
@@ -162,12 +162,13 @@ export function UserMessage({
         </div>
       ) : null}
       <div
+        data-testid="user-bubble"
         style={{
           background: 'var(--user-bubble-bg)',
           color: 'var(--user-bubble-ink)',
           borderColor: 'var(--user-bubble-border)',
         }}
-        className="max-w-[78%] px-4 py-2.5 rounded-[var(--r-card)] border text-[14.5px] leading-[1.6] whitespace-pre-wrap break-words select-text shadow-[var(--shadow-sm)]"
+        className="max-w-[78%] px-4 py-2.5 rounded-[var(--r-card)] border text-chat leading-[1.6] whitespace-pre-wrap break-words select-text shadow-[var(--shadow-sm)]"
       >
         {text}
       </div>

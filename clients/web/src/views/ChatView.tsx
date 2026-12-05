@@ -574,7 +574,7 @@ export function ChatView({
                 </button>
               )}
               {specialistId && !activeSpecialist ? (
-                <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--status-pending-bg)] text-[var(--status-warn)] text-[11px] shrink-0">
+                <span className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--status-pending-bg)] text-[var(--status-warn)] text-xs shrink-0">
                   已停用
                 </span>
               ) : null}
@@ -584,7 +584,7 @@ export function ChatView({
                 <>
                   <span
                     data-testid="specialist-mode-pill"
-                    className={`px-1.5 py-0.5 rounded-[var(--r-micro)] text-[11px] shrink-0 ${
+                    className={`px-1.5 py-0.5 rounded-[var(--r-micro)] text-xs shrink-0 ${
                       activeSpecialist?.readonly === false
                         ? 'bg-[var(--status-pending-bg)] text-[var(--status-warn)]'
                         : 'bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
@@ -594,7 +594,7 @@ export function ChatView({
                   </span>
                   <span
                     data-testid="specialist-domain-pill"
-                    className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-[11px] text-[var(--ink-tertiary)] shrink-0"
+                    className="px-1.5 py-0.5 rounded-[var(--r-micro)] bg-[var(--bg-subtle)] text-xs text-[var(--ink-tertiary)] shrink-0"
                   >
                     {thread.domain === 'personal' ? '私人域' : '工作域 · 隔离 self/'}
                   </span>
@@ -602,7 +602,7 @@ export function ChatView({
                     type="button"
                     data-testid="specialist-header-config"
                     onClick={() => onOpenSettings('config', { configFile: 'specialists.yaml' })}
-                    className="text-[11px] text-[var(--ink-tertiary)] hover:text-[var(--accent)] transition-colors shrink-0"
+                    className="text-xs text-[var(--ink-tertiary)] hover:text-[var(--accent)] transition-colors shrink-0"
                     title="编辑专项幕僚配置（specialists.yaml）"
                   >
                     配置
@@ -621,7 +621,7 @@ export function ChatView({
           {specialistId && activeSpecialist?.description ? (
             <div
               data-testid="specialist-description-strip"
-              className="px-5 pb-1.5 text-[11.5px] text-[var(--ink-tertiary)] truncate"
+              className="px-5 pb-1.5 text-xs text-[var(--ink-tertiary)] truncate"
             >
               {activeSpecialist.description}
             </div>

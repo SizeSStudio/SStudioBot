@@ -5,6 +5,7 @@ import type { Card } from "../types.ts";
 import type { SendCardMeta } from "../../approvals.ts";
 import { LEVEL_ZH, KIND_ZH } from "../../ledgers/events.ts";
 import { noticeCounts, type NoticeBatch, type NoticeItem } from "../../triage/prompts.ts";
+import { UNNAMED_GROUP, scrubIds } from "../../triage/names.ts";
 import { localStamp } from "../../time.ts";
 import { redact } from "../../tools/redact.ts";
 
@@ -56,6 +57,11 @@ export function safeUrl(u: unknown): string | undefined {
 const MAX_NOTICE_ITEMS = 12;
 
 const stripAngle = (s: string) => s.replace(/[<>]/g, "");
+/** S4: the last guard before a reminder goes out: no raw channel id (oc_ / ou_ / om_ …) in anything he reads */
+const shown = (s: unknown) => redact(scrubIds(s));
+const groupName = (place: string | undefined) => place && place !== "?" ? place : UNNAMED_GROUP;
+/** what happens after he answers (§读2.5 怎么关): no need to come back to this card */
+export const AFTER_REPLY_HINT = "回完不用回来点：在飞书里直接回复，这件会自动关掉；不用回的点「不是事 / 忽略」。";
 
 function noticePlaceLabel(it: NoticeItem): string {
   if (it.surface === "feishu:p2p") {
@@ -64,15 +70,15 @@ function noticePlaceLabel(it: NoticeItem): string {
   if (it.surface?.startsWith("source:")) {
     return `信息源「${it.place || it.surface.slice(7)}」`;
   }
-  return it.place && it.place !== "?" ? `群「${it.place}」` : "飞书群";
+  return `群「${groupName(it.place)}」`;
 }
 
 function noticeHeading(it: NoticeItem): string {
   if (it.matterId != null && it.matterTitle) return `事 #${it.matterId} ${it.matterTitle}`;
   if (it.topic) return it.topic;
-  if (it.surface === "feishu:p2p") return `私聊 · ${it.actor || it.place}`;
+  if (it.surface === "feishu:p2p") return `私聊 · ${it.actor || (it.place && it.place !== "?" ? it.place : "对方")}`;
   if (it.surface?.startsWith("source:")) return `信息源 · ${it.place}`;
-  return `群 · ${it.place}`;
+  return `群 · ${groupName(it.place)}`;
 }
 
 /**
@@ -111,11 +117,12 @@ export function triageNoticeCard(batch: NoticeBatch): FeishuCard {
   const doneCount = counts.total - openCount;
   const subtitle = openCount > 0 && doneCount > 0 ? `本批共 ${counts.total} 件 · 已处理 ${doneCount} 件` : undefined;
   const elements: unknown[] = [];
-  const shown = batch.items.slice(0, MAX_NOTICE_ITEMS);
+  const visible = batch.items.slice(0, MAX_NOTICE_ITEMS);
+  let asks = 0;
 
-  shown.forEach((it, idx) => {
+  visible.forEach((it, idx) => {
     if (idx > 0) elements.push(hr());
-    const heading = redact(noticeHeading(it));
+    const heading = shown(noticeHeading(it));
     elements.push(md(`**${heading}**`));
 
     const levelZh = LEVEL_ZH[it.level] ?? (it.level === "escalate" ? "紧急" : it.level);
@@ -128,11 +135,16 @@ export function triageNoticeCard(batch: NoticeBatch): FeishuCard {
       levelZh,
       kindZh && kindZh !== "信息" ? kindZh : "",
     ].filter(Boolean);
-    elements.push(md(stripAngle(redact(metaParts.join(" · "))), true));
+    elements.push(md(stripAngle(shown(metaParts.join(" · "))), true));
 
-    const summary = redact(it.summary || "").trim();
-    const excerpt = redact(it.excerpt || "").trim();
-    if (summary && (!excerpt || summary !== excerpt)) {
+    const summary = shown(it.summary || "").trim();
+    const excerpt = shown(it.excerpt || "").trim();
+    // S4: an open ask says plainly what he is asked for; the quoted line below is what was actually said
+    const ask = (it.level === "reply" || it.level === "decide" || it.level === "escalate") && (it.status === "open" || it.status === "drafting");
+    if (ask) asks++;
+    if (summary && ask) {
+      elements.push(md(`**${levelZh}：${summary}**`));
+    } else if (summary && (!excerpt || summary !== excerpt)) {
       elements.push(md(summary));
     }
     if (excerpt) {
@@ -178,6 +190,8 @@ export function triageNoticeCard(batch: NoticeBatch): FeishuCard {
       if (url) elements.push(buttons(linkButton("打开原对话", url, "default")));
     }
   });
+
+  if (asks) elements.push(md(AFTER_REPLY_HINT, true));
 
   if (batch.items.length > MAX_NOTICE_ITEMS) {
     elements.push(hr());

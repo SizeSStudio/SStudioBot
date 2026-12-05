@@ -51,11 +51,24 @@ ensureMainThread(db); // as hub/src/main.ts does on start: the desktop's sidebar
 let pumpItem: ((run: string, lane: string, e: never) => void) | null = null;
 const nodes = new NodeRegistry({ db, hubSha: () => "e2esha", tools: nodeTools });
 const engine = new TaskEngine({ db, h, nodes, onItem: (run, lane, e) => pumpItem?.(run, lane, e as never) });
+// 设置 › 主节点 › 加一台 reads GET /api/v1/status; `relay_remote` adds S7-M2's relay.remote (#211) to it the way a hub
+// with a remote relay reports it. The invite route below is this repo's (it does not know `device` yet).
+let relayRemote: { enabled: boolean; connected: boolean } | null = null;
+const startedAt = Date.now();
 const api = createApi({
   db, blobs: h.blobs, home: h, hubSha: () => "e2esha", authorize, pump: { tickMs: 20, beatMs: 200 },
   tasks: engine, node: nodeRoutes({ blobs: h.blobs, nodes, engine }),
   // the settings' config writes (S5's 模型与档位 saves models.yaml through them), on the throwaway home
   itself: { writes: { agentHome: h.agentHome, secretsFile: h.secrets, keysDir: h.keys } },
+  status: () => ({
+    version: "e2e", hub_sha: "e2esha", protocol: { current: PROTOCOL.current, min: PROTOCOL.min },
+    hub_key_fingerprint: hubKey.fingerprint, hub_pk: hubKey.publicB64u, started_at: startedAt, db_version: db.userVersion(),
+    relay: { enabled: true, connected: link?.connected ?? false, ...(relayRemote ? { remote: relayRemote } : {}) },
+  }),
+  devices: {
+    invite: (role, by) => createInvite(db, { role, created_by: by, hubPk: hubKey.publicB64u, relayUrl: peer, relayEnabled: true }),
+    remove: (id, by) => removeDevice(db, id, by, { dropChannels: (d) => link?.dropDevice(d) ?? 0, stopRun: () => {} }),
+  },
 });
 pumpItem = (run, lane, e) => api.pump.onItem(run, lane, e);
 api.start();
@@ -141,6 +154,7 @@ const say = (v: unknown) => process.stdout.write(JSON.stringify(v) + "\n");
 async function control(c: Ctl): Promise<object> {
   switch (c.cmd) {
     case "invite": return createInvite(db, { role: "client", created_by: "cli", hubPk: hubKey.publicB64u, relayUrl: peer, relayEnabled: true });
+    case "relay_remote": relayRemote = c.on ? { enabled: true, connected: c.connected !== false } : null; return {};
     case "say":
       ingest(db, { lane: String(c.lane), kind: "user", source: "feishu", source_msg_id: `om_${randomBytes(6).toString("hex")}`, payload: { text: String(c.text), owner: true } });
       api.pump.kick();

@@ -491,6 +491,13 @@ dialog.ut-dialog::backdrop {
   100% { transform: scale(2.1); opacity: 0; }
 }
 
+/* Settings search: the field a search result led to, marked for a moment (ConfigPane sets and clears the attribute) */
+[data-search-hit] {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+  transition: background-color var(--dur-slow) ease;
+}
+
 /* Subtle porcelain-slate scrollbars */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }

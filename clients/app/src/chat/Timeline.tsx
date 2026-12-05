@@ -2,13 +2,13 @@
 // borderless prose for assistant replies, warm bubbles for user messages, sleek collapsible tool pills,
 // live approval cards, and a welcoming empty state with quick starters.
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
-import { Pressable, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
+import { LogBox, Pressable, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 import type { LegendListRef } from '@legendapp/list/react-native'
 import { Link } from 'expo-router'
 import { ThreadItemsRes } from '../../../../protocol/api/read.ts'
 import type { Item, Task } from '../../../../protocol/api/entities.ts'
 import { normalizePlanSteps } from '../../../../protocol/plan.ts'
-import { actions, conn, store, useConn, writes } from '../conn/client.ts'
+import { actions, conn, store, useConn, useHubPresence, writes } from '../conn/client.ts'
 import { refOf } from '../conn/actions.ts'
 import { htmlRefOf, openHtml } from '../html/open.ts'
 import { useList, useTimeline, useWrites } from '../store/hooks.ts'
@@ -21,6 +21,10 @@ import { ApprovalCard } from './ApprovalCard.tsx'
 import { CodeBlock } from '../render/CodeBlock.tsx'
 import { Markdown } from '../render/Markdown.tsx'
 import { parseMarkdown, StreamingMarkdown } from '../render/md.ts'
+
+// LegendList warns when its first scroll to the end gives up on a short or still-growing list. Harmless here (it
+// re-anchors on the next item), but in a dev build its toast sits over the tab bar and takes the taps meant for it.
+if (__DEV__) LogBox.ignoreLogs(['LegendList bootstrap initial scroll aborted'])
 import { ChatList } from './ChatList'
 import { DiffBlob, shaOf } from '../task/DiffBlob.tsx'
 import { DiffView } from '../task/DiffView'
@@ -50,7 +54,9 @@ function InputRow({ rec, busyLane }: { rec: Rec<'input'>; busyLane: boolean }) {
   const target = refOf('input', d.id)
   const { op, refusal, busy } = useWrites(writes, (w) => ({ op: rec.pending ? w.op(rec.pending) : undefined, refusal: w.refusal(target), busy: w.busy(target) }))
   const queued = !rec.pending && d.status === 'received' && busyLane
-  const state = rec.pending ? (op?.state === 'queued' ? '等连上' : '发送中') : queued ? '排队中' : INPUT_STATUS[d.status] ?? ''
+  const away = useHubPresence().offline
+  // written while the hub was away or the line was down: the write layer resends it once live (same client_op_id)
+  const state = rec.pending ? (op?.state === 'queued' ? (away ? '主不在线，上线后补发' : '等连上后补发') : '发送中') : queued ? '排队中' : INPUT_STATUS[d.status] ?? ''
   return (
     <Column>
       <View
@@ -62,7 +68,7 @@ function InputRow({ rec, busyLane }: { rec: Rec<'input'>; busyLane: boolean }) {
         } ${rec.pending ? 'opacity-70' : ''}`}
       >
         {!d.owner && d.sender_name ? <Text className="text-muted-foreground text-xs font-medium mb-1">{d.sender_name}</Text> : null}
-        <Text selectable className={`text-[14.5px] ${d.owner ? 'text-user-bubble-foreground' : 'text-foreground'}`} style={{ lineHeight: 23 }}>
+        <Text testID="input-text" selectable className={`text-[14.5px] ${d.owner ? 'text-user-bubble-foreground' : 'text-foreground'}`} style={{ lineHeight: 23 }}>
           {d.text ?? `（${d.kind}）`}
         </Text>
         <View className="flex-row items-center gap-2 mt-1.5">

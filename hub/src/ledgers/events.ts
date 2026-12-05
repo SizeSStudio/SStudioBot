@@ -15,6 +15,7 @@ import { all, emit, one, run, tx } from "../db/ambient.ts";
 type Row = Record<string, any>;
 import { log } from "../log.ts";
 import { localStamp } from "../time.ts";
+import { placeName, scrubIds } from "../triage/names.ts";
 import { matterReviewConf } from "./conf.ts";
 import { MAIN_OPEN, OPEN_MATTER, familyIds, inList, liveId, rootId } from "./matters.ts";
 
@@ -677,10 +678,12 @@ export function eventsQuery(o: { matter?: number; topic?: string; from?: number;
 
 const STATE_ZH: Record<string, string> = { open: "等他", seen: "", done: "已处理", dropped: "不用了" };
 export function eventLine(e: Record<string, any>, o: { date?: boolean; tag?: boolean } = {}): string {
-  const where = [e.place ? `「${e.place}」` : "", e.actor ? `${e.actor}：` : ""].join("");
+  // S4: an event stored with no place (the bot's event path) or a summary echoing an id still reads by name
+  const place = e.place || String(e.place_id ?? "").startsWith("oc_") ? placeName(e.place_id, undefined, e.place) : "";
+  const where = [place ? `「${place}」` : "", e.actor ? `${scrubIds(e.actor)}：` : ""].join("");
   const hang = e.matter_id ? `（事 #${e.matter_id}）` : e.topic ? `（话头：${e.topic}）` : "";
   const st = STATE_ZH[e.state] ? ` [${STATE_ZH[e.state]}]` : "";
-  return `${o.date === false ? "" : `${localStamp(e.ts).slice(5, 16)} `}[${LEVEL_ZH[e.level] ?? e.level}·${KIND_ZH[e.kind] ?? e.kind}] ${where}${e.summary}${hang}${st}${o.tag === false ? "" : ` ‹event:${e.id}›`}`;
+  return `${o.date === false ? "" : `${localStamp(e.ts).slice(5, 16)} `}[${LEVEL_ZH[e.level] ?? e.level}·${KIND_ZH[e.kind] ?? e.kind}] ${where}${scrubIds(e.summary, { chat: e.place_id })}${hang}${st}${o.tag === false ? "" : ` ‹event:${e.id}›`}`;
 }
 
 /** asks still waiting on him (newest first), from the last `days` days (excludes asks on closed/dropped matters) */
